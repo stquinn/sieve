@@ -172,8 +172,8 @@ import { INERT_LENS_HOST } from '../../../../contract/lens-host.js'
       // A held file only: a pointer's summary is rewritten by every resolve. Go
       // keeps the line and refills the excerpt when it is cleared; its echo
       // redraws the chevron.
-      var provider = opts.provider
-      if (target.held && provider && typeof provider.requestSetBlock === 'function') {
+      var updateAttributes = opts.updateAttributes
+      if (target.held && updateAttributes) {
         items.push({
           icon: IC.edit,
           label: 'Set Summary…',
@@ -182,7 +182,7 @@ import { INERT_LENS_HOST } from '../../../../contract/lens-host.js'
             SummaryEditDialog.shared().open({
               summary: face.summary || '',
               onSave: function (summary) {
-                provider.requestSetBlock(node.attrs.id, { cache: Object.assign({}, face, { summary: summary }) })
+                updateAttributes({ cache: Object.assign({}, face, { summary: summary }) })
               },
             })
           },

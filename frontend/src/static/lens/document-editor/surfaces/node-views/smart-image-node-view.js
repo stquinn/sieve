@@ -128,9 +128,7 @@ import { SieveIcons } from '../../../../base/icons.js'
           icon: SieveIcons.info,
           label: n.attrs.showSummary ? 'Hide Description' : 'Show Description',
           action: function () {
-            if (ctx && ctx.provider) {
-              ctx.provider.requestSetBlock(n.attrs.id, { showSummary: !n.attrs.showSummary })
-            }
+            if (ctx && ctx.updateAttributes) ctx.updateAttributes({ showSummary: !n.attrs.showSummary })
           }
         } : null,
       ].filter(Boolean)

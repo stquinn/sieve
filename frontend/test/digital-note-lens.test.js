@@ -1522,9 +1522,8 @@ describe('DigitalNoteLens', () => {
 
   it('writes no view into the note for a gesture, a button or a mode switch, and sets no timer to: the lens carries the view', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const { provider, root, bar, lens } = await whiteboard()
-    const written = vi.fn()
-    Object.assign(provider, { requestSetBlock: written })
+    const { root, bar, lens, lensHost } = await whiteboard()
+    const written = lensHost.editor.ApplyOp
     const timers = vi.getTimerCount()
     wheel(root, { deltaY: -120, ctrlKey: true, clientX: 300, clientY: 300 })
     drag(root, [[400, 400], [300, 350]])

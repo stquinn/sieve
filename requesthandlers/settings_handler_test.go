@@ -607,7 +607,7 @@ func TestSettingsSaveRoutes_BringOpenJobsUpToDate(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
-			id := made[0].Block.ID
+			id := made.Changes[0].Block.ID
 
 			tc.save(t, h)
 			sp.Editor.WaitForJobs()

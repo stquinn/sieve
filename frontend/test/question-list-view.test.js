@@ -211,9 +211,8 @@ describe('the ai-block question — the showcase note, drawn', () => {
         { lineNumber: '5', level: 'ERROR', message: 'giving up after 4 attempts', raw: 'ERROR giving up after 4 attempts', severity: 'error' },
       ] }) })
     })
-    const provider = { calls: /** @type {string[]} */ ([]), getUuid: () => SELF,
-      requestSetBlock() { provider.calls.push('set') },
-      flush() { provider.calls.push('flush') } }
+    const host = new FakeLensHost()
+    const provider = { getUuid: () => SELF }
     try {
       const processed = blocks[0].question.find((/** @type {any} */ el) => el.attrs && el.attrs.parsedAssetRef)
       expect(processed).toBeTruthy()
@@ -222,7 +221,7 @@ describe('the ai-block question — the showcase note, drawn', () => {
       const renderer = new AiBlockRenderer(new SieveBlock('ai-block', {
         id: '0198c1a0-0000-7000-8000-000000000020', type: 'ASK', status: 'COMPLETE',
         answer: [{ kind: 'prose', attrs: { content: 'an answer' } }], question: blocks[0].question,
-      }), /** @type {any} */ (provider))
+      }), /** @type {any} */ (provider), undefined, { lensHost: host })
       const dom = renderer.render()
       document.body.appendChild(dom)
       await new Promise((r) => setTimeout(r, 0))
@@ -243,7 +242,7 @@ describe('the ai-block question — the showcase note, drawn', () => {
       expect(rows[0].textContent).toContain('giving up')
 
       // And nothing was written: no verb, and the element's own attrs untouched.
-      expect(provider.calls).toEqual([])
+      expect(host.editor.ApplyOp.mock.calls).toEqual([])
       expect(JSON.stringify(processed.attrs)).toBe(attrsBefore)
     } finally {
       globalThis.fetch = realFetch
@@ -373,9 +372,7 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
   // read-only so the kind disables it. Fired here through a kind's real chrome.
   it('an action fired inside the list changes nothing — the elements are read-only', () => {
     const host = new FakeLensHost()
-    const provider = { calls: /** @type {string[]} */ ([]), getUuid: () => SELF,
-      requestSetBlock() { provider.calls.push('set') },
-      flush() { provider.calls.push('flush') } }
+    const provider = { getUuid: () => SELF }
     const renderer = new AiBlockRenderer(new SieveBlock('ai-block', {
       id: '0198c1a0-0000-7000-8000-000000000020', type: 'ASK', status: 'COMPLETE', answer: [{ kind: 'prose', attrs: { content: 'an answer' } }],
       question: [
@@ -392,7 +389,7 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
     for (const el of Array.from(question.querySelectorAll('*'))) {
       /** @type {HTMLElement} */ (el).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     }
-    expect([provider.calls, host.editor?.RetryBlockJob.mock.calls]).toEqual([[], []])
+    expect([host.editor?.ApplyOp.mock.calls, host.editor?.RetryBlockJob.mock.calls]).toEqual([[], []])
   })
 
   // A kind may inject content long after it was composed, and it is not always

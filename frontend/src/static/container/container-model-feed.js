@@ -4,8 +4,9 @@
 // notebook's connection) to its `close`: a model that outlived what shows it
 // would answer reads about a container nothing is showing any more.
 //
-// It is how a change reaches a model: DocumentService folds what a page call
-// returned into the model of the container it named, and the workspace hands
+// It is how a change reaches a model: the ordered editor (shell/ordered-editor.js)
+// applies what a page call answered to the model of the container it named, and
+// the workspace hands
 // each event of a block or of marks to the model of the container it names. A
 // change for a container with no model here is dropped.
 

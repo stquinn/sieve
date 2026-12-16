@@ -35,7 +35,7 @@ import * as editor$0 from "../editor/models.js";
  * that is not open, and a question with no blocks, are refused.
  * @param {string} uuid
  * @param {domain$0.SieveBlock[]} question
- * @returns {$CancellablePromise<editor$0.Changes>}
+ * @returns {$CancellablePromise<editor$0.Changed>}
  */
 export function AppendExchange(uuid, question) {
     return $Call.ByID(2619331921, uuid, question).then(/** @type {($result: any) => any} */(($result) => {
@@ -51,7 +51,7 @@ export function AppendExchange(uuid, question) {
  * insert. Delete and move are pure tree mutations.
  * @param {string} uuid
  * @param {block$0.BlockOp} op
- * @returns {$CancellablePromise<editor$0.Changes>}
+ * @returns {$CancellablePromise<editor$0.Changed>}
  */
 export function ApplyOp(uuid, op) {
     return $Call.ByID(1730770703, uuid, op).then(/** @type {($result: any) => any} */(($result) => {
@@ -71,7 +71,7 @@ export function ApplyOp(uuid, op) {
  */
 export function DetectExtractions(uuid, sourceKind, entries) {
     return $Call.ByID(2043459511, uuid, sourceKind, entries).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType2($result);
     }));
 }
 
@@ -98,7 +98,7 @@ export function DetectExtractions(uuid, sourceKind, entries) {
  */
 export function DraftPaste(container, items, native) {
     return $Call.ByID(2402068106, container, items, native).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType6($result);
+        return $$createType4($result);
     }));
 }
 
@@ -116,7 +116,7 @@ export function DraftPaste(container, items, native) {
  */
 export function Drop(uuid, anchor, views) {
     return $Call.ByID(3360096433, uuid, anchor, views).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType7($result);
+        return $$createType5($result);
     }));
 }
 
@@ -144,7 +144,7 @@ export function EnterMarkdown(uuid) {
  */
 export function EnterWysiwyg(uuid) {
     return $Call.ByID(1656890915, uuid).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType8($result);
+        return $$createType6($result);
     }));
 }
 
@@ -175,7 +175,7 @@ export function ExportAs(uuid, format) {
  * @param {block$0.ContentEntry[]} entries
  * @param {block$0.Action} action
  * @param {string} sourceID
- * @returns {$CancellablePromise<editor$0.Changes>}
+ * @returns {$CancellablePromise<editor$0.Changed>}
  */
 export function Extract(uuid, kind, entries, action, sourceID) {
     return $Call.ByID(2985419205, uuid, kind, entries, action, sourceID).then(/** @type {($result: any) => any} */(($result) => {
@@ -203,7 +203,7 @@ export function Flush(uuid) {
  */
 export function Load(uuid) {
     return $Call.ByID(2468245032, uuid).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType8($result);
+        return $$createType6($result);
     }));
 }
 
@@ -214,7 +214,7 @@ export function Load(uuid) {
  */
 export function Ordered() {
     return $Call.ByID(2303310669).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType9($result);
+        return $$createType7($result);
     }));
 }
 
@@ -233,7 +233,7 @@ export function Ordered() {
  */
 export function Paste(uuid, anchor, views) {
     return $Call.ByID(3215548807, uuid, anchor, views).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType7($result);
+        return $$createType5($result);
     }));
 }
 
@@ -246,7 +246,7 @@ export function Paste(uuid, anchor, views) {
  * @param {string} uuid
  * @param {block$0.Anchor} anchor
  * @param {block$0.ContentEntry[][]} slice
- * @returns {$CancellablePromise<editor$0.Changes>}
+ * @returns {$CancellablePromise<editor$0.Changed>}
  */
 export function PasteSlice(uuid, anchor, slice) {
     return $Call.ByID(2536164663, uuid, anchor, slice).then(/** @type {($result: any) => any} */(($result) => {
@@ -266,7 +266,7 @@ export function PasteSlice(uuid, anchor, slice) {
  */
 export function Place(uuid, anchor, views) {
     return $Call.ByID(23258655, uuid, anchor, views).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType7($result);
+        return $$createType5($result);
     }));
 }
 
@@ -296,7 +296,7 @@ export function Place(uuid, anchor, views) {
  */
 export function ReplaceText(uuid, edit) {
     return $Call.ByID(3051853307, uuid, edit).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType10($result);
+        return $$createType8($result);
     }));
 }
 
@@ -313,7 +313,7 @@ export function ReplaceText(uuid, edit) {
  */
 export function Restore(uuid, version) {
     return $Call.ByID(3518050222, uuid, version).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType8($result);
+        return $$createType6($result);
     }));
 }
 
@@ -337,7 +337,7 @@ export function RetryBlockJob(uuid, id) {
  * @param {domain$0.Feature} feature
  * @param {boolean} enabled
  * @param {{ [_ in string]?: any }} parameters
- * @returns {$CancellablePromise<editor$0.Changes>}
+ * @returns {$CancellablePromise<editor$0.Changed>}
  */
 export function SetFeature(uuid, feature, enabled, parameters) {
     return $Call.ByID(3860664410, uuid, feature, enabled, parameters).then(/** @type {($result: any) => any} */(($result) => {
@@ -379,19 +379,12 @@ export function UpdateMarkdown(uuid, markdown) {
 }
 
 // Private type creation functions
-var $$createType0 = /** @type {(...args: any[]) => any} */(function $$initCreateType0(...args) {
-    if ($$createType0 === $$initCreateType0) {
-        $$createType0 = $$createType2;
-    }
-    return $$createType0(...args);
-});
-const $$createType1 = editor$0.Change.createFrom;
+const $$createType0 = editor$0.Changed.createFrom;
+const $$createType1 = block$0.SupportedActions.createFrom;
 const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = block$0.SupportedActions.createFrom;
+const $$createType3 = block$0.FrontendBlock.createFrom;
 const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = block$0.FrontendBlock.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = editor$0.Pasted.createFrom;
-const $$createType8 = editor$0.Content.createFrom;
-const $$createType9 = $Create.Array($Create.Any);
-const $$createType10 = editor$0.TextReplaced.createFrom;
+const $$createType5 = editor$0.Pasted.createFrom;
+const $$createType6 = editor$0.Content.createFrom;
+const $$createType7 = $Create.Array($Create.Any);
+const $$createType8 = editor$0.TextReplaced.createFrom;

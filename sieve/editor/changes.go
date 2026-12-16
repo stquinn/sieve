@@ -55,11 +55,19 @@ func (c Change) rawYaml() (string, error) {
 // Changes are the changes one page call made, in the order it made them.
 type Changes []Change
 
+// Changed is what a page call did to a container's blocks: the changes it
+// made, in order. Every answer of a PageEditor verb that changes blocks is or
+// embeds it, and the page applies its Changes to its model of the container
+// the call named.
+type Changed struct {
+	Changes Changes `json:"changes"`
+}
+
 // Pasted is what a paste or a placement did: its outcome, and the changes it
 // made to the container's blocks, none unless the outcome is a block.
 type Pasted struct {
-	Result  block.PasteResult `json:"result"`
-	Changes Changes           `json:"changes"`
+	Result block.PasteResult `json:"result"`
+	Changed
 }
 
 // TextReplaced is what a text replace did: the block it corrected, or the
@@ -69,9 +77,9 @@ type TextReplaced struct {
 	// Refused is domain.RefusalStale for an edit refused as stale; the zero
 	// Refusal when the edit was made.
 	Refused domain.Refusal `json:"refused,omitempty"`
-	// Changes is the block corrected, as a replacement of itself; none when the
-	// edit was refused.
-	Changes Changes `json:"changes"`
+	// Changed is the block corrected, as a replacement of itself; no change
+	// when the edit was refused.
+	Changed
 }
 
 // The events the editor publishes.

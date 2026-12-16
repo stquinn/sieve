@@ -144,28 +144,6 @@ describe('MountBinding', () => {
     })
   })
 
-  // The verbs a lens makes reach the editor through the DocumentService; the
-  // ops themselves are pinned in block-provider-adapter.test.js. What is pinned
-  // here is the assembly: the provider the binding built speaks for its container.
-  it.each([
-    ['requestAddBlock, anchored on a block id', (/** @type {any} */ p) => p.requestAddBlock('code', { source: 'x=1' }, 'not-yet-folded'), 'ApplyOp',
-      [UUID, { type: 'create-block', blockId: '', kind: 'code', attrs: { source: 'x=1' }, afterBlockId: 'not-yet-folded' }]],
-    ['requestSetBlock, under the model\'s kind', (/** @type {any} */ p) => p.requestSetBlock('p2', { content: 'edited' }), 'ApplyOp',
-      [UUID, { type: 'update-block', blockId: 'p2', kind: 'prose', attrs: { content: 'edited' } }]],
-    ['requestRemoveBlock', (/** @type {any} */ p) => p.requestRemoveBlock('p1'), 'ApplyOp', [UUID, { type: 'delete-block', blockId: 'p1' }]],
-    ['requestSetOrder, the order complete', (/** @type {any} */ p) => p.requestSetOrder(['p2', 'p1']), 'ApplyOp', [UUID, { type: 'set-order', blockId: '', order: ['p2', 'p1'] }]],
-    ['flush, under the kind\'s content attr', (/** @type {any} */ p) => p.flush('p1', 'typed text'), 'ApplyOp',
-      [UUID, { type: 'update-block', blockId: 'p1', kind: 'prose', attrs: { content: 'typed text' } }]],
-    ['requestTransform', (/** @type {any} */ p) => p.requestTransform('p1', 'code', 'transform', [{ mimeType: 'text/plain', content: 'x' }]), 'Extract',
-      [UUID, 'code', [{ mimeType: 'text/plain', content: 'x' }], 'transform', 'p1']],
-    ['paste', (/** @type {any} */ p) => p.paste({ entries: [] }, 'p1'), 'Paste', [UUID, { afterBlockId: 'p1' }, []]],
-  ])('the provider\'s %s reaches the editor for its container', async (_name, act, method, args) => {
-    const { binding, editor } = await mounted()
-    act(binding.provider)
-    await settle()
-    expect(/** @type {any} */ (editor)[method].mock.calls).toEqual([args])
-  })
-
   it('announces a gained or lost block once per burst, and nothing for an edit', async () => {
     vi.useFakeTimers()
     const { binding, rig } = await mounted()

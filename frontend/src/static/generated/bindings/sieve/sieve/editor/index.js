@@ -6,6 +6,7 @@ export {
     BlockChanged,
     Change,
     ChangeKind,
+    Changed,
     CommandResult,
     ContainerDeleted,
     ContainerUpdated,

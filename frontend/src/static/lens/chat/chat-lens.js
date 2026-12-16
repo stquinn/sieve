@@ -16,6 +16,7 @@
 // chat, a blank name handing naming back, and Escape leaves it as it was.
 
 import { AbstractEditor } from '../abstract-editor.js'
+import { EditorCall } from '../../contract/lens-host.js'
 import { SurfaceEvent } from '../abstract-surface.js'
 import { LensCapability } from '../../contract/lens-capabilities.js'
 import { ContractViolation } from '../../contract/sieve-block.js'
@@ -238,7 +239,10 @@ export class ChatLens extends AbstractEditor {
    */
   askAi({ type, question }) {
     if (type !== 'ask' || !Array.isArray(question) || question.length === 0) return Promise.resolve()
-    this.provider.requestAsk(question)
+    const editor = this.lensHost.editor
+    if (typeof editor?.AppendExchange === 'function') {
+      EditorCall.settle(editor.AppendExchange(this.provider.getUuid(), /** @type {any[]} */ (question)), 'question asked')
+    }
     return Promise.resolve()
   }
 

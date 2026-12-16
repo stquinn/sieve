@@ -976,7 +976,7 @@ func TestOpenChat_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 				if fact := saves.await(t, time.Second); fact.uuid != uuid {
 					t.Errorf("the save announced %q, want the chat %q", fact.uuid, uuid)
 				}
-				if len(changes) != 1 || changes[0].Kind != ChangeInserted || changes[0].Block.Kind != block.KindAIBlock || changes[0].Index != 0 {
+				if len(changes.Changes) != 1 || changes.Changes[0].Kind != ChangeInserted || changes.Changes[0].Block.Kind != block.KindAIBlock || changes.Changes[0].Index != 0 {
 					t.Fatalf("AppendExchange returned %+v, want the exchange inserted first", changes)
 				}
 				closes := tc.closes != ""
@@ -1001,7 +1001,7 @@ func TestOpenChat_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 					t.Fatalf("Load: %v", err)
 				}
 				exchanges := stored.Exchanges()
-				if len(exchanges) != 1 || exchanges[0].ID != changes[0].Block.ID || exchanges[0].Kind != block.KindAIBlock {
+				if len(exchanges) != 1 || exchanges[0].ID != changes.Changes[0].Block.ID || exchanges[0].Kind != block.KindAIBlock {
 					t.Fatalf("the chat holds %+v, want the one exchange", exchanges)
 				}
 				var question []string

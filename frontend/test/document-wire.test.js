@@ -1,16 +1,15 @@
 // @ts-check
 // document-wire.test.js — DocumentService over the ordered editor: what a load
-// answers and resets, that what a call changed is folded into the container's
-// model BEFORE the call answers, that a mode switch's two verbs reach Go as one
-// turn, that a tab's close is queued after its container's calls, and how each
-// failure reaches the caller. The services are fakeServices spies; nothing
-// reaches Go. The order of single calls is the OrderedEditor's
+// answers and that the model was reset BEFORE it answers, that a mode switch's
+// two verbs reach Go as one turn, that a tab's close is queued after its
+// container's calls, and how each failure reaches the caller. The services are
+// fakeServices spies; nothing reaches Go. The order of single calls, and the
+// applying of each answer to the model, are the OrderedEditor's
 // (ordered-editor.test.js).
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { documentRig, change, content, deferred, goError, settle, pageSession } from './helpers/service-rig.js'
 import { DocumentService } from '../src/static/container/document-service.js'
-import { ContainerModelFeed } from '../src/static/container/container-model-feed.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { Refusal } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 
@@ -28,12 +27,11 @@ afterEach(() => vi.restoreAllMocks())
 describe('DocumentService construction', () => {
   const calls = { across: () => Promise.resolve() }
   it.each([
-    ['no services', null, new ContainerModelFeed(), calls],
-    ['services without the editor', {}, new ContainerModelFeed(), calls],
-    ['no feed', { editor: {}, workspace: {} }, null, calls],
-    ['no queue of the editor\'s calls', { editor: {}, workspace: {} }, new ContainerModelFeed(), null],
-  ])('refuses %s', (_, services, feed, queue) => {
-    expect(() => new DocumentService(/** @type {any} */ (services), /** @type {any} */ (feed), /** @type {any} */ (queue))).toThrow(ContractViolation)
+    ['no services', null, calls],
+    ['services without the editor', {}, calls],
+    ['no queue of the editor\'s calls', { editor: {}, workspace: {} }, null],
+  ])('refuses %s', (_, services, queue) => {
+    expect(() => new DocumentService(/** @type {any} */ (services), /** @type {any} */ (queue))).toThrow(ContractViolation)
   })
 })
 
@@ -74,60 +72,6 @@ describe('DocumentService.load and restore — the host facts, and the container
     rig.services.editor[method].mockRejectedValueOnce(goError('refused'))
     await expect(ask(rig.documentService)).rejects.toThrow('refused')
     expect(rig.model.getOrder()).toEqual(['p1', 'c1'])
-  })
-})
-
-describe('DocumentService — what a call changed is folded before it answers', () => {
-  /** @type {Array<[string, any, string[], Record<string, any>]>} */
-  const kinds = [
-    ['inserted, at its index', change.inserted('i1', 'code', { source: 'y' }, 1), ['p1', 'i1', 'c1'], { i1: { source: 'y', id: 'i1' } }],
-    ['updated, whole', change.updated('c1', 'code', { source: 'x=2' }), ['p1', 'c1'], { c1: { source: 'x=2', id: 'c1' } }],
-    ['replaced, in the slot it replaces', change.replaced('c1', 'd1', 'diagram', { source: 'g' }), ['p1', 'd1'], { d1: { source: 'g', id: 'd1' }, c1: null }],
-    ['removed', change.removed('p1'), ['c1'], { p1: null }],
-    ['order', change.order(['c1', 'p1']), ['c1', 'p1'], {}],
-  ]
-
-  /** @type {Array<[string, (changes: any[]) => any, (ds: DocumentService, answer: any) => Promise<unknown>]>} */
-  const calls = [
-    ['apply', (changes) => changes, (ds, answer) => ds.apply('doc-1', Promise.resolve(answer))],
-    ['applyPasted', (changes) => ({ result: { outcome: 'block' }, changes }), (ds, answer) => ds.applyPasted('doc-1', Promise.resolve(answer))],
-    ['a text replace', (changes) => ({ changes }), (ds) => ds.replaceText('doc-1', /** @type {any} */ ({ blockId: 'p1', quote: 'hello', grain: 'word' }), 'hi')],
-  ]
-
-  for (const [callName, answer, act] of calls) {
-    it.each(kinds)(`${callName}: %s`, async (_, one, order, attrs) => {
-      const rig = documentRig({ blocks: SEED })
-      rig.services.editor.ReplaceText.mockResolvedValueOnce(answer([one]))
-      await act(rig.documentService, answer([one])).then(() => {
-        expect(rig.model.getOrder()).toEqual(order)
-        for (const [id, want] of Object.entries(attrs)) expect(rig.model.getBlock(id)?.attrs ?? null).toEqual(want)
-      })
-    })
-  }
-
-  it('folds the changes in the order Go returned them', async () => {
-    const rig = documentRig({ blocks: SEED })
-    await rig.documentService.apply('doc-1', Promise.resolve([change.inserted('i1', 'code', {}, 0), change.order(['p1', 'c1', 'i1']), change.removed('c1')]))
-    expect(rig.model.getOrder()).toEqual(['p1', 'i1'])
-  })
-
-  it('folds nothing for a container with no model, and still answers', async () => {
-    const rig = documentRig()
-    await expect(rig.documentService.apply('doc-9', Promise.resolve([change.inserted('i1', 'code', {}, 0)]))).resolves.toBeUndefined()
-    expect(rig.feed.get('doc-9')).toBeNull()
-  })
-
-  it('answers a paste\'s result', async () => {
-    const rig = documentRig()
-    await expect(rig.documentService.applyPasted('doc-1', Promise.resolve({ result: { outcome: 'content', html: '<p>x</p>' }, changes: [] })))
-      .resolves.toEqual({ outcome: 'content', html: '<p>x</p>' })
-  })
-
-  it.each([
-    ['apply', (/** @type {DocumentService} */ ds) => ds.apply('doc-1', Promise.reject(goError('boom')))],
-    ['applyPasted', (/** @type {DocumentService} */ ds) => ds.applyPasted('doc-1', Promise.reject(goError('boom')))],
-  ])('%s rejects when its call fails', async (_, act) => {
-    await expect(act(documentRig().documentService)).rejects.toThrow('boom')
   })
 })
 

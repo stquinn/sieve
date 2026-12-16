@@ -2,8 +2,8 @@
 // fake-lens-host.js — FakeLensHost: a LensHost (contract/lens-host.js) whose
 // every verb is a recording mock, whose PickFile answers the file it was built
 // with, whose editor is every verb of the bound Editor resolving (StopBlockJob
-// STOPPED, DetectExtractions no offers) unless built without one, and whose look
-// a test changes with redraw().
+// STOPPED, DetectExtractions no offers) unless built with another or none, and
+// whose look a test changes with redraw().
 
 import { vi } from 'vitest'
 import { fakeBinding } from './service-rig.js'
@@ -18,8 +18,9 @@ export class FakeLensHost {
   /** @type {Set<RedrawListener>} */ #listeners = new Set()
 
   /**
-   * @param {{picked?: PickedFile|null, editor?: boolean}} [options] the file `PickFile`
-   *   answers (none answers null); `editor: false` builds the host with no editor, as a draft's is
+   * @param {{picked?: PickedFile|null, editor?: boolean|object}} [options] the file `PickFile`
+   *   answers (none answers null); `editor: false` builds the host with no editor, and an
+   *   object is the editor itself (a rig's ordered editor, a draft's own)
    */
   constructor(options = {}) {
     const picked = options.picked || null
@@ -29,7 +30,7 @@ export class FakeLensHost {
       PickFile: vi.fn(() => Promise.resolve(picked)),
     })
     /** @type {any} */
-    this.editor = options.editor === false ? null : Object.freeze(fakeBinding(Editor, {
+    this.editor = options.editor === false ? null : typeof options.editor === 'object' ? options.editor : Object.freeze(fakeBinding(Editor, {
       StopBlockJob: () => Promise.resolve('STOPPED'),
       DetectExtractions: () => Promise.resolve([]),
     }))
@@ -41,6 +42,31 @@ export class FakeLensHost {
     })
     this.ask = Object.freeze({ open: vi.fn() })
     this.help = Object.freeze({ show: vi.fn() })
+  }
+
+  /**
+   * The ops of `type` sent through the editor's ApplyOp, in the order sent.
+   * @param {string} type @returns {Array<Record<string, any>>}
+   */
+  ops(type) {
+    return this.editor.ApplyOp.mock.calls.map((/** @type {any[]} */ c) => c[1]).filter((/** @type {any} */ op) => op.type === type)
+  }
+
+  /**
+   * Each create sent through the editor's ApplyOp, as `[kind, attrs, anchor]`:
+   * the anchor the block it follows, null for the front, undefined to append.
+   * @returns {Array<[string, Record<string, any>, string|null|undefined]>}
+   */
+  creates() {
+    return this.ops('create-block').map((op) => [op.kind, op.attrs, op.atFront ? null : op.afterBlockId])
+  }
+
+  /**
+   * Each update sent through the editor's ApplyOp, as `{id, patch}`.
+   * @returns {Array<{id: string, patch: Record<string, any>}>}
+   */
+  updates() {
+    return this.ops('update-block').map((op) => ({ id: op.blockId, patch: op.attrs }))
   }
 
   /** How many listeners hear the redraw signal now. @returns {number} */

@@ -124,18 +124,17 @@ export class MountBinding {
    */
   setFeature(feature, enabled, parameters) {
     const uuid = this.#uuid
-    this.#documents.apply(uuid, this.#services.editor.SetFeature(uuid, /** @type {any} */ (feature), enabled, parameters || {}))
+    this.#services.editor.SetFeature(uuid, /** @type {any} */ (feature), enabled, parameters || {})
       .catch((err) => console.warn('[mount-binding] feature ' + feature + ' failed', uuid, err))
   }
 
   /**
    * Writes what belongs in a marked run's place, and RESOLVES WITH THE OUTCOME.
    *
-   * It is the same lane and the same mapping the provider's `requestReplaceText`
-   * takes; what differs is that this one answers. A provider verb is void by
-   * contract — a lens acts and reads the result as an ordinary container change
-   * — but chrome that disarms a button until the write settles needs to be told
-   * when it did, and `ok` / `stale` / `error` is that telling.
+   * A lens makes the same call on its host's editor and reads the result as an
+   * ordinary container change; chrome that disarms a button until the write
+   * settles needs to be told when it did, and `ok` / `stale` / `error` is that
+   * telling.
    *
    * A mark on a block this container no longer holds resolves as `error`: the
    * write did not happen, which is what a caller gating on the answer needs to

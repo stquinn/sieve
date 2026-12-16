@@ -17,13 +17,12 @@
  */
 
 /**
- * The read minimum, the chat's exchanges, and the verbs a chat has.
+ * The read minimum, the chat's exchanges, and the verbs a chat has. A question
+ * is asked on the host's editor (`AppendExchange`, naming the chat's uuid) as a
+ * new exchange after the last, which arrives as an `onChanged` naming it.
  *
  * - `getExchanges` is every exchange the chat holds, in the chat's order, as
  *   frozen copies: `getOrder()` read through `getBlock()`.
- * - `requestAsk` asks `question` as a new exchange after the last. Void: the
- *   exchange arrives as an `onChanged` naming it, and an empty question asks
- *   nothing.
  * - `nameNow` asks for the chat to be named now — its name, unless a person
  *   named it, and its summary, keywords and categories described again from its
  *   answered exchanges — and resolves once the host has accepted the request (one
@@ -38,7 +37,6 @@
  *
  * @typedef {import('./container-provider.js').ContainerProvider & {
  *   getExchanges: () => ReadonlyArray<Readonly<import('./container-provider.js').BlockData>>,
- *   requestAsk: (question: ReadonlyArray<ChatQuestionBlock>) => void,
  *   nameNow: () => Promise<void>,
  *   rename: (name: string) => Promise<void>,
  * }} ChatContainerProvider

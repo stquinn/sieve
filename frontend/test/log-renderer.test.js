@@ -8,6 +8,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { LogRenderer } from '../src/static/renderers/log-renderer.js'
 import { SieveBlock, MODE } from '../src/static/contract/sieve-block.js'
 import { providerRig, settle } from './helpers/service-rig.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('log', payload) }
@@ -125,9 +126,9 @@ describe('LogRenderer (bare-page DoD)', () => {
   })
 
   it('setMode and toggleColumn map to this kind\'s patches, through the real host data plane', async () => {
-    const { provider, services } = providerRig({ blocks: [{ id: 'lg-test', kind: 'log' }] })
+    const { provider, services, bound } = providerRig({ blocks: [{ id: 'lg-test', kind: 'log' }] })
 
-    const renderer = new LogRenderer(blk({ id: 'lg-test', source: 'x', mode: 'raw' }), provider)
+    const renderer = new LogRenderer(blk({ id: 'lg-test', source: 'x', mode: 'raw' }), provider, undefined, { lensHost: new FakeLensHost({ editor: bound.editor }) })
     renderer.render()
 
     renderer.setMode(MODE.EDIT)     // already raw — faithful no-op (old header guard)

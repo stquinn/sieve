@@ -210,8 +210,8 @@ import { SieveIcons } from '../../../../base/icons.js'
    *  offers, but committed through the wall as a block attr change — and
    *  stamped `manual`, because a hand-picked language is a detection METHOD,
    *  the one the server's detection pipeline never second-guesses.
-   *  @param {any} node @param {any} provider @returns {any[]} */
-  function blockLanguageItems(node, provider) {
+   *  @param {any} node @param {(patch: Record<string, any>) => void} updateAttributes @returns {any[]} */
+  function blockLanguageItems(node, updateAttributes) {
     var IC = SieveIcons
     var current = node.attrs.language || ''
     /** @param {string} label @param {string|null} language @param {boolean} isCurrent */
@@ -221,7 +221,7 @@ import { SieveIcons } from '../../../../base/icons.js'
         label: label,
         cls: isCurrent ? 'ctx-item--active' : '',
         action: function () {
-          provider.requestSetBlock(node.attrs.id, {
+          updateAttributes({
             language: language === null ? '' : language,
             detectionMethod: 'manual',
           })
@@ -243,7 +243,7 @@ import { SieveIcons } from '../../../../base/icons.js'
     return node.textContent || node.attrs.source || ''
   }
 
-  CodeNodeView.buildContextMenuItems = function ({ node, editorPane, getPos, provider, getEditor }) {
+  CodeNodeView.buildContextMenuItems = function ({ node, editorPane, getPos, updateAttributes, getEditor }) {
     var lang = node.attrs.language
     var items = [
       { type: 'header', label: CodeNodeView.buildAiCtx(node).contextLabel },
@@ -251,12 +251,12 @@ import { SieveIcons } from '../../../../base/icons.js'
     // One gate for both verbs: a mount that cannot commit an attr change cannot
     // be written to at all, so neither picking a language nor formatting the
     // source is on offer there.
-    var editable = !!(provider && typeof provider.requestSetBlock === 'function')
+    var editable = typeof updateAttributes === 'function'
     if (editable) {
       items.push({
         icon: SieveIcons.code || '',
         label: 'Language',
-        children: blockLanguageItems(node, provider),
+        children: blockLanguageItems(node, updateAttributes),
       })
     }
     var format = CodeFormatAction.offer({

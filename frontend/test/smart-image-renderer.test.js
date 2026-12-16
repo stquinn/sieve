@@ -10,6 +10,7 @@ import { SieveBlock } from '../src/static/contract/sieve-block.js'
 import { getBlockKind } from '../src/static/renderers/block-kinds.js'
 import { closeLightbox } from '../src/static/ui/media-lightbox.js'
 import { providerRig, settle } from './helpers/service-rig.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('smart-image', payload) }
@@ -36,17 +37,19 @@ function installBareThemeVars() {
   return el
 }
 
-/** render() alone = the complete block. Pass a provider for LIVE instances. */
-function mount(payload, provider) {
-  const renderer = new SmartImageRenderer(blk(payload), provider || null)
+/** render() alone = the complete block. Pass a provider and its lens host for LIVE instances. */
+function mount(payload, provider, lensHost) {
+  const renderer = new SmartImageRenderer(blk(payload), provider || null, undefined, lensHost ? { lensHost } : undefined)
   const dom = renderer.render()
   return { renderer, dom }
 }
 
-/** The real host data plane holding the image `id`; `patchesFor` answers the
- *  attrs patches the editor was asked to apply to a block, once they are made. */
+/** The real host data plane holding the image `id`, and a lens host carrying its
+ *  ordered editor; `patchesFor` answers the attrs patches the editor was asked to
+ *  apply to a block, once they are made. */
 function serviceWithBlock(id) {
-  const { provider, services } = providerRig({ blocks: [{ id, kind: 'smart-image' }] })
+  const { provider, services, bound } = providerRig({ blocks: [{ id, kind: 'smart-image' }] })
+  const lensHost = new FakeLensHost({ editor: bound.editor })
   /** @param {string} blockId */
   const patchesFor = async (blockId) => {
     await settle()
@@ -55,7 +58,7 @@ function serviceWithBlock(id) {
       .filter((op) => op.type === 'update-block' && op.blockId === blockId)
       .map((op) => op.attrs)
   }
-  return { provider, services, patchesFor }
+  return { provider, lensHost, services, patchesFor }
 }
 
 describe('SmartImageRenderer (bare-page DoD)', () => {
@@ -149,8 +152,8 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
    * @param {string} handle @param {number} dx @param {number} dy @param {object} [size]
    */
   function drag(handle, dx, dy, size = { width: '200', height: '100' }) {
-    const { provider, patchesFor } = serviceWithBlock('im-e5f6')
-    const { dom } = mount({ id: 'im-e5f6', src: '/x.png', status: 'COMPLETE', ...size }, provider)
+    const { provider, lensHost, patchesFor } = serviceWithBlock('im-e5f6')
+    const { dom } = mount({ id: 'im-e5f6', src: '/x.png', status: 'COMPLETE', ...size }, provider, lensHost)
     document.body.appendChild(dom)
     const el = /** @type {HTMLElement} */ (dom.querySelector(`.image-resizer--${handle}`))
     el.dispatchEvent(new MouseEvent('mousedown', { clientX: 100, clientY: 100, bubbles: true }))
@@ -181,8 +184,8 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
   })
 
   it('double-click on the corner resets to the decoded natural size; a sizeless image clears both attrs', async () => {
-    const { provider, patchesFor } = serviceWithBlock('im-e5f6')
-    const { dom } = mount({ id: 'im-e5f6', src: '/x.png', status: 'COMPLETE', width: '200', height: '100' }, provider)
+    const { provider, lensHost, patchesFor } = serviceWithBlock('im-e5f6')
+    const { dom } = mount({ id: 'im-e5f6', src: '/x.png', status: 'COMPLETE', width: '200', height: '100' }, provider, lensHost)
     const img = /** @type {HTMLImageElement} */ (dom.querySelector('img'))
     const corner = /** @type {HTMLElement} */ (dom.querySelector('.image-resizer--corner'))
 
@@ -197,8 +200,8 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
   })
 
   it('resize(width, height) asks the editor for the expected block op, through the real host data plane', async () => {
-    const { provider, services } = serviceWithBlock('im-f6a7')
-    const { renderer } = mount({ id: 'im-f6a7', src: '/x.png', status: 'COMPLETE' }, provider)
+    const { provider, lensHost, services } = serviceWithBlock('im-f6a7')
+    const { renderer } = mount({ id: 'im-f6a7', src: '/x.png', status: 'COMPLETE' }, provider, lensHost)
 
     renderer.resize('320', '240')
     await settle()

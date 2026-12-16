@@ -79,6 +79,7 @@ import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.j
 /** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').BlockChanged} BlockChanged */
 /** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').Marks} MarksFound */
 /** @typedef {import('../generated/bindings/sieve/sieve/block/models.js').FrontendBlock} ServedBlock */
+/** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').Content} ServedContent */
 
 // A block arriving without a kind is a WYSIWYG block, and the surface's own
 // default for one is 'code'. Two independent defaults for the same absent field
@@ -233,6 +234,21 @@ export class ContainerModel {
     for (const [id, changed] of waiting) {
       if (this.#nodes.has(id)) this.applyBlockChanged(changed)
     }
+  }
+
+  /** Seeds the whole container from the editor's Content, as applyLoad does
+   *  from a load answer: its container's uuid, name and .meta, its blocks and
+   *  its abilities.
+   *  @param {Readonly<ServedContent>} content */
+  applyContent(content) {
+    const container = content.container
+    this.applyLoad({
+      uuid: container ? container.uuid : undefined,
+      name: container ? container.name : undefined,
+      meta: container ? container.meta : undefined,
+      blocks: content.blocks,
+      abilities: content.abilities,
+    })
   }
 
   /**

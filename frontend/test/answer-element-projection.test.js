@@ -387,7 +387,7 @@ describe('element mode: what the seam takes away, and from whom', () => {
   function twoPlaces() {
     const probe = (/** @type {string} */ id) => schema.nodes['sieve-probe'].create({ id, kind: 'probe' })
     const doc = docOf([probe('top-level-block'), aiBlock([], [probe('nested-element')])])
-    return fakePane(EditorState.create({ schema, doc }), Object.assign(mounted(), { requestSetBlock() {} }))
+    return fakePane(EditorState.create({ schema, doc }), mounted())
   }
 
   it('a sieve node inside another sieve node is an ELEMENT; one at top level is not', () => {

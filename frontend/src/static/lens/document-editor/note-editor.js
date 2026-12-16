@@ -19,6 +19,7 @@ import { WysiwygSurface } from './surfaces/wysiwyg-surface.js'
 import { MarkdownSurface } from './surfaces/markdown-surface.js'
 import { SieveIcons } from '../../base/icons.js'
 import { LensCapability } from '../../contract/lens-capabilities.js'
+import { EditorCall } from '../../contract/lens-host.js'
 import { InsertDialogs } from './insert-dialogs.js'
 import { Action } from '../../generated/bindings/sieve/sieve/block/models.js'
 
@@ -169,7 +170,6 @@ export class NoteEditor extends ProseMirrorEditor {
    */
   attachFile() {
     if (!this.canEditBlocks) return Promise.resolve()
-    const provider = /** @type {import('../../contract/container-provider.js').BlockContainerProvider} */ (this.provider)
     const afterBlockId = /** @type {string|null} */ (this.captureImageInsert())
     return this.lensHost.desktop.PickFile()
       .then(
@@ -179,7 +179,7 @@ export class NoteEditor extends ProseMirrorEditor {
           if (typeof window !== 'undefined') window.alert(String((err && err.message) || err))
           return null
         })
-      .then((file) => file ? provider.paste({ kind: 'smart', entries: [file] }, afterBlockId) : null)
+      .then((file) => file ? this.paste({ kind: 'smart', entries: [file] }, afterBlockId) : null)
       .then(() => {}, (err) => { console.error('[note-editor] attach failed', err) })
   }
 
@@ -300,7 +300,9 @@ export class NoteEditor extends ProseMirrorEditor {
         console.warn('[note-editor] lifted block never reached the container; transform not sent', blockId)
         return
       }
-      if (this.canEditBlocks) this.provider.requestTransform(blockId, targetKind, wireOp, resolved)
+      const editor = this.lensHost.editor
+      if (!this.canEditBlocks || typeof editor?.Extract !== 'function') return
+      EditorCall.settle(editor.Extract(this.provider.getUuid(), targetKind, resolved || [], /** @type {any} */ (wireOp), blockId), 'transform of ' + blockId)
     })
   }
 
@@ -308,7 +310,7 @@ export class NoteEditor extends ProseMirrorEditor {
    * Resolves true once the container holds block `id`, false after
    * LIFT_ECHO_TIMEOUT_MS without it. A block this lens created reaches the
    * container only with Go's echo of its create, a round trip after the flush,
-   * and every verb naming it before then is dropped.
+   * and Go refuses a call naming it before then.
    * @param {string} id
    * @returns {Promise<boolean>}
    */

@@ -36,8 +36,11 @@ const M = InkPageRenderer.MODE
  *  @param {boolean} [transcribes] */
 const noteProvider = (transcribes = true) => ({
   getUuid: () => DOC, canTranscribe: () => transcribes,
-  requestSetBlock: vi.fn(), flush: vi.fn(), subscribeFeed: vi.fn(), unsubscribeFeed: vi.fn(),
+  subscribeFeed: vi.fn(), unsubscribeFeed: vi.fn(),
 })
+
+/** What a page wrote to its block through its host's editor, as `[blockId, patch]` in order. @param {FakeLensHost} host */
+const writes = (host) => host.ops('update-block').map((op) => [op.blockId, op.attrs])
 
 /** @param {SieveBlock} block @param {import('../src/static/renderers/ink-page-renderer.js').InkPageOptions & {transcribes?: boolean}} [options] */
 function mount(block, options = {}) {
@@ -240,7 +243,7 @@ describe('InkPageRenderer', () => {
     press(m.toggle(M.TRANSCRIPT))
     press(m.toggle(M.TRANSCRIPT))
     expect([m.renderer.mode, m.active(), m.ink().hidden, m.transcript().hidden]).toEqual([M.TRANSCRIPT, M.TRANSCRIPT, true, false])
-    expect(m.provider.requestSetBlock.mock.calls).toEqual(written)
+    expect(writes(m.lensHost)).toEqual(written)
   })
 
   it.each([
@@ -252,7 +255,7 @@ describe('InkPageRenderer', () => {
     const m = mount(page({ view }), options)
     m.renderer.update(page({ view, ...updated }))
     expect(m.renderer.mode).toBe(after)
-    expect(m.provider.requestSetBlock).not.toHaveBeenCalled()
+    expect(writes(m.lensHost)).toEqual([])
   })
 
   it('moves its toggle when a host sets its mode', () => {
@@ -394,12 +397,12 @@ describe('InkPageRenderer', () => {
       transcript: attrs.transcript || [], transcript_key: attrs.transcript_key || '', name: attrs.name || '', image: attrs.image || '', drawing: attrs.drawing || '',
     })
 
-    /** The page's block as its note's host hands it back once it took the writes `note` was asked for since this was
-     *  made; each call hands back those not handed back yet. @param {InkPageRenderer} renderer @param {any} note */
-    const echoes = (renderer, note) => {
+    /** The page's block as its note's host hands it back once it took the writes sent through `lensHost` since this was
+     *  made; each call hands back those not handed back yet. @param {InkPageRenderer} renderer @param {FakeLensHost} lensHost */
+    const echoes = (renderer, lensHost) => {
       let echoed = 0
       return () => {
-        const calls = note.requestSetBlock.mock.calls
+        const calls = writes(lensHost)
         for (; echoed < calls.length; echoed++) renderer.update(new SieveBlock('ink-page', { ...renderer.block.payload, ...calls[echoed][1] }))
       }
     }
@@ -434,7 +437,7 @@ describe('InkPageRenderer', () => {
       ['failed, its notebook unable to transcribe', { status: 'ERROR', error: 'The model failed.' }, false, ['failed', 'The model failed.', '', M.INK, '']],
       ['never transcribed, its notebook unable to transcribe', {}, false, ['', W.NONE, '', M.INK, '']],
     ])('with a ready link, says what its notebook holds of a page %s, in place of its own copy', async (_name, source, transcribes, said) => {
-      const { provider, note, renderer, dom, lensHost } = await inked({ mode: undefined }, 'fixed', STALE_COPY, (p) => {
+      const { provider, renderer, dom, lensHost } = await inked({ mode: undefined }, 'fixed', STALE_COPY, (p) => {
         p.abilities.transcribe = transcribes
         p.setPage(PAGE, source)
       })
@@ -442,7 +445,7 @@ describe('InkPageRenderer', () => {
       if (said[2]) parts(dom).transcribe().click()
       if (!transcribes) renderer.retry()
       const cached = { ...cachedOf(/** @type {any} */ (provider.getBlock(PAGE)).attrs), status: '', error: '' }
-      expect([lensHost.editor?.RetryBlockJob.mock.calls, note.requestSetBlock.mock.calls])
+      expect([lensHost.editor?.RetryBlockJob.mock.calls, writes(lensHost)])
         .toEqual([said[2] ? [[provider.getUuid(), PAGE]] : [], [[PAGE, cached]]])
     })
 
@@ -457,22 +460,22 @@ describe('InkPageRenderer', () => {
       ['holding an older key, read-only', OLDER, TRANSCRIBED, { readOnly: true }, false, null],
       ['holding an older key, in its own notebook', OLDER, TRANSCRIBED, {}, true, null],
     ])('a copy %s is written its notebook\'s transcript, name, image and drawing once, when out of date, and its echo writes and redraws nothing', async (_name, over, source, options, own, written) => {
-      const { provider, note, renderer, dom } = await inked({ mode: M.TRANSCRIPT, ...options }, 'fixed', over, (p, n) => {
+      const { provider, renderer, dom, lensHost } = await inked({ mode: M.TRANSCRIPT, ...options }, 'fixed', over, (p, n) => {
         p.setPage(PAGE, { ...source, name: 'Plans', drawing: `sieve://${p.getUuid()}/drawing-${PAGE}.svg` })
         if (own) n.getUuid = () => p.getUuid()
       })
       const attrs = /** @type {any} */ (provider.getBlock(PAGE)).attrs
-      expect(note.requestSetBlock.mock.calls).toEqual(written ? [[PAGE, written(attrs)]] : [])
+      expect(writes(lensHost)).toEqual(written ? [[PAGE, written(attrs)]] : [])
       const drawn = Array.from(parts(dom).transcript().querySelectorAll('.ink-transcript__blocks > *'))
       const said = says(renderer, dom)
-      echoes(renderer, note)()
-      expect([note.requestSetBlock.mock.calls.length, says(renderer, dom)]).toEqual([written ? 1 : 0, said])
+      echoes(renderer, lensHost)()
+      expect([writes(lensHost).length, says(renderer, dom)]).toEqual([written ? 1 : 0, said])
       expect(Array.from(parts(dom).transcript().querySelectorAll('.ink-transcript__blocks > *'))).toEqual(drawn)
     })
 
     it('follows what its notebook holds of the page as it changes, caching it in its block when it changed, and keeps what it last held once its link is lost', async () => {
-      const { provider, note, renderer, dom, inkPages, lensHost } = await inked({ mode: undefined }, 'fixed', STALE_COPY)
-      const echo = echoes(renderer, note)
+      const { provider, renderer, dom, inkPages, lensHost } = await inked({ mode: undefined }, 'fixed', STALE_COPY)
+      const echo = echoes(renderer, lensHost)
       echo()
       const seen = [says(renderer, dom)]
       for (const attrs of [{ status: 'DISPATCHED' }, { status: 'ERROR', error: 'The model failed.' }, TRANSCRIBED, { status: 'PENDING' }]) {
@@ -494,7 +497,7 @@ describe('InkPageRenderer', () => {
         ['stale', W.STALE, '', M.TRANSCRIPT, 'Buy milk'],
       ])
       expect(parts(dom).transcript().textContent).toContain('Buy milk')
-      expect([lensHost.editor?.RetryBlockJob.mock.calls, note.requestSetBlock.mock.calls]).toEqual([[], [
+      expect([lensHost.editor?.RetryBlockJob.mock.calls, writes(lensHost)]).toEqual([[], [
         [PAGE, { ...cachedOf({}), status: '', error: '' }],
         [PAGE, cachedOf(TRANSCRIBED)],
       ]])
@@ -636,7 +639,7 @@ describe('InkPageRenderer', () => {
       expect([surround.scrollLeft, surround.scrollTop]).toEqual([0, 0])
       drag(m.dom, [[400, 400], [380, 390]], { ctrlKey: true })
       expect([surround.scrollLeft, surround.scrollTop]).toEqual([20, 10])
-      expect(m.provider.requestSetBlock.mock.calls.map(([id, patch]) => [id, patch.view])).toEqual([
+      expect(writes(m.lensHost).map(([id, patch]) => [id, patch.view])).toEqual([
         [PAGE, { mode: M.INK, scale: 150 }],
         [PAGE, { mode: M.INK, scale: 200 }],
         [PAGE, { mode: M.INK, scale: 200, scroll: { x: 0.0333, y: 0.0091 } }],
@@ -661,32 +664,32 @@ describe('InkPageRenderer', () => {
     it.each([
       ['live, writes it once each time it changed', {}, 2],
       ['read-only, keeps it and writes nothing', { readOnly: true }, 0],
-    ])('remembers a fixed page\'s scale when a control is pressed and when a run of the wheel settles: %s', async (_name, options, writes) => {
+    ])('remembers a fixed page\'s scale when a control is pressed and when a run of the wheel settles: %s', async (_name, options, count) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      const { note, renderer, dom } = await inked(options)
+      const { renderer, dom, lensHost } = await inked(options)
       pressControl(dom, W.ZOOM_IN)
       pressControl(dom, W.FIT_TITLE)
       pressControl(dom, W.FIT_TITLE)
       expect(renderer.view).toEqual({ mode: M.INK, scale: 'fit' })
       for (let i = 0; i < 3; i++) wheel(dom, { deltaY: -50, ctrlKey: true })
-      expect(note.requestSetBlock.mock.calls.length).toBe(writes)
+      expect(writes(lensHost).length).toBe(count)
       vi.advanceTimersByTime(400)
       expect(renderer.view).toEqual({ mode: M.INK, scale: 200 })
-      expect(note.requestSetBlock.mock.calls.map(([id, patch]) => [id, patch.view.scale])).toEqual(
-        writes ? [[PAGE, 150], [PAGE, 'fit'], [PAGE, 200]] : [])
+      expect(writes(lensHost).map(([id, patch]) => [id, patch.view.scale])).toEqual(
+        count ? [[PAGE, 150], [PAGE, 'fit'], [PAGE, 200]] : [])
     })
 
     it('remembers a whiteboard\'s window once when a run of the wheel settles, once when a drag that moved it is released, and never per tick or move', async () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      const { note, renderer, dom } = await inked({}, 'unbounded')
+      const { renderer, dom, lensHost } = await inked({}, 'unbounded')
       for (let i = 0; i < 4; i++) wheel(dom, { deltaY: -40, ctrlKey: true, clientX: 250, clientY: 300 })
       frames.run()
-      expect(note.requestSetBlock).not.toHaveBeenCalled()
+      expect(writes(lensHost)).toEqual([])
       vi.advanceTimersByTime(400)
       const zoomed = renderer.placement
       drag(dom, [[400, 400], [380, 390], [300, 350]], { ctrlKey: true })
       drag(dom, [[300, 350]], { ctrlKey: true })
-      expect(note.requestSetBlock.mock.calls).toEqual([
+      expect(writes(lensHost)).toEqual([
         [PAGE, { view: { mode: M.INK, window: { ...zoomed, fitting: false } } }],
         [PAGE, { view: { mode: M.INK, window: renderer.placement } }],
       ])
@@ -707,7 +710,7 @@ describe('InkPageRenderer', () => {
       again.provider.emit({ change: InkChange.InkStrokeAdded, pageId: PAGE, seq: 11, stroke: pen('far', 4, 4) })
       frames.run()
       expect([again.renderer.fitting, shownWindow(again.dom).x1 > 4]).toEqual([fitting, fitting])
-      expect(again.note.requestSetBlock).not.toHaveBeenCalled()
+      expect(writes(again.lensHost)).toEqual([])
     })
 
     it('opens a fixed page at the scale its view left it at', async () => {

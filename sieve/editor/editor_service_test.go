@@ -107,7 +107,7 @@ func TestHandleBlockOp_createResolvesTheAnchor(t *testing.T) {
 				Attrs:  map[string]interface{}{"source": "new"},
 				Anchor: tc.anchor,
 			})
-			if err != nil || len(changes) != 1 {
+			if err != nil || len(changes.Changes) != 1 {
 				t.Fatalf("HandleBlockOp create: %+v, %v", changes, err)
 			}
 
@@ -135,7 +135,7 @@ func TestHandleBlockOp_createResolvesTheAnchor(t *testing.T) {
 			}
 			// The client places the server's node at the index the change names, so it
 			// must be where the block actually is — an append included.
-			if got := changes[0]; got.Block.ID != created || got.Index != tc.want {
+			if got := changes.Changes[0]; got.Block.ID != created || got.Index != tc.want {
 				t.Fatalf("the change said (%s, %d), block landed at (%s, %d)", got.Block.ID, got.Index, created, tc.want)
 			}
 		})
@@ -842,15 +842,15 @@ func TestEditorService_HandlePasteSlice_oneBlockPerItemInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PasteSlice: %v", err)
 	}
-	if len(changes) != 2 {
-		t.Fatalf("expected one block per item, got %d: %+v", len(changes), changes)
+	if len(changes.Changes) != 2 {
+		t.Fatalf("expected one block per item, got %d: %+v", len(changes.Changes), changes)
 	}
-	for i, c := range changes {
+	for i, c := range changes.Changes {
 		if c.Kind != ChangeInserted || c.Index != i {
 			t.Errorf("change %d = %s at %d, want inserted at %d", i, c.Kind, c.Index, i)
 		}
 	}
-	created := []block.FrontendBlock{*changes[0].Block, *changes[1].Block}
+	created := []block.FrontendBlock{*changes.Changes[0].Block, *changes.Changes[1].Block}
 	if created[0].Kind != "prose" || created[1].Kind != "code" {
 		t.Errorf("expected [prose code] in the copied order, got [%s %s]", created[0].Kind, created[1].Kind)
 	}
@@ -1425,10 +1425,10 @@ func TestHandleBlockOp_updateReturnsTheMergedSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleBlockOp update: %v", err)
 	}
-	if len(changes) != 1 || changes[0].Block.ID != "co-1" {
+	if len(changes.Changes) != 1 || changes.Changes[0].Block.ID != "co-1" {
 		t.Fatalf("update returned %+v, want co-1 updated", changes)
 	}
-	got := changes[0]
+	got := changes.Changes[0]
 	if got.Block.Attrs["source"] != goSource || got.Block.Attrs["language"] != "go" {
 		t.Errorf("the change did not carry the merged block: %v", got.Block.Attrs)
 	}

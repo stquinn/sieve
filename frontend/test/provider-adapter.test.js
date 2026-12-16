@@ -69,7 +69,7 @@ describe('ProviderAdapter', () => {
     // prototype member exposes the model a lens could fold or mutate directly.
     expect(Object.keys(provider)).toEqual([])
     expect([...Object.getOwnPropertyNames(Object.getPrototypeOf(provider))].sort()).toEqual([
-      '_feed', '_startFeed', 'canTranscribe', 'constructor', 'getAbilities', 'getBlock', 'getKind', 'getMeta', 'getName', 'getOrder', 'getUuid', 'subscribe', 'subscribeFeed',
+      '_feed', '_startFeed', 'canTranscribe', 'constructor', 'getAbilities', 'getBlock', 'getKind', 'getMeta', 'getName', 'getOrder', 'getUuid', 'mergeOrder', 'subscribe', 'subscribeFeed',
       'unsubscribe', 'unsubscribeFeed',
     ])
   })

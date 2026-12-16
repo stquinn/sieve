@@ -43,9 +43,14 @@ the fragments Go renders.
   which also gives the notebook's uuid, facts, name and pages and the page's attrs there, tells a
   holder that read them (`InkPageListener.onNotebookChanged`) when the name, the pages or the
   page's attrs change, and says whether the notebook can transcribe (`canTranscribe`))
-  / `ChatContainerProvider` (`chat-container-provider.js`: `getExchanges`, `requestAsk`).
-  No provider runs or stops a block's job: those are the `LensHost`'s `editor` (below), because
-  neither is ordered with the container's edits and saves.
+  / `ChatContainerProvider` (`chat-container-provider.js`: `getExchanges`, `nameNow`, `rename`).
+  A provider is the container's MODEL: it carries no verb that edits the container's blocks. A view
+  edits on the `LensHost`'s `editor` (below), naming the provider's uuid — `ApplyOp` for a block op,
+  `Paste` / `Place` / `PasteSlice` / `Drop` for a paste, `Extract`, `ReplaceText`,
+  `AppendExchange` for a chat's question, and a block's job run again or stopped — and reads
+  what the call changed back from the model. A `BlockContainerProvider` adds `mergeOrder` (a read:
+  the whole order a statement about some children implies, which a view reads before it sends a
+  set-order) and the spelling switch.
 - `ContainerUpdateListener`.
 - `ContainerFeedListener` (`container-feed-listener.js`): host → lens, what happens to a container
   that is not its state.
@@ -60,12 +65,17 @@ the fragments Go renders.
   - `editor` — the bound `Editor` service, whole, the same way (`EditorService`, typed by its
     generated module): every verb, each naming its container by uuid. The workspace's is the
     `OrderedEditor`'s (`shell/`), so a verb Go declares ordered is served after the calls made
-    before it on that container and every other goes at once (a Stop does not wait on a save); a
-    lens calls each as it is. The lens calls on it what has nothing of the page to add: the
-    markdown seed (`EnterMarkdown`), a buffer handed over unparsed (`UpdateMarkdown`), a save
-    (`Flush`), the extraction offers (`DetectExtractions`). Null for the inert host and a draft's,
-    which is no container Go holds, so none of those is asked there and neither Retry nor Stop is
-    offered. A renderer reaches it only as its `job` (`BlockJob`, `renderers/`).
+    before it on that container and every other goes at once (a Stop does not wait on a save), and
+    what a call changed is in the provider's model before the call answers; a lens calls each as
+    it is. Every edit a view makes is a call on it: a block op, a paste, an extraction, a text
+    replacement, the markdown seed (`EnterMarkdown`), a buffer handed over unparsed
+    (`UpdateMarkdown`), a save (`Flush`). A view states a call it does not wait on with
+    `EditorCall.settle` (`lens-host.js`), which logs a refusal and never throws it at the gesture,
+    and anchors a new block with `EditorCall.anchor`. A draft's host carries the draft's own
+    editor (`InMemoryContainerProvider.editor`, `container/`), which has `ApplyOp` alone; a view
+    asks whether a verb is there before it calls it, so a draft offers no paste, extraction,
+    Retry or Stop. Null for the inert host. A renderer reaches it as its `job` (`BlockJob`,
+    `renderers/`) and through its `_pushAttrs`.
   - `tabs` — `open(address, seek?)` (void; an address is opaque: what opening it means is the
     host's to decide, and the workspace's asks Go).
   - `look` — `getVersion()` and the redraw signal, `subscribe(listener)` / `unsubscribe(listener)`
@@ -88,15 +98,14 @@ It imports nothing but the generated models. What each package may import is one
 
 ## 3. `container/` — the host data plane
 
-- `DocumentService` folds what a call on a container answers into its model, over the workspace's
-  ordered editor (`shell/OrderedEditor`, which queues what Go declares ordered). `apply(uuid, call)`
-  and `applyPasted(uuid, call)` take the call's promise and fold the `BlockChange` it answers into
-  the container's model before they settle. It owns `load`, `restore` and `setContents` (each
-  resets the model from the `Content` Go answers; `setContents`'s two verbs reach Go as one turn,
-  through the ordered editor's `across`), `replaceText` (resolves `OK`, `STALE` or `ERROR` of
-  `TextReplaceOutcome`, `STALE` being Go's `Refusal.RefusalStale` answered in its `TextReplaced`)
-  and `closeTabs` (the bound workspace's `CloseTabs`, queued with `across` after every call made
-  before on each container it closes).
+- `DocumentService` is a document's page work that is more than one call, over the workspace's
+  ordered editor (`shell/OrderedEditor`, which also keeps each model by what its calls answer). It
+  owns `load` and `restore` (the body and traits of the `Content` Go answers, whose blocks the
+  ordered editor has put in the model), `setContents` (two verbs reaching Go as one turn, through
+  the ordered editor's `across`), `replaceText` for the host's chrome (resolves `OK`, `STALE` or
+  `ERROR` of `TextReplaceOutcome`, `STALE` being Go's `Refusal.RefusalStale` answered in its
+  `TextReplaced`) and `closeTabs` (the bound workspace's `CloseTabs`, queued with `across` after
+  every call made before on each container it closes).
 - `ContainerModel` is the client's ONE follower of a container. `getAbilities()` is the load
   answer's `abilities` (the generated `Ability` words; absent is false), passed on by every
   provider adapter, each of which also answers `canTranscribe()` from it so a renderer can ask: a
@@ -109,19 +118,21 @@ It imports nothing but the generated models. What each package may import is one
   a container nothing has open is dropped. A block change for a block the model does not hold yet
   (the block, or the one it replaces) waits for it, the latest per block kept, and is folded when
   the block arrives by a page call's change or a load; a load drops every other one waiting, and a
-  block removed takes what waited for it with it.
+  block removed takes what waited for it with it. `applyContent` loads it from a `Content` a call
+  answered (the container, its blocks, its abilities); `mergeOrder` reads the whole order a
+  statement naming some of its children implies.
 - `ContainerModelFeed` holds a model from the `open` of whoever shows its container (a mount, a
   notebook's connection) to its `close`: a model's lifetime is its mount's.
 - `ProviderAdapter` / `BlockProviderAdapter` / `InkProviderAdapter` / `ChatProviderAdapter`
-  are the wall: guards and settling over (model,
-  `DocumentService`, the bound services, their editor the ordered one), computing nothing. A
-  provider keeps a verb only when it does page work of its own (builds an op from the model,
-  checks a block is held, folds what Go answers); a call that only forwards to the bound editor is
-  the lens's, on its host's `editor`. `BlockProviderAdapter` maps the contract's paste kinds onto
-  the bound calls (`smart`, `native-clipboard` → `Paste`; `native-drop` → `Drop`; `place` → `Place`;
-  `slice` → `PasteSlice`) and answers spelling from `DocumentService.spelling`. `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
-  which of its events (a notebook's `notebook:ink`) become feed events. `BlockProviderAdapter` is a
-  document's provider, the block verbs and `setContents` both.
+  are the wall: the model, read, over (model, `DocumentService`, the bound services), computing
+  nothing. No provider edits its container: a view does, on its host's `editor`. A provider keeps
+  a verb only for what is not an edit of the container's blocks. `BlockProviderAdapter` is a
+  document's provider: `setContents`, and spelling answered from `DocumentService.spelling`.
+  `ProviderAdapter` delivers every container's feed, and a kind's adapter decides which of its
+  events (a notebook's `notebook:ink`) become feed events.
+- `InMemoryContainerProvider` (`in-memory-container-provider.js`) is the composer's draft: its
+  own model, and its own `editor`, which applies a block op (`ApplyOp`) to that model at once and
+  answers nothing. It has nothing behind it, so it has no other verb and no `setContents`.
 - `SpellControl` (`container/spell-control.js`, owned by `DocumentService` as `spelling`): spelling
   is checked in every document or in none, so its one switch (`enabled`, `check(enabled)`, the
   bound `SetWorkspaceFeature`) is shared by every document's provider, whose `isSpellChecked` /
@@ -187,8 +198,8 @@ shows the first match; the container itself when `at` opens nothing.
   subclass; dirty/save/selection. Its seedless modes, which need no content seed, flip without the
   `blocks` capability. It derives the published capabilities (`contract/lens-capabilities.js`):
   `ask` is published by a lens that has `askAi` over a container that can hold the exchange — one
-  it mints blocks in (`NoteEditor`) or one that takes a question as an exchange (`ChatLens`, through
-  `requestAsk`). A lens that can be asked may also offer `questionsAsked()`, what was asked of it
+  it mints blocks in (`NoteEditor`, `blocks` being an editor on its host that applies a block op) or
+  one that takes a question as an exchange (`ChatLens`, through its host editor's `AppendExchange`). A lens that can be asked may also offer `questionsAsked()`, what was asked of it
   before, oldest first, each as the element list `askAi` takes (`QuestionList.written` of each
   question: the targets an ask adds from the selection left out); `NoteEditor` reads it from its
   ai-blocks and `ChatLens` from its exchanges. It names no mode and imports no ProseMirror, pinned by
@@ -349,8 +360,8 @@ It takes part in the Ask panel as every lens does, and knows no panel:
   container, which mints the quote (`QuestionList.quotation`) and hands it to
   `ComposerMount.insert`, which puts it into the draft after the caret's block; the panel leaves
   the context it last rendered as it was. The lens names no panel and the panel no kind.
-- **Ask.** It publishes `ask` alone. `askAi({type: 'ask', question})` calls
-  `requestAsk(question)` verbatim: a quote is a block of the question it was put into. An explain
+- **Ask.** It publishes `ask` alone. `askAi({type: 'ask', question})` calls its host editor's
+  `AppendExchange(uuid, question)` with the question verbatim: a quote is a block of the question it was put into. An explain
   asks nothing. `questionsAsked()` is each exchange's `question`, in order, which is what the Ask
   panel's Up recalls.
 - **Open.** An attachment chip, and a double-click on a reference in either message, raise
@@ -373,10 +384,10 @@ It takes part in the Ask panel as every lens does, and knows no panel:
   chat made is opened in a tab, which is the workspace's (`Workspace.newChat`), and no provider
   verb reaches the workspace. What acts on one message (Copy, Quote, Retry) stays on the message.
 - **Provider verbs.** `ChatContainerProvider` (`contract/chat-container-provider.js`) is
-  `getExchanges`, `requestAsk`, `nameNow` and `rename`. `ChatProviderAdapter`
+  `getExchanges`, `nameNow` and `rename`. `ChatProviderAdapter`
   implements the last two over the bound services it is constructed with beside the
   DocumentService (`MountBinding` hands it the workspace's `ServiceContext`):
-  `editor.NameNow` and `editor.Rename`; a chat's new name reaches the model as the workspace's
+  `workspace.NameNow` and `workspace.Rename`; a chat's new name reaches the model as the workspace's
   `container-updated`, its tab through the session the workspace then reads, and the Chats item on
   that event filtered to chats.
 
@@ -752,14 +763,18 @@ lenses and the chat lens draw it in the toolbar.
   call behind every call made before on each of several containers, handing it the bound editor
   unqueued (a tab's close; a mode switch's two verbs as one turn). The workspace's context, every
   provider's services and the lens host's `editor` are over it, so a new ordered or immediate verb
-  costs the page nothing but its caller.
+  costs the page nothing but its caller. It keeps the models: once a call answers, and before its
+  caller goes on, an answer carrying `changes` (Go's `editor.Changed`, which `Pasted` and
+  `TextReplaced` embed) is applied to the model of the container the call's first argument names,
+  an answer that is a `Content` reloads that model, and any other answer changes nothing; a failed
+  call applies nothing, and a container with no model open applies nothing.
 - The page's entry (`shell/main.js`, the module `index.html` loads) builds the `ServiceContext`,
   then the `Workspace` over it, exposes it as `window.sieveWorkspace` and boots it (chrome, with
   the tab strip, editor lifecycle, then its events: `bootEvents`, after which the app's events
   reach the views and the workspace reads the session and shows its active tab), all before
-  `DOMContentLoaded`. `Workspace` builds the `OrderedEditor` and passes the context over it
-  (`withEditor`) to what needs it: `MountBinding` hands it to each provider beside the
-  DocumentService. A page the desktop app does not host cannot load the runtime, so the entry
+  `DOMContentLoaded`. `Workspace` builds the model feed, then the `OrderedEditor` over it, and
+  passes the context over it (`withEditor`) to what needs it: `MountBinding` hands it to each
+  provider beside the DocumentService. A page the desktop app does not host cannot load the runtime, so the entry
   fails to load and the page has no workspace. `shell/workspace.js` has no side effects, so a
   test imports it and builds a `Workspace` over a fake context.
 - `ContainerActions` (`shell/container-actions.js`): does what a fragment Go rendered declares done

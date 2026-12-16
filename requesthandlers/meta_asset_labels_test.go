@@ -288,7 +288,7 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 		if err != nil {
 			t.Fatalf("place: %v", err)
 		}
-		sharing = append(sharing, placed[0].Block.ID)
+		sharing = append(sharing, placed.Changes[0].Block.ID)
 	}
 	removeBlock := func(id string) func(t *testing.T) {
 		return func(t *testing.T) {

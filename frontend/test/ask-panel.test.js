@@ -26,7 +26,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { AskPanel } from '../src/static/shell/ask-panel.js'
-import { fakeServices } from './helpers/service-rig.js'
+import { fakeServices, op } from './helpers/service-rig.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 import { CommandService } from '../src/static/shell/command-service.js'
 import { ComposerMount } from '../src/static/shell/composer-mount.js'
 import { InMemoryContainerProvider } from '../src/static/container/in-memory-container-provider.js'
@@ -124,7 +125,7 @@ function fakeComposer() {
     insert(...elements) {
       for (const element of elements) {
         this.inserted.push(element)
-        draft().provider.requestAddBlock(element.kind, Object.assign({}, element.attrs))
+        op.edit(draft().provider, op.create(element.kind, Object.assign({}, element.attrs)))
       }
       changes.forEach((f) => f())
     },
@@ -1195,9 +1196,10 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     const provider = {
       getUuid: () => CHAT, getKind: () => 'chat', getOrder: () => [], getBlock: () => null,
       subscribe: vi.fn(), unsubscribe: vi.fn(),
-      getExchanges: () => [], requestAsk: vi.fn(), nameNow: vi.fn(), rename: vi.fn(),
+      getExchanges: () => [], nameNow: vi.fn(), rename: vi.fn(),
     }
-    return { lens: new ChatLens(CHAT, { provider }), provider }
+    const lensHost = new FakeLensHost()
+    return { lens: new ChatLens(CHAT, { provider, lensHost }), provider, appended: lensHost.editor.AppendExchange }
   }
 
   /** A command plane that resolves `/btw` and records what it dispatched. */
@@ -1369,13 +1371,13 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
 
   it('over a chat, send asks the chat the harvested draft, verbatim, through the lens, and clears the draft', () => {
     mountPanelDom()
-    const { lens, provider } = chat()
+    const { lens, appended } = chat()
     const { panel, composer } = build(fakeWorkspace(lens))
     panel.pinFor(CHAT)
     const written = [prose('why does this fail?', 'b0'), { kind: 'code', attrs: { id: 'b1', source: 'panic()', language: 'go' } }]
     composer.compose(written)
     send()
-    expect(provider.requestAsk.mock.calls).toEqual([[written]])
+    expect(appended.mock.calls).toEqual([[CHAT, written]])
     expect(composer.resets).toBe(1)
   })
 
@@ -1387,7 +1389,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
 
   it('a quote mints the reference it is handed into the draft, and the question asked carries it in place', () => {
     mountPanelDom()
-    const { lens, provider } = chat()
+    const { lens, appended } = chat()
     const { panel, composer } = build(fakeWorkspace(lens))
     panel.pinFor(CHAT)
     panel.insertQuote(CHAT, X, 'the scanner trims')
@@ -1396,7 +1398,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     expect(quote?.attrs.uri).toBe('sieve://' + CHAT + '/' + X)
     composer.type('why?')
     send()
-    const [[asked]] = provider.requestAsk.mock.calls
+    const [[, asked]] = appended.mock.calls
     expect(asked.map((/** @type {any} */ el) => el.kind)).toEqual(['prose', 'reference'])
     expect(asked[1].attrs).toMatchObject(/** @type {any} */ (quote).attrs)
   })
@@ -1472,7 +1474,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     [', after a quote, still its ordinary one', true],
   ])('over a chat, a draft that resolves to a command dispatches it with the chat as its context%s', (_name, quoted) => {
     mountPanelDom()
-    const { lens, provider } = chat()
+    const { lens, appended } = chat()
     const commands = btwPlane()
     const { panel, composer } = build(fakeWorkspace(lens), { commands })
     panel.pinFor(CHAT)
@@ -1483,7 +1485,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     const context = /** @type {any} */ (commands.dispatch.mock.calls[0])[2]
     expect(context).toBe(lens.getSelectionContext())
     expect([context.docUuid, context.selectedText]).toEqual([CHAT, null])
-    expect(provider.requestAsk).not.toHaveBeenCalled()
+    expect(appended).not.toHaveBeenCalled()
   })
 })
 
@@ -1510,9 +1512,9 @@ describe('AskPanel — Up recalls what the current editor says was asked of it (
     const provider = {
       getUuid: () => uuid, getKind: () => 'chat', getOrder: () => exchanges.map((x) => x.id), getBlock: () => null,
       subscribe: vi.fn(), unsubscribe: vi.fn(),
-      getExchanges: () => exchanges.slice(), requestAsk: vi.fn(), nameNow: vi.fn(), rename: vi.fn(),
+      getExchanges: () => exchanges.slice(), nameNow: vi.fn(), rename: vi.fn(),
     }
-    return { lens: new ChatLens(uuid, { provider }), exchanges }
+    return { lens: new ChatLens(uuid, { provider, lensHost: new FakeLensHost() }), exchanges }
   }
 
   /** @param {string} content */
@@ -1570,7 +1572,7 @@ describe('AskPanel — Up recalls what the current editor says was asked of it (
     const read = vi.spyOn(lens, 'questionsAsked')
     const { mount } = panelOver(lens, CHAT)
     const provider = /** @type {any} */ (mount.provider)
-    provider.requestAddBlock('prose', { content: 'half a question' })
+    op.edit(provider, op.create('prose', { content: 'half a question' }))
     expect(press(mount, 'ArrowUp')).toBe(false)
     expect(read).not.toHaveBeenCalled()
     expect(draft(mount)).toBe('half a question')

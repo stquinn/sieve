@@ -6,7 +6,7 @@
 // moving by the surface's clock), that what a message offers reaches the
 // provider, the clipboard or the lens's event stream and nothing else, the
 // selection the lens feeds (the chat and its last exchange), what a Quote hands
-// over, and its ask.
+// over, and its ask, made on the host's editor.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
@@ -790,11 +790,10 @@ describe('ChatLens — its selection and its ask', () => {
   })
 
   it('an ask asks the chat its question verbatim, and its selection is still the last exchange', async () => {
-    const { lens, chat } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')]), exchange(X2, 'COMPLETE', 'second?', [prose('two')])])
-    const ask = vi.spyOn(chat, 'requestAsk').mockImplementation(() => {})
+    const { lens, lensHost } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')]), exchange(X2, 'COMPLETE', 'second?', [prose('two')])])
     const question = [{ kind: 'prose', attrs: { id: 'b0', content: 'and then?' } }, { kind: 'code', attrs: { id: 'b1', source: 'x()', language: 'go' } }]
     await lens.askAi({ type: 'ask', question, context: lens.getSelectionContext() })
-    expect(ask.mock.calls).toEqual([[question]])
+    expect(lensHost.editor.AppendExchange.mock.calls).toEqual([[CHAT, question]])
     expect(named(lens.getSelectionContext())).toEqual(exchangeNamed(X2, '"second?"'))
   })
 
@@ -820,10 +819,9 @@ describe('ChatLens — its selection and its ask', () => {
     ['an empty question', { type: 'ask', question: [] }],
     ['a question as a string', { type: 'ask', question: 'why?' }],
   ])('%s asks nothing', async (_name, job) => {
-    const { lens, chat } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
-    const ask = vi.spyOn(chat, 'requestAsk')
+    const { lens, lensHost } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
     await lens.askAi(/** @type {any} */ (job))
-    expect(ask).not.toHaveBeenCalled()
+    expect(lensHost.editor.AppendExchange).not.toHaveBeenCalled()
   })
 
   it.each([

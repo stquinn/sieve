@@ -1,11 +1,12 @@
 // @ts-check
 // service-rig.js — shared test rig for the host data plane and the services
 // under it. `fakeServices` is an object of ServiceContext's shape, each bound
-// call a spy that resolves; `documentRig` builds a REAL OrderedEditor over its
-// editor and a REAL DocumentService and follower models over that, and
-// `providerRig` adds the provider a lens is handed, so a test holds what a lens
-// holds and asserts the bound calls its verbs make. `change` builds the changes
-// Go returns. Nothing touches Go.
+// call a spy that resolves; `documentRig` builds REAL follower models, a REAL
+// OrderedEditor over its editor applying each answer to them, and a REAL
+// DocumentService over that, and `providerRig` adds the provider a lens is
+// handed, so a test holds what a lens holds and asserts the bound calls a view
+// makes on the rig's editor (`bound.editor`). `change` builds the changes Go
+// returns, and `op` the block ops a view sends. Nothing touches Go.
 
 import { vi } from 'vitest'
 import { DocumentService } from '../../src/static/container/document-service.js'
@@ -15,20 +16,17 @@ import { ContainerModel } from '../../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../../src/static/container/block-provider-adapter.js'
 import { Editor, Desktop, Library, Notebooks, Workspace } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
 import { ChangeKind } from '../../src/static/generated/bindings/sieve/sieve/editor/models.js'
-import { PasteOutcome } from '../../src/static/generated/bindings/sieve/sieve/block/models.js'
+import { PasteOutcome, OpType } from '../../src/static/generated/bindings/sieve/sieve/block/models.js'
 import { Status } from '../../src/static/generated/bindings/sieve/sieve/command/models.js'
 import { OpenOutcome } from '../../src/static/generated/bindings/sieve/sieve/ink/models.js'
 
 /**
- * A DocumentService that folds nothing: a provider over it makes its bound calls
- * as it makes them, for a test asserting those calls on `fakeServices` rather
- * than the folding. Its own verbs are spies that resolve.
+ * A DocumentService whose verbs are spies that resolve, for a provider built
+ * without the rig.
  * @param {Record<string, any>} [overrides]
  */
 export function stubDocumentService(overrides = {}) {
   return Object.assign({
-    apply: vi.fn((/** @type {string} */ _uuid, /** @type {PromiseLike<any>} */ call) => Promise.resolve(call).then(() => {})),
-    applyPasted: vi.fn((/** @type {string} */ _uuid, /** @type {PromiseLike<any>} */ call) => Promise.resolve(call).then((pasted) => pasted.result)),
     setContents: vi.fn(() => Promise.resolve()),
     replaceText: vi.fn(() => Promise.resolve(DocumentService.TextReplaceOutcome.OK)),
   }, overrides)
@@ -70,6 +68,21 @@ export const change = Object.freeze({
   removed: (id) => ({ kind: ChangeKind.ChangeRemoved, id, index: 0 }),
   /** @param {string[]} order */
   order: (order) => ({ kind: ChangeKind.ChangeOrder, order, index: 0 }),
+})
+
+/**
+ * The block ops a view sends through an editor's ApplyOp (`block.BlockOp`),
+ * one builder per type. `edit` sends one to the container a provider names,
+ * through the editor the provider carries: a draft's own.
+ */
+export const op = Object.freeze({
+  /** @param {string} kind @param {Record<string, any>} [attrs] @param {Record<string, any>} [anchor] */
+  create: (kind, attrs = {}, anchor = {}) =>
+    Object.assign({ type: OpType.OpCreateBlock, blockId: typeof attrs.id === 'string' ? attrs.id : '', kind, attrs }, anchor),
+  /** @param {string} blockId */
+  remove: (blockId) => ({ type: OpType.OpDeleteBlock, blockId }),
+  /** @param {{getUuid(): string, editor: {ApplyOp: Function}}} provider @param {Record<string, any>} sent */
+  edit: (provider, sent) => provider.editor.ApplyOp(provider.getUuid(), sent),
 })
 
 /**
@@ -230,8 +243,8 @@ export function fakeServices() {
 
 /**
  * The host data plane for one container over fakeServices: a real feed, the
- * container's follower model seeded with `blocks`, and a real DocumentService
- * folding into it. `uuid` is 'doc-1' and `kind` a note by default; an empty
+ * container's follower model seeded with `blocks`, a real OrderedEditor applying
+ * each answer to it (`bound.editor`), and a real DocumentService over that. `uuid` is 'doc-1' and `kind` a note by default; an empty
  * `uuid` opens no model, for a test that opens its own.
  * @param {{uuid?: string, kind?: string, blocks?: Array<{id: string, kind: string, attrs?: Record<string, any>}>}} [opts]
  */
@@ -239,9 +252,9 @@ export function documentRig(opts = {}) {
   const uuid = opts.uuid === undefined ? 'doc-1' : opts.uuid
   const services = fakeServices()
   const feed = new ContainerModelFeed()
-  const ordered = new OrderedEditor(services.editor)
+  const ordered = new OrderedEditor(services.editor, feed)
   const bound = services.withEditor(ordered.editor)
-  const documentService = new DocumentService(/** @type {any} */ (bound), feed, ordered)
+  const documentService = new DocumentService(/** @type {any} */ (bound), ordered)
   const model = /** @type {ContainerModel} */ (uuid ? feed.open(uuid, opts.kind || 'note') : null)
   if (opts.blocks) {
     model.applyLoad({ uuid: uuid, blocks: opts.blocks.map((b) => ({ id: b.id, kind: b.kind, attrs: b.attrs || {} })) })
@@ -252,8 +265,7 @@ export function documentRig(opts = {}) {
 /**
  * documentRig and the provider a lens would be handed: `Adapter` is the
  * provider class its mounting wraps the model in (BlockProviderAdapter by
- * default), over the rig's ordered editor (`bound`). A verb asserted through
- * `provider` makes its bound call on `services`.
+ * default), over the rig's bound services (`bound`).
  * @param {{uuid?: string, kind?: string, Adapter?: new (model: any, documentService: any, services: any) => any, blocks?: Array<{id: string, kind: string, attrs?: Record<string, any>}>}} [opts]
  */
 export function providerRig(opts = {}) {

@@ -111,7 +111,7 @@ let blocks = BLOCKS
 /** @type {ReadonlyArray<string>} the container's order now */
 let order = ORDER
 
-const pushed = vi.fn() // every attr a renderer asked the host to set
+const pushed = vi.fn() // every block update sent through the host's editor, as (blockId, attrs)
 const raised = vi.fn() // every event the surface raised to its host
 /** @type {FakeLensHost} the lens host its renderers are handed */ let lensHost
 /** every ask of which kinds a block could become, as the lens host's editor is asked it; answers none unless a test says otherwise */
@@ -120,7 +120,7 @@ const offered = vi.fn((/** @type {string} */ _kind, /** @type {any[]} */ _entrie
 const provider = Object.freeze({
   getUuid: () => 'doc-1', getKind: () => 'note',
   getOrder: () => order, getBlock: (/** @type {string} */ id) => blocks[id] || null,
-  subscribe() {}, unsubscribe() {}, requestSetBlock: pushed, flush() {},
+  subscribe() {}, unsubscribe() {},
 })
 
 /** @type {any} */ let surface = null
@@ -133,6 +133,10 @@ beforeEach(() => {
   pushed.mockClear()
   raised.mockClear()
   lensHost = new FakeLensHost()
+  lensHost.editor.ApplyOp.mockImplementation((/** @type {string} */ _uuid, /** @type {any} */ op) => {
+    if (op.type === 'update-block') pushed(op.blockId, op.attrs)
+    return Promise.resolve()
+  })
   lensHost.editor.DetectExtractions.mockImplementation((/** @type {string} */ _uuid, /** @type {string} */ kind, /** @type {any[]} */ entries) => offered(kind, entries))
   offered.mockClear()
   fake = new FakeHighlights().install()

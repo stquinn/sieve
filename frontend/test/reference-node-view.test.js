@@ -188,26 +188,26 @@ describe('reference NodeView — Set Summary… on a held file', () => {
 
   afterEach(() => { SummaryEditDialog.shared().close() })
 
-  /** @param {object} attrs @param {any} [provider] */
-  function labelsOf(attrs, provider) {
-    return adapter.buildContextMenuItems({ node: nodeOf(attrs), provider: provider, getEditor: () => ({ uuid: 'doc-1' }) })
+  /** @param {object} attrs @param {any} [updateAttributes] */
+  function labelsOf(attrs, updateAttributes) {
+    return adapter.buildContextMenuItems({ node: nodeOf(attrs), updateAttributes, getEditor: () => ({ uuid: 'doc-1' }) })
       .map((/** @type {any} */ i) => i.label)
   }
 
-  it('is offered on a held file with a provider, and not on a pointer or without one', () => {
-    const provider = { requestSetBlock: vi.fn() }
-    expect(labelsOf(HELD, provider)).toContain('Set Summary…')
-    expect(labelsOf({ uri: 'sieve://9f2b', cache: { title: 'Auth Design', mime: 'sieve/note' } }, provider)).not.toContain('Set Summary…')
+  it('is offered on a held file in a mount that can write its block, and not on a pointer or in one that cannot', () => {
+    const updateAttributes = vi.fn()
+    expect(labelsOf(HELD, updateAttributes)).toContain('Set Summary…')
+    expect(labelsOf({ uri: 'sieve://9f2b', cache: { title: 'Auth Design', mime: 'sieve/note' } }, updateAttributes)).not.toContain('Set Summary…')
     expect(labelsOf(HELD, undefined)).not.toContain('Set Summary…')
-    expect(labelsOf(HELD, {})).not.toContain('Set Summary…')
+    expect(labelsOf(HELD, null)).not.toContain('Set Summary…')
   })
 
   it.each([
     ['saving sends the whole face with the new summary', 'Q3 board pack, final', 'Q3 board pack, final'],
     ['clearing sends an empty summary, for Go to refill', '   ', ''],
   ])('%s', (_name, typed, sent) => {
-    const provider = { requestSetBlock: vi.fn() }
-    const items = adapter.buildContextMenuItems({ node: nodeOf(HELD), provider: provider, getEditor: () => ({ uuid: 'doc-1' }) })
+    const updateAttributes = vi.fn()
+    const items = adapter.buildContextMenuItems({ node: nodeOf(HELD), updateAttributes, getEditor: () => ({ uuid: 'doc-1' }) })
     items.find((/** @type {any} */ i) => i.label === 'Set Summary…').action()
 
     const input = /** @type {HTMLTextAreaElement} */ (document.querySelector('.summary-edit-popup textarea'))
@@ -216,6 +216,6 @@ describe('reference NodeView — Set Summary… on a held file', () => {
     const save = /** @type {HTMLButtonElement} */ (document.querySelector('.summary-edit-popup .ask-popup__send'))
     save.click()
 
-    expect(provider.requestSetBlock.mock.calls).toEqual([['ref-1', { cache: Object.assign({}, HELD.cache, { summary: sent }) }]])
+    expect(updateAttributes.mock.calls).toEqual([[{ cache: Object.assign({}, HELD.cache, { summary: sent }) }]])
   })
 })

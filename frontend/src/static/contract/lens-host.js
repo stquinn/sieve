@@ -33,6 +33,9 @@
  * so a lens calls each as it is: an edit is served after the edit before it,
  * and a job's `StopBlockJob` or `RetryBlockJob` waits on no save. A call
  * answers once Go has served it and rejects with Go's reason when refused.
+ * What a call changed is in the provider's model before the call answers, and
+ * reaches every view as its `onChanged`: a view reads the model, never the
+ * answer, for what its container holds.
  * @typedef {typeof import('../generated/bindings/sieve/sieve/bound/editor.js')} EditorService
  */
 
@@ -82,8 +85,11 @@
 /**
  * @typedef {object} LensHost
  * @property {Readonly<DesktopService>} desktop
- * @property {Readonly<EditorService>|null} editor null for a host whose content
- *   is no container Go holds (a draft's), so nothing is called on Go
+ * @property {Readonly<EditorService>|null} editor what a view edits its
+ *   container through. A draft's host carries the draft's own, which answers
+ *   `ApplyOp` alone, applied to the draft as it is called; a view asks whether a
+ *   verb is there before it offers what the verb does. Null for a host whose
+ *   content is edited by nothing
  * @property {Readonly<TabsService>} tabs
  * @property {Readonly<LookService>} look
  * @property {Readonly<AskService>} ask
@@ -113,3 +119,35 @@ export const INERT_LENS_HOST = Object.freeze({
   ask: Object.freeze({ open: () => {} }),
   help: Object.freeze({ show: () => {} }),
 })
+
+/**
+ * How a view states a call on its host's `editor` that it does not wait on.
+ */
+export class EditorCall {
+  /**
+   * Consumes a call nobody waits on: what it did reaches the view as its
+   * container changing, so the answer is not read, and a refusal is logged and
+   * never thrown, since a view makes the call mid-gesture.
+   * @param {PromiseLike<unknown>} call @param {string} what the call, as the log names it
+   */
+  static settle(call, what) {
+    Promise.resolve(call).catch((err) => console.warn('[editor] ' + what + ' refused', err))
+  }
+
+  /**
+   * Where a block made after `afterBlockId` lands, as the editor reads it. It is
+   * a translation and not a lookup: an id this page has not seen yet still
+   * travels, because the editor resolves it.
+   *
+   *   omitted / undefined / ''  the empty anchor: appended
+   *   null                      the front of the container
+   *   an id                     after that block, appended when it is gone
+   * @param {string|null|undefined} afterBlockId
+   * @returns {import('../generated/bindings/sieve/sieve/block/models.js').Anchor}
+   */
+  static anchor(afterBlockId) {
+    if (afterBlockId === null) return { atFront: true }
+    if (!afterBlockId) return {}
+    return { afterBlockId: afterBlockId }
+  }
+}

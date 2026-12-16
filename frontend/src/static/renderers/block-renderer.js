@@ -4,9 +4,10 @@
 //
 //   constructor(block, provider?, handleBuild?, options?)
 //       - block        : the typed SieveBlock, never a raw attr map
-//       - provider     : the outbound effect boundary — a BlockContainerProvider.
-//                        A renderer speaks facade verbs and never a transport.
-//                        Omitted for SCRATCH instances, which are inert.
+//       - provider     : the container the block is drawn from — a
+//                        BlockContainerProvider, read for its uuid and
+//                        abilities. Omitted for SCRATCH instances, which are
+//                        inert.
 //       - handleBuild  : nullable region-build interceptor (HANDLE IT OR I WILL),
 //                        the one channel a lens uses to take over a region:
 //                        handleBuild(renderer, region, container, block) → bool.
@@ -29,7 +30,8 @@
 //                        `lensHost` is the LensHost of the lens drawing the
 //                        block (contract/lens-host.js): its desktop, which
 //                        opens an address, its editor, through which the
-//                        block's job is run again or stopped (job), and its
+//                        block's attrs are written (_pushAttrs) and its job
+//                        run again or stopped (job), and its
 //                        look, whose change says to draw again what was drawn
 //                        from it. A renderer handed
 //                        none has the inert one; a renderer that draws child
@@ -49,8 +51,8 @@
 //   affordance normally persists its state holds it locally instead, because a
 //   record has no block of its own to write to.
 //
-//   The base does the general half: every outbound verb (_pushAttrs,
-//   _pushContent, retry) is inert, except that retry runs the job of a block
+//   The base does the general half: every outbound verb (_pushAttrs, retry) is
+//   inert, except that retry runs the job of a block
 //   handed `runsJob`. A kind does the visible half by consulting
 //   `this.readOnly` where it builds an affordance that edits or mutates, and
 //   `this.canRetry` and `this.canStop` where it builds a Retry or a Stop.
@@ -68,8 +70,8 @@
 //   subclass, self-invoked by its own chrome or called by a consumer that
 //   constructed the concrete type. Never instanceof-sniffed.
 //
-//   _pushAttrs/_pushContent — the ONLY places semantic verbs become schema, so
-//   each attr name appears in exactly one class: the kind's renderer.
+//   _pushAttrs — the ONLY place semantic verbs become schema, so each attr name
+//   appears in exactly one class: the kind's renderer.
 //
 // A renderer NEVER imports ProseMirror, never receives an editor/view reference,
 // never touches window.* app buses, and its public API names no PM concept.
@@ -78,7 +80,8 @@ import { rendererStyles } from './renderer-style-registry.js'
 import { renderSanctionedMarkdown } from './sanctioned-markdown.js'
 import { applyHighlighting } from './highlighting.js'
 import { SieveBlock, ContractViolation } from '../contract/sieve-block.js'
-import { INERT_LENS_HOST } from '../contract/lens-host.js'
+import { INERT_LENS_HOST, EditorCall } from '../contract/lens-host.js'
+import { OpType } from '../generated/bindings/sieve/sieve/block/models.js'
 import { BlockJob } from './block-job.js'
 import { expandBlock } from '../ui/media-lightbox.js'
 
@@ -355,7 +358,7 @@ export class BlockRenderer {
    * lens that body is PM's; truth returns via update(block).
    * @param {string} text
    */
-  setContent(text) { this._pushContent(text) }
+  setContent(text) { this._pushAttrs({ content: text }) }
 
   /** Re-run the block's backend job. Kind-blind — Go knows what retry means.
    *  Inert unless canRetry. */
@@ -399,22 +402,19 @@ export class BlockRenderer {
   }
 
   /**
-   * The ONLY place a kind's semantic verbs become wire schema. Scratch instances
-   * have no provider and are inert: they author, never effect. So is a read-only
-   * one, which is drawing a record of something rather than working on it.
+   * The ONLY place a kind's semantic verbs become wire schema: the patch is
+   * merged into the block's attrs by an update op on the host's editor, naming
+   * the provider's container. Scratch instances have no provider and are inert:
+   * they author, never effect. So is a read-only one, which is drawing a record
+   * of something rather than working on it, and one whose host edits nothing.
    * @protected @param {Record<string, any>} patch
    */
   _pushAttrs(patch) {
-    if (this.#provider && !this.#readOnly) this.#provider.requestSetBlock(this.id, patch)
-  }
-
-  /**
-   * Hand the block's own text over. Which attr a kind keeps its text in is the
-   * host's to resolve, so nothing here names one.
-   * @protected @param {string} text
-   */
-  _pushContent(text) {
-    if (this.#provider && !this.#readOnly) this.#provider.flush(this.id, text)
+    const editor = this.#lensHost.editor
+    if (!this.#provider || this.#readOnly || !editor || typeof editor.ApplyOp !== 'function') return
+    EditorCall.settle(editor.ApplyOp(this.#provider.getUuid(), /** @type {any} */ ({
+      type: OpType.OpUpdateBlock, blockId: this.id, kind: this.#block.kind, attrs: patch,
+    })), 'update of ' + this.id)
   }
 
   /**

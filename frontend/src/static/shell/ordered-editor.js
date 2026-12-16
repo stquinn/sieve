@@ -11,31 +11,51 @@
 // before the answer waits for it, and then goes as the answer says, in the
 // order the calls were made. There is no going on without the answer: were the
 // question to fail, every call fails with it.
+//
+// A CALL'S ANSWER KEEPS THE MODEL. Once a call has answered, the model of the
+// container its first argument names (the feed's) takes what the answer's Go
+// type says it did: an answer carrying `changes` (editor.Changed, and the
+// answers that embed it) has them applied, in order; an answer carrying
+// `blocks` (editor.Content) reloads the model whole; any other answer, and a
+// container with no model, applies nothing. It is applied before the caller's
+// continuation runs, and, for an ordered verb, before the next call on that
+// container is sent. The caller receives the answer untouched; a failed call
+// applies nothing and rejects.
 
 import { CallChain } from './call-chain.js'
 
 /** @typedef {typeof import('../generated/bindings/sieve/sieve/bound/editor.js')} EditorBindings */
 
+/**
+ * Where a call's answer is applied: the model of each open container.
+ * @typedef {object} ContainerModels
+ * @property {(uuid: string) => import('../container/container-model.js').ContainerModel|null} get
+ *   the model of container `uuid`, or null when none is open
+ */
+
 export class OrderedEditor {
   /** @type {EditorBindings} */ #bound
+  /** @type {ContainerModels} */ #models
   /** @type {CallChain} */ #chain = new CallChain()
   /** @type {ReadonlySet<string>|null} the ordered verbs, once Go has answered */ #ordered = null
   /** @type {Promise<void>} settles once #ordered is known */ #known
   /** @type {Map<string, Function>} verb name → the function `editor` answers for it */ #verbs = new Map()
+  /** @type {Map<string, Function>} verb name → the function the editor `across` hands answers for it */ #unqueued = new Map()
   /** @type {EditorBindings} */ #editor
+  /** @type {EditorBindings} */ #turn
 
-  /** @param {EditorBindings} bound the generated binding of the bound Editor */
-  constructor(bound) {
+  /**
+   * @param {EditorBindings} bound the generated binding of the bound Editor
+   * @param {ContainerModels} models the models a call's answer is applied to
+   */
+  constructor(bound, models) {
     this.#bound = bound
+    this.#models = models
     this.#known = Promise.resolve()
       .then(() => bound.Ordered())
       .then((names) => { this.#ordered = new Set(names) })
-    this.#editor = /** @type {EditorBindings} */ (new Proxy(bound, {
-      get: (target, name) => {
-        const member = Reflect.get(target, name)
-        return typeof member === 'function' && typeof name === 'string' ? this.#verb(name) : member
-      },
-    }))
+    this.#editor = this.#over((name) => this.#verb(this.#verbs, name, (args) => this.#call(name, args)))
+    this.#turn = this.#over((name) => this.#verb(this.#unqueued, name, (args) => this.#applied(name, args)))
   }
 
   /** @returns {EditorBindings} the bound editor, its ordered verbs queued per container */
@@ -45,9 +65,10 @@ export class OrderedEditor {
    * Queues one `call` on the chain of every container in `uuids`, as an ordered
    * verb's call is queued on its one: it runs once every call made before it on
    * any of them has settled, and every call made after it on any of them waits
-   * for it. `call` is handed the bound editor itself, so the verbs it makes are
-   * not queued again: it is how several verbs reach Go as one turn, and how a
-   * call about several containers waits for each.
+   * for it. `call` is handed the bound editor with no verb queued, so the verbs
+   * it makes are not queued again, each answer applied as `editor`'s are: it is
+   * how several verbs reach Go as one turn, and how a call about several
+   * containers waits for each.
    * @template T
    * @param {ReadonlyArray<string>} uuids
    * @param {(editor: EditorBindings) => PromiseLike<T>} call
@@ -55,16 +76,28 @@ export class OrderedEditor {
    */
   across(uuids, call) {
     if (!this.#ordered) return this.#known.then(() => this.across(uuids, call))
-    return this.#chain.enqueueAcross(uuids, () => call(this.#bound))
+    return this.#chain.enqueueAcross(uuids, () => call(this.#turn))
   }
 
-  /** The function `editor` answers for verb `name`, made once.
-   *  @param {string} name @returns {Function} */
-  #verb(name) {
-    let verb = this.#verbs.get(name)
+  /** The bound editor with each verb `name` answered by `verb(name)`.
+   *  @param {(name: string) => Function} verb @returns {EditorBindings} */
+  #over(verb) {
+    return /** @type {EditorBindings} */ (new Proxy(this.#bound, {
+      get: (target, name) => {
+        const member = Reflect.get(target, name)
+        return typeof member === 'function' && typeof name === 'string' ? verb(name) : member
+      },
+    }))
+  }
+
+  /** The function `made` holds for verb `name`, made once.
+   *  @param {Map<string, Function>} made @param {string} name
+   *  @param {(args: any[]) => Promise<any>} call @returns {Function} */
+  #verb(made, name, call) {
+    let verb = made.get(name)
     if (!verb) {
-      verb = (/** @type {any[]} */ ...args) => this.#call(name, args)
-      this.#verbs.set(name, verb)
+      verb = (/** @type {any[]} */ ...args) => call(args)
+      made.set(name, verb)
     }
     return verb
   }
@@ -72,7 +105,30 @@ export class OrderedEditor {
   /** @param {string} name @param {any[]} args @returns {Promise<any>} */
   #call(name, args) {
     if (!this.#ordered) return this.#known.then(() => this.#call(name, args))
-    const call = () => /** @type {Record<string, Function>} */ (/** @type {unknown} */ (this.#bound))[name](...args)
+    const call = () => this.#applied(name, args)
     return this.#ordered.has(name) ? this.#chain.enqueue(args[0], call) : call()
+  }
+
+  /** Makes the call of verb `name` now, and answers its answer once it is
+   *  applied to the model of the container `args[0]` names.
+   *  @param {string} name @param {any[]} args @returns {Promise<any>} */
+  #applied(name, args) {
+    const verb = /** @type {Record<string, Function>} */ (/** @type {unknown} */ (this.#bound))[name]
+    return Promise.resolve(verb(...args)).then((answer) => {
+      this.#apply(args[0], answer)
+      return answer
+    })
+  }
+
+  /** @param {unknown} uuid @param {any} answer */
+  #apply(uuid, answer) {
+    if (typeof uuid !== 'string' || !answer || typeof answer !== 'object') return
+    const model = this.#models.get(uuid)
+    if (!model) return
+    if ('changes' in answer) {
+      for (const change of answer.changes || []) model.applyChange(change)
+    } else if ('blocks' in answer) {
+      model.applyContent(answer)
+    }
   }
 }

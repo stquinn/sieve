@@ -118,7 +118,7 @@ func (es *editorService) ingestFiles(uuid string, files []LocalFile, index int) 
 	}
 	// Several blocks mean no single one for the caret's empty-paragraph anchor to
 	// be consumed against, so none is named.
-	return Pasted{Result: block.PasteBlock("", "", ""), Changes: changes}
+	return Pasted{Result: block.PasteBlock("", "", ""), Changed: Changed{Changes: changes}}
 }
 
 // attachmentCeiling is the live ceiling for files a native gesture may read —

@@ -10,6 +10,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { CodeRenderer } from '../src/static/renderers/code-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
 import { providerRig, settle } from './helpers/service-rig.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('code', payload) }
@@ -120,9 +121,9 @@ describe('CodeRenderer (bare-page DoD)', () => {
 
   it('setContent (the outbound truth channel) reaches the editor as this kind\'s source patch, through the real host data plane', async () => {
     // The content→source mapping is CodeRenderer's own.
-    const { provider, services } = providerRig({ blocks: [{ id: 'cd-test', kind: 'code' }] })
+    const { provider, services, bound } = providerRig({ blocks: [{ id: 'cd-test', kind: 'code' }] })
 
-    const renderer = new CodeRenderer(blk({ id: 'cd-test', source: 'x', language: 'js' }), provider)
+    const renderer = new CodeRenderer(blk({ id: 'cd-test', source: 'x', language: 'js' }), provider, undefined, { lensHost: new FakeLensHost({ editor: bound.editor }) })
     renderer.render()
     renderer.setContent('const y = 2')
     await settle()
@@ -144,19 +145,19 @@ describe('CodeRenderer (bare-page DoD)', () => {
   })
 
   it('the title field pushes a trimmed title once on change, and an unchanged title pushes nothing', () => {
-    /** @type {{id: string, patch: object}[]} */
-    const pushes = []
-    const provider = /** @type {any} */ ({ requestSetBlock: (/** @type {string} */ id, /** @type {object} */ patch) => { pushes.push({ id, patch }) }, getBlock: () => null })
-    const renderer = new CodeRenderer(blk({ id: 'cd-t', source: 'x', language: 'go', title: 'Old' }), provider)
+    const provider = /** @type {any} */ ({ getUuid: () => 'doc-uuid', getBlock: () => null })
+    const lensHost = new FakeLensHost()
+    const pushes = () => lensHost.updates()
+    const renderer = new CodeRenderer(blk({ id: 'cd-t', source: 'x', language: 'go', title: 'Old' }), provider, undefined, { lensHost })
     const dom = renderer.render()
     const input = /** @type {HTMLInputElement} */ (dom.querySelector('input.code-block__title-input'))
     input.value = '  Old  '
     input.dispatchEvent(new Event('change'))
-    expect(pushes).toEqual([])
+    expect(pushes()).toEqual([])
     expect(input.value).toBe('Old')
     input.value = '  main.go  '
     input.dispatchEvent(new Event('change'))
-    expect(pushes).toEqual([{ id: 'cd-t', patch: { title: 'main.go' } }])
+    expect(pushes()).toEqual([{ id: 'cd-t', patch: { title: 'main.go' } }])
     expect(input.value).toBe('main.go')
   })
 

@@ -537,8 +537,8 @@ lens draws the same controls in the workspace toolbar, as above, and holds the m
 
 **A page drawn as a block remembers its view.** The mode chosen, and a fixed page's scale (and its
 scroll, when it was scrolled) or a whiteboard's window (fitting, or where the reader put it) are kept
-in one attr of the block that holds the page, `view`, written as a diagram's mode is, through the
-block's provider, when a gesture ends: a run of the wheel settling (0.4 s after its last event), a
+in one attr of the block that holds the page, `view`, written as a diagram's mode is, on the host's
+editor for the block's container, when a gesture ends: a run of the wheel settling (0.4 s after its last event), a
 drag or a pinch released, a control pressed, the mode chosen; never for a wheel tick or a pointer
 move, and only when the view changed. A page opens as its `view` left it; with none, a fixed page is
 shown whole within its frame, a whiteboard framing its ink, and the mode is the default above. A
@@ -613,8 +613,8 @@ copies the transcript shown. A copy has no job of its own: nothing transcribes i
 **The copy caches what its notebook says.** Each time the notebook answers or says the page changed,
 the page compares the transcript, name, image and drawing its block holds with the notebook's (the
 transcript by its `transcript_key`; a block holding a transcript the notebook no longer holds is out
-of date too). Out of date, or holding a job's `status` or `error`, the block is written once, through
-its provider as its `view` is: the notebook's transcript, `transcript_key`, name, image and drawing,
+of date too). Out of date, or holding a job's `status` or `error`, the block is written once, as its
+`view` is: the notebook's transcript, `transcript_key`, name, image and drawing,
 and its `status` and `error` cleared. The state of the page's transcribing is never written: it is the
 notebook's, and shown live. The notebook's answer is taken, the block written, and only then is the
 page drawn, from the notebook's answer, so once the notebook answers the stale copy is never shown;
@@ -1111,8 +1111,8 @@ node (keeping the holder's id), the node (a new id) and the part after (a new id
 an empty part dropped. The lift is one TRACKED prose edit, flushed before the
 transform, and the transform names the lifted node, so only it is replaced. The
 transform is sent only once the container holds the lifted node (Go's echo of its
-create, a round trip after the flush; the provider drops a verb naming a block it
-does not hold); if that echo never comes, no transform is sent and the split
+create, a round trip after the flush; Go refuses a call naming a block it does
+not hold); if that echo never comes, no transform is sent and the split
 stays. Undo is two steps: the conversion, then the split. `NoteEditor.extract`
 owns it (`sourcePos` ⇒ `#liftToBlock`, then `#whenHeld`).
 
@@ -2050,7 +2050,7 @@ The picker offers three kinds of entry, each declared where its capability lives
 |---|---|---|
 | Code, Diagram, Log | the renderer class, as `static insertSpec()` | the token is deleted and the server creates an empty block of that kind |
 | Web Clip | the document lens (`NoteEditor.insertVerbs`), its own `insertWebClip`, which owns the URL dialog | the token is deleted, then the dialog opens |
-| Attach File | the document lens (`NoteEditor.insertVerbs`), its own `attachFile` — the verb its toolbar button runs | the token is deleted, then the anchor is captured and the host's `desktop.PickFile` opens the native file chooser; the chosen file is pasted through the lens's provider after the anchor, and the paste pipeline decides the block |
+| Attach File | the document lens (`NoteEditor.insertVerbs`), its own `attachFile` — the verb its toolbar button runs | the token is deleted, then the anchor is captured and the host's `desktop.PickFile` opens the native file chooser; the chosen file is pasted through the lens's paste, on its host's editor, after the anchor, and the paste pipeline decides the block |
 | Table, Quote, Divider | the WYSIWYG surface, as class-level presets — the toolbar's native insert group, offered through a second door | the token is deleted, then the surface runs the toolbar's own command (`insertTable`, `toggleBlockquote`, `setHorizontalRule`) |
 | Slide marker | the WYSIWYG surface, a class-level preset (`{slide`) | the token is deleted, then the surface inserts a `slideMarker` node at the caret |
 | Fence | the WYSIWYG surface, as a class-level preset — a NATIVE code block, distinct from the Sieve Code block above it | the token is deleted, then the surface runs `setCodeBlock`, tagged with the token's argument as `language` when one was typed (`{fence=go`), untagged otherwise |

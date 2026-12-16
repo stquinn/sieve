@@ -98,10 +98,10 @@ func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndReturnsIt(t *testing
 		if err != nil {
 			t.Fatalf("HandleBlockOp update: %v", err)
 		}
-		if len(changes) != 1 || changes[0].Kind != ChangeUpdated || changes[0].Block.ID != probeID {
+		if len(changes.Changes) != 1 || changes.Changes[0].Kind != ChangeUpdated || changes.Changes[0].Block.ID != probeID {
 			t.Fatalf("update-block returned %+v, want the probe updated", changes)
 		}
-		notified := changes[0].Block.Attrs
+		notified := changes.Changes[0].Block.Attrs
 
 		blk := frontendBlockByID(t, es, uuid, probeID)
 		if got, _ := blk.Attrs["keep"].(string); got != "original" {
@@ -149,10 +149,10 @@ func TestHandleBlockOp_childUpdateIsToldAsItsHolder(t *testing.T) {
 		t.Fatalf("HandleBlockOp update: %v", err)
 	}
 
-	if len(changes) != 1 || changes[0].Block.ID != hostID {
+	if len(changes.Changes) != 1 || changes.Changes[0].Block.ID != hostID {
 		t.Fatalf("returned %+v, want the holder %s once", changes, hostID)
 	}
-	held := (domain.SieveBlock{Attrs: changes[0].Block.Attrs}).Elements(block.AnswerAttr)
+	held := (domain.SieveBlock{Attrs: changes.Changes[0].Block.Attrs}).Elements(block.AnswerAttr)
 	if len(held) != 1 || held[0].ID != child.ID || held[0].Attrs["keep"] != "original" ||
 		held[0].Attrs["add"] != "new" || held[0].Attrs["onChangeRan"] != "yes" {
 		t.Errorf("the holder was told holding %+v, want the child merged and reacted", held)
@@ -238,7 +238,7 @@ func TestHandleBlockOp_proseCreateReturnsLikeEveryKind(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create-block: %v", err)
 		}
-		if len(changes) != 1 || changes[0].Kind != ChangeInserted || changes[0].Block.ID != fixtureID("pr-1") || changes[0].Index != 1 {
+		if len(changes.Changes) != 1 || changes.Changes[0].Kind != ChangeInserted || changes.Changes[0].Block.ID != fixtureID("pr-1") || changes.Changes[0].Index != 1 {
 			t.Errorf("create-block returned %+v, want pr-1 appended after the seed", changes)
 		}
 
@@ -300,7 +300,7 @@ func TestHandleBlockOp_deleteReturnsTheRemovedBlock(t *testing.T) {
 
 	// Losing the id IS the order change: a second change for one mutation would be
 	// a second repaint.
-	if want := (Changes{{Kind: ChangeRemoved, ID: fixtureID("pr-2")}}); !reflect.DeepEqual(changes, want) {
+	if want := (Changes{{Kind: ChangeRemoved, ID: fixtureID("pr-2")}}); !reflect.DeepEqual(changes.Changes, want) {
 		t.Errorf("delete-block returned %+v, want %+v", changes, want)
 	}
 	if got := frontendIDs(t, es, uuid); !reflect.DeepEqual(got, []string{fixtureID("pr-1"), fixtureID("pr-3")}) {
@@ -325,7 +325,7 @@ func TestHandleBlockOp_setOrderReturnsTheWholeNewOrder(t *testing.T) {
 	}
 
 	want := Changes{{Kind: ChangeOrder, Order: []string{fixtureID("pr-3"), fixtureID("pr-1"), fixtureID("pr-2")}}}
-	if !reflect.DeepEqual(changes, want) {
+	if !reflect.DeepEqual(changes.Changes, want) {
 		t.Errorf("set-order returned %+v, want %+v", changes, want)
 	}
 	if got := frontendIDs(t, es, uuid); !reflect.DeepEqual(got, []string{fixtureID("pr-3"), fixtureID("pr-1"), fixtureID("pr-2")}) {
@@ -348,7 +348,7 @@ func TestHandleBlockOp_moveReturnsTheResultingOrder(t *testing.T) {
 	}
 
 	want := Changes{{Kind: ChangeOrder, Order: []string{fixtureID("pr-3"), fixtureID("pr-1"), fixtureID("pr-2")}}}
-	if !reflect.DeepEqual(changes, want) {
+	if !reflect.DeepEqual(changes.Changes, want) {
 		t.Errorf("move returned %+v, want %+v", changes, want)
 	}
 }
@@ -397,7 +397,7 @@ func TestHandleBlockOp_replaceBlockTakesTheStatedKindInItsSlot(t *testing.T) {
 		if err != nil {
 			t.Fatalf("replace-block → %s: %v", step.kind, err)
 		}
-		for _, c := range changes {
+		for _, c := range changes.Changes {
 			returned = append(returned, echo{kind: c.Kind, block: c.Block.Kind, id: c.Block.ID, index: c.Index})
 		}
 		blk := frontendBlockByID(t, es, uuid, fixtureID("pr-2"))
@@ -629,7 +629,7 @@ func TestHandleBlockOp_refusedStructuralOpsReturnNothing(t *testing.T) {
 		if err == nil {
 			t.Errorf("%s was accepted", tc.name)
 		}
-		if len(changes) != 0 {
+		if len(changes.Changes) != 0 {
 			t.Errorf("%s returned %+v", tc.name, changes)
 		}
 	}

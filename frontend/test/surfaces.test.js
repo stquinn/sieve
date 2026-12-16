@@ -345,21 +345,15 @@ describe('MarkdownSurface (P2.B)', () => {
 // ── WysiwygSurface: the container cue's placement (undo-history sacred) ───────
 
 // A fake host (the parent editor): the wysiwyg surface calls its public API
-// directly — onSurfaceEvent / flushSave, the insert-ANCHOR family, and the
-// container `provider`, which is the whole of its outbound surface. `uuid` is
-// read by the surface constructor; TestWysiwygSurface overrides it per call.
+// directly — onSurfaceEvent / flushSave, the insert-ANCHOR family, its paste,
+// the editor its lens host carries, and the container `provider` it reads.
+// `uuid` is read by the surface constructor; TestWysiwygSurface overrides it
+// per call.
 function wyHost(overrides = {}) {
   return Object.assign({
-    // The ONE business dependency: a container provider. Every outbound intent —
-    // block ops, the four paste kinds — leaves through it, and there is no
-    // transport anywhere in the surface's reach.
+    // The container, read: the model the surface paints and states order against.
     provider: {
-      paste: vi.fn(() => Promise.resolve({ outcome: 'none' })),
-      requestAddBlock: vi.fn(),
-      requestSetBlock: vi.fn(),
-      requestReplaceBlock: vi.fn(),
-      requestRemoveBlock: vi.fn(),
-      requestSetOrder: vi.fn(),
+      mergeOrder: vi.fn((/** @type {string[]} */ order) => ({ held: true, order })),
       subscribe: vi.fn(),
       unsubscribe: vi.fn(),
       getUuid: () => 'doc-1',
@@ -367,6 +361,12 @@ function wyHost(overrides = {}) {
       getOrder: vi.fn(() => []),
       getBlock: vi.fn(() => null),
     },
+    // The editor the lens host carries: every block op the surface's sync makes
+    // leaves through its ApplyOp, on the provider's container.
+    lensHost: { editor: { ApplyOp: vi.fn(() => Promise.resolve()) } },
+    // The lens's paste: the four paste kinds leave through it.
+    canPaste: true,
+    paste: vi.fn(() => Promise.resolve({ outcome: 'none' })),
     flushSave: vi.fn(),
     // The insert ANCHOR family: a surface names the block a new one should follow,
     // never a position. issue #33: paste/drop PEEK (side-effect-free) and consume
@@ -386,6 +386,9 @@ function wyHost(overrides = {}) {
   }, overrides)
 }
 
+/** The ops a surface's sync sent through its host's editor, in order. @param {any} host */
+const sent = (host) => host.lensHost.editor.ApplyOp.mock.calls.map((/** @type {any[]} */ c) => c[1])
+
 /** What a NOTE mount publishes: a block-capable container, a mention service and
  *  no command service. The arrangement `macrosFor` must leave untouched. */
 const NOTE_CAPS = Object.freeze({ markdown: true, mentions: true, commands: false, blocks: true })
@@ -393,9 +396,12 @@ const NOTE_CAPS = Object.freeze({ markdown: true, mentions: true, commands: fals
 /** What a COMPOSER mount publishes: a draft mints no blocks, and `/` is its own. */
 const COMPOSER_CAPS = Object.freeze({ markdown: true, mentions: true, commands: true, blocks: false })
 
-/** A host whose container has no block tree: it holds no block verbs, so nothing pastes into it as blocks. */
+/** A host that edits no blocks: its lens pastes nothing and its host carries no editor, so nothing pastes into it as blocks. */
 function wyBlocklessHost(overrides = {}) {
   return wyHost(Object.assign({
+    canPaste: false,
+    paste: undefined,
+    lensHost: { editor: null },
     provider: {
       subscribe: vi.fn(), unsubscribe: vi.fn(),
       getUuid: () => 'text-1', getKind: () => 'code',
@@ -1026,23 +1032,20 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     expect(s.editorPane).toBe(ed)
   })
 
-  it('onUpdate debounces 500ms then submits granular block intents through the provider', () => {
+  it('onUpdate debounces 500ms then submits granular block ops through the host\'s editor, on the provider\'s container', () => {
     vi.mocked(computeBlockSync).mockReturnValue({ next: {}, ops: [{ type: 'update-block', blockId: 'b1', kind: 'prose', attrs: { content: 'x' } }] })
     const { host, ed } = mountWy()
     ed.options.onUpdate({ editor: ed })
-    expect(host.provider.requestSetBlock).not.toHaveBeenCalled()
+    expect(sent(host)).toEqual([])
     vi.advanceTimersByTime(500)
     expect(computeBlockSync).toHaveBeenCalledTimes(1)
-    expect(host.provider.requestSetBlock).toHaveBeenCalledWith('b1', { content: 'x' })
+    expect(host.lensHost.editor.ApplyOp.mock.calls).toEqual([
+      ['doc-1', { type: 'update-block', blockId: 'b1', kind: 'prose', attrs: { content: 'x' } }],
+    ])
   })
 
   it('#submitOps maps the observer batch IN ORDER, and a create NAMES ITSELF', () => {
-    const order = []
     const host = wyHost()
-    host.provider.requestAddBlock = vi.fn((...a) => order.push(['add', ...a]))
-    host.provider.requestSetBlock = vi.fn((...a) => order.push(['set', ...a]))
-    host.provider.requestRemoveBlock = vi.fn((...a) => order.push(['remove', ...a]))
-    host.provider.requestReplaceBlock = vi.fn((...a) => order.push(['replace', ...a]))
     vi.mocked(computeBlockSync).mockReturnValue({ next: {}, ops: [
       { type: 'create-block', blockId: 'pr-new', kind: 'prose', attrs: { content: 'new' }, index: 1 },
       { type: 'update-block', blockId: 'b1', kind: 'prose', attrs: { content: 'x' } },
@@ -1062,11 +1065,11 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     vi.advanceTimersByTime(500)
     // Emission order preserved exactly. The create carries the id the identity
     // plugin minted at birth, and an ANCHOR — the block it follows — never an index.
-    expect(order).toEqual([
-      ['add', 'prose', { content: 'new', id: 'pr-new' }, 'b1'],
-      ['set', 'b1', { content: 'x' }],
-      ['replace', 'b3', 'ai-block', { answer: [] }],
-      ['remove', 'b2'],
+    expect(sent(host)).toEqual([
+      { type: 'create-block', blockId: 'pr-new', kind: 'prose', attrs: { content: 'new', id: 'pr-new' }, afterBlockId: 'b1' },
+      { type: 'update-block', blockId: 'b1', kind: 'prose', attrs: { content: 'x' } },
+      { type: 'replace-block', blockId: 'b3', kind: 'ai-block', attrs: { answer: [] } },
+      { type: 'delete-block', blockId: 'b2' },
     ])
   })
 
@@ -1123,7 +1126,7 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     expect(host.onSurfaceEvent).not.toHaveBeenCalledWith(SurfaceEvent.DOC_PROJECTED)
   })
 
-  it('a reorder submits ONE requestSetOrder, after the batch (#94)', () => {
+  it('a reorder submits ONE set-order, the whole order the model merges it into, after the batch (#94)', () => {
     // The observer's signature is positionless, so order is reported separately —
     // and LAST, because set-order installs a COMPLETE order and must land after
     // this tick's creates and deletes have moved the server's set.
@@ -1132,9 +1135,11 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     const { host, ed } = mountWy()
     ed.options.onUpdate({ editor: ed })
     vi.advanceTimersByTime(500)
-    expect(host.provider.requestSetOrder).toHaveBeenCalledWith(['b1', 'b2'])
-    expect(host.provider.requestRemoveBlock.mock.invocationCallOrder[0])
-      .toBeLessThan(host.provider.requestSetOrder.mock.invocationCallOrder[0])
+    expect(host.provider.mergeOrder).toHaveBeenCalledWith(['b1', 'b2'])
+    expect(sent(host)).toEqual([
+      { type: 'delete-block', blockId: 'gone' },
+      { type: 'set-order', blockId: '', order: ['b1', 'b2'] },
+    ])
   })
 
   it('sends nothing when neither content nor order moved', () => {
@@ -1143,8 +1148,22 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     const { host, ed } = mountWy()
     ed.options.onUpdate({ editor: ed })
     vi.advanceTimersByTime(500)
-    expect(host.provider.requestSetOrder).not.toHaveBeenCalled()
-    expect(host.provider.requestSetBlock).not.toHaveBeenCalled()
+    expect(sent(host)).toEqual([])
+  })
+
+  it.each([
+    ['the order the container already holds', { held: true, order: null }],
+    ['an order naming a block the container does not hold', { held: false, order: null }],
+  ])('sends no order for %s', (_name, merged) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.mocked(computeBlockSync).mockReturnValue({ next: {}, ops: [] })
+    vi.mocked(computeOrderOp).mockReturnValue({ op: { type: 'set-order', order: ['b1', 'ghost'] }, next: ['b1', 'ghost'] })
+    const host = wyHost()
+    host.provider.mergeOrder.mockReturnValue(merged)
+    const { ed } = mountWy(host)
+    ed.options.onUpdate({ editor: ed })
+    vi.advanceTimersByTime(500)
+    expect(sent(host)).toEqual([])
   })
 
   it('flushPending fires the pending sync immediately, exactly once', () => {
@@ -1152,11 +1171,11 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     const { s, host, ed } = mountWy()
     ed.options.onUpdate({ editor: ed })
     s.flushPending()
-    expect(host.provider.requestSetBlock).toHaveBeenCalledTimes(1)
+    expect(sent(host)).toHaveLength(1)
     vi.advanceTimersByTime(1000)
-    expect(host.provider.requestSetBlock).toHaveBeenCalledTimes(1) // timer cancelled — no double sync
-    s.flushPending()                                      // idle → no-op
-    expect(host.provider.requestSetBlock).toHaveBeenCalledTimes(1)
+    expect(sent(host)).toHaveLength(1) // timer cancelled — no double sync
+    s.flushPending()                   // idle → no-op
+    expect(sent(host)).toHaveLength(1)
   })
 
   it('unmount destroys the island, clears the root and window.__tiptap, kills the timer', () => {
@@ -1168,7 +1187,7 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     expect(window.__tiptap).toBeNull()
     expect(s.editorPane).toBeNull()
     vi.advanceTimersByTime(1000)
-    expect(host.provider.requestSetBlock).not.toHaveBeenCalled()
+    expect(sent(host)).toEqual([])
   })
 })
 
@@ -1209,7 +1228,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
   }
 
   /** The kinds this host's provider was asked about, in order. */
-  const pasteKinds = (host) => host.provider.paste.mock.calls.map((c) => c[0].kind)
+  const pasteKinds = (host) => host.paste.mock.calls.map((c) => c[0].kind)
 
   function clip({ text = '', html = '', slice = '', prose = '', items = [] } = {}) {
     return {
@@ -1238,7 +1257,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
   // reconstruct the node itself — the one place a paste minted structure locally.
   it('a pasted ai-block fence goes to Go like any other paste — no local node is built', async () => {
     const host = wyHost({ peekInsertAnchorForBlock: vi.fn(() => ({ afterBlockId: 'b-2', anchor: null })) })
-    host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'block', kind: 'ai-block', id: 'ab-9' }))
+    host.paste.mockReturnValue(Promise.resolve({ outcome: 'block', kind: 'ai-block', id: 'ab-9' }))
     const text = '```ai-block\nid: ab-1\nref: doc\nstatus: COMPLETE\n```'
     const strItem = { kind: 'string', type: 'text/plain', getAsString: (cb) => cb(text) }
     const { ed, props } = mountPaste(host, 'doc-1')
@@ -1248,7 +1267,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     expect(event.preventDefault).toHaveBeenCalled()
     await new Promise((r) => setTimeout(r, 0))
 
-    expect(host.provider.paste).toHaveBeenCalledWith(
+    expect(host.paste).toHaveBeenCalledWith(
       { kind: 'smart', entries: [{ mimeType: 'text/plain', content: text }] }, 'b-2')
     // Nothing local: the block is Go's to create and its render-back is what
     // renders it.
@@ -1286,7 +1305,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     const event = { clipboardData: Object.assign(clip(data), { items: [strItem] }), target: {}, preventDefault: vi.fn() }
     expect(props.handlePaste({}, event)).toBe(false)
     expect(event.preventDefault).not.toHaveBeenCalled()
-    expect(host.provider.paste).not.toHaveBeenCalled()
+    expect(host.paste).not.toHaveBeenCalled()
     expect(ed.commands.insertContent).not.toHaveBeenCalled()
   })
 
@@ -1296,7 +1315,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
   ])('context-menu Paste in %s: Go never asked, the text pasted natively or not at all', async (_gate, opts, pasted) => {
     const { s, ed, host } = mountPaste(wyHost(), 'doc-1', opts)
     expect(await s.pasteText(SENTENCE)).toBe('none')
-    expect(host.provider.paste).not.toHaveBeenCalled()
+    expect(host.paste).not.toHaveBeenCalled()
     expect(ed.view.pasteText.mock.calls).toEqual(pasted)
     expect(ed.commands.insertContent).not.toHaveBeenCalled()
   })
@@ -1311,7 +1330,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
   ])('H2 context-menu Paste of %s: Go asked with those views, a decline pastes them natively', async (_label, text, html, entries, method, arg) => {
     const { s, ed, host } = mountPaste(wyHost(), 'doc-1')
     expect(await s.pasteText(text, html)).toBe('none')
-    expect(host.provider.paste.mock.calls[0][0]).toEqual({ kind: 'smart', entries })
+    expect(host.paste.mock.calls[0][0]).toEqual({ kind: 'smart', entries })
     expect(ed.view[method]).toHaveBeenCalledWith(arg)
   })
 
@@ -1319,13 +1338,13 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     const { s, ed, host } = mountPaste(wyHost(), 'doc-1', { caretInReadOnlyRegion: () => true })
     expect(s.pastePlainText('# Title')).toBe(false)
     expect(ed.view.dispatch).not.toHaveBeenCalled()
-    expect(host.provider.paste).not.toHaveBeenCalled()
+    expect(host.paste).not.toHaveBeenCalled()
   })
 
   it('smart paste: PEEKS the anchor (side-effect-free), asks the container, leaves the anchor to the block\'s placement on outcome:block, returns true', async () => {
     const anchor = { id: 'p-1' }
     const host = wyHost({ peekInsertAnchorForBlock: vi.fn(() => ({ afterBlockId: 'b-4', anchor })) })
-    host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'block', kind: 'code', id: 'co-1' }))
+    host.paste.mockReturnValue(Promise.resolve({ outcome: 'block', kind: 'code', id: 'co-1' }))
     const strItem = { kind: 'string', type: 'text/plain', getAsString: (cb) => cb('hello') }
     const { ed, props } = mountPaste(host, 'doc-1')
     const event = { clipboardData: Object.assign(clip({ text: 'hello', items: [strItem] }), { items: [strItem] }), target: {}, preventDefault: vi.fn() }
@@ -1335,7 +1354,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     expect(host.insertAnchorForBlock).not.toHaveBeenCalled() // no EAGER consume
     expect(event.preventDefault).toHaveBeenCalled()
     await new Promise((r) => setTimeout(r, 0))
-    expect(host.provider.paste).toHaveBeenCalledWith(expect.objectContaining({ kind: 'smart' }), 'b-4')
+    expect(host.paste).toHaveBeenCalledWith(expect.objectContaining({ kind: 'smart' }), 'b-4')
     // outcome:block before the block has arrived → the blank line waits for its placement.
     expect(host.consumeInsertAnchor).not.toHaveBeenCalled()
     // The block arrives over the insert-block render-back — the surface must NOT
@@ -1376,7 +1395,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     props.handlePaste({}, { clipboardData: Object.assign(clip({ text: 'hi', html: '<p>hi</p>' }), { items: itemsOf(items) }), target: {}, preventDefault: vi.fn() })
     await new Promise((r) => setTimeout(r, 0))
     expect(reentry).toEqual([false])
-    expect(host.provider.paste).toHaveBeenCalledTimes(1)
+    expect(host.paste).toHaveBeenCalledTimes(1)
   })
 
   // ── outcome:content — the #67 link paste ────────────────────────────────────
@@ -1388,7 +1407,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     const anchor = { id: 'p-1' }
     const host = wyHost({ peekInsertAnchorForBlock: vi.fn(() => ({ afterBlockId: 'b-0', anchor })) })
     const frag = '<a href="https://example.com">Example Domain</a>'
-    host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'content', content: frag }))
+    host.paste.mockReturnValue(Promise.resolve({ outcome: 'content', content: frag }))
     const strItem = { kind: 'string', type: 'text/plain', getAsString: (cb) => cb('https://example.com') }
     const { ed, props } = mountPaste(host, 'doc-1')
     const event = { clipboardData: Object.assign(clip({ text: 'https://example.com', items: [strItem] }), { items: [strItem] }), target: {}, preventDefault: vi.fn() }
@@ -1411,7 +1430,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
   ])('smart-paste degrades %s to the native paste (never a swallowed paste)', async (_label, result) => {
     const anchor = { id: 'p-1' }
     const host = wyHost({ peekInsertAnchorForBlock: vi.fn(() => ({ afterBlockId: 'b-0', anchor })) })
-    host.provider.paste.mockReturnValue(Promise.resolve(result))
+    host.paste.mockReturnValue(Promise.resolve(result))
     const strItem = { kind: 'string', type: 'text/plain', getAsString: (cb) => cb('hello') }
     const { ed, props } = mountPaste(host, 'doc-1')
     const event = { clipboardData: Object.assign(clip({ text: 'hello', items: [strItem] }), { items: [strItem] }), target: {}, preventDefault: vi.fn() }
@@ -1430,7 +1449,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     const handled = props.handlePaste({}, event)
     expect(handled).toBe(true)
     expect(event.preventDefault).toHaveBeenCalled()
-    expect(host.provider.paste).toHaveBeenCalledWith({ kind: 'slice', slice }, 'b-7')
+    expect(host.paste).toHaveBeenCalledWith({ kind: 'slice', slice }, 'b-7')
   })
 
   // WebKitGTK can withhold a flavour of its own from the synchronous getData and
@@ -1446,7 +1465,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     const event = { clipboardData: Object.assign(clip({ text: 'a\n\nb', items }), { items }), target: {}, preventDefault: vi.fn() }
     expect(props.handlePaste({}, event)).toBe(true)
     await new Promise((r) => setTimeout(r, 0))
-    expect(host.provider.paste).toHaveBeenCalledWith({ kind: 'slice', slice }, 'b-7')
+    expect(host.paste).toHaveBeenCalledWith({ kind: 'slice', slice }, 'b-7')
     expect(pasteKinds(host)).toEqual(['slice'])
   })
 
@@ -1471,7 +1490,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     it('an EMPTY DataTransfer → nativeClipboardPaste at the PEEKED caret index, and the gesture is claimed', async () => {
       const anchor = { id: 'p-1' }
       const host = wyHost({ peekInsertAnchorForBlock: vi.fn(() => ({ afterBlockId: 'b-4', anchor })) })
-      host.provider.paste.mockReturnValue(
+      host.paste.mockReturnValue(
         Promise.resolve({ outcome: 'block', kind: 'smart-image', id: 'si-1' }))
       const { ed, props } = mountPaste(host, 'doc-1')
       const event = { clipboardData: emptyClip(), target: {}, preventDefault: vi.fn() }
@@ -1481,7 +1500,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       expect(host.insertAnchorForBlock).not.toHaveBeenCalled() // no EAGER consume
       await new Promise((r) => setTimeout(r, 0))
       // NO clipboard rides the payload: there was none to send, and that is the point.
-      expect(host.provider.paste).toHaveBeenCalledWith({ kind: 'native-clipboard' }, 'b-4')
+      expect(host.paste).toHaveBeenCalledWith({ kind: 'native-clipboard' }, 'b-4')
       expect(pasteKinds(host)).toEqual(['native-clipboard'])
       expect(host.consumeInsertAnchor).not.toHaveBeenCalled() // waits for the block's placement
       expect(ed.commands.insertContent).not.toHaveBeenCalled()
@@ -1490,7 +1509,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     it('an empty clipboard the server makes nothing of consumes no anchor and replays nothing', async () => {
       const anchor = { id: 'p-1' }
       const host = wyHost({ peekInsertAnchorForBlock: vi.fn(() => ({ afterBlockId: 'b-0', anchor })) })
-      host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'none' }))
+      host.paste.mockReturnValue(Promise.resolve({ outcome: 'none' }))
       const { ed, props } = mountPaste(host, 'doc-1')
 
       props.handlePaste({}, { clipboardData: emptyClip(), target: {}, preventDefault: vi.fn() })
@@ -1502,14 +1521,14 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
 
     it('a COPIED FILE the page can name still goes to the NATIVE clipboard read', async () => {
       const host = wyHost({ peekInsertAnchorForBlock: vi.fn(() => ({ afterBlockId: 'b-4', anchor: null })) })
-      host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
+      host.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
       const { props } = mountPaste(host, 'doc-1')
       const event = { clipboardData: uriListClip('file:///home/u/report.pdf\r\n'), target: {}, preventDefault: vi.fn() }
       expect(props.handlePaste({}, event)).toBe(true)
       await new Promise((r) => setTimeout(r, 0))
       // One backend mechanism for every native gesture: the page's list is only
       // the recogniser; Go asks GTK for the clipboard's own uris.
-      expect(host.provider.paste).toHaveBeenCalledWith({ kind: 'native-clipboard' }, 'b-4')
+      expect(host.paste).toHaveBeenCalledWith({ kind: 'native-clipboard' }, 'b-4')
       expect(pasteKinds(host)).toEqual(['native-clipboard'])
     })
 
@@ -1535,7 +1554,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     // for the uris itself.
     it('a copied file the page cannot read — types advertised, nothing readable — goes native', async () => {
       const host = wyHost({ peekInsertAnchorForBlock: vi.fn(() => ({ afterBlockId: 'b-4', anchor: null })) })
-      host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
+      host.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
       const { props } = mountPaste(host, 'doc-1')
       const event = {
         clipboardData: {
@@ -1548,7 +1567,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       }
       expect(props.handlePaste({}, event)).toBe(true)
       await new Promise((r) => setTimeout(r, 0))
-      expect(host.provider.paste).toHaveBeenCalledWith({ kind: 'native-clipboard' }, 'b-4')
+      expect(host.paste).toHaveBeenCalledWith({ kind: 'native-clipboard' }, 'b-4')
       expect(pasteKinds(host)).toEqual(['native-clipboard'])
     })
 
@@ -1575,7 +1594,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       expect(props.handlePaste({}, {
         clipboardData: uriListClip('file:///a.png\r\n'), target: {}, preventDefault: vi.fn(),
       })).toBe(false)
-      expect(host.provider.paste).toBeUndefined()
+      expect(host.paste).toBeUndefined()
     })
   })
 
@@ -1586,7 +1605,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
   describe('no paste provider: a paste into a draft (#297)', () => {
     function draftHost(took = true) {
       const host = wyHost({ takesDraftPaste: true, pasteIntoDraft: vi.fn(() => Promise.resolve(took)) })
-      delete host.provider.paste
+      delete host.paste
       return host
     }
     const imageItem = () => ({
@@ -1668,7 +1687,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
   }
 
   function dropUriList(host, uriList, result) {
-    host.provider.paste.mockReturnValue(Promise.resolve(result || { outcome: 'none' }))
+    host.paste.mockReturnValue(Promise.resolve(result || { outcome: 'none' }))
     const { ed, props } = mountPaste(host, 'doc-1')
     ed.view.posAtCoords = () => ({ pos: 12 })
     ed.state.selection = { to: 0 }
@@ -1687,7 +1706,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     expect(event.preventDefault).toHaveBeenCalled()
     await new Promise((r) => setTimeout(r, 0))
     // The bucket is the source; readable text rides only as the bucket-miss hint.
-    expect(host.provider.paste).toHaveBeenCalledWith(
+    expect(host.paste).toHaveBeenCalledWith(
       { kind: 'native-drop', entries: [{ mimeType: 'text/uri-list', content: list }] }, 'b-9')
   })
 
@@ -1697,7 +1716,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     expect(handled).toBe(true)
     expect(event.preventDefault).toHaveBeenCalled()
     await new Promise((r) => setTimeout(r, 0))
-    expect(host.provider.paste).toHaveBeenCalledWith({ kind: 'native-drop', entries: [] }, 'b-9')
+    expect(host.paste).toHaveBeenCalledWith({ kind: 'native-drop', entries: [] }, 'b-9')
   })
 
   it('an internal PM drag (moved, or view.dragging) is never claimed', () => {
@@ -1707,7 +1726,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     expect(props.handleDrop({}, event, { content: [] }, true)).toBe(false)
     ed.view.dragging = { slice: {}, move: false }
     expect(props.handleDrop({}, event, { content: [] }, false)).toBe(false)
-    expect(host.provider.paste).not.toHaveBeenCalled()
+    expect(host.paste).not.toHaveBeenCalled()
   })
 
   // THE TRAP that shipped path-as-text: PM parses an external drop's text into a
@@ -1717,7 +1736,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
   // channel), so its text rides the frame as the page hint.
   it('an external drop only the SLICE could read → claimed, slice text is the hint', async () => {
     const host = wyHost({ peekInsertAnchorAt: vi.fn(() => ({ afterBlockId: 'b-9', anchor: null })) })
-    host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
+    host.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
     const { ed, props } = mountPaste(host, 'doc-1')
     ed.view.posAtCoords = () => ({ pos: 12 })
     ed.view.dragging = null
@@ -1727,7 +1746,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     expect(props.handleDrop({}, event, slice, false)).toBe(true)
     expect(event.preventDefault).toHaveBeenCalled()
     await new Promise((r) => setTimeout(r, 0))
-    expect(host.provider.paste).toHaveBeenCalledWith(
+    expect(host.paste).toHaveBeenCalledWith(
       { kind: 'native-drop', entries: [{ mimeType: 'text/plain', content: '/home/u/dragged/handler.go' }] }, 'b-9')
   })
 
@@ -1740,7 +1759,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
 
     function mountNative(native = true) {
       const host = wyHost({ peekInsertAnchorAt: vi.fn(() => ({ afterBlockId: 'b-9', anchor: null })), fileDropsArriveNatively: native })
-      host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
+      host.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
       const m = mountPaste(host, 'doc-1')
       m.ed.view.posAtCoords = vi.fn(() => ({ pos: 12 }))
       m.ed.state.selection = { to: 0 }
@@ -1756,7 +1775,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       expect(host.peekInsertAnchorAt).toHaveBeenCalledWith(12)
       expect(dragend).toHaveBeenCalledTimes(1)
       await new Promise((r) => setTimeout(r, 0))
-      expect(host.provider.paste.mock.calls).toEqual([[{ kind: 'native-drop', entries: [] }, 'b-9']])
+      expect(host.paste.mock.calls).toEqual([[{ kind: 'native-drop', entries: [] }, 'b-9']])
     })
 
     it.each([
@@ -1768,7 +1787,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       deliver(s, props, event)
       expect(event.preventDefault).toHaveBeenCalled()
       await new Promise((r) => setTimeout(r, 0))
-      expect(host.provider.paste.mock.calls).toEqual([[{ kind: 'native-drop', entries: [] }, 'b-9']])
+      expect(host.paste.mock.calls).toEqual([[{ kind: 'native-drop', entries: [] }, 'b-9']])
     })
 
     it.each([
@@ -1780,7 +1799,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       const { props, host } = mountNative(native)
       expect(props.handleDrop({}, { dataTransfer, clientX: 1, clientY: 1, preventDefault: vi.fn() }, null, false)).toBe(true)
       await new Promise((r) => setTimeout(r, 0))
-      expect(host.provider.paste.mock.calls).toEqual([[{ kind: 'native-drop', entries: hint }, 'b-9']])
+      expect(host.paste.mock.calls).toEqual([[{ kind: 'native-drop', entries: hint }, 'b-9']])
     })
 
     it('a container with no block tree places nothing', () => {
@@ -1794,7 +1813,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     const { props } = mountPaste(host, 'text-1')
     const event = { dataTransfer: dt('file:///a.png\r\n'), clientX: 1, clientY: 1, preventDefault: vi.fn() }
     expect(props.handleDrop({}, event, null, false)).toBe(false)
-    expect(host.provider.paste).toBeUndefined()
+    expect(host.paste).toBeUndefined()
   })
 
   // The drop handler reads the SAME union as paste, so its branch selection is
@@ -1848,21 +1867,21 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
 
     it('pasteEntries with no caret placed since mount lands at the end — no anchor', async () => {
       const host = wyHost()
-      host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
+      host.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
       const { s } = mountPaste(host, 'doc-1')
       await expect(s.pasteEntries(ENTRIES)).resolves.toBe('block')
-      expect(host.provider.paste).toHaveBeenCalledWith({ kind: 'place', entries: ENTRIES }, undefined)
+      expect(host.paste).toHaveBeenCalledWith({ kind: 'place', entries: ENTRIES }, undefined)
       expect(host.peekInsertAnchorForBlock).not.toHaveBeenCalled()
     })
 
     it('pasteEntries once the editor has held focus follows the caret block, consuming its anchor', async () => {
       const anchor = { id: 'p-1' }
       const host = wyHost({ peekInsertAnchorForBlock: vi.fn(() => ({ afterBlockId: 'b1', anchor })) })
-      host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
+      host.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
       const { s, ed } = mountPaste(host, 'doc-1')
       ed.view.dom.dispatchEvent(new Event('focusin'))
       await s.pasteEntries(ENTRIES)
-      expect(host.provider.paste).toHaveBeenCalledWith({ kind: 'place', entries: ENTRIES }, 'b1')
+      expect(host.paste).toHaveBeenCalledWith({ kind: 'place', entries: ENTRIES }, 'b1')
       expect(host.consumeInsertAnchor).toHaveBeenCalledWith(anchor)
     })
 
@@ -1878,12 +1897,12 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
 
     it('a drop carrying the asset type pastes its entries after the boundary block, at the boundary', async () => {
       const host = wyHost()
-      host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
+      host.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
       const { ed, props } = mountPaste(host, 'doc-1')
       const event = assetDrag(ed)
       expect(props.handleDrop({}, event, null, false)).toBe(true)
       expect(event.preventDefault).toHaveBeenCalled()
-      expect(host.provider.paste).toHaveBeenCalledWith({ kind: 'place', entries: ENTRIES }, 'b1')
+      expect(host.paste).toHaveBeenCalledWith({ kind: 'place', entries: ENTRIES }, 'b1')
       expect(host.peekInsertAnchorAt).not.toHaveBeenCalled()
     })
 
@@ -1909,12 +1928,12 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       const anchor = { id: 'p-1' }
       const host = wyHost({ peekInsertAnchorForBlock: vi.fn(() => ({ afterBlockId: 'b-3', anchor })) })
       const frag = '<a href="https://example.com">Example Domain</a>'
-      host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'content', content: frag }))
+      host.paste.mockReturnValue(Promise.resolve({ outcome: 'content', content: frag }))
       const { s, ed } = mountPaste(host, 'doc-1')
 
       await expect(s.insertLink('https://example.com')).resolves.toBe(true)
 
-      expect(host.provider.paste).toHaveBeenCalledWith(
+      expect(host.paste).toHaveBeenCalledWith(
         { kind: 'smart', entries: [{ mimeType: 'text/plain', content: 'https://example.com' }] }, 'b-3')
       expect(ed.view.pasteHTML).toHaveBeenCalledWith(frag)
       // Inline insert into the caret's own paragraph — the block anchor is untouched.
@@ -1924,7 +1943,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     it('an outcome:block URL (an image) becomes that BLOCK — the pipeline decides, this rung does not second-guess it', async () => {
       const anchor = { id: 'p-1' }
       const host = wyHost({ peekInsertAnchorForBlock: vi.fn(() => ({ afterBlockId: 'b-3', anchor })) })
-      host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'block', kind: 'smart-image', id: 'si-1' }))
+      host.paste.mockReturnValue(Promise.resolve({ outcome: 'block', kind: 'smart-image', id: 'si-1' }))
       const { s, ed } = mountPaste(host, 'doc-1')
 
       await expect(s.insertLink('https://example.com/cat.png')).resolves.toBe(true)
@@ -1934,7 +1953,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
 
     it('outcome:none pastes the bare URL natively (the degraded outcome a paste of it gives)', async () => {
       const host = wyHost({ peekInsertAnchorForBlock: vi.fn(() => ({ afterBlockId: 'b-0', anchor: null })) })
-      host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'none' }))
+      host.paste.mockReturnValue(Promise.resolve({ outcome: 'none' }))
       const { s, ed } = mountPaste(host, 'doc-1')
 
       await expect(s.insertLink('https://example.com')).resolves.toBe(false)
@@ -1944,7 +1963,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
 
     it('a failed round-trip resolves false and inserts NOTHING (no title-less fallback anchor)', async () => {
       const host = wyHost()
-      host.provider.paste.mockReturnValue(Promise.reject(new Error('offline')))
+      host.paste.mockReturnValue(Promise.reject(new Error('offline')))
       const { s, ed } = mountPaste(host, 'doc-1')
       const err = vi.spyOn(console, 'error').mockImplementation(() => {})
 
@@ -1962,7 +1981,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       const p = mountPaste(wholeContentHost, 'text-1')
       await expect(p.s.insertLink('https://example.com')).resolves.toBe(false)
 
-      expect(host.provider.paste).not.toHaveBeenCalled()
+      expect(host.paste).not.toHaveBeenCalled()
       expect(wholeContentHost.provider.paste).toBeUndefined()
     })
   })
@@ -2174,7 +2193,7 @@ describe('WysiwygSurface — a declined paste is ProseMirror\'s own paste (#193 
     expect(await paste(ed, views)).toBe(true)
     verify(ed)
     // The native replay re-enters handlePaste; Go is still asked exactly once.
-    expect(host.provider.paste).toHaveBeenCalledTimes(1)
+    expect(host.paste).toHaveBeenCalledTimes(1)
   })
 
   // H4: paste as plain text is the clipboard's text/plain, literal: no markdown
@@ -2196,7 +2215,7 @@ describe('WysiwygSurface — a declined paste is ProseMirror\'s own paste (#193 
     expect(types(ed)).toEqual(expectedTypes)
     expect(texts(ed)).toEqual(expectedTexts)
     expect(JSON.stringify(ed.getJSON())).not.toContain('"marks"')
-    expect(host.provider.paste).not.toHaveBeenCalled()
+    expect(host.paste).not.toHaveBeenCalled()
   })
 
   // B5: a cell takes text, never a block. A bare URL is one link over exactly
@@ -2218,7 +2237,7 @@ describe('WysiwygSurface — a declined paste is ProseMirror\'s own paste (#193 
       cellRuns.push(link ? { text: n.text, href: link.attrs.href } : { text: n.text })
     })
     expect(cellRuns).toEqual(runs)
-    expect(host.provider.paste).not.toHaveBeenCalled()
+    expect(host.paste).not.toHaveBeenCalled()
   })
 
   it('A13 over a range spanning a code block: replaced, one undo restores all three', async () => {
@@ -2246,7 +2265,7 @@ describe('WysiwygSurface — a declined paste is ProseMirror\'s own paste (#193 
       const loaded = ed.schema.nodeFromJSON({ type: 'doc', content })
       ed.view.dispatch(ed.state.tr.replaceWith(0, ed.state.doc.content.size, loaded.content).setMeta('addToHistory', false))
       host.peekInsertAnchorForBlock.mockReturnValue({ afterBlockId: 'p1', anchor: { id: 'p2' } })
-      host.provider.paste.mockResolvedValue({ outcome: 'block', kind: 'prose', id: 'srv-1' })
+      host.paste.mockResolvedValue({ outcome: 'block', kind: 'prose', id: 'srv-1' })
       host.consumeInsertAnchor.mockImplementation((anchor, tr) => {
         const step = tr || ed.state.tr
         step.doc.forEach((n, off) => { if (n.attrs.id === anchor.id) step.delete(off, off + n.nodeSize) })

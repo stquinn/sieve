@@ -1,11 +1,12 @@
 // @ts-check
 // chat-provider-adapter.test.js — a chat's provider: its exchanges read as the
-// follower model holds them, and a question asked and the chat named now or by
-// hand as calls on the bound editor and workspace. The read minimum and the feed are
+// follower model holds them, an exchange asked on the host's editor arriving as
+// any block does, and the chat named now or by hand as calls on the bound
+// workspace. The read minimum and the feed are
 // the base adapter's (provider-adapter.test.js).
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { providerRig, fakeServices, change } from './helpers/service-rig.js'
+import { providerRig, change } from './helpers/service-rig.js'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { ChatProviderAdapter } from '../src/static/container/chat-provider-adapter.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
@@ -14,7 +15,6 @@ import { ContractViolation } from '../src/static/contract/sieve-block.js'
 const CHAT = '0198c1a0-0000-7000-8000-0000000000c1'
 const X1 = '0198c1a0-0000-7000-8000-0000000000e1'
 const X2 = '0198c1a0-0000-7000-8000-0000000000e2'
-const CODE = '0198c1a0-0000-7000-8000-0000000000f1'
 
 const prose = (/** @type {string} */ content) => ({ kind: 'prose', attrs: { content } })
 
@@ -29,15 +29,12 @@ function rig() {
   return Object.assign(r, { chat: /** @type {ChatProviderAdapter} */ (r.provider), editor: r.services.editor })
 }
 
-const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
-
 describe('ChatProviderAdapter', () => {
   afterEach(() => vi.restoreAllMocks())
 
-  it('demands a DocumentService and the bound editor, and is read as any provider is, its kind the chat\'s', () => {
+  it('demands the bound workspace, and is read as any provider is, its kind the chat\'s', () => {
     const { documentService } = rig()
-    expect(() => new ChatProviderAdapter(new ContainerModel(CHAT, 'chat'), /** @type {any} */ ({}), fakeServices())).toThrow(ContractViolation)
-    expect(() => new ChatProviderAdapter(new ContainerModel(CHAT, 'chat'), documentService, /** @type {any} */ ({ editor: {} }))).toThrow(ContractViolation)
+    expect(() => new ChatProviderAdapter(new ContainerModel(CHAT, 'chat'), documentService, /** @type {any} */ ({ workspace: {} }))).toThrow(ContractViolation)
     const { chat } = rig()
     expect(chat).toBeInstanceOf(ProviderAdapter)
     expect(chat.getKind()).toBe('chat')
@@ -53,45 +50,20 @@ describe('ChatProviderAdapter', () => {
     expect(Object.isFrozen(exchanges[0].attrs.answer[0])).toBe(true)
   })
 
-  it('a new exchange, folded from what asking returned, and each block of its answer arrive as a note\'s blocks do', async () => {
-    const { chat, model, editor } = rig()
+  it('a new exchange, applied from what asking returned, and each block of its answer arrive as a note\'s blocks do', async () => {
+    const { chat, model, editor, bound } = rig()
     /** @type {any[]} */ const changes = []
     chat.subscribe({ onChanged: (c) => changes.push(c) })
     changes.length = 0
     const X3 = '0198c1a0-0000-7000-8000-0000000000e3'
-    editor.AppendExchange.mockResolvedValueOnce([change.inserted(X3, 'ai-block', { status: 'PENDING', question: [prose('more')] }, -1)])
-    chat.requestAsk([prose('more')])
-    await settle()
+    editor.AppendExchange.mockResolvedValueOnce({ changes: [change.inserted(X3, 'ai-block', { status: 'PENDING', question: [prose('more')] }, -1)] })
+    await bound.editor.AppendExchange(CHAT, [prose('more')])
     model.applyBlockChanged({ uuid: CHAT, block: { id: X3, kind: 'ai-block', attrs: { status: 'PENDING', question: [prose('more')], answer: [prose('one')] } } })
     expect(changes.map((c) => [c.blockIds, c.orderChanged])).toEqual([[[X3], true], [[X3], false]])
     const last = chat.getExchanges().at(-1)
     expect(last?.id).toBe(X3)
     expect(last?.attrs.question).toEqual([prose('more')])
     expect(last?.attrs.answer).toEqual([prose('one')])
-  })
-
-  it('requestAsk appends the question as an exchange, each block as asked, and writes nothing of its own', async () => {
-    const { chat, model, editor } = rig()
-    const before = model.getOrder()
-    chat.requestAsk([prose('first'), { kind: 'code', attrs: { id: CODE, source: 'x := 1', language: 'go' } }])
-    expect(model.getOrder()).toEqual(before)
-    await settle()
-    expect(editor.AppendExchange.mock.calls).toEqual([[CHAT, [
-      { kind: 'prose', attrs: { content: 'first' } },
-      { kind: 'code', attrs: { id: CODE, source: 'x := 1', language: 'go' } },
-    ]]])
-  })
-
-  it.each([
-    ['an empty question', []],
-    ['no list at all', /** @type {any} */ (null)],
-  ])('requestAsk drops %s with a warning, asking nothing', async (_name, question) => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { chat, editor } = rig()
-    chat.requestAsk(question)
-    await settle()
-    expect(editor.AppendExchange).not.toHaveBeenCalled()
-    expect(warn).toHaveBeenCalled()
   })
 
   it.each([

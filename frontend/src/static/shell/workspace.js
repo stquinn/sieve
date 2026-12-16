@@ -118,8 +118,7 @@ export class SieveWorkspace {
    *  opened, for the next presentation to hand the find bar; any presentation takes it */
   #pendingSought = null
 
-  /** @type {DocumentService} the document vocabulary over the bound services,
-   *  folding what a call changed into #feed. */
+  /** @type {DocumentService} the host's document calls over the bound services */
   #documentService
 
   /** @type {ContainerModelFeed} one follower model per open container. The HOST's
@@ -159,7 +158,8 @@ export class SieveWorkspace {
    *  it, its editor the OrderedEditor's */
   #services
 
-  /** @type {OrderedEditor} the bound editor as every call of the page makes it */
+  /** @type {OrderedEditor} the bound editor as every call of the page makes it,
+   *  each answer applied to #feed's model of the container it named */
   #editor
 
   /** @type {boolean} whether the desktop app tells this page of a file drop
@@ -175,11 +175,11 @@ export class SieveWorkspace {
    * @param {import('./service-context.js').ServiceContext} bound the Go services hosting the page
    */
   constructor(bound) {
-    this.#editor = new OrderedEditor(bound.editor)
+    this.#feed = new ContainerModelFeed()
+    this.#editor = new OrderedEditor(bound.editor, this.#feed)
     const services = bound.withEditor(this.#editor.editor)
     this.#services = services
-    this.#feed = new ContainerModelFeed()
-    this.#documentService = new DocumentService(services, this.#feed, this.#editor)
+    this.#documentService = new DocumentService(services, this.#editor)
     this.#commandService = new CommandService(services)
     this.#mentionService = new MentionService(services.workspace)
     this.#inkConnections = new InkConnections(this.#documentService, this.#feed, this.#mentionService, services)

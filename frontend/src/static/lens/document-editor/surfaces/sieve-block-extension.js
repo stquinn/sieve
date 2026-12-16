@@ -89,13 +89,13 @@ import { expandBlock } from '../../../ui/media-lightbox.js'
 import { HeaderBar } from '../../../renderers/header-bar.js'
 import { BlockClipboard } from '../../../renderers/copy-block.js'
 import { SieveBlock } from '../../../contract/sieve-block.js'
-import { INERT_LENS_HOST } from '../../../contract/lens-host.js'
+import { INERT_LENS_HOST, EditorCall } from '../../../contract/lens-host.js'
 import { BlockSelection } from '../block-selection.js'
 import { RetryControl } from '../../../renderers/retry-control.js'
 import { BlockJob } from '../../../renderers/block-job.js'
 import { SieveIcons } from '../../../base/icons.js'
 import { ContextMenu } from '../../../renderers/context-menu.js'
-import { Action } from '../../../generated/bindings/sieve/sieve/block/models.js'
+import { Action, OpType } from '../../../generated/bindings/sieve/sieve/block/models.js'
 import { BlockStatus } from '../../../generated/bindings/sieve/sieve/domain/models.js'
 
 // The SEAM's block constructor for adapters. MODEL-FIRST: the node's id resolves
@@ -428,10 +428,11 @@ class NodeViewRegistry {
   extractionItems({ sourceNode, sourceKind, entries, blockId, sourcePos, sourceRange, extractSourceLabel, editor }) {
     // Capability discovery is a QUERY on the host's editor: which kinds this
     // content could become in the lens's container, answered with offers, never
-    // with document content. A host with no editor (a draft's) offers none.
+    // with document content. A host whose editor detects none (a draft's)
+    // offers none.
     var self = this
     var bound = editor && editor.lensHost && editor.lensHost.editor
-    if (!bound) return Promise.resolve([])
+    if (!bound || typeof bound.DetectExtractions !== 'function') return Promise.resolve([])
     var nested = (entries || []).some(function (en) { return !!(en && en.context && en.context.parentId) })
     return bound.DetectExtractions(editor.uuid, sourceKind, entries || []).then(function (offers) {
       if (!offers || offers.length === 0) return []
@@ -878,9 +879,18 @@ class NodeViewRegistry {
               var host = editorPane.sieveHost
               return (host && host.addressStatus) || null
             },
-            updateAttributes: function (patch) {
+            // Merges `patch` into the block's attrs by an update op on the
+            // host's editor, naming the provider's container; null where
+            // nothing can (an element, or a host that edits nothing).
+            get updateAttributes() {
               var p = blockCtx.provider
-              if (p) p.requestSetBlock(node.attrs.id, patch)
+              var editor = lensHost.editor
+              if (!p || !editor || typeof editor.ApplyOp !== 'function') return null
+              return function (/** @type {Record<string, any>} */ patch) {
+                EditorCall.settle(editor.ApplyOp(p.getUuid(), /** @type {any} */ ({
+                  type: OpType.OpUpdateBlock, blockId: node.attrs.id, kind: kind, attrs: patch,
+                })), 'update of ' + node.attrs.id)
+              }
             },
             refreshHeader: function () { if (renderHeaderBar) renderHeaderBar() },
           }
@@ -932,13 +942,14 @@ class NodeViewRegistry {
               var n = currentNode || node
               var IC = SieveIcons
 
-              // The provider is passed so a menu item can COMMIT a change through
-              // the wall instead of reaching for a window.* global, and getEditor
-              // for the items that need the document uuid.
+              // updateAttributes is passed so a menu item can COMMIT a change
+              // to the block (null where it cannot), and getEditor for the
+              // items that need the document uuid.
               var items = renderer.buildContextMenuItems
                 ? renderer.buildContextMenuItems({
                     node: n, editorPane: editorPane, getPos: getPos,
                     provider: blockCtx.provider,
+                    updateAttributes: blockCtx.updateAttributes,
                     getEditor: blockCtx.getEditor,
                     lensHost: renderOptions.lensHost,
                   })

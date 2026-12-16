@@ -204,14 +204,14 @@ describe('BlockRenderer (the renderer half — APPROVED contract rev 2)', () => 
 
     // Live instance: base verbs reach the editor addressed by block id (the
     // base setContent default maps to the `content` attr).
-    const { provider, services } = providerRig({ blocks: [{ id: 'demo-3', kind: 'demo' }] })
+    const { provider } = providerRig({ blocks: [{ id: 'demo-3', kind: 'demo' }] })
     const host = new FakeLensHost()
     const live = new DemoRenderer(blk({ id: 'demo-3' }), provider, undefined, { lensHost: host })
     live.retry()
     live.setContent('new text')
     await settle()
     expect(host.editor?.RetryBlockJob.mock.calls).toEqual([['doc-1', 'demo-3']])
-    expect(services.editor.ApplyOp.mock.calls).toEqual([
+    expect(host.editor?.ApplyOp.mock.calls).toEqual([
       ['doc-1', { type: 'update-block', blockId: 'demo-3', kind: 'demo', attrs: { content: 'new text' } }],
     ])
   })

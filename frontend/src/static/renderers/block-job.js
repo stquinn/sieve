@@ -3,7 +3,9 @@
 // block named by the uuid of the container it is drawn from and its id, and
 // both verbs called on the host's bound editor (LensHost.editor). The outcome
 // arrives as the block changing; a refusal is logged, never thrown, since both
-// are pressed mid-gesture.
+// are pressed mid-gesture (EditorCall.settle).
+
+import { EditorCall } from '../contract/lens-host.js'
 
 export class BlockJob {
   /** @type {Readonly<import('../contract/lens-host.js').EditorService>} */ #editor
@@ -12,13 +14,14 @@ export class BlockJob {
 
   /**
    * The job of block `block` of container `container`, or null when none can be
-   * run: the host carries no editor, or the block is drawn from no container.
+   * run: the host carries no editor that runs a job, or the block is drawn from
+   * no container.
    * @param {Readonly<import('../contract/lens-host.js').EditorService>|null|undefined} editor
    * @param {string} container @param {string} block
    * @returns {BlockJob|null}
    */
   static of(editor, container, block) {
-    return editor && container && block ? new BlockJob(editor, container, block) : null
+    return editor && typeof editor.RetryBlockJob === 'function' && container && block ? new BlockJob(editor, container, block) : null
   }
 
   /**
@@ -33,13 +36,11 @@ export class BlockJob {
 
   /** Runs the block's job again. */
   retry() {
-    this.#editor.RetryBlockJob(this.#container, this.#block)
-      .catch((err) => console.warn('[block-job] retry refused', this.#container, this.#block, err))
+    EditorCall.settle(this.#editor.RetryBlockJob(this.#container, this.#block), 'retry of ' + this.#block)
   }
 
   /** Stops the block's job, queued or running. */
   stop() {
-    this.#editor.StopBlockJob(this.#container, this.#block)
-      .catch((err) => console.warn('[block-job] stop refused', this.#container, this.#block, err))
+    EditorCall.settle(this.#editor.StopBlockJob(this.#container, this.#block), 'stop of ' + this.#block)
   }
 }

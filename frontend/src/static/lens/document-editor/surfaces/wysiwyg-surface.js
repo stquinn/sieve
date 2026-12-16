@@ -55,6 +55,7 @@ import { ProseText } from './prose-text.js'
 import { ProseLink } from './prose-link.js'
 import { BlockDropTarget } from './block-drop-target.js'
 import { ASSET_DRAG_TYPE } from '../../../contract/container-provider.js'
+import { EditorCall } from '../../../contract/lens-host.js'
 import { BlockIdentity } from '../../../renderers/block-identity.js'
 import { BlockRenderer } from '../../../renderers/block-renderer.js'
 import { ModKey } from '../../../renderers/mod-key.js'
@@ -1159,10 +1160,10 @@ export class WysiwygSurface extends AbstractSurface {
    * @returns {Promise<boolean>} true when Go's content (or block) landed
    */
   insertLink(url) {
-    const provider = this.#pasteProvider()
-    if (!url || !this.#editorPane || !provider) return Promise.resolve(false)
+    const paster = this.#paster()
+    if (!url || !this.#editorPane || !paster) return Promise.resolve(false)
     const peek = this.#host.peekInsertAnchorForBlock()
-    return provider
+    return paster
       .paste({ kind: 'smart', entries: [{ mimeType: 'text/plain', content: url }] }, peek.afterBlockId)
       .then((decision) => {
         if (this.#applyPasteResult(decision, { anchor: peek.anchor }) !== PasteOutcome.OutcomeNothing) return true
@@ -1190,15 +1191,15 @@ export class WysiwygSurface extends AbstractSurface {
     if (!ed || (!text && !html) || caretInReadOnlyRegion(ed)) return Promise.resolve(PasteOutcome.OutcomeNothing)
     const inCell = caretInTableCell(ed)
     if (inCell && ProseLink.pasteURL(ed.view, text)) return Promise.resolve(PasteOutcome.OutcomeNothing)
-    const provider = inCell ? null : this.#pasteProvider()
-    if (!provider) {
+    const paster = inCell ? null : this.#paster()
+    if (!paster) {
       this.#replayNatively(html, text)
       return Promise.resolve(PasteOutcome.OutcomeNothing)
     }
     const entries = [{ mimeType: 'text/plain', content: text }, { mimeType: 'text/html', content: html }]
       .filter((entry) => entry.content)
     const peek = this.#host.peekInsertAnchorForBlock()
-    return provider
+    return paster
       .paste({ kind: 'smart', entries }, peek.afterBlockId)
       .then((decision) => {
         const outcome = this.#applyPasteResult(decision, { anchor: peek.anchor })
@@ -1339,12 +1340,12 @@ export class WysiwygSurface extends AbstractSurface {
    * @returns {Promise<PasteOutcome>}
    */
   pasteEntries(entries) {
-    const provider = this.#pasteProvider()
-    if (!provider || !this.#editorPane || !entries || !entries.length) return Promise.resolve(PasteOutcome.OutcomeNothing)
+    const paster = this.#paster()
+    if (!paster || !this.#editorPane || !entries || !entries.length) return Promise.resolve(PasteOutcome.OutcomeNothing)
     const peek = this.#hasCaret
       ? this.#host.peekInsertAnchorForBlock()
       : { afterBlockId: undefined, anchor: null }
-    return provider
+    return paster
       .paste({ kind: 'place', entries }, peek.afterBlockId)
       .then((decision) => this.#applyPasteResult(decision, { anchor: peek.anchor }))
       .catch((err) => {
@@ -1360,7 +1361,7 @@ export class WysiwygSurface extends AbstractSurface {
    * @returns {boolean} true when the drag is an asset placement
    */
   #trackAssetDrag(view, event) {
-    if (!WysiwygSurface.#carriesAsset(event.dataTransfer) || !this.#pasteProvider()) return false
+    if (!WysiwygSurface.#carriesAsset(event.dataTransfer) || !this.#paster()) return false
     event.preventDefault()
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
     const boundary = BlockDropTarget.boundaryAtCoords(view, event.clientX, event.clientY)
@@ -1378,14 +1379,14 @@ export class WysiwygSurface extends AbstractSurface {
     const ed = this.#editorPane
     if (!ed || !WysiwygSurface.#carriesAsset(event.dataTransfer)) return false
     BlockDropTarget.show(ed.view, null)
-    const provider = this.#pasteProvider()
-    if (!provider) return false
+    const paster = this.#paster()
+    if (!paster) return false
     event.preventDefault()
     let entries = null
     try { entries = JSON.parse(event.dataTransfer?.getData(ASSET_DRAG_TYPE) || 'null') } catch (e) { entries = null }
     const boundary = BlockDropTarget.boundaryAtCoords(ed.view, event.clientX, event.clientY)
     if (!Array.isArray(entries) || !entries.length || !boundary) return true
-    provider.paste({ kind: 'place', entries }, boundary.afterBlockId)
+    paster.paste({ kind: 'place', entries }, boundary.afterBlockId)
       .then((decision) => this.#applyPasteResult(decision, { anchor: null, at: boundary.pos }))
       .catch((err) => { console.error('[wysiwyg-surface] asset drop failed', err) })
     return true
@@ -1396,12 +1397,12 @@ export class WysiwygSurface extends AbstractSurface {
     return !!transfer && Array.from(transfer.types || []).includes(ASSET_DRAG_TYPE)
   }
 
-  /** The container's paste query, or null: null when its provider carries no
-   *  block extension.
+  /** What a paste into the container is asked of (the host's `paste`), or
+   *  null when the host's editor does not paste (`canPaste`).
    *  @returns {any} */
-  #pasteProvider() {
-    const provider = this.#host.provider
-    return (provider && typeof provider.paste === 'function') ? provider : null
+  #paster() {
+    const host = /** @type {any} */ (this.#host)
+    return host.canPaste && typeof host.paste === 'function' ? host : null
   }
 
   /**
@@ -1451,7 +1452,7 @@ export class WysiwygSurface extends AbstractSurface {
     }
 
     // Two shapes leave through Go: gestures the webview can see but not READ.
-    if (this.#pasteProvider()) {
+    if (this.#paster()) {
       // A COPIED FILE the page can name still routes to the NATIVE clipboard
       // read. The list the page read is only the RECOGNISER; Go asks GTK itself.
       if (WysiwygSurface.#localFileURIs(event.clipboardData) !== null) {
@@ -1466,7 +1467,7 @@ export class WysiwygSurface extends AbstractSurface {
       }
     }
 
-    if (this.#pasteProvider()) {
+    if (this.#paster()) {
       var self = this
       if (event.clipboardData && event.clipboardData.items) {
         var promises = []
@@ -1502,9 +1503,9 @@ export class WysiwygSurface extends AbstractSurface {
           if (!sliceData && self.#pasteSlice(readView('sieve/slice'))) return
           var replayHTML = readView('text/html') || html
           var replayText = readView('text/plain') || text
-          var provider = self.#pasteProvider()
-          if (!provider) return
-          provider.paste({ kind: 'smart', entries: ClipboardSlice.withSliceContext(read, sliceData) }, peek.afterBlockId)
+          var paster = self.#paster()
+          if (!paster) return
+          paster.paste({ kind: 'smart', entries: ClipboardSlice.withSliceContext(read, sliceData) }, peek.afterBlockId)
             .then(function (decision) {
               if (self.#applyPasteResult(decision, { anchor: peek.anchor }) === PasteOutcome.OutcomeNothing) {
                 self.#replayNatively(replayHTML, replayText)
@@ -1519,7 +1520,7 @@ export class WysiwygSurface extends AbstractSurface {
       }
     }
 
-    if (!this.#pasteProvider() && /** @type {any} */ (this.#host).takesDraftPaste) {
+    if (!this.#paster() && /** @type {any} */ (this.#host).takesDraftPaste) {
       return this.#offerToDraft(event, html, text)
     }
 
@@ -1588,7 +1589,7 @@ export class WysiwygSurface extends AbstractSurface {
    * @returns {boolean} whether it was pasted as a slice
    */
   #pasteSlice(sliceData) {
-    if (!sliceData || !this.#pasteProvider()) return false
+    if (!sliceData || !this.#paster()) return false
     var slice
     try {
       slice = JSON.parse(sliceData)
@@ -1597,7 +1598,7 @@ export class WysiwygSurface extends AbstractSurface {
       return false
     }
     if (!Array.isArray(slice) || slice.length < 2) return false
-    this.#pasteProvider()
+    this.#paster()
       .paste({ kind: 'slice', slice: slice }, this.#host.insertAnchorForBlock())
       .catch(function (err) { console.error('[wysiwyg-surface] paste-slice failed', err) })
     return true
@@ -1617,9 +1618,9 @@ export class WysiwygSurface extends AbstractSurface {
   #pasteThroughGo(event, label) {
     const peek = this.#host.peekInsertAnchorForBlock()
     event.preventDefault()
-    const provider = this.#pasteProvider()
-    if (!provider) return true // no block extension: paste suppressed, dropped
-    provider.paste({ kind: 'native-clipboard' }, peek.afterBlockId)
+    const paster = this.#paster()
+    if (!paster) return true // no block extension: paste suppressed, dropped
+    paster.paste({ kind: 'native-clipboard' }, peek.afterBlockId)
       .then((decision) => this.#applyPasteResult(decision, { anchor: peek.anchor }))
       .catch((err) => { console.error('[wysiwyg-surface] ' + label + ' failed', err) })
     return true
@@ -1663,7 +1664,7 @@ export class WysiwygSurface extends AbstractSurface {
   #handleSmartDrop(event, slice, moved) {
     if (!event.dataTransfer || !this.#editorPane) return false
     // A container with no block extension has no block tree to drop into.
-    if (!this.#pasteProvider()) return false
+    if (!this.#paster()) return false
     // Internal PM drags are PM's own and never claimed. THE TRAP: `slice` is NOT
     // the discriminator, because PM parses any droppable content into a slice,
     // including an external drop's path text, so gating on it hands every
@@ -1707,7 +1708,7 @@ export class WysiwygSurface extends AbstractSurface {
    * @returns {boolean} whether the drop was placed
    */
   placeFileDrop(x, y) {
-    if (!this.#editorPane || !this.#pasteProvider()) return false
+    if (!this.#editorPane || !this.#paster()) return false
     this.#editorPane.view.dom.dispatchEvent(new Event('dragend'))
     this.#placeDrop(x, y, [])
     return true
@@ -1726,7 +1727,7 @@ export class WysiwygSurface extends AbstractSurface {
     const coords = this.#editorPane.view.posAtCoords({ left: x, top: y })
     const insertPos = coords ? coords.pos : this.#editorPane.state.selection.to
     const peek = this.#host.peekInsertAnchorAt(insertPos)
-    this.#pasteProvider().paste({ kind: 'native-drop', entries: hint }, peek.afterBlockId)
+    this.#paster().paste({ kind: 'native-drop', entries: hint }, peek.afterBlockId)
       .then((decision) => this.#applyPasteResult(decision, { anchor: peek.anchor, at: insertPos }))
       .catch((err) => { console.error('[wysiwyg-surface] native file drop failed', err) })
   }
@@ -2654,30 +2655,45 @@ export class WysiwygSurface extends AbstractSurface {
   }
 
   /**
-   * The ONE place the observer's op batch becomes facade verbs. Emission order is
-   * preserved, so the container sees the tick's creates before its order
-   * statement. A create-block block NAMES ITSELF: the id minted at birth rides in
-   * `attrs.id`, and the anchor is the block it follows — never an index. A surface
-   * with no block-capable provider drops the batch.
+   * The ONE place the observer's op batch becomes the host editor's ApplyOp
+   * calls, on the provider's container. Emission order is preserved, so the
+   * container sees the tick's creates before its order statement. A create-block
+   * block NAMES ITSELF: the id minted at birth rides in `attrs.id`, and the
+   * anchor is the block it follows — never an index. An update is sent under
+   * the kind the model holds. An order may name only what this surface paints,
+   * so it is merged into the model's whole order first (`mergeOrder`); one
+   * naming a block the model does not hold is dropped, and one that changes
+   * nothing is not sent. A surface whose host edits no blocks drops the batch.
    * @param {any[]} ops @param {any[]} curr the top-level blocks this batch was diffed from
    */
   #submitOps(ops, curr) {
     var provider = this.#host.provider
-    if (!provider || typeof provider.requestAddBlock !== 'function') return
+    var editor = this.#host.lensHost && this.#host.lensHost.editor
+    if (!provider || !editor || typeof editor.ApplyOp !== 'function') return
+    var uuid = provider.getUuid()
     for (var i = 0; i < ops.length; i++) {
       var op = ops[i]
+      /** @type {Record<string, any>|null} */
+      var sent = null
       if (op.type === OpType.OpCreateBlock) {
-        var attrs = Object.assign({}, op.attrs, { id: op.blockId })
-        provider.requestAddBlock(op.kind, attrs, this.#anchorBefore(curr, op.index))
+        sent = Object.assign({ type: op.type, blockId: op.blockId, kind: op.kind, attrs: Object.assign({}, op.attrs, { id: op.blockId }) },
+          EditorCall.anchor(this.#anchorBefore(curr, op.index)))
       } else if (op.type === OpType.OpUpdateBlock) {
-        provider.requestSetBlock(op.blockId, op.attrs)
+        var held = provider.getBlock(op.blockId)
+        sent = { type: op.type, blockId: op.blockId, kind: held ? held.kind : op.kind, attrs: op.attrs || {} }
       } else if (op.type === OpType.OpReplaceBlock) {
-        provider.requestReplaceBlock(op.blockId, op.kind, op.attrs)
+        sent = { type: op.type, blockId: op.blockId, kind: op.kind, attrs: op.attrs || {} }
       } else if (op.type === OpType.OpDeleteBlock) {
-        provider.requestRemoveBlock(op.blockId)
+        sent = { type: op.type, blockId: op.blockId }
       } else if (op.type === OpType.OpSetOrder) {
-        provider.requestSetOrder(op.order)
+        var statement = provider.mergeOrder(op.order)
+        if (!statement.held) {
+          console.warn('[wysiwyg-surface] an order naming a block the container does not hold, dropped', Array.from(op.order || []).join(','))
+        } else if (statement.order) {
+          sent = { type: op.type, blockId: '', order: statement.order }
+        }
       }
+      if (sent) EditorCall.settle(editor.ApplyOp(uuid, /** @type {any} */ (sent)), sent.type + ' of ' + (sent.blockId || uuid))
     }
   }
 

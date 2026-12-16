@@ -12,14 +12,15 @@ import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 import { change, marksFound } from './helpers/service-rig.js'
 import '../src/static/renderers/block-renderers.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 const UUID = '0190a0a0-0000-7000-8000-000000000001'
 
 /** A BlockLens presented over a container holding one block of `kind`. */
-async function presented(kind, attrs) {
+async function presented(kind, attrs, lensHost) {
   const model = new ContainerModel(UUID, kind)
   model.applyLoad({ uuid: UUID, blocks: [{ id: UUID, kind: kind, attrs: Object.assign({ id: UUID }, attrs) }] })
-  const lens = new BlockLens(UUID, { provider: new ProviderAdapter(model) })
+  const lens = new BlockLens(UUID, { provider: new ProviderAdapter(model), lensHost })
   const root = document.createElement('div')
   document.body.appendChild(root)
   await lens.presentMode('wysiwyg', root)
@@ -52,19 +53,20 @@ describe('BlockLens', () => {
     expect(root.querySelector('.block-record__title')?.textContent).toBe('after')
   })
 
-  it('is read-only by construction: no capability, and no verb reaches the provider', async () => {
-    const { lens } = await presented('code', { source: 'x := 1' })
+  it('is read-only by construction: no capability, and no verb reaches its host\'s editor', async () => {
+    const lensHost = new FakeLensHost()
+    const { lens } = await presented('code', { source: 'x := 1' }, lensHost)
     expect(lens.getCapabilities()).toEqual({ markdown: false, mentions: false, commands: false, blocks: false, ask: false })
     expect(lens.canEditBlocks).toBe(false)
-    const provider = /** @type {any} */ (lens.provider)
-    for (const verb of ['requestAddBlock', 'requestSetBlock', 'requestRemoveBlock', 'requestReplaceText', 'setContents', 'paste']) {
-      expect(typeof provider[verb]).toBe('undefined')
-    }
+    expect(lens.canPaste).toBe(false)
+    expect(typeof (/** @type {any} */ (lens.provider)).setContents).toBe('undefined')
     lens.createBlock('code', {})
     lens.replaceText({ blockId: UUID }, 'y')
     lens.setRawContent('raw')
     await lens.flushSave()
     expect(await lens.setMode('markdown')).toBe(false)
+    const edits = ['ApplyOp', 'ReplaceText', 'Paste', 'Place', 'PasteSlice', 'Drop', 'Extract', 'AppendExchange']
+    expect(edits.filter((verb) => lensHost.editor[verb].mock.calls.length)).toEqual([])
   })
 
   it('destroy empties the root and stops following the container', async () => {

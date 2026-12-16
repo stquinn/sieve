@@ -9,12 +9,12 @@
 import { Lens } from './lens.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { LensCapability } from '../contract/lens-capabilities.js'
-import { INERT_LENS_HOST } from '../contract/lens-host.js'
+import { INERT_LENS_HOST, EditorCall } from '../contract/lens-host.js'
 import { SelectionModel } from './document-editor/selection-model.js'
 import { AddressStatus } from '../renderers/address-status.js'
 import { ButtonGroup, ToolbarButton, ToolbarPlace, ToolbarSeparator } from '../renderers/toolbar-button.js'
 import { SurfaceEvent } from './abstract-surface.js'
-import { PasteOutcome } from '../generated/bindings/sieve/sieve/block/models.js'
+import { OpType, PasteOutcome } from '../generated/bindings/sieve/sieve/block/models.js'
 
 /**
  * @typedef {import('./abstract-surface.js').AbstractSurface} AbstractSurface
@@ -231,13 +231,14 @@ export class AbstractEditor extends Lens {
   /** Innate abilities narrowed by what this lens was actually given. Called ONCE,
    *  from the constructor, against the options already stored.
    *
-   *  `ask` needs the lens's own `askAi` and a container that can hold the
-   *  exchange it starts: one the lens mints blocks in, or one that takes a
-   *  question as an exchange of its own (`requestAsk`).
+   *  `blocks` needs a host editor that applies a block op. `ask` needs the
+   *  lens's own `askAi` and a container that can hold the exchange it starts:
+   *  one the lens mints blocks in, or a chat, which takes a question as an
+   *  exchange of its own through the host editor's AppendExchange.
    *  @returns {Readonly<LensCapabilities>} */
   #deriveCapabilities() {
     const innate = /** @type {any} */ (this._innateCapabilities)
-    const blocks = !!innate[LensCapability.BLOCKS] && typeof this.provider.requestAddBlock === 'function'
+    const blocks = !!innate[LensCapability.BLOCKS] && typeof this.#lensHost.editor?.ApplyOp === 'function'
     return Object.freeze({
       [LensCapability.MARKDOWN]: !!innate[LensCapability.MARKDOWN],
       [LensCapability.MENTIONS]: !!innate[LensCapability.MENTIONS] && !!this.#mentionService,
@@ -245,7 +246,8 @@ export class AbstractEditor extends Lens {
       [LensCapability.BLOCKS]: blocks,
       [LensCapability.ASK]: !!innate[LensCapability.ASK]
         && typeof (/** @type {any} */ (this)).askAi === 'function'
-        && (blocks || typeof this.provider.requestAsk === 'function'),
+        && (blocks || (typeof (/** @type {any} */ (this.provider)).getExchanges === 'function'
+          && typeof this.#lensHost.editor?.AppendExchange === 'function')),
     })
   }
 
@@ -635,7 +637,7 @@ export class AbstractEditor extends Lens {
   #seedFor(mode) {
     if (this._seedlessModes.includes(mode)) return Promise.resolve(null)
     const editor = this.#lensHost.editor
-    if (!editor) return Promise.reject(new ContractViolation('the host carries no editor to project the container\'s text'))
+    if (typeof editor?.EnterMarkdown !== 'function') return Promise.reject(new ContractViolation('the host carries no editor to project the container\'s text'))
     return editor.EnterMarkdown(this.#uuid)
   }
 
@@ -712,16 +714,18 @@ export class AbstractEditor extends Lens {
    * must reach it before the rewrite is computed — otherwise the echo places
    * text that predates the typing, and the typing is gone.
    *
-   * A container that cannot be written to this way simply does not offer the
-   * verb, the way `setRawContent` treats its own.
+   * A lens that edits no blocks, or one whose host's editor cannot write text
+   * this way, asks nothing.
    * @param {Record<string, any>} mark a mark from `getSelectionContext().textMarks`
    * @param {string} replacement
    */
   replaceText(mark, replacement) {
-    if (!mark || !mark.blockId) return
-    if (typeof this.provider.requestReplaceText !== 'function') return
+    if (!mark || !mark.blockId || !this.canEditBlocks) return
+    const editor = this.#lensHost.editor
+    if (typeof editor?.ReplaceText !== 'function') return
     if (this.#surface) this.#surface.flushPending()
-    this.provider.requestReplaceText(mark.blockId, /** @type {any} */ (mark), replacement)
+    const edit = Object.assign({}, mark, { replacement: String(replacement == null ? '' : replacement) })
+    EditorCall.settle(editor.ReplaceText(this.provider.getUuid(), /** @type {any} */ (edit)), 'text-replace in ' + mark.blockId)
   }
 
   #emitStats() { this.#emitEvent({ type: 'stats', ...this.stats() }) }
@@ -760,13 +764,14 @@ export class AbstractEditor extends Lens {
    * Hands the container the whole raw buffer this lens holds — the whole-content
    * flavour of `flush` — on the host's editor (`UpdateMarkdown`). Deliberately
    * NOT `setContents`: that means "re-parse this", and a half-typed break-glass
-   * buffer must not be re-parsed. A host with no editor keeps nothing.
+   * buffer must not be re-parsed. A host whose editor keeps no buffer keeps
+   * nothing.
    * @param {string} raw
    */
   setRawContent(raw) {
-    const uuid = this.#uuid
-    this.#lensHost.editor?.UpdateMarkdown(uuid, raw || '')
-      .catch((err) => console.warn('[editor] the buffer was not handed over', uuid, err))
+    const editor = this.#lensHost.editor
+    if (typeof editor?.UpdateMarkdown !== 'function') return
+    EditorCall.settle(editor.UpdateMarkdown(this.#uuid, raw || ''), 'hand-over of the buffer of ' + this.#uuid)
   }
 
   /** Pastes a clipboard's text views through the mounted surface's paste path, so
@@ -1060,19 +1065,99 @@ export class AbstractEditor extends Lens {
   }
 
   /**
-   * The ONE create path: asks the container for a new block, anchored after a
+   * The ONE create path: a create op on the host's editor, anchored after a
    * BLOCK ID. Callers pass a stable id or nothing, NEVER a document position.
    * `null` means the front; OMITTED, or a stale or unknown id, appends.
+   * `attrs.id` names a block the lens already drew; omitted, the editor names it.
    * @param {string} kind
-   * @param {object} [attrs]
+   * @param {Record<string, any>} [attrs]
    * @param {string|null} [afterBlockId] — a stable block id, never a position
    */
   createBlock(kind, attrs, afterBlockId) {
     attrs = attrs || {}
     // diagram default: an empty (source-less) diagram opens straight into edit mode.
     if (kind === 'diagram' && !attrs.source) attrs.mode = 'edit'
-    if (!this.canEditBlocks) return
-    this.provider.requestAddBlock(kind, attrs, afterBlockId)
+    if (!this.canEditBlocks || !kind) return
+    const op = Object.assign({ type: OpType.OpCreateBlock, blockId: typeof attrs.id === 'string' ? attrs.id : '', kind: kind, attrs: attrs },
+      EditorCall.anchor(afterBlockId))
+    EditorCall.settle(/** @type {any} */ (this.#lensHost.editor).ApplyOp(this.provider.getUuid(), op), 'create of a ' + kind)
+  }
+
+  /** @returns {boolean} whether a paste into this lens's container is the
+   *  host editor's to make (`paste`): a lens that edits blocks, under a host
+   *  whose editor pastes */
+  get canPaste() { return this.canEditBlocks && typeof this.#lensHost.editor?.Paste === 'function' }
+
+  /**
+   * Asks the host's editor what to make of a clipboard, a drop, or a gesture the
+   * page could not read at all. `payload.kind` says which it is, and which verb
+   * carries it:
+   *
+   *   smart            the entries, to Paste.
+   *   native-drop      a drop that landed: the entries to Drop, which takes the
+   *                    dropped files from the native drop bucket first, else the
+   *                    files the entries name.
+   *   native-clipboard nothing to Paste, which reads the OS clipboard: the page
+   *                    was handed an empty DataTransfer.
+   *   place            the entries to Place, never a smart paste.
+   *   slice            the slice to PasteSlice; it names no block.
+   *
+   * Resolves the decision:
+   *
+   *   block   — Go created one; it is in the model before this resolves.
+   *   content — Go composed a fragment for the caret; the caller inserts it.
+   *   none    — not a Sieve concern; the caller replays the clipboard natively.
+   *
+   * A failed or declined paste, and a host whose editor does not paste
+   * (`canPaste`), resolve `none`, which is the correct instruction rather than a
+   * swallowed failure: the caller's local replay is still the right move.
+   * @param {import('../contract/container-provider.js').PastePayload} payload
+   * @param {string|null|undefined} afterBlockId
+   * @returns {Promise<import('../contract/container-provider.js').PasteDecision>}
+   */
+  paste(payload, afterBlockId) {
+    const editor = this.#lensHost.editor
+    if (!this.canPaste || !editor) return Promise.resolve({ outcome: PasteOutcome.OutcomeNothing })
+    const p = /** @type {Record<string, any>} */ (payload || {})
+    const uuid = this.provider.getUuid()
+    const anchor = EditorCall.anchor(afterBlockId)
+    /** @type {Promise<any>} */
+    let pasted
+    switch (p.kind || 'smart') {
+      case 'slice':
+        pasted = editor.PasteSlice(uuid, anchor, p.slice || []).then(() => ({ result: { outcome: PasteOutcome.OutcomeBlock } }))
+        break
+      case 'place':
+        pasted = editor.Place(uuid, anchor, p.entries || [])
+        break
+      case 'native-clipboard':
+        pasted = editor.Paste(uuid, anchor, [])
+        break
+      case 'native-drop':
+        pasted = editor.Drop(uuid, anchor, p.entries || [])
+        break
+      default:
+        pasted = editor.Paste(uuid, anchor, p.entries || [])
+    }
+    return pasted
+      .then((answer) => AbstractEditor.#decisionOf(answer && answer.result))
+      .catch((e) => {
+        console.warn('[editor] paste did not answer, replaying locally', e)
+        return { outcome: PasteOutcome.OutcomeNothing }
+      })
+  }
+
+  /**
+   * Go's PasteResult as the decision `paste` resolves. `html` is Go's name for
+   * the composed fragment and `content` is the decision's.
+   * @param {Record<string, any>|null|undefined} result
+   * @returns {import('../contract/container-provider.js').PasteDecision}
+   */
+  static #decisionOf(result) {
+    const r = result || {}
+    if (r.outcome === PasteOutcome.OutcomeBlock) return { outcome: PasteOutcome.OutcomeBlock }
+    if (r.outcome === PasteOutcome.OutcomeContent && r.html) return { outcome: PasteOutcome.OutcomeContent, content: r.html }
+    return { outcome: PasteOutcome.OutcomeNothing }
   }
 
   /**
@@ -1159,9 +1244,8 @@ export class AbstractEditor extends Lens {
   flushSave() {
     const s = this.#surface
     if (s) s.flushPending()
-    const uuid = this.#uuid
-    this.#lensHost.editor?.Flush(uuid)
-      .catch((err) => console.warn('[editor] the save did not land', uuid, err))
+    const editor = this.#lensHost.editor
+    if (typeof editor?.Flush === 'function') EditorCall.settle(editor.Flush(this.#uuid), 'save of ' + this.#uuid)
     return Promise.resolve()
   }
 

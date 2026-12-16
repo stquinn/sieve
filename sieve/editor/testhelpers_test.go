@@ -529,8 +529,8 @@ func openNotebook(es *editorService, uuid string) *block.ShadowNotebook {
 }
 
 // idOf is the id of the first block changes holds, with err; "" when none holds a block.
-func idOf(changes Changes, err error) (string, error) {
-	for _, c := range changes {
+func idOf(changed Changed, err error) (string, error) {
+	for _, c := range changed.Changes {
 		if c.Block != nil {
 			return c.Block.ID, err
 		}
@@ -1030,8 +1030,8 @@ func created(es EditorService, uuid, kind string, attrs map[string]interface{}) 
 	if err != nil {
 		return "", "", err
 	}
-	raw, err := changes[0].rawYaml()
-	return changes[0].Block.ID, raw, err
+	raw, err := changes.Changes[0].rawYaml()
+	return changes.Changes[0].Block.ID, raw, err
 }
 
 // held reports whether the person holds container uuid open.

@@ -308,7 +308,12 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   one at a time per container in the order the page made them; each takes the container's uuid
   first) and `ImmediateVerbs` (served as they arrive), every verb in exactly one, and `Ordered()`
   answers the ordered verbs' names by reflecting over `OrderedVerbs`, which is how the page's
-  `OrderedEditor` knows what to queue (`editor_service_test.go` pins both rules). `EditorService` embeds the contracts it fulfils
+  `OrderedEditor` knows what to queue (`editor_service_test.go` pins both rules). A page verb that
+  changes blocks answers what it changed in one spelling, `Changed` (`changes.go`: its `Changes`,
+  in order), as itself (`ApplyOp`, `Extract`, `PasteSlice`, `SetFeature`, `AppendExchange`) or
+  embedded (`Pasted`, `TextReplaced`); a verb that reloads the container answers its `Content`. The
+  page applies the one to its model of the container the call named and reloads it from the other.
+  `EditorService` embeds the contracts it fulfils
   (`domain.Lifecycle`, `notebook.NodeListener`, `notebook.PageJobs`,
   `command.DocumentFiler`). The package's own `FindInspector` and `InspectionEngine` read its open
   containers, so each must be built over the value `NewEditorService` returned, and is set on it after

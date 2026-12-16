@@ -69,20 +69,20 @@ type OrderedVerbs interface {
 	// uniform for every kind, prose included: the one create lifecycle (InitAttrs,
 	// positioned insert, job dispatch). A create carrying no kind is a plain tree
 	// insert. Delete and move are pure tree mutations.
-	ApplyOp(uuid string, op block.BlockOp) (Changes, error)
+	ApplyOp(uuid string, op block.BlockOp) (Changed, error)
 	// Extract applies a recognised action in the open document uuid and returns
 	// the change it made. ActionPaste and ActionExtract, the action "" names,
 	// create a new block directly after sourceID, appended when sourceID is "" or
 	// unknown; ActionTransform and ActionUndoSmartPaste replace sourceID in place,
 	// keeping its id and position. The action is the page's: it is not derived
 	// again here.
-	Extract(uuid, kind string, entries []block.ContentEntry, action block.Action, sourceID string) (Changes, error)
+	Extract(uuid, kind string, entries []block.ContentEntry, action block.Action, sourceID string) (Changed, error)
 	// PasteSlice reconstructs a copied multi-block selection in the open document
 	// uuid, from where anchor names. The slice is an ordered list of per-block
 	// views, each pasted as an ordinary paste is (prose claims its sieve/prose
 	// terminally) and created in order with a fresh id. It returns every block it
 	// made, inserted where it landed; an item that makes no block is skipped.
-	PasteSlice(uuid string, anchor block.Anchor, slice [][]block.ContentEntry) (Changes, error)
+	PasteSlice(uuid string, anchor block.Anchor, slice [][]block.ContentEntry) (Changed, error)
 	// Paste pastes into the open document uuid, where anchor names, and returns
 	// what it did. When the page sent no views it pastes whatever the OS clipboard
 	// holds (NativeClipboardPort), and otherwise the views, matched against the
@@ -153,7 +153,7 @@ type OrderedVerbs interface {
 	// find is switched for the dialog asking, and returns the changes an imperative
 	// its parameters carried made to the container's blocks (find's replace-all).
 	// A feature nothing registers, or one switched for the workspace, is refused.
-	SetFeature(uuid string, feature domain.Feature, enabled bool, parameters map[string]any) (Changes, error)
+	SetFeature(uuid string, feature domain.Feature, enabled bool, parameters map[string]any) (Changed, error)
 	// AppendExchange asks question in the open chat uuid and answers the new
 	// exchange, inserted, as the change it made. The question blocks become,
 	// verbatim and in order, the question elements of a new ai-block, made by the
@@ -164,7 +164,7 @@ type OrderedVerbs interface {
 	// meanwhile, as the next run (ShadowChat.TryDispatch). A question element born
 	// PENDING, at any depth, has its job dispatched then too (dispatchHeld). A chat
 	// that is not open, and a question with no blocks, are refused.
-	AppendExchange(uuid string, question []domain.SieveBlock) (Changes, error)
+	AppendExchange(uuid string, question []domain.SieveBlock) (Changed, error)
 }
 
 // ImmediateVerbs are the verbs served as they arrive, waiting on no other call
@@ -1252,7 +1252,13 @@ func (es *editorService) UpdateMarkdown(uuid, markdown string) error {
 	return nil
 }
 
-func (es *editorService) ApplyOp(uuid string, op block.BlockOp) (Changes, error) {
+func (es *editorService) ApplyOp(uuid string, op block.BlockOp) (Changed, error) {
+	changes, err := es.applyOp(uuid, op)
+	return Changed{Changes: changes}, err
+}
+
+// applyOp is ApplyOp's changes.
+func (es *editorService) applyOp(uuid string, op block.BlockOp) (Changes, error) {
 	switch op.Type {
 	case block.OpCreateBlock:
 		op.Index = es.ResolveAnchor(uuid, op.Anchor)
@@ -1358,7 +1364,7 @@ func (es *editorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 	}
 	c := es.change(uuid, ChangeReplaced, merged)
 	c.Replaces = merged.ID
-	return TextReplaced{Changes: Changes{c}}, nil
+	return TextReplaced{Changed: Changed{Changes: Changes{c}}}, nil
 }
 
 // updateText calls the processor, recovering any panic so a bad processor costs
@@ -1706,8 +1712,9 @@ func (es *editorService) createBlock(uuid, kind, blockID string, overrides map[s
 	return c, nil
 }
 
-func (es *editorService) PasteSlice(uuid string, anchor block.Anchor, slice [][]block.ContentEntry) (Changes, error) {
-	return es.pasteSlice(uuid, slice, es.ResolveAnchor(uuid, anchor))
+func (es *editorService) PasteSlice(uuid string, anchor block.Anchor, slice [][]block.ContentEntry) (Changed, error) {
+	changes, err := es.pasteSlice(uuid, slice, es.ResolveAnchor(uuid, anchor))
+	return Changed{Changes: changes}, err
 }
 
 // pasteSlice is PasteSlice from the top-level index index; block.AppendIndex
@@ -1774,14 +1781,15 @@ func (es *editorService) NewDocument(name, source string, blocks []domain.SieveB
 	return uuid, nil
 }
 
-func (es *editorService) SetFeature(uuid string, feature domain.Feature, enabled bool, parameters map[string]any) (Changes, error) {
+func (es *editorService) SetFeature(uuid string, feature domain.Feature, enabled bool, parameters map[string]any) (Changed, error) {
 	es.mu.RLock()
 	inspection := es.inspection
 	es.mu.RUnlock()
 	if inspection == nil {
-		return nil, fmt.Errorf("feature %q: %w", feature, ErrUnknownFeature)
+		return Changed{}, fmt.Errorf("feature %q: %w", feature, ErrUnknownFeature)
 	}
-	return inspection.SetDocumentFeature(uuid, feature, enabled, parameters)
+	changes, err := inspection.SetDocumentFeature(uuid, feature, enabled, parameters)
+	return Changed{Changes: changes}, err
 }
 
 func (es *editorService) Paste(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted {
@@ -1837,14 +1845,20 @@ func (es *editorService) paste(uuid string, entries []block.ContentEntry, index 
 	if err != nil {
 		logger.Warn("paste: the created block does not serialize", "uuid", uuid, "kind", matchKind, "error", err)
 	}
-	return Pasted{Result: block.PasteBlock(matchKind, blockID, raw), Changes: Changes{c}}
+	return Pasted{Result: block.PasteBlock(matchKind, blockID, raw), Changed: Changed{Changes: Changes{c}}}
 }
 
 func (es *editorService) DetectExtractions(uuid, sourceKind string, entries []block.ContentEntry) []block.SupportedActions {
 	return es.registry.DetectExtractions(sourceKind, es.registry.MaterialiseEntries(uuid, entries))
 }
 
-func (es *editorService) Extract(uuid, kind string, entries []block.ContentEntry, action block.Action, sourceID string) (Changes, error) {
+func (es *editorService) Extract(uuid, kind string, entries []block.ContentEntry, action block.Action, sourceID string) (Changed, error) {
+	changes, err := es.extract(uuid, kind, entries, action, sourceID)
+	return Changed{Changes: changes}, err
+}
+
+// extract is Extract's changes.
+func (es *editorService) extract(uuid, kind string, entries []block.ContentEntry, action block.Action, sourceID string) (Changes, error) {
 	if action == "" {
 		action = block.ActionExtract
 	}
@@ -2218,17 +2232,17 @@ func (es *editorService) chatOf(uuid string) (*ContainerInstance, *block.ShadowC
 	return inst, shadow, nil
 }
 
-func (es *editorService) AppendExchange(uuid string, question []domain.SieveBlock) (Changes, error) {
+func (es *editorService) AppendExchange(uuid string, question []domain.SieveBlock) (Changed, error) {
 	inst, shadow, err := es.chatOf(uuid)
 	if err != nil {
-		return nil, fmt.Errorf("append-exchange: %w", err)
+		return Changed{}, fmt.Errorf("append-exchange: %w", err)
 	}
 	if len(question) == 0 {
-		return nil, fmt.Errorf("append-exchange: chat %s: a question holds at least one block", uuid)
+		return Changed{}, fmt.Errorf("append-exchange: chat %s: a question holds at least one block", uuid)
 	}
 	processor := es.registry.Get(block.KindAIBlock)
 	if processor == nil {
-		return nil, fmt.Errorf("append-exchange: no processor registered for kind %q", block.KindAIBlock)
+		return Changed{}, fmt.Errorf("append-exchange: no processor registered for kind %q", block.KindAIBlock)
 	}
 	elements := make(domain.Elements, len(question))
 	for i, b := range question {
@@ -2242,19 +2256,19 @@ func (es *editorService) AppendExchange(uuid string, question []domain.SieveBloc
 	exchange := domain.SieveBlock{ID: id, Kind: block.KindAIBlock,
 		Attrs: processor.InitAttrs(id, map[string]interface{}{block.QuestionAttr: elements})}
 	if err := shadow.AppendExchange(exchange); err != nil {
-		return nil, fmt.Errorf("append-exchange: %w", err)
+		return Changed{}, fmt.Errorf("append-exchange: %w", err)
 	}
 	if err := inst.functions.save(inst, "exchange-asked"); err != nil {
-		return nil, fmt.Errorf("append-exchange: %w", err)
+		return Changed{}, fmt.Errorf("append-exchange: %w", err)
 	}
 	defer es.dispatchHeld(uuid, id)
 	created, ok := shadow.SnapshotBlock(id)
 	if !ok {
-		return nil, fmt.Errorf("append-exchange: chat %s: exchange %s went before it was returned", uuid, id)
+		return Changed{}, fmt.Errorf("append-exchange: chat %s: exchange %s went before it was returned", uuid, id)
 	}
 	c := es.change(uuid, ChangeInserted, created)
 	c.Index = shadow.IndexOfBlock(id)
-	return Changes{c}, nil
+	return Changed{Changes: Changes{c}}, nil
 }
 
 // Ordered names OrderedVerbs' methods, as reflection reads them off the

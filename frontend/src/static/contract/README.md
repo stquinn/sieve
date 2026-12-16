@@ -10,57 +10,52 @@ Registry formalization (a runtime-checked schema) is explicitly **deferred**
 until the boundary crosses a process; until then `tsc --noEmit --checkJs` is
 the drift-catcher.
 
-## The three traffic classes
+## Model, editor, view
 
-| class | grammar | semantics |
+A provider is the MODEL of one container: what a view reads and hears. It
+carries no verb that edits the container. A view edits on its host's
+`editor` (`LensHost.editor`), naming the provider's uuid, and what the call
+changed is in the provider's model before the call answers; the same change
+reaches every view as `onChanged`, which names what changed and never who
+asked. The host's editor is the bound Go `Editor`, its ordered verbs queued
+per container (`shell/ordered-editor.js`); a draft's host carries the draft's
+own editor, which applies a block op to the draft's model at once.
+
+| traffic | grammar | semantics |
 |---|---|---|
-| reads | `get*`, sync | answered by the nearest follower model; frozen copies, never references |
-| queries | plain name → `Promise` | decisions/offers only, never document content; host-routed |
-| verbs | `request*`, void | Go may decline silently; effects arrive via `onChanged`, which names what changed and never who asked (or, for the host's derived readings, via `onMarksChanged`) |
+| reads | `get*`, `mergeOrder`, sync | answered by the follower model; frozen copies, never references |
+| editor calls | `host.editor.Verb(uuid, …)` → `Promise` | Go may refuse; a view does not wait on one it only states (`EditorCall.settle`), and one whose answer it needs (a paste's decision) reads it |
+| provider verbs | `requestSpellCheck`, a chat's `nameNow` / `rename` | what is not an edit of the container's blocks: spelling on or off for every document, a chat's name |
 
-Rule: void ⇒ `request*`; a `Promise` return ⇒ a plain name (async is already
-visible in the signature, so the prefix would be redundant). `flush` is the
-one deliberate exception — see `container-provider.js`.
+## Editing a block container
 
-## `BlockContainerProvider` — the block-writing vocabulary
+| editor verb | what it says |
+|---|---|
+| `ApplyOp(uuid, op)` | a block op: create (anchored, `EditorCall.anchor`), update by a delta, replace whole, delete, or the order complete |
+| `Paste`, `Place`, `PasteSlice`, `Drop` | what should be made of this clipboard / placed asset / Sieve slice / drop; `AbstractEditor.paste` picks the verb by the `PastePayload`'s kind |
+| `Extract(uuid, targetKind, entries, operation, blockId)` | play back an offer the editor's `DetectExtractions` produced |
+| `ReplaceText(uuid, edit)` | this is what belongs where that mark points |
 
-| member | class | what it says |
-|---|---|---|
-| `requestAddBlock(kind, attrs, afterBlockId?)` | verb | put a new block of this kind into the container, after this one |
-| `requestSetBlock(blockId, patch)` | verb | change this block's state by this delta |
-| `requestRemoveBlock(blockId)` | verb | this block should leave the container |
-| `requestSetOrder(order)` | verb | this is the order the container's children should be in |
-| `requestTransform(blockId, targetKind, operation, entries)` | verb | play back an offer the editor's `DetectExtractions` produced |
-| `requestReplaceText(blockId, anchor, replacement)` | verb | this is what belongs where that mark points |
-| `paste(payload, afterBlockId)` | query | what should be made of this clipboard/drop/gesture? |
-| `flush(blockId, text)` | handoff | here is the in-flight text I have been holding |
+`ReplaceText` is the one edit whose target is not a block but a run inside
+one, and it names that run the way a mark does — quote plus occurrence, never
+a range. Go resolves the anchor in the block's current text, so an edit that
+displaced the run costs nothing and a run since typed over is not written to
+at all.
 
-Removal is a verb of its own rather than a consequence of some larger
-statement about the container's contents: a lens that can delete should not
-have to be able to describe the whole container to say so, and deletion is the
-one mutation that would otherwise have no way to be asked for.
+Order IS stated whole: a set-order op names every child in the order it
+should be in. That is idempotent, it refuses to be half-applied, and it is the
+same statement `order-changed` echoes back. A view names only the children it
+paints, so it reads the whole order first from the provider's `mergeOrder`.
 
-`requestReplaceText` is the one verb whose target is not a block but a run
-inside one, and it names that run the way a mark does — quote plus occurrence,
-never a range. The host resolves the anchor in the block's current text, so an
-edit that displaced the run costs nothing and a run since typed over is not
-written to at all.
-
-Order, by contrast, IS stated whole: `requestSetOrder` names every child in the
-order it should be in. That is idempotent, it refuses to be half-applied, and
-it is the same statement `order-changed` echoes back — complete in both
-directions, one mechanism.
-
-`paste` stays ONE query whose payload is a four-kind data union — `smart`,
-`slice`, `native-drop`, `native-clipboard` — mirroring the wire's own "one
-frame, four kinds". The empty-`DataTransfer` screenshot case is
-`{kind:'native-clipboard'}`: data, not a method.
+A paste is one `PastePayload`, a data union whose kind picks the verb. The
+empty-`DataTransfer` screenshot case is `{kind:'native-clipboard'}`: data, not
+a method.
 
 ## `WholeContentProvider` — the container as text
 
-| member | class | what it says |
-|---|---|---|
-| `setContents(text)` | handoff (async) | this text is the container now — re-parse it |
+| member | what it says |
+|---|---|
+| `setContents(text)` | this text is the container now — re-parse it; resolves once Go has taken it |
 
 A DOCUMENT's provider carries this extension AND the block one: the mode flip
 is one lens speaking both vocabularies about one container. No other
@@ -94,22 +89,19 @@ first keystroke, and it recognises the block's arrival by the plain id it chose.
    the wall is JSON-shaped — it must survive `structuredClone`. No
    ProseMirror types, no DOM nodes, no live object references, in either
    direction.
-3. **Verbs never return results.** A `request*` call's only visible outcome is
-   a later `onChanged`; there is no ack channel in this contract, and no
-   correlation either — a lens is told that A change happened, never that ITS
-   change happened. (Wire-level opId acks are transport plumbing far underneath
-   this wall, where they settle a promise; they do not surface through it.)
+3. **A view never writes to the model.** Its edits are editor calls; the
+   host applies what each answered to the model, and every view reads it back
+   from `onChanged` — a lens is told that A change happened, never that ITS
+   change happened.
 4. **Follower, never leader.** A lens never applies a structural change
-   optimistically — it forwards an intent and waits for Go's echo. The one
-   sanctioned exception is in-flight text (`flush`), which is why `flush` is
-   spelled differently from every verb around it.
+   optimistically: it states the edit and draws what the model then holds.
 
 ## Files
 
 - `container-provider.js` — the business half: `ContainerProvider` (read-only
-  minimum) → `BlockContainerProvider` (adds block verbs + paste/extraction
-  queries + flush) and `WholeContentProvider` (the container-as-text trio a
-  markdown lens and the mode flip speak).
+  minimum) → `BlockContainerProvider` (adds `mergeOrder` and the spelling
+  switch; its edits are the host editor's) and `WholeContentProvider` (the
+  container-as-text handoff a markdown lens and the mode flip speak).
 - `container-update-listener.js` — the inbound channels: `onChanged`
   (post-fold, origin-blind) and the optional `onMarksChanged`, one block's
   complete set of the host's derived text marks. `onChanged` carries nothing
@@ -128,9 +120,9 @@ first keystroke, and it recognises the block's arrival by the plain id it chose.
   stroke added or removed above that seq, the live records, the live page).
 - `chat-container-provider.js` — `ChatContainerProvider`, a chat's provider:
   the read minimum plus `getExchanges()` (every exchange, an ai-block, in
-  order) and `requestAsk(question)` (a list of blocks asked as a new exchange).
-  An exchange's job, like any block's, is run again and stopped through the
-  `LensHost`'s `editor`, not the provider.
+  order) and its naming (`nameNow`, `rename`). A question is asked as a new
+  exchange with the `LensHost`'s `editor` (`AppendExchange`), and an
+  exchange's job, like any block's, is run again and stopped there too.
 - `selection-listener.js` — the one channel that flows the other way: a
   lens's selection/focus/caret advertisement, host-consumed.
 - `lens-host.js` — `LensHost`, what a host hands every lens it mounts and the
@@ -140,11 +132,15 @@ first keystroke, and it recognises the block's arrival by the plain id it chose.
   rejection when Go refuses the file); `editor` is the bound `Editor` the same way, whole (every
   verb, named by its container's uuid; the verbs Go declares ordered are queued per container by
   the host, so a lens calls each as it is and none waits on another it should not, as a Stop does
-  not wait on a save), and null where nothing is called on Go (a draft's host); `tabs` opens an opaque address (`open(address, seek?)`);
+  not wait on a save; what a call changed is in the provider's model before it answers), a
+  draft's own editor in a draft's host (`ApplyOp` alone: a view asks whether a verb is there
+  before calling it), and null where nothing edits; `tabs` opens an opaque address (`open(address, seek?)`);
   `look` is the version of
   the host's look and the `subscribe` / `unsubscribe` signal that what was
   drawn from it is stale; `ask` opens the host's Ask panel; `help` shows its
   shortcuts. `INERT_LENS_HOST` is the host of what is mounted with none, with no `editor`.
+  `EditorCall` is how a view states an editor call it does not wait on (`settle`: a refusal is
+  logged, never thrown at the gesture) and where a new block lands (`anchor`).
 - `lens-capabilities.js` — the words a lens publishes about itself and an
   offerable entry names as its requirement: `markdown`, `mentions`,
   `commands`, `blocks`, and `ask` (the lens can be asked: `askAi` puts a

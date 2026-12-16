@@ -20,7 +20,8 @@
  */
 
 /**
- * What a paste is, as DATA: one query, five kinds.
+ * What a paste is, as DATA: one paste, five kinds, each carried by its own verb
+ * of the host's editor.
  *
  * - `smart`            — a clipboard the page could read; `entries` is it.
  * - `place`            — content the host chose to place (an asset from the
@@ -85,50 +86,32 @@
  */
 
 /**
- * Adds block intents to the read-only minimum. Every `request*` verb is VOID: Go
- * may decline silently, and the only visible effect is a later `onChanged`.
+ * A container whose blocks a lens edits. The provider is the MODEL: it adds no
+ * verb. A lens edits the container on its host's `editor` (LensHost.editor),
+ * naming this provider's uuid — `ApplyOp` to add, change, replace, remove or
+ * order blocks, `Paste` and its siblings for a clipboard or a drop, `Extract`
+ * to play back an offer `DetectExtractions` made, `ReplaceText` to write one
+ * anchored run — and what the call changed reaches every lens as `onChanged`.
  *
- * Anchoring is by BLOCK ID, never an index. `afterBlockId` omitted appends;
- * `null` means the front of the container; an id the container does not hold
- * appends. A block the lens already drew passes the UUIDv7 it minted as
- * `attrs.id`; one it has not drawn omits it.
+ * Anchoring is by BLOCK ID, never an index (EditorCall.anchor): the editor
+ * resolves the anchor against the container it holds, so an id this lens has
+ * not seen yet still travels. A block the lens already drew passes the UUIDv7
+ * it minted as `attrs.id`; one it has not drawn omits it.
  *
- * `requestSetBlock` sends a DELTA under the kind the container holds;
- * `requestReplaceBlock` states a block WHOLE under a kind the lens names, for a
- * block the lens holds as another kind than the container does.
- *
- * `requestSetOrder` states the COMPLETE child order rather than moving one block
- * relative to another, so a duplicate or late request is idempotent.
- *
- * `flush` hands over one block's in-flight text; it does not save. A save, and
- * every other call that forwards to the bound editor with nothing of the page
- * to add, is not a provider member: the lens makes it on its host's `editor`
- * (`Flush`, `DetectExtractions`) naming the container's uuid.
- *
- * `requestReplaceText` writes one anchored run of a block's text — the write the
- * host's marks made possible, where a lens points at text it was shown and says
- * what belongs there instead. The anchor is the MARK, not a range: the host
- * resolves it in the block's current text, so an edit that displaced the run
- * costs nothing and a run that has been typed over is not written to at all. The
- * corrected block arrives as an ordinary `onChanged`, and a run that no longer
- * resolves arrives as nothing.
+ * An order is stated COMPLETE, so a duplicate or late statement is idempotent.
+ * A lens names only what it paints, so `mergeOrder` reads the container's whole
+ * order implied by the children it names: `held` is false when it names a block
+ * the container does not hold, which makes the statement unusable, and `order`
+ * is null when there is nothing to state.
  *
  * Spelling is checked in every document or in none: `isSpellChecked` says
  * which, and `requestSpellCheck` turns it on or off for them all. What it found
  * arrives as the marks of the spelling feature.
  *
  * @typedef {ContainerProvider & {
- *   requestAddBlock: (kind: string, attrs: Record<string, any>, afterBlockId?: string|null) => void,
- *   requestSetBlock: (blockId: string, patch: Record<string, any>) => void,
- *   requestReplaceBlock: (blockId: string, kind: string, attrs: Record<string, any>) => void,
- *   requestRemoveBlock: (blockId: string) => void,
- *   requestSetOrder: (order: ReadonlyArray<string>) => void,
- *   requestTransform: (blockId: string, targetKind: string, operation: string, entries: ContentEntry[]) => void,
- *   requestReplaceText: (blockId: string, anchor: Readonly<import('./container-update-listener.js').SieveTextMark>, replacement: string) => void,
+ *   mergeOrder: (order: ReadonlyArray<string>) => {held: boolean, order: string[]|null},
  *   isSpellChecked: () => boolean,
  *   requestSpellCheck: (checked: boolean) => void,
- *   paste: (payload: PastePayload, afterBlockId: string|null) => Promise<PasteDecision>,
- *   flush: (blockId: string, text: string) => void,
  * }} BlockContainerProvider
  */
 

@@ -153,13 +153,7 @@ function fakeProvider(overrides = {}) {
     // two painting paths.
     subscribe: vi.fn((l) => { listeners.push(l); l.onChanged({ blockIds: order.slice(), orderChanged: true }) }),
     unsubscribe: vi.fn((l) => { const i = listeners.indexOf(l); if (i >= 0) listeners.splice(i, 1) }),
-    requestAddBlock: vi.fn(),
-    requestSetBlock: vi.fn(),
-    requestRemoveBlock: vi.fn(),
-    requestSetOrder: vi.fn(),
-    requestTransform: vi.fn(),
-    paste: vi.fn(() => Promise.resolve({ outcome: 'none' })),
-    flush: vi.fn(),
+    mergeOrder: vi.fn(() => ({ held: true, order: null })),
     setContents: vi.fn(() => Promise.resolve()),
     _order: order,
     _blocks: blocks,
@@ -169,15 +163,13 @@ function fakeProvider(overrides = {}) {
 }
 
 /**
- * A container that speaks whole-content and NOTHING else. The block
- * verbs are absent rather than stubbed: that absence IS the capability
- * declaration a lens reads.
+ * A container read whole: the read minimum and setContents, and no order to
+ * merge. A lens over it built with no host edits no block, because the editor
+ * that would is the host's.
  */
 function wholeContentProvider(overrides = {}) {
   const p = fakeProvider(overrides)
-  for (const verb of ['requestAddBlock', 'requestSetBlock', 'requestRemoveBlock',
-    'requestSetOrder', 'requestTransform',
-    'paste', 'flush']) delete p[verb]
+  delete p.mergeOrder
   return p
 }
 
@@ -259,7 +251,7 @@ function noteRig(uuid = 'n', options = {}) {
   lensHost.editor?.EnterMarkdown.mockResolvedValue('FROM GO')
   const loadContainer = options.loadContainer || vi.fn(() => Promise.resolve({ body: '', scroll: 0 }))
   const ed = new FakeSurfaceNoteEditor(uuid, Object.assign({}, options, { provider, loadContainer, lensHost }))
-  return { ed, provider, editor: lensHost.editor, loadContainer, log: ed.surfaceLog, made: ed.made }
+  return { ed, provider, lensHost, editor: lensHost.editor, loadContainer, log: ed.surfaceLog, made: ed.made }
 }
 
 function makeNote(uuid = 'n', options = {}) { return noteRig(uuid, options).ed }
@@ -2475,10 +2467,10 @@ describe('the wall is the whole surface (issue #96)', () => {
     ed.destroy()
   })
 
-  it('capability is READ off the provider, never declared by the type', () => {
-    // Hand a NoteEditor a whole-content-only container and its block verbs are
-    // simply absent.
-    const ed = makeNote('n', { provider: wholeContentProvider() })
+  it('capability is READ off the host\'s editor, never declared by the type', () => {
+    // Hand a NoteEditor a host with no editor and its block verbs are simply
+    // absent.
+    const ed = makeNote('n', { lensHost: new FakeLensHost({ editor: false }) })
     expect(ed.canEditBlocks).toBe(false)
     expect(() => ed.createBlock('code', {})).not.toThrow()
     ed.destroy()
@@ -2649,7 +2641,7 @@ describe('AbstractEditor.toggleAiBlocks (P2.C)', () => {
 
 describe('AbstractEditor.togglePresentation (#178)', () => {
   function rigWithRoot(mode) {
-    const ed = new FakeSurfaceEditor('u', { provider: fakeProvider() })
+    const ed = new FakeSurfaceEditor('u', { provider: fakeProvider(), lensHost: new FakeLensHost() })
     const root = document.createElement('div')
     ed.presentSurface(mode, root, mode === 'markdown' ? 'x' : null)
     return { ed, root }
@@ -2735,8 +2727,8 @@ describe('ProseMirrorEditor.createBlock (block-id-anchored; the host resolves th
   })
 
   const FakeSurfaceProseMirrorEditor = withFakeSurfaces(withTwoModes(ProseMirrorEditor))
-  function pmRig(provider = fakeProvider()) {
-    return { ed: new FakeSurfaceProseMirrorEditor('u', { provider }), provider }
+  function pmRig(provider = fakeProvider(), lensHost = new FakeLensHost()) {
+    return { ed: new FakeSurfaceProseMirrorEditor('u', { provider, lensHost }), provider, lensHost }
   }
 
   /** A wysiwyg lens whose fake editorPane carries a doc of id-bearing children. */
@@ -2755,58 +2747,124 @@ describe('ProseMirrorEditor.createBlock (block-id-anchored; the host resolves th
     // index 2 — the anchor the caret named, never the index itself.
     const rig = wysiwygEd()
     rig.ed.createBlock('code', {})
-    expect(rig.provider.requestAddBlock).toHaveBeenCalledWith('code', {}, 'b2')
+    expect(rig.lensHost.editor.ApplyOp.mock.calls).toEqual([
+      ['u', { type: 'create-block', blockId: '', kind: 'code', attrs: {}, afterBlockId: 'b2' }],
+    ])
   })
 
   it('defaults attrs to {} when omitted', () => {
     const rig = wysiwygEd()
     rig.ed.createBlock('code')
-    expect(rig.provider.requestAddBlock).toHaveBeenCalledWith('code', {}, expect.anything())
+    expect(rig.lensHost.creates()).toContainEqual(['code', {}, expect.anything()])
   })
 
   it('an EXPLICIT anchor is passed through untouched — no caret is read', () => {
     const rig = wysiwygEd()
     rig.ed.createBlock('code', {}, 'b7')
-    expect(rig.provider.requestAddBlock).toHaveBeenCalledWith('code', {}, 'b7')
+    expect(rig.lensHost.creates()).toContainEqual(['code', {}, 'b7'])
     expect(blockIndexForInsert).not.toHaveBeenCalled()
   })
 
   it('null means the FRONT of the container — a real place, not "wherever"', () => {
     const rig = wysiwygEd()
     rig.ed.createBlock('code', {}, null)
-    expect(rig.provider.requestAddBlock).toHaveBeenCalledWith('code', {}, null)
+    expect(rig.lensHost.creates()).toContainEqual(['code', {}, null])
   })
 
   it('walks BACK past a node with no id — the trailing surface cannot anchor anything', () => {
     const rig = wysiwygEd()
     rig.ed.surface.editorPaneValue.state.doc.child = (i) => (i === 2 ? { attrs: {} } : { attrs: { id: 'b' + i } })
     rig.ed.createBlock('code', {})
-    expect(rig.provider.requestAddBlock).toHaveBeenCalledWith('code', {}, 'b1')
+    expect(rig.lensHost.creates()).toContainEqual(['code', {}, 'b1'])
   })
 
   it('diagram with no source defaults attrs.mode to edit', () => {
     const rig = wysiwygEd()
     rig.ed.createBlock('diagram')
-    expect(rig.provider.requestAddBlock).toHaveBeenCalledWith('diagram', { mode: 'edit' }, expect.anything())
+    expect(rig.lensHost.creates()).toContainEqual(['diagram', { mode: 'edit' }, expect.anything()])
   })
 
   it('diagram WITH a source keeps its attrs (no mode override)', () => {
     const rig = wysiwygEd()
     rig.ed.createBlock('diagram', { source: 'graph TD' })
-    expect(rig.provider.requestAddBlock).toHaveBeenCalledWith('diagram', { source: 'graph TD' }, expect.anything())
+    expect(rig.lensHost.creates()).toContainEqual(['diagram', { source: 'graph TD' }, expect.anything()])
   })
 
   it('markdown mode has no caret to read, so a dialog insert APPENDS', () => {
     const rig = pmRig()
     rig.ed.presentSurface('markdown', document.createElement('div'), 'body')
     expect(() => rig.ed.createBlock('smart-card', { href: 'https://x' })).not.toThrow()
-    expect(rig.provider.requestAddBlock).toHaveBeenCalledWith('smart-card', { href: 'https://x' }, undefined)
+    expect(rig.lensHost.creates()).toContainEqual(['smart-card', { href: 'https://x' }, undefined])
   })
 
-  it('a container with no block extension gets no verb at all', () => {
-    const { ed } = pmRig(wholeContentProvider())
+  it('a lens whose host has no editor sends nothing at all', () => {
+    const { ed } = pmRig(fakeProvider(), new FakeLensHost({ editor: false }))
     expect(() => ed.createBlock('code', {})).not.toThrow()
     ed.destroy()
+  })
+})
+
+// ── AbstractEditor.paste — each paste kind is its own verb of the host's editor ──
+describe('AbstractEditor.paste', () => {
+  const TEXT = [{ mimeType: 'text/plain', content: 'hi' }]
+  const SLICE = [[{ mimeType: 'sieve/prose', content: 'a' }]]
+  const DROPPED = [{ mimeType: 'text/uri-list', content: 'file:///x' }]
+  const VERBS = ['Paste', 'Drop', 'Place', 'PasteSlice']
+
+  /** A lens over container 'u' under a host carrying `editor` (the fake binding by default). @param {any} [editor] */
+  function pasteRig(editor) {
+    const lensHost = new FakeLensHost(editor === undefined ? {} : { editor })
+    return { ed: new FakeSurfaceEditor('u', { provider: fakeProvider(), lensHost }), editor: lensHost.editor }
+  }
+
+  // The payload's kind says which call carries it: the clipboard Sieve could not
+  // read goes as nothing, for Go to read the OS clipboard itself.
+  it.each([
+    ['smart', { kind: 'smart', entries: TEXT }, 'c1', 'Paste', ['u', { afterBlockId: 'c1' }, TEXT]],
+    ['an unnamed kind, as smart', { entries: TEXT }, 'c1', 'Paste', ['u', { afterBlockId: 'c1' }, TEXT]],
+    ['native-drop', { kind: 'native-drop', entries: DROPPED }, null, 'Drop', ['u', { atFront: true }, DROPPED]],
+    ['native-clipboard', { kind: 'native-clipboard' }, 'p2', 'Paste', ['u', { afterBlockId: 'p2' }, []]],
+    ['place', { kind: 'place', entries: TEXT }, undefined, 'Place', ['u', {}, TEXT]],
+    ['slice', { kind: 'slice', slice: SLICE }, 'c1', 'PasteSlice', ['u', { afterBlockId: 'c1' }, SLICE]],
+  ])('carries %s on its own call, the anchor naming the block it follows', async (_, payload, after, verb, args) => {
+    const { ed, editor } = pasteRig()
+    await ed.paste(/** @type {any} */ (payload), after)
+    expect(editor[verb].mock.calls).toEqual([args])
+    for (const other of VERBS) if (other !== verb) expect(editor[other]).not.toHaveBeenCalled()
+  })
+
+  it('answers a slice it pasted as a block made', async () => {
+    const { ed } = pasteRig()
+    expect(await ed.paste({ kind: 'slice', slice: SLICE }, null)).toEqual({ outcome: 'block' })
+  })
+
+  it.each([
+    ['a created block', { outcome: 'block', kind: 'code', id: 'b9', rawYaml: 'kind: code\n' }, { outcome: 'block' }],
+    ['a composed fragment', { outcome: 'content', html: '<a href="x">T</a>' }, { outcome: 'content', content: '<a href="x">T</a>' }],
+    ['nothing Sieve wants', { outcome: 'none' }, { outcome: 'none' }],
+    ['a declined paste', { outcome: 'none', error: 'boom' }, { outcome: 'none' }],
+    ['an answer in no vocabulary at all', { outcome: 'wat' }, { outcome: 'none' }],
+    ['an empty answer', {}, { outcome: 'none' }],
+  ])('maps %s, keeping none of the transport identifiers', async (_name, wire, want) => {
+    const { ed, editor } = pasteRig()
+    editor.Paste.mockResolvedValue({ result: wire, changes: [] })
+    expect(await ed.paste({ entries: [] }, null)).toEqual(want)
+  })
+
+  it('degrades a failure to none, so the caller still replays the clipboard', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { ed, editor } = pasteRig()
+    editor.Paste.mockRejectedValue(new Error('refused'))
+    expect(await ed.paste({ entries: [] }, null)).toEqual({ outcome: 'none' })
+    warn.mockRestore()
+  })
+
+  it('under a host whose editor does not paste, cannot paste and answers none, asking nothing', async () => {
+    const applyOnly = { ApplyOp: vi.fn() }
+    const { ed } = pasteRig(applyOnly)
+    expect(ed.canPaste).toBe(false)
+    expect(await ed.paste({ entries: TEXT }, 'c1')).toEqual({ outcome: 'none' })
+    expect(pasteRig().ed.canPaste).toBe(true)
   })
 })
 
@@ -2860,7 +2918,7 @@ describe('NoteEditor.askAi (the single AI-job seam, pure over context)', () => {
     // The anchor is the context's stable BLOCK ID — no live caret read, and no
     // position: turning that id into one is the host's, through the verb.
     expect(createBlock).toHaveBeenCalledWith('ai-block', { type: 'ASK', question }, 'b1')
-    expect(rig.provider.requestAddBlock).toHaveBeenCalledWith('ai-block', { type: 'ASK', question }, 'b1')
+    expect(rig.lensHost.creates()).toContainEqual(['ai-block', { type: 'ASK', question }, 'b1'])
     expect(flushSave).toHaveBeenCalled()                  // flush BEFORE create
     expect(flushSave.mock.invocationCallOrder[0]).toBeLessThan(createBlock.mock.invocationCallOrder[0])
   })
@@ -2870,7 +2928,7 @@ describe('NoteEditor.askAi (the single AI-job seam, pure over context)', () => {
     const rig = seamRig('wysiwyg')
     vi.mocked(buildAiContext).mockReturnValueOnce({ blockRef: 'pr-a,pr-b', contextLabel: 'Two blocks' })
     await rig.ed.askAi({ type: 'ask', question: 'q' })
-    expect(rig.provider.requestAddBlock.mock.calls[0][1].question).toEqual([
+    expect(rig.lensHost.creates()[0][1].question).toEqual([
       { kind: 'reference', attrs: { uri: 'sieve://u/pr-a', rel: 'target' } },
       { kind: 'reference', attrs: { uri: 'sieve://u/pr-b', rel: 'target' } },
       { kind: 'prose', attrs: { content: 'q' } },
@@ -2882,7 +2940,7 @@ describe('NoteEditor.askAi (the single AI-job seam, pure over context)', () => {
   it('a follow-up begins with a target reference to the parent exchange', async () => {
     const rig = seamRig('wysiwyg', { kind: 'block', ref: 'ai-parent', label: 'Ask AI' })
     await rig.ed.askAi({ type: 'ask', question: 'and then?' })
-    expect(rig.provider.requestAddBlock.mock.calls[0][1].question[0]).toEqual(
+    expect(rig.lensHost.creates()[0][1].question[0]).toEqual(
       { kind: 'reference', attrs: { uri: 'sieve://u/ai-parent', rel: 'target' } })
   })
 
@@ -2903,7 +2961,7 @@ describe('NoteEditor.askAi (the single AI-job seam, pure over context)', () => {
     }
     await rig.ed.askAi({ type: 'ask', question: 'q', context: passed })
     expect(buildAiContext).toHaveBeenCalledWith(passed)
-    const [, attrs, anchor] = rig.provider.requestAddBlock.mock.calls[0]
+    const [, attrs, anchor] = rig.lensHost.creates()[0]
     expect(attrs.question[0].attrs.uri).toBe('sieve://u/co-panel')  // the panel's target, not the live co-live
     expect(anchor).toBe('bPanel')                                   // the panel's anchor, not the live b1
   })
@@ -2929,29 +2987,29 @@ describe('NoteEditor.askAi (the single AI-job seam, pure over context)', () => {
   it('explain: type is EXPLAIN and the list is the target alone', async () => {
     const rig = seamRig('wysiwyg', { kind: 'block', ref: 'pr-1', label: 'Paragraph' })
     await rig.ed.askAi({ type: 'explain', context: rig.ed.getSelectionContext() })
-    expect(rig.provider.requestAddBlock).toHaveBeenCalledWith('ai-block', {
+    expect(rig.lensHost.creates()).toContainEqual(['ai-block', {
       type: 'EXPLAIN',
       question: [{ kind: 'reference', attrs: { uri: 'sieve://u/pr-1', rel: 'target' } }],
-    }, 'b1')
+    }, 'b1'])
   })
 
   it('explain in markdown mode is a NO-OP (no inline target to explain)', async () => {
     const rig = seamRig('markdown', { kind: 'document', ref: '', label: 'Document' })
     await rig.ed.askAi({ type: 'explain', context: rig.ed.getSelectionContext() })
-    expect(rig.provider.requestAddBlock).not.toHaveBeenCalled()
+    expect(rig.lensHost.creates()).toEqual([])
   })
 
   it('ask in markdown mode still asks — no block ids there, so the answer appends', async () => {
     const rig = seamRig('markdown', { kind: 'document', ref: '', label: 'Document' })
     await rig.ed.askAi({ type: 'ask', question: 'q', context: { blockIds: [], blockId: null, target: { kind: 'document', ref: '', label: 'Document' } } })
     // A whole-document target is the CONTAINER's own address — no leaf.
-    expect(rig.provider.requestAddBlock).toHaveBeenCalledWith('ai-block', {
+    expect(rig.lensHost.creates()).toContainEqual(['ai-block', {
       type: 'ASK',
       question: [
         { kind: 'reference', attrs: { uri: 'sieve://u', rel: 'target' } },
         { kind: 'prose', attrs: { content: 'q' } },
       ],
-    }, undefined)
+    }, undefined])
   })
 
   // WHAT WAS ASKED OF IT is read from the document: each ai-block's question as
@@ -2980,7 +3038,7 @@ describe('NoteEditor.askAi (the single AI-job seam, pure over context)', () => {
     const rig = seamRig('wysiwyg', { kind: 'document', ref: '', label: 'Document' })
     vi.mocked(buildAiContext).mockReturnValueOnce({})   // no blockRef
     await rig.ed.askAi({ type: 'ask', question: 'q' })
-    expect(rig.provider.requestAddBlock.mock.calls[0][1].question[0]).toEqual(
+    expect(rig.lensHost.creates()[0][1].question[0]).toEqual(
       { kind: 'reference', attrs: { uri: 'sieve://u', rel: 'target' } })
   })
 
@@ -2990,14 +3048,14 @@ describe('NoteEditor.askAi (the single AI-job seam, pure over context)', () => {
   it('an attached document becomes a reference element declaring attach', async () => {
     const rig = seamRig('wysiwyg', { kind: 'block', ref: 'co-9', label: 'Code Block' })
     await rig.ed.askAi({ type: 'ask', question: 'q', attachments: [{ uri: 'sieve://9f2b', title: 'X' }] })
-    expect(rig.provider.requestAddBlock.mock.calls[0][1].question).toEqual([
+    expect(rig.lensHost.creates()[0][1].question).toEqual([
       { kind: 'reference', attrs: { uri: 'sieve://u/co-9', rel: 'target' } },
       { kind: 'prose', attrs: { content: 'q' } },
       { kind: 'reference', attrs: { uri: 'sieve://9f2b', rel: 'attach', cache: { title: 'X' } } },
     ])
-    rig.provider.requestAddBlock.mockClear()
+    rig.lensHost.editor.ApplyOp.mockClear()
     await rig.ed.askAi({ type: 'ask', question: 'q', attachments: [] })
-    expect(rig.provider.requestAddBlock.mock.calls[0][1].question).toHaveLength(2)
+    expect(rig.lensHost.creates()[0][1].question).toHaveLength(2)
   })
 })
 
@@ -3406,7 +3464,7 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
 
   it.each([
     ['a note', () => makeNote('n'), true, true],
-    ['a chat', () => new ChatLens('chat-1', { provider: fakeProvider({ getExchanges: () => [], requestAsk: vi.fn(), nameNow: vi.fn(), rename: vi.fn() }) }), false, true],
+    ['a chat', () => new ChatLens('chat-1', { provider: fakeProvider({ getExchanges: () => [], nameNow: vi.fn(), rename: vi.fn() }), lensHost: new FakeLensHost() }), false, true],
     ['a container whose kind has no lens of its own', () => new BlockLens('blk-1', { provider: fakeProvider() }), false, false],
   ])('for %s, activeBlockEditor answers only when it can edit blocks and activeAskableLens only when it can be asked', (_label, make, isBlockEditor, isAskable) => {
     const ed = make()
@@ -3711,7 +3769,7 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     services.editor.ApplyOp.mockImplementation((/** @type {string} */ uuid) => { calls.push('apply ' + uuid); return applied.promise })
     services.editor.Flush.mockImplementation((/** @type {string} */ uuid) => { calls.push('flush ' + uuid); return Promise.resolve() })
     services.workspace.CloseTabs.mockImplementation((/** @type {string[]} */ ids) => { calls.push('close ' + ids.join(',')); return Promise.resolve(pageSession(['after-close'])) })
-    tab.editor.flushEdits = () => tab.mount.provider.requestAddBlock('prose', { content: 'typed' })
+    tab.editor.flushEdits = () => { ws.lensHost.editor?.ApplyOp('doc-a', { type: 'create-block', blockId: '', kind: 'prose', attrs: { content: 'typed' } }) }
     const closed = ws.close('doc-a')
     await settle()
     expect(calls).toEqual(['apply doc-a'])

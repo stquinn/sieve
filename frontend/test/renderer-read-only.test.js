@@ -26,13 +26,11 @@ import { FakeInkProvider, exportPage, inkPagesOver, noteAttrs, pen, settle, stro
 
 /** A provider that records every outbound verb it is asked to perform. */
 function spyProvider() {
-  return {
-    calls: /** @type {string[]} */ ([]),
-    getUuid() { return 'c' },
-    requestSetBlock(/** @type {string} */ id, /** @type {any} */ patch) { this.calls.push('set:' + JSON.stringify(patch)) },
-    flush(/** @type {string} */ id, /** @type {string} */ text) { this.calls.push('flush') },
-  }
+  return { getUuid() { return 'c' } }
 }
+
+/** What a renderer under `host` sent through its editor's ApplyOp. @param {FakeLensHost} host */
+const applied = (host) => host.editor.ApplyOp.mock.calls
 
 // A render-mode diagram injects a real <script src> when window.mermaid is
 // absent, and happy-dom fetches it synchronously against no server.
@@ -61,19 +59,20 @@ describe('BlockRenderer — the read-only flag', () => {
     const liveR = new LogRenderer(new SieveBlock('log', { id: 'b1', source: 'a' }), /** @type {any} */ (live), undefined, { lensHost: liveHost })
     liveR.render()
     liveR.toggleNoise(); liveR.setFilter('x'); liveR.retry(); liveR.setContent('y')
-    expect([live.calls.length, liveHost.editor?.RetryBlockJob.mock.calls]).toEqual([3, [['c', 'b1']]])
+    expect([applied(liveHost).length, liveHost.editor?.RetryBlockJob.mock.calls]).toEqual([3, [['c', 'b1']]])
 
     const record = spyProvider()
     const recordHost = new FakeLensHost()
     const recordR = new LogRenderer(new SieveBlock('log', { id: 'b1', source: 'a' }), /** @type {any} */ (record), undefined, { readOnly: true, lensHost: recordHost })
     recordR.render()
     recordR.toggleNoise(); recordR.setFilter('x'); recordR.retry(); recordR.setContent('y')
-    expect([record.calls, recordHost.editor?.RetryBlockJob.mock.calls, recordR.canRetry, recordR.canStop]).toEqual([[], [], false, false])
+    expect([applied(recordHost), recordHost.editor?.RetryBlockJob.mock.calls, recordR.canRetry, recordR.canStop]).toEqual([[], [], false, false])
   })
 
   it.each([
     ['drawn from no container', null, {}],
-    ['under a host with no editor, as a draft\'s is', spyProvider(), { editor: false }],
+    ['under a host with no editor', spyProvider(), { editor: false }],
+    ['under a host whose editor runs no job, as a draft\'s is', spyProvider(), { editor: { ApplyOp: () => Promise.resolve() } }],
   ])('a renderer %s has no job: it cannot retry or stop, and its retry reaches nothing', (_name, provider, host) => {
     const bare = new LogRenderer(new SieveBlock('log', { id: 'b1', source: 'a', status: 'ERROR' }), /** @type {any} */ (provider), undefined, { lensHost: new FakeLensHost(host) })
     expect([bare.job, bare.canRetry, bare.canStop]).toEqual([null, false, false])
@@ -86,7 +85,7 @@ describe('BlockRenderer — the read-only flag', () => {
     const r = new LogRenderer(new SieveBlock('log', { id: 'child-1', source: 'a' }), /** @type {any} */ (record), undefined, { readOnly: true, runsJob: true, lensHost: host })
     r.render()
     r.toggleNoise(); r.setFilter('x'); r.setContent('y'); r.retry()
-    expect([r.canRetry, r.canStop, host.editor?.RetryBlockJob.mock.calls, record.calls]).toEqual([true, false, [['c', 'child-1']], []])
+    expect([r.canRetry, r.canStop, host.editor?.RetryBlockJob.mock.calls, applied(host)]).toEqual([true, false, [['c', 'child-1']], []])
   })
 })
 
@@ -318,8 +317,8 @@ describe('the kinds that honour it', () => {
     const settled = () => new Promise((r) => setTimeout(r, 0))
 
     it('renders the RICH view from the asset processing already produced', async () => {
-      const provider = spyProvider()
-      const renderer = new LogRenderer(new SieveBlock('log', PARSED), /** @type {any} */ (provider), undefined, READ_ONLY)
+      const host = new FakeLensHost()
+      const renderer = new LogRenderer(new SieveBlock('log', PARSED), /** @type {any} */ (spyProvider()), undefined, { ...READ_ONLY, lensHost: host })
       const dom = renderer.render()
       await settled()
 
@@ -330,7 +329,7 @@ describe('the kinds that honour it', () => {
 
       // It RESOLVED what existed and asked for nothing else: no job, no verb.
       expect(fetched).toEqual(['/ui/assets/c/log-l2.json'])
-      expect(provider.calls).toEqual([])
+      expect(applied(host)).toEqual([])
       // The one control that changes the BLOCK is gone.
       expect(dom.querySelector('.log-block__toggle')).toBeNull()
     })
@@ -339,8 +338,8 @@ describe('the kinds that honour it', () => {
     // buttons change how the log is READ, so a record keeps them live — and
     // holds what they say locally, because it has no block of its own to write.
     it('keeps its read affordances live, and writes none of them back', async () => {
-      const provider = spyProvider()
-      const renderer = new LogRenderer(new SieveBlock('log', PARSED), /** @type {any} */ (provider), undefined, READ_ONLY)
+      const host = new FakeLensHost()
+      const renderer = new LogRenderer(new SieveBlock('log', PARSED), /** @type {any} */ (spyProvider()), undefined, { ...READ_ONLY, lensHost: host })
       const dom = renderer.render()
       document.body.appendChild(dom)
       await settled()
@@ -369,21 +368,21 @@ describe('the kinds that honour it', () => {
 
       // And NOTHING was written: no verb out, and the block's own attrs are as
       // they were — the reading lives with the record, not the block.
-      expect(provider.calls).toEqual([])
+      expect(applied(host)).toEqual([])
       expect(PARSED.filter).toBeUndefined()
       expect(PARSED.disabledCols).toBeUndefined()
     })
 
     it('falls back to RAW when nothing was ever produced, and fetches nothing', async () => {
       const bare = { id: 'l3', source: 'WARN a' }
-      const provider = spyProvider()
-      const dom = new LogRenderer(new SieveBlock('log', bare), /** @type {any} */ (provider), undefined, READ_ONLY).render()
+      const host = new FakeLensHost()
+      const dom = new LogRenderer(new SieveBlock('log', bare), /** @type {any} */ (spyProvider()), undefined, { ...READ_ONLY, lensHost: host }).render()
       await settled()
 
       expect(LogRenderer.recordMode(bare)).toBe('raw')
       expect(/** @type {HTMLElement} */ (dom.querySelector('.log-block__explore-area')).style.display).toBe('none')
       expect(fetched).toEqual([])
-      expect(provider.calls).toEqual([])
+      expect(applied(host)).toEqual([])
     })
 
     it('a reference this context cannot resolve is not a rich view to show', async () => {

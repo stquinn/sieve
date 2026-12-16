@@ -88,7 +88,7 @@ environment (see the spec's Problem section — the fullscreen lightbox bug,
 
   Outbound effects flow through the **ContainerTransport** (constructed in the
   Workspace composition root, handed down — contract §service pair): the
-  base's `retry()`/`setContent()` and the protected `_pushAttrs`/`_pushContent`
+  base's `retry()`/`setContent()` and the protected `_pushAttrs`
   route `blockId`-addressed calls to the applier the kind's adapter registers.
   A renderer constructed WITHOUT a service (a scratch/authoring instance) is
   inert — it authors DOM, never effects.
@@ -661,7 +661,7 @@ ranged copy (`clipboard-slice.test.js`), undo and redo (`editor_blockop_test.go`
 
 **Renderer / NodeView split (see "JS Architecture" above; NORMATIVE: the Block Renderer Contract rev 2) — required for any new kind (every existing kind complies):**
 - [ ] Look-and-feel lives in a `BlockRenderer` subclass: base constructor `(block, blockService?, handleBuild?)` (typed `SieveBlock` envelope, never a raw attr map), `build*` region hooks + base `render()`, `update(block)` calling `super.update(block)` FIRST, `destroy()`; zero PM/editor/`window.*`-app-bus imports; state read from `this.block.payload` only (no shadow attr caches)
-- [ ] Outbound effects are SEMANTIC VERBS (core `setMode`/`setContent`/`retry`/`expand`, kind verbs on the subclass) mapping to schema privately via `_pushAttrs`/`_pushContent` — consumers never see an attr name
+- [ ] Outbound effects are SEMANTIC VERBS (core `setMode`/`setContent`/`retry`/`expand`, kind verbs on the subclass) mapping to schema privately via `_pushAttrs` — consumers never see an attr name
 - [ ] `static styles` carries the kind's CSS, using ONLY `--theme-*` vars for colour; moved out of `input.css` in the SAME change (never a separate pass)
 - [ ] NodeView is a thin adapter in `lens/document-editor/surfaces/node-views/`: constructs the renderer from `sieveBlockFor(node[, overlay])` + `ctx.blockService`, claims a live-PM body via `handleBuild` where the kind needs one, registers the v1 applier (unregistered in `destroy`), calls `renderer.update(sieveBlockFor(...))`/`renderer.destroy()`; owns `ignoreMutation`/`selectNode`/`stopEvent`/attr parsing/`buildPlugins` — no look-and-feel logic
 - [ ] Build hooks construct chrome DOM once; `update(block)` patches via `textContent`/`className`/`hidden`/property assignment — never rebuilds skeleton via `innerHTML`; no attrs-derived text is ever concatenated into an `innerHTML` string (injection hazard — see "Build-once/patch-on-update" above)

@@ -25,6 +25,7 @@ import { SpellDecorations, SPELL_MARK_CLASS } from '../src/static/lens/document-
 import { Feature, EditorMode, TextGrain } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { AbstractEditor } from '../src/static/lens/abstract-editor.js'
 import { AbstractSurface } from '../src/static/lens/abstract-surface.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 // The last layer — the lens verb that asks for a correction — pulls in
 // AbstractEditor, and with it the four owner modules that run vendor calls at
@@ -532,36 +533,38 @@ describe('AbstractEditor#replaceText — asking for a correction', () => {
     _createSurface() { return new StubSurface(this.log) }
   }
 
-  /** @param {boolean} [offersTheVerb] */
+  /** @param {boolean} [offersTheVerb] whether the host's editor replaces text */
   function mounted(offersTheVerb = true) {
     /** @type {string[]} */ const log = []
     const provider = /** @type {any} */ ({
       getUuid: () => 'doc-1', getKind: () => 'note', getOrder: () => [], getBlock: () => null,
       subscribe: vi.fn(), unsubscribe: vi.fn(),
     })
-    if (offersTheVerb) provider.requestReplaceText = vi.fn(() => log.push('replace'))
-    const lens = new StubEditor('doc-1', { provider }, log)
+    const editor = offersTheVerb
+      ? { ApplyOp: vi.fn(), ReplaceText: vi.fn(() => { log.push('replace'); return Promise.resolve({ refused: false, changes: [] }) }) }
+      : { ApplyOp: vi.fn() }
+    const lens = new StubEditor('doc-1', { provider, lensHost: new FakeLensHost({ editor }) }, log)
     lens.presentSurface(EditorMode.ModeWysiwyg, document.createElement('div'), '')
-    return { lens, provider, log }
+    return { lens, editor, log }
   }
 
   const aMark = { blockId: 'b1', quote: 'helllo', occurrence: 0, grain: TextGrain.GrainWord, start: 2, end: 8 }
 
   it('FLUSHES the surface before dispatching — typing the observer still holds is not lost to the echo', () => {
-    const { lens, provider, log } = mounted()
+    const { lens, editor, log } = mounted()
     lens.replaceText(aMark, 'hello')
     expect(log).toEqual(['flush', 'replace'])
-    expect(provider.requestReplaceText).toHaveBeenCalledWith('b1', aMark, 'hello')
+    expect(editor.ReplaceText).toHaveBeenCalledWith('doc-1', { ...aMark, replacement: 'hello' })
   })
 
   it('does neither for a mark that names no block', () => {
-    const { lens, provider, log } = mounted()
+    const { lens, editor, log } = mounted()
     lens.replaceText(/** @type {any} */ ({ quote: 'helllo' }), 'hello')
     expect(log).toEqual([])
-    expect(provider.requestReplaceText).not.toHaveBeenCalled()
+    expect(editor.ReplaceText).not.toHaveBeenCalled()
   })
 
-  it('does neither when the container does not offer the verb — nothing to flush for', () => {
+  it('does neither when the host\'s editor does not offer the verb — nothing to flush for', () => {
     const { lens, log } = mounted(false)
     lens.replaceText(aMark, 'hello')
     expect(log).toEqual([])

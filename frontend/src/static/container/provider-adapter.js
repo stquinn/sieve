@@ -46,6 +46,12 @@ export class ProviderAdapter {
   /** @param {string} id @returns {Readonly<import('./container-model.js').BlockNode>|null} */
   getBlock(id) { return this.#model.getBlock(id) }
 
+  /** The container's whole order implied by a statement about some of its
+   *  children (ContainerModel.mergeOrder): a read, which a view makes before it
+   *  states an order to the editor.
+   *  @param {ReadonlyArray<string>} order @returns {{held: boolean, order: string[]|null}} */
+  mergeOrder(order) { return this.#model.mergeOrder(order) }
+
   /** @param {import('./container-model.js').ContainerUpdateListener} listener */
   subscribe(listener) { this.#model.subscribe(listener) }
 

@@ -410,17 +410,15 @@ class FakeSurfaceNoteEditor extends NoteEditor {
   _createSurface(mode) { return new FakeSurface(mode) }
 }
 
-/** A block-capable container, as a document's provider is, spelling checked
+/** A document's container, as a document's provider is, spelling checked
  *  when `spelling` says so. @param {{spelling?: boolean}} [options] */
 function blockProvider({ spelling = false } = {}) {
   let checked = spelling
   return {
     getUuid: () => 'doc-1', getKind: () => 'note', getOrder: () => [], getBlock: () => null,
     subscribe: vi.fn(), unsubscribe: vi.fn(),
-    requestAddBlock: vi.fn(), requestSetBlock: vi.fn(), requestRemoveBlock: vi.fn(),
-    requestSetOrder: vi.fn(), requestTransform: vi.fn(), requestPersist: vi.fn(),
+    mergeOrder: vi.fn(() => ({ held: true, order: null })),
     getContents: vi.fn(() => Promise.resolve('the body')), setContents: vi.fn(() => Promise.resolve()), flushContents: vi.fn(),
-    paste: vi.fn(() => Promise.resolve()),
     isSpellChecked: () => checked,
     requestSpellCheck: vi.fn((/** @type {boolean} */ on) => { checked = on }),
   }
@@ -563,12 +561,6 @@ describe("NoteEditor's toolbar", () => {
 // ── NoteEditor's own verbs, the one each of its menus reaches ──────────────────
 
 describe("NoteEditor's verbs", () => {
-  /** A provider without block mutations: a lens over it cannot make blocks. */
-  function proseOnly() {
-    const { requestAddBlock, ...rest } = blockProvider()
-    return rest
-  }
-
   it('ask opens the host\'s Ask panel and asks the AI nothing itself', () => {
     const { editor, lensHost } = shownNote()
     const askAi = vi.spyOn(editor, 'askAi')
@@ -586,27 +578,27 @@ describe("NoteEditor's verbs", () => {
 
   it('attachFile reads the caret\'s anchor before the host\'s picker is asked, then pastes what was picked after it', async () => {
     const picked = { mime: 'application/pdf', data: 'data:application/pdf;base64,AA==', context: { filename: 'a.pdf' } }
-    const { editor, lensHost, provider } = shownNote('wysiwyg', new FakeLensHost({ picked }))
+    const { editor, lensHost } = shownNote('wysiwyg', new FakeLensHost({ picked }))
     /** @type {string[]} */ const order = []
     vi.spyOn(editor, 'captureImageInsert').mockImplementation(() => { order.push('anchor'); return 'b2' })
     lensHost.desktop.PickFile.mockImplementation(() => { order.push('pick'); return Promise.resolve(picked) })
     await editor.attachFile()
-    expect([order, provider.paste.mock.calls]).toEqual([['anchor', 'pick'], [[{ kind: 'smart', entries: [picked] }, 'b2']]])
+    expect([order, lensHost.editor.Paste.mock.calls]).toEqual([['anchor', 'pick'], [['doc-1', { afterBlockId: 'b2' }, [picked]]]])
   })
 
   it('attachFile pastes nothing when the picker is cancelled', async () => {
-    const { editor, provider } = shownNote('wysiwyg', new FakeLensHost({ picked: null }))
+    const { editor, lensHost } = shownNote('wysiwyg', new FakeLensHost({ picked: null }))
     await editor.attachFile()
-    expect(provider.paste).not.toHaveBeenCalled()
+    expect(lensHost.editor.Paste).not.toHaveBeenCalled()
   })
 
   it('attachFile tells the person why a file was refused, and pastes nothing', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
-    const { editor, lensHost, provider } = shownNote()
+    const { editor, lensHost } = shownNote()
     lensHost.desktop.PickFile.mockImplementation(() => Promise.reject(new Error('"huge.pdf" is 30.0 MB, larger than the 25.0 MB limit for an attached file')))
     await editor.attachFile()
-    expect([alert.mock.calls, provider.paste.mock.calls]).toEqual([[['"huge.pdf" is 30.0 MB, larger than the 25.0 MB limit for an attached file']], []])
+    expect([alert.mock.calls, lensHost.editor.Paste.mock.calls]).toEqual([[['"huge.pdf" is 30.0 MB, larger than the 25.0 MB limit for an attached file']], []])
     warn.mockRestore()
     alert.mockRestore()
   })
@@ -621,9 +613,9 @@ describe("NoteEditor's verbs", () => {
   })
 
   it('a lens that cannot make blocks asks for no URL and no file', async () => {
-    const lensHost = new FakeLensHost()
+    const lensHost = new FakeLensHost({ editor: { UpdateMarkdown: vi.fn(() => Promise.resolve()) } })
     const pickFile = lensHost.desktop.PickFile
-    const { editor } = shownNote('wysiwyg', lensHost, /** @type {any} */ (proseOnly()))
+    const { editor } = shownNote('wysiwyg', lensHost)
     editor.insertWebClip()
     editor.insertLinkCard()
     await editor.attachFile()
