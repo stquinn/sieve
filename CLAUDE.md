@@ -54,7 +54,7 @@ This file is in every session's context. **Budget: under 20 KB** (`wc -c CLAUDE.
 | File watcher | `watcher/` |
 | CI / release workflows; bundles; credits | `.forgejo/workflows/` — **`docs/how-to-build-and-release.md`**, `docs/how-to-test-ci-locally.md` |
 | **Editor interaction contract (NORMATIVE)** | `docs/editor-interaction-contract.md` |
-| **Idiomatic JS (NORMATIVE for new JS)** | `docs/how-to-idiomatic-js.md` |
+| **Idiomatic JS (NORMATIVE)** | `docs/how-to-idiomatic-js.md` |
 | How to build a container / add a feature | `docs/how-to-build-a-container.md` |
 | How to build a fenced block | `docs/how-to-intelligent-fenced-blocks.md` (`how-to-sieve-block-framework.md` is STALE) |
 | Feature backlog | `docs/FEATURE-BACKLOG.md` |
