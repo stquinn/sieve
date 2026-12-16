@@ -3,6 +3,7 @@ package radio
 import (
 	"context"
 	"io"
+	"slices"
 	"sync"
 	"time"
 )
@@ -14,11 +15,19 @@ import (
 // Each direction of a link holds what is written to it until it is read, as a radio's buffers do,
 // so a write never waits for the other end to read. Everything that waits in a link waits on a
 // sync.Cond, so a link runs inside a testing/synctest bubble.
+//
+// It is also a radio a test steers: it keeps when each Dial was made, and a Dial can be made to
+// wait for its context (Hold), to fail (Fail), or to open a link that reports another identity
+// (SpeakAs).
 type Memory struct {
-	identity string
-	serve    func(io.ReadWriter) error
+	serve func(io.ReadWriter) error
 
-	mu sync.Mutex
+	mu       sync.Mutex
+	identity string
+	hold     bool
+	fail     error
+	// dialled is when each Dial was made, in order.
+	dialled []time.Time
 	// served are the companion's ends of the links dialled since the last Drop.
 	served []*memoryEnd
 }
@@ -28,15 +37,25 @@ func NewMemory(identity string, serve func(io.ReadWriter) error) *Memory {
 	return &Memory{identity: identity, serve: serve}
 }
 
-// Dial opens a link and starts serving its companion's end. It fails only when ctx has ended,
-// with ctx's error.
+// Dial opens a link and starts serving its companion's end. It fails when ctx has ended, with
+// ctx's error, and with the error Fail set; while Hold is on it waits for ctx to end.
 func (m *Memory) Dial(ctx context.Context) (Link, error) {
+	m.mu.Lock()
+	m.dialled = append(m.dialled, time.Now())
+	identity, hold, fail := m.identity, m.hold, m.fail
+	m.mu.Unlock()
+	if fail != nil {
+		return nil, fail
+	}
+	if hold {
+		<-ctx.Done()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	toCompanion, toSieve := newMemoryStream(), newMemoryStream()
-	ours := &memoryEnd{in: toSieve, out: toCompanion, identity: m.identity}
-	theirs := &memoryEnd{in: toCompanion, out: toSieve, identity: m.identity}
+	ours := &memoryEnd{in: toSieve, out: toCompanion, identity: identity}
+	theirs := &memoryEnd{in: toCompanion, out: toSieve, identity: identity}
 	m.mu.Lock()
 	m.served = append(m.served, theirs)
 	m.mu.Unlock()
@@ -45,6 +64,35 @@ func (m *Memory) Dial(ctx context.Context) (Link, error) {
 		theirs.Close()
 	}()
 	return ours, nil
+}
+
+// Dialled is when each Dial was made, in order.
+func (m *Memory) Dialled() []time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.dialled)
+}
+
+// Hold makes every Dial from now on wait for its context to end, as a scan that finds nothing
+// does, while on is true.
+func (m *Memory) Hold(on bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hold = on
+}
+
+// Fail makes every Dial from now on fail with err; nil makes them open links again.
+func (m *Memory) Fail(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fail = err
+}
+
+// SpeakAs makes every link dialled from now on report identity.
+func (m *Memory) SpeakAs(identity string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.identity = identity
 }
 
 // Drop closes the companion's end of every link dialled so far, as the companion going out of

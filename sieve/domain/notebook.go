@@ -322,7 +322,7 @@ func (m NotebookMeta) seq(key string) uint32 {
 // UUID or repeats an earlier one's is not one of its Pages.
 //
 // Every store mutation returns a new Notebook: a Notebook is stale once it has
-// been passed to NotebookService.Save.
+// been written.
 type Notebook struct {
 	storable store.MetaStorable
 	// meta is the notebook's .meta as it was read, with the facts set since laid
@@ -397,7 +397,9 @@ func (n *Notebook) Name() string { return NotebookMeta(n.meta).Called() }
 
 // AIAbilities are the ability words of what an AI can do with a notebook:
 // transcribe its pages, and name and summarise it.
-func (n *Notebook) AIAbilities() []string { return []string{AbilityTranscribe, AbilityDescribe} }
+func (n *Notebook) AIAbilities() []AbilityWord {
+	return []AbilityWord{AbilityTranscribe, AbilityDescribe}
+}
 
 // Summary is its description's summary (NotebookMeta.Summary).
 func (n *Notebook) Summary() string { return NotebookMeta(n.meta).Summary() }
@@ -490,7 +492,7 @@ func (n *Notebook) Entries() []SieveBlock { return append([]SieveBlock(nil), n.e
 // EditPage applies edit to the page whose id is id, in place, so what edit
 // writes is what the notebook holds; the page keeps its id whatever edit does.
 // It reports whether the notebook holds the page; a page it does not hold is not
-// edited. The change is local until NotebookService.Save.
+// edited. The change is local until the notebook is written.
 func (n *Notebook) EditPage(id string, edit func(*SieveBlock)) bool {
 	at, ok := n.pageAt(id)
 	if !ok {
@@ -504,7 +506,7 @@ func (n *Notebook) EditPage(id string, edit func(*SieveBlock)) bool {
 
 // Rebuild makes pages, in order, the notebook's whole list of page entries. The
 // notebook keeps pages' slice as a copy, and shares their attrs. The change is
-// local until NotebookService.Save.
+// local until the notebook is written.
 func (n *Notebook) Rebuild(pages []SieveBlock) {
 	n.entries = append([]SieveBlock(nil), pages...)
 	n.pages = n.pages[:0]

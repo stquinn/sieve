@@ -57,9 +57,10 @@ var (
 	_ ContainerView = NotebookView{}
 )
 
-// NewShadowNotebook holds nb as the live state of the notebook it is.
-func NewShadowNotebook(nb *domain.Notebook) *ShadowNotebook {
-	s := &ShadowNotebook{uuid: nb.UUID()}
+// NewShadowNotebook holds nb as the live state of the notebook it is, each page
+// read through its kind's processor in registry.
+func NewShadowNotebook(nb *domain.Notebook, registry *Registry) *ShadowNotebook {
+	s := &ShadowNotebook{LiveBlocks: LiveBlocks{registry: registry}, uuid: nb.UUID()}
 	s.hold(nb)
 	return s
 }
@@ -155,12 +156,13 @@ func (s *ShadowNotebook) Adopt(nb *domain.Notebook) ([]NotebookChange, error) {
 
 // TryDispatch claims the run of the block id as LiveBlocks.TryDispatch does,
 // the claim kept to be stored.
-func (s *ShadowNotebook) TryDispatch(id string) (domain.SieveBlock, bool) {
+func (s *ShadowNotebook) TryDispatch(id, job string, deadline time.Time) (domain.SieveBlock, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	claimed, ok := s.claim(id)
+	claimed, ok := s.claim(id, job, deadline)
 	if ok {
-		s.record(pageWrite{block: id, set: map[string]interface{}{"status": BlockStatusDispatched}})
+		s.record(pageWrite{block: id, set: map[string]interface{}{
+			"status": string(domain.BlockStatusDispatched), JobAttr: job, JobDeadlineAttr: claimed.Attrs[JobDeadlineAttr]}})
 	}
 	return claimed, ok
 }
@@ -175,7 +177,7 @@ func (s *ShadowNotebook) Requeue(id string) error {
 	if b == nil {
 		return fmt.Errorf("holds no such block %q", id)
 	}
-	if b.Status() == BlockStatusDispatched {
+	if b.Status() == domain.BlockStatusDispatched {
 		return fmt.Errorf("notebook %s: %q: %w", s.uuid, id, ErrJobRunning)
 	}
 	patch := s.requeued(id)
@@ -220,7 +222,7 @@ func (s *ShadowNotebook) UpdateJobs(threshold time.Duration, running func(id str
 	defer s.mu.Unlock()
 	stuck := s.resetStuck(threshold, running)
 	for _, id := range stuck {
-		s.record(pageWrite{block: id, set: map[string]interface{}{"status": BlockStatusPending}})
+		s.record(pageWrite{block: id, set: map[string]interface{}{"status": string(domain.BlockStatusPending)}})
 	}
 	return stuck
 }
@@ -235,7 +237,7 @@ func (s *ShadowNotebook) record(w pageWrite) {
 	}
 	w.page = top.ID
 	s.unstored = append(s.unstored, w)
-	*top = GlobalRegistry().Steady(*top)
+	*top = s.registry.Steady(*top)
 }
 
 // lay makes w, a write not yet stored, again on the live pages. Caller holds
@@ -244,7 +246,7 @@ func (s *ShadowNotebook) lay(w pageWrite) {
 	for i := range s.Blocks {
 		if s.Blocks[i].ID == w.page {
 			s.write(&s.Blocks[i], w)
-			s.Blocks[i] = GlobalRegistry().Steady(s.Blocks[i])
+			s.Blocks[i] = s.registry.Steady(s.Blocks[i])
 			return
 		}
 	}
@@ -254,7 +256,7 @@ func (s *ShadowNotebook) lay(w pageWrite) {
 func (s *ShadowNotebook) write(page *domain.SieveBlock, w pageWrite) {
 	target := page
 	if w.block != page.ID {
-		if target, _ = GlobalRegistry().Find([]domain.SieveBlock{*page}, w.block); target == nil {
+		if target, _ = s.registry.Find([]domain.SieveBlock{*page}, w.block); target == nil {
 			return
 		}
 	}
@@ -340,19 +342,18 @@ func (s *ShadowNotebook) pageChanges(was, now []domain.SieveBlock) []NotebookCha
 
 // hold makes nb what the shadow holds, its pages migrated as every container's
 // blocks are on load (DocumentMigrator), each page keeping the id the tablet
-// gave it (BlockIdentityMigrator.KeepTopLevel). What the migration changed in a
+// gave it (NewDocumentMigrator, keeping the top-level ids). What the migration changed in a
 // page is kept to be stored, as a write the job protocol made is. Caller holds
 // s.mu, or is the constructor.
 func (s *ShadowNotebook) hold(nb *domain.Notebook) {
-	registry := GlobalRegistry()
 	stored := nb.Pages()
-	pages, _ := DocumentMigrator{Identity: BlockIdentityMigrator{KeepTopLevel: true}}.Migrate(stored, nb.UUID())
+	pages, _ := NewDocumentMigrator(s.registry, true).Migrate(stored, nb.UUID())
 	s.Blocks = make([]domain.SieveBlock, len(pages))
 	for i, page := range pages {
 		if w, changed := s.migrationOf(stored[i], page); changed {
 			s.unstored = append(s.unstored, w)
 		}
-		s.Blocks[i] = registry.Steady(page)
+		s.Blocks[i] = s.registry.Steady(page)
 	}
 	s.name, s.summary, s.meta, s.version = nb.Name(), nb.Summary(), nb.NotebookMeta(), nb.Version()
 	s.held = nb.HeldAssets()
@@ -392,22 +393,24 @@ func (s *ShadowNotebook) SnapshotForJob(blockID string) (domain.SieveBlock, Cont
 	for i := range s.Blocks {
 		pages[i] = s.Blocks[i].Clone()
 	}
-	return target.Clone(), NewNotebookView(s.uuid, s.name, s.summary, pages), true
+	return target.Clone(), NewNotebookView(s.uuid, s.name, s.summary, pages, s.registry), true
 }
 
 // NewNotebookView is the view of the notebook uuid, called name and about
-// summary, holding pages in order.
-func NewNotebookView(uuid, name, summary string, pages []domain.SieveBlock) NotebookView {
-	return NotebookView{ContainerAddressing: ContainerAddressing{UUID: uuid}, Name: name, Summary: summary, Pages: pages}
+// summary, holding pages in order, each read through its kind's processor in
+// registry.
+func NewNotebookView(uuid, name, summary string, pages []domain.SieveBlock, registry *Registry) NotebookView {
+	return NotebookView{ContainerAddressing: ContainerAddressing{UUID: uuid}, Name: name, Summary: summary, Pages: pages, registry: registry}
 }
 
 // NotebookView is an immutable snapshot of a notebook, taken when a job is
 // described: what it is called, what it is about, and its pages in order.
 type NotebookView struct {
 	ContainerAddressing
-	Name    string
-	Summary string
-	Pages   []domain.SieveBlock
+	Name     string
+	Summary  string
+	Pages    []domain.SieveBlock
+	registry *Registry
 }
 
 // Block returns the block the notebook holds under id: a page, or a block a page
@@ -416,7 +419,7 @@ func (v NotebookView) Block(id string) (domain.SieveBlock, bool) {
 	if id == "" {
 		return domain.SieveBlock{}, false
 	}
-	if found, _ := GlobalRegistry().Find(v.Pages, id); found != nil {
+	if found, _ := v.registry.Find(v.Pages, id); found != nil {
 		return *found, true
 	}
 	return domain.SieveBlock{}, false

@@ -10,7 +10,7 @@ import (
 // chatExchange is an ai-block asking question, answered with answer when it is
 // not "".
 func chatExchange(question, answer string) domain.SieveBlock {
-	b := domain.NewSieveBlock(KindAIBlock, "", map[string]interface{}{"status": BlockStatusComplete, "type": "ASK"})
+	b := domain.NewSieveBlock(KindAIBlock, "", map[string]interface{}{"status": string(domain.BlockStatusComplete), "type": "ASK"})
 	b.SetElements(QuestionAttr, domain.Elements{domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": question})})
 	if answer != "" {
 		b.SetElements(AnswerAttr, domain.Elements{domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": answer})})
@@ -19,7 +19,7 @@ func chatExchange(question, answer string) domain.SieveBlock {
 }
 
 func TestChatCodec_RoundTripKeepsOrder(t *testing.T) {
-	codec := NewChatCodec(GlobalRegistry())
+	codec := NewChatCodec(NewRegistry())
 	for _, tc := range []struct {
 		name      string
 		exchanges []domain.SieveBlock
@@ -72,7 +72,7 @@ func TestChatCodec_RoundTripKeepsOrder(t *testing.T) {
 }
 
 func TestChatCodec_Refuses(t *testing.T) {
-	codec := NewChatCodec(GlobalRegistry())
+	codec := NewChatCodec(NewRegistry())
 	prose := domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": "not an exchange"})
 	if _, err := codec.Encode([]domain.SieveBlock{chatExchange("q", ""), prose}); err == nil {
 		t.Error("Encode accepted a prose block as an exchange")

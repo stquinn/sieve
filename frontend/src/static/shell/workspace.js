@@ -1,74 +1,96 @@
 // @ts-check
-// The root of the JS component model: it holds the open Tabs, tracks the active
-// one, and is the composition root that constructs every service and chrome
-// child. Created once at module load and exposed as `window.sieveWorkspace`, the
-// only surviving global.
+// The root of the JS component model: it paints the session Go gives it, mounts
+// the lens of the session's active tab, and is the composition root that
+// constructs every service and chrome child. The page's entry (shell/main.js)
+// builds one over the ServiceContext and exposes it as `window.sieveWorkspace`,
+// the only surviving global.
 
 import { SieveTab } from './tab.js'
 import { MountBinding } from './mount-binding.js'
 import { LensTable } from './lens-table.js'
 import { ContainerModelFeed } from '../container/container-model-feed.js'
-import { ContainerTransport } from '../container/container-transport.js'
 import { DocumentService } from '../container/document-service.js'
 import { ProviderAdapter } from '../container/provider-adapter.js'
-import { WholeContentAdapter } from '../container/whole-content-adapter.js'
 import { BlockProviderAdapter } from '../container/block-provider-adapter.js'
 import { InkProviderAdapter } from '../container/ink-provider-adapter.js'
 import { InkConnections } from '../container/ink-connections.js'
 import { ChatProviderAdapter } from '../container/chat-provider-adapter.js'
 import { NoteEditor } from '../lens/document-editor/note-editor.js'
-import { PromptEditor } from '../lens/prompt/prompt-editor.js'
 import { BlockLens } from '../lens/block/block-lens.js'
 import { DigitalNoteLens } from '../lens/ink/digital-note-lens.js'
 import { LiveInkLens } from '../lens/ink/live-ink-lens.js'
 import { ChatLens } from '../lens/chat/chat-lens.js'
 import { SurfaceIntent } from '../lens/abstract-surface.js'
-import { SpellControl } from './spell-control.js'
-import { WorkspaceService } from './workspace-service.js'
 import { CommandService } from './command-service.js'
 import { MentionService } from './mention-service.js'
 import { DraftPaste } from './draft-paste.js'
 import { InvalidationService } from './invalidation-service.js'
-import { ContainerChange } from '../generated/protocol.js'
+import { ContainerChange } from './service-context.js'
+import { ContainerKind, EditorMode } from '../generated/bindings/sieve/sieve/domain/models.js'
+/** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').ExportFormat} ExportFormat */
+/** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').PageSession} PageSession */
+/** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').PageTab} PageTab */
 import { InkPageDrawer } from './ink-page-drawer.js'
 import { CommandBadges } from './command-badges.js'
 import { AskPanel } from './ask-panel.js'
-import { InsertDialogs } from './insert-dialogs.js'
 import { MacroCatalog } from './macro-catalog.js'
 import { CodeFormattingService } from '../renderers/code-formatting-service.js'
 import { PrettierFormatter } from '../renderers/prettier-formatter.js'
+import { ModKey } from '../renderers/mod-key.js'
 import { FindDialog } from './find-dialog.js'
 import { StatusBar } from './status-bar.js'
 import { SaveStates } from './save-states.js'
 import { SidebarView } from './sidebar-view.js'
 import { AssetPlacement } from './asset-placement.js'
+import { WorkspaceLensHost } from './workspace-lens-host.js'
+import { OrderedEditor } from './ordered-editor.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
-import { TabLabels } from './tab-labels.js'
-import { DesktopBridge } from './desktop-bridge.js'
+import { TabStrip } from './tab-strip.js'
+import { ContainerActions } from './container-actions.js'
+import { RunningJobs } from './running-jobs.js'
+import { JobsStatus } from './jobs-status.js'
+import { FocusDwell } from './focus-dwell.js'
+import { WorkspaceMenus } from './workspace-menus.js'
+import { ContextMenu } from '../renderers/context-menu.js'
+import { EditorContextMenu } from '../lens/document-editor/context-menu.js'
+import { SieveIcons } from '../base/icons.js'
+import * as AppEvent from '../generated/bindings/events/index.js'
 
 /** A document: a block tree that also projects itself as text. */
-const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, channel: true, document: true })
+const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, document: true })
 
 export class SieveWorkspace {
   /** How each container kind is mounted: one line per kind with a lens of its
    *  own, and every other block kind read-only in the fallback lens. */
   static #LENSES = new LensTable(Object.freeze({
-    note: DOCUMENT_MOUNTING,
-    buffer: DOCUMENT_MOUNTING,
-    prompt: Object.freeze({ lens: PromptEditor, provider: WholeContentAdapter, channel: false, document: false }),
-    'digital-note': Object.freeze({ lens: DigitalNoteLens, provider: InkProviderAdapter, channel: true, document: false }),
-    'ink-live': Object.freeze({ lens: LiveInkLens, provider: InkProviderAdapter, channel: true, document: false }),
-    chat: Object.freeze({ lens: ChatLens, provider: ChatProviderAdapter, channel: true, document: false, pinsAskPanel: true }),
-  }), Object.freeze({ lens: BlockLens, provider: ProviderAdapter, channel: true, document: false }))
+    [ContainerKind.KindNote]: DOCUMENT_MOUNTING,
+    [ContainerKind.KindBuffer]: DOCUMENT_MOUNTING,
+    [ContainerKind.NotebookKind]: Object.freeze({ lens: DigitalNoteLens, provider: InkProviderAdapter, document: false }),
+    [ContainerKind.KindLive]: Object.freeze({ lens: LiveInkLens, provider: InkProviderAdapter, document: false }),
+    [ContainerKind.ChatKind]: Object.freeze({ lens: ChatLens, provider: ChatProviderAdapter, document: false, pinsAskPanel: true }),
+  }), Object.freeze({ lens: BlockLens, provider: ProviderAdapter, document: false }))
 
-  /** @type {Map<string, SieveTab>} uuid → Tab */
+  /** @type {Map<string, SieveTab>} uuid → the Tab of each container a lens has been mounted for */
   #tabs = new Map()
 
-  /** @type {SieveTab|null} */
-  #activeTab = null
+  /** @type {SieveTab|null} the tab whose lens is mounted in #tiptap-mount */
+  #shown = null
 
   /** @type {Array<(tab: SieveTab|null) => void>} */
   #activeTabListeners = []
+
+  /** @type {PageSession} the session Go gave the page last, replaced whole by each it gives */
+  #session = Object.freeze({ revision: 0, tabs: [], active: '', panels: /** @type {any} */ ({}), sizes: /** @type {any} */ ({}) })
+
+  /** @type {Promise<void>} the settling of the last session call asked: each is
+   *  made once the one before has settled */
+  #calls = Promise.resolve()
+
+  /** @type {boolean} the workspace has stopped, and asks and takes nothing more */
+  #stopped = false
+
+  /** @type {TabStrip|null} the tab strip, painted from #session */
+  #strip = null
 
   /** @type {Array<(ctx: import('../lens/document-editor/selection-model.js').SelectionContext|null) => void>}
    *  republishes the ACTIVE tab's selection stream only. */
@@ -77,24 +99,14 @@ export class SieveWorkspace {
   /** @type {(() => void)|null} unsubscribe from the ACTIVE tab's onSelectionUpdate */
   #unsubActiveSelection = null
 
-  /** @type {string} the active editor's uuid ('' when torn down). Load-bearing
-   * staleness guard: initEditor sets this synchronously before the async load and
-   * the load's `.then` re-checks it, so a later init supersedes an in-flight load. */
-  #currentUuid = ''
-
-  /** @type {HTMLElement|null} the active editor's mount element. QUIRK PRESERVED
-   * (do NOT "fix"): this is NOT cleared on teardown. */
-  #currentMountEl = null
+  /** @type {HTMLElement|null} the element the shown tab's lens is mounted in */
+  #mountEl = null
 
   /** @type {string|null} last hovered block key — dedup for editor:blockhover. */
   #lastHoverKey = null
 
   /** @type {ReturnType<typeof setTimeout>|null} lazy scroll-persist debounce, for the active tab only */
   #scrollPersistTimer = null
-
-  /** @type {boolean} a deletion took the active tab away, and the next tab strip
-   *  rendered opens the tab it marks active unless something else is mounted by then */
-  #reopenAfterDeletion = false
 
   /** @type {{uuid: string, leaf: string, seek: string|undefined}|null} the leaf `openAddress`
    *  asked revealed in the container it opened, and the text sought there, for the next
@@ -106,26 +118,12 @@ export class SieveWorkspace {
    *  opened, for the next presentation to hand the find bar; any presentation takes it */
   #pendingSought = null
 
-  /** @type {string|null|undefined} the insert anchor `beginFileAttach` captured
-   *  before the file picker blurred the editor, held for `attachFile` to spend.
-   *  `undefined` is "append", as every insert anchor reads it. */
-  #pendingAttachAnchor = undefined
-
-  /** @type {ContainerTransport} the app-wide wire owner, constructed HERE and
-   *  reachable only through the DocumentService composed over it. Never window.*. */
-  #blockService
-
-  /** @type {DocumentService} the document vocabulary, composed over the wire owner
-   *  and the only thing above it the host hands out. */
+  /** @type {DocumentService} the host's document calls over the bound services */
   #documentService
 
   /** @type {ContainerModelFeed} one follower model per open container. The HOST's
    *  data plane: a lens sees only the provider a MountBinding wraps around it. */
   #feed
-
-  /** @type {WorkspaceService} the workspace command plane's transport, shared by
-   *  every tenant. Sibling of #blockService, which owns the document channels. */
-  #workspaceService
 
   /** @type {CommandService} the workspace command plane's slash-command tenant. */
   #commandService
@@ -143,78 +141,90 @@ export class SieveWorkspace {
    *  a wire tenant at all — every formatter it holds runs in the browser. */
   #codeFormattingService
 
-  /** @type {InvalidationService} the plane's push tenant, held only so it stays
-   *  alive: it claims its frames and republishes them as DOM events. */
+  /** @type {InvalidationService} what re-publishes what every view is told as DOM events */
   #invalidationService
 
-  /** @type {InkPageDrawer} the plane's tenant that draws a note's page when the server asks. */
+  /** @type {InkPageDrawer} what draws a note's page when the app asks; held so it stays alive */
   #inkPageDrawer
 
-  /** @type {SpellControl} the workspace's spelling verbs, and the toggle's state. */
-  #spell
+
+  /** @type {WorkspaceLensHost} the LensHost every lens this workspace mounts is handed */
+  #lensHost
 
   /** @type {WorkspaceToolbar} the toolbar, showing the active tab's lens's answer */
   #toolbar
 
-  /** @type {DesktopBridge} the page's one way into the desktop app hosting it */
-  #desktop
+  /** @type {import('./service-context.js').ServiceContext} the page's one way to the Go services hosting
+   *  it, its editor the OrderedEditor's */
+  #services
+
+  /** @type {OrderedEditor} the bound editor as every call of the page makes it,
+   *  each answer applied to #feed's model of the container it named */
+  #editor
 
   /** @type {boolean} whether the desktop app tells this page of a file drop
-   *  (`onFilesDropped`), so an editor places one only when told */
+   *  (`AppFilesDropped`), so an editor places one only when told */
   #nativeFileDrops = false
 
-  /** @type {MacroCatalog} what this host offers a `{` picker: the block kinds,
-   *  plus the URL verbs it owns the dialogs for. Built ONCE — a surface composes
-   *  its own presets onto a read of it, and registers nothing. */
+  /** @type {MacroCatalog} what this host offers a `{` picker: the block kinds
+   *  and the moment. Built ONCE — a lens composes its own entries onto a read of
+   *  it, and registers nothing. */
   #macroCatalog
 
   /**
-   * @param {import('../container/container-transport.js').ContainerTransportOptions} [serviceOptions]
-   *   the ContainerTransport test seams (socketFactory / wsUrlFor). EMPTY in prod.
-   * @param {DesktopBridge} [desktop] the desktop app's verbs
+   * @param {import('./service-context.js').ServiceContext} bound the Go services hosting the page
    */
-  constructor(serviceOptions, desktop = new DesktopBridge()) {
-    this.#desktop = desktop
-    this.#blockService = new ContainerTransport(serviceOptions)
-    this.#documentService = new DocumentService(this.#blockService)
-    this.#feed = new ContainerModelFeed(this.#documentService)
-    this.#workspaceService = new WorkspaceService({ socketFactory: serviceOptions?.socketFactory })
-    this.#commandService = new CommandService(this.#workspaceService, {
-      commands: typeof window !== 'undefined' ? /** @type {any} */ (window).__sieveCommands || [] : [],
-    })
-    this.#mentionService = new MentionService(this.#workspaceService)
-    this.#inkConnections = new InkConnections(this.#documentService, this.#feed, this.#mentionService)
-    this.#draftPaste = new DraftPaste(this.#workspaceService)
+  constructor(bound) {
+    this.#feed = new ContainerModelFeed()
+    this.#editor = new OrderedEditor(bound.editor, this.#feed)
+    const services = bound.withEditor(this.#editor.editor)
+    this.#services = services
+    this.#documentService = new DocumentService(services, this.#editor)
+    this.#commandService = new CommandService(services)
+    this.#mentionService = new MentionService(services.workspace)
+    this.#inkConnections = new InkConnections(this.#documentService, this.#feed, this.#mentionService, services)
+    this.#draftPaste = new DraftPaste(services.editor)
     this.#codeFormattingService = new CodeFormattingService([new PrettierFormatter()])
-    // Constructed with its siblings, and before anything can open the socket
-    // lazily: the server pushes the jobs snapshot the instant a socket connects,
-    // and a tenant registering later would have that first frame dropped.
-    this.#invalidationService = new InvalidationService(this.#workspaceService)
-    this.#inkPageDrawer = new InkPageDrawer(this.#workspaceService)
-    this.#spell = new SpellControl(this.#workspaceService,
-      typeof window !== 'undefined' ? /** @type {any} */ (window).__sieveSpellcheckEnabled !== false : true)
-    this.#macroCatalog = new MacroCatalog(this)
+    this.#invalidationService = new InvalidationService(services.events, services.desktop)
+    this.#saveStates = new SaveStates(services.events)
+    this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
+    this.#lensHost = new WorkspaceLensHost(this, services.desktop, services.editor, typeof document !== 'undefined' ? document : null)
+    this.#macroCatalog = new MacroCatalog()
     this.#toolbar = new WorkspaceToolbar(typeof document !== 'undefined' ? document.getElementById('editor-toolbar') : null)
+    if (typeof document !== 'undefined') {
+      this.#jobs = new JobsStatus(document, services.events).attach()
+      this.#dwell = new FocusDwell(document, (uuid) => {
+        this.#services.workspace.Focus(uuid).catch((err) => console.warn('[workspace] focus failed', uuid, err))
+      })
+      this.#contextMenu = new ContextMenu(document)
+      new EditorContextMenu(this.#documentService.spelling, SieveIcons).register(this.#contextMenu)
+      new WorkspaceMenus(this.#services, this, document).register(this.#contextMenu)
+    }
   }
 
-  get documentService() { return this.#documentService }
+  /** @returns {import('./service-context.js').DesktopBindings} the bound desktop, for the page's scripts that are not modules */
+  get desktop() { return this.#services.desktop }
 
-  /** @returns {DesktopBridge} the desktop app's verbs, for the page's scripts that are not modules */
-  get desktop() { return this.#desktop }
+  /** @returns {import('./service-context.js').WorkspaceBindings} the bound workspace, for the page's scripts that are not modules */
+  get workspace() { return this.#services.workspace }
 
-  get workspaceService() { return this.#workspaceService }
+  /** @returns {import('./service-context.js').LibraryBindings} the bound library, for the page's scripts that are not modules */
+  get library() { return this.#services.library }
+
+  /** @returns {import('./service-context.js').NotebooksBindings} the bound notebooks, for the page's scripts that are not modules */
+  get notebooks() { return this.#services.notebooks }
 
   get commandService() { return this.#commandService }
 
-  get mentionService() { return this.#mentionService }
-
   get draftPaste() { return this.#draftPaste }
-
-  get codeFormattingService() { return this.#codeFormattingService }
 
   get macroCatalog() { return this.#macroCatalog }
 
-  get spell() { return this.#spell }
+  /** @returns {WorkspaceLensHost} the LensHost every lens this workspace mounts is handed */
+  get lensHost() { return this.#lensHost }
+
+  /** @returns {{readonly running: number}} how many AI jobs run now */
+  get jobs() { return this.#jobs || { running: 0 } }
 
   /** @returns {LensTable} which lens and provider each container kind is mounted with */
   static get lensTable() { return SieveWorkspace.#LENSES }
@@ -224,30 +234,29 @@ export class SieveWorkspace {
     return this.#tabs.get(uuid) ?? null
   }
 
-  /** Opens (creates) a Tab for the uuid if not already tracked, marks it active.
-   *  @param {string} uuid @param {string} [kind] the container's kind, as the server stated it
+  /** The Tab of uuid, made when there is none.
+   *  @param {string} uuid @param {string} [kind] the container's kind, as the session states it
    *  @returns {SieveTab} */
-  openTab(uuid, kind) {
-    if (!uuid) throw new Error('SieveWorkspace.openTab: uuid is required')
+  #tabFor(uuid, kind) {
     let tab = this.#tabs.get(uuid)
     if (!tab) {
       tab = new SieveTab(uuid, kind)
       this.#tabs.set(uuid, tab)
-      tab.onHeldEdits(() => this.#markEdited(uuid))
+      tab.onHeldEdits(() => this.#strip?.markEdited(uuid))
     }
-    this.#setActiveTab(tab)
     return tab
   }
 
-  /** Closes the Tab for a uuid. If it was active, activeTab becomes null. The
-   *  Ask panel's draft written for the container goes with it.
+  /** Lets go of everything held for container uuid: its tab's lens and mount,
+   *  the tab itself, and the Ask panel's draft written for it.
    *  @param {string} uuid */
-  closeTab(uuid) {
+  #forget(uuid) {
     const tab = this.#tabs.get(uuid)
     if (tab) {
+      this.#unmount(tab)
       this.#tabs.delete(uuid)
-      if (this.#activeTab === tab) {
-        this.#activeTab = null
+      if (this.#shown === tab) {
+        this.#shown = null
         this.#switchSelectionSource(null)
         this.#notifyActiveTabListeners()
         this.#toolbar.show(null)
@@ -256,40 +265,143 @@ export class SieveWorkspace {
     this.#askPanel?.dropDraft(uuid)
   }
 
-  /** @returns {SieveTab|null} */
-  get activeTab() { return this.#activeTab }
+  /** Whether the session the page holds has a tab of container uuid.
+   *  @param {string} uuid @returns {boolean} */
+  #holds(uuid) { return this.#session.tabs.some((tab) => tab.id === uuid) }
 
-  // These are the ONLY front-end entry points for tab mutation and the tabbar
-  // render. Each is a thin owner over an htmx.ajax call, guards htmx, and returns
-  // its promise.
+  /** @returns {SieveTab|null} the tab whose lens is mounted: the session's active one once it is shown */
+  get activeTab() { return this.#shown }
+
+  /** @returns {PageSession} the session Go gave the page last */
+  get session() { return this.#session }
 
   /**
-   * Opens (or focuses) the container for a uuid, swapping the tabbar. The server
-   * decides what the uuid is, re-renders the strip and OOB-mounts the editor with
-   * the container's kind, whose re-init drives activateDocument — so there is no
-   * client prune here.
-   * @param {string} uuid @returns {Promise<any>}
+   * Asks Go `call`, a session verb, once every session call asked before has
+   * settled, and takes the session it answers. A stopped workspace asks
+   * nothing, and answers null.
+   * @param {() => Promise<PageSession|null|undefined>|null} call
+   * @returns {Promise<PageSession|null>}
+   */
+  #ask(call) {
+    if (this.#stopped) return Promise.resolve(null)
+    const asked = this.#calls.then(() => this.#stopped ? null : call())
+    this.#calls = asked.then(() => undefined, () => undefined)
+    return asked.then((session) => {
+      if (session) this.#take(session)
+      return session || null
+    })
+  }
+
+  /** Asks Go for the session as it stands, and takes it. @returns {Promise<void>} never rejects */
+  #refresh() {
+    return this.#ask(() => this.#services.workspace.Session())
+      .then(() => undefined, (err) => console.warn('[workspace] the session was not read', err))
+  }
+
+  /**
+   * Takes `session` as the page's, replacing the one held, unless it is numbered
+   * no later than the one held (`revision`), which it then leaves: the strip is painted
+   * from it, everything held for a tab it no longer has is let go, and the lens
+   * of its active tab is mounted when another is shown. When its active tab is
+   * shown already, the leaf and the text an opener asked of that tab are handed
+   * to its lens.
+   * @param {PageSession} session
+   */
+  #take(session) {
+    if (this.#stopped || session.revision <= this.#session.revision) return
+    const before = this.#session
+    this.#session = session
+    this.#strip?.paint(session)
+    const active = session.tabs.find((tab) => tab.id === session.active)
+    if (!active) {
+      if (this.#shown) this.initEditor(null, '')
+    } else if (this.#shown?.uuid === active.id) {
+      this.#presentPending(active.id)
+    } else {
+      this.#show(active)
+    }
+    const open = new Set(session.tabs.map((tab) => tab.id))
+    for (const uuid of new Set([...before.tabs.map((tab) => tab.id), ...this.#tabs.keys()])) {
+      if (!open.has(uuid)) this.#forget(uuid)
+    }
+  }
+
+  /**
+   * Mounts the lens of `tab` in a new #tiptap-mount, scrolled to its top, in
+   * place of the one shown.
+   * @param {PageTab} tab
+   */
+  #show(tab) {
+    const el = document.createElement('div')
+    el.id = 'tiptap-mount'
+    el.className = 'editor-panel'
+    el.setAttribute('data-file-drop-target', '')
+    el.dataset.uuid = tab.id
+    el.dataset.mode = tab.mode
+    el.dataset.kind = tab.kind
+    el.style.cssText = 'flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column;'
+    const scroller = document.getElementById('htmx-editor')
+    if (scroller) {
+      document.getElementById('tiptap-mount')?.remove()
+      scroller.prepend(el)
+      scroller.scrollTop = 0
+    }
+    this.initEditor(el, tab.id, tab.mode, tab.kind)
+  }
+
+  /**
+   * Hands the shown lens of container uuid the leaf `openAddress` asked
+   * revealed in it, and the find bar the text `openSought` asked found in it.
+   * @param {string} uuid
+   */
+  #presentPending(uuid) {
+    const reveal = this.#pendingReveal
+    if (reveal && reveal.uuid === uuid) {
+      this.#pendingReveal = null
+      this.#shown?.editor?.reveal(reveal.leaf, reveal.seek)
+    }
+    const sought = this.#pendingSought
+    if (sought && sought.uuid === uuid) {
+      this.#pendingSought = null
+      this.#findDialog?.containerPresented(sought.text)
+    }
+  }
+
+  /**
+   * States to Go that the page shows the tab of uuid, when the session's
+   * active tab is still that one by the time the call is made.
+   * @param {string} uuid @returns {Promise<void>} never rejects
+   */
+  #activate(uuid) {
+    return this.#ask(() => this.#session.active === uuid ? this.#services.workspace.Activate(uuid) : null)
+      .then(() => undefined, (err) => console.warn('[workspace] the tab shown was not stated', uuid, err))
+  }
+
+  // Each tab verb asks Go, and the page paints the session Go answers. A verb
+  // says its own failure in the status bar and never rejects, so a gesture
+  // calls one and is done.
+
+  /**
+   * Opens (or focuses) the container for a uuid through the bound workspace, which
+   * decides what the uuid is, and takes the session it answers. A refusal is
+   * said in the status bar.
+   * @param {string} uuid @returns {Promise<boolean>} whether Go opened it; never rejects
    */
   open(uuid) {
-    // RAW id in the path: chi.URLParam does not unescape and the Go handlers
-    // compare against decoded ids, so a `prompt:` uuid must arrive with a literal
-    // colon. Percent-encoding it makes prompt opens 404.
-    return this.#ajax('POST', '/api/container/open/' + uuid)
+    return this.#ask(() => this.#services.workspace.OpenTab(uuid))
+      .then((session) => !!session, (err) => { this.#sayFailure(err); return false })
   }
 
   /**
    * Opens the container for a uuid and, once it is presented, finds `text` in it
    * and brings the first match into view. One that holds no match, or does not
    * offer find, opens as `open` opens it.
-   * @param {string} uuid @param {string} text @returns {Promise<any>}
+   * @param {string} uuid @param {string} text @returns {Promise<boolean>} whether Go opened it; never rejects
    */
   openSought(uuid, text) {
     const pending = { uuid: uuid, text: text }
     this.#pendingSought = pending
-    return this.open(uuid).catch((/** @type {unknown} */ err) => {
-      if (this.#pendingSought === pending) this.#pendingSought = null
-      throw err
-    })
+    return this.open(uuid).then((opened) => this.#sought(pending, opened))
   }
 
   /**
@@ -297,123 +409,98 @@ export class SieveWorkspace {
    * found in it, as openAddress opens it with `text` sought there, and, once it
    * is presented, finds `text` in it as openSought does. When `at` opens
    * nothing the container itself is opened, with `text` still found.
-   * @param {string} uuid @param {string} at @param {string} text @returns {Promise<any>}
+   * @param {string} uuid @param {string} at @param {string} text @returns {Promise<boolean>} whether Go opened anything; never rejects
    */
   async openSoughtAt(uuid, at, text) {
     const pending = { uuid: uuid, text: text }
     this.#pendingSought = pending
-    try {
-      return (await this.openAddress(at, text)) || (await this.open(uuid))
-    } catch (err) {
-      if (this.#pendingSought === pending) this.#pendingSought = null
-      throw err
-    }
+    return this.#sought(pending, (await this.openAddress(at, text)) || (await this.open(uuid)))
   }
 
   /**
-   * Opens what a Sieve COORDINATE points at — the verb behind clicking a mention —
-   * and has the container's lens reveal the leaf the address names, if it names
-   * one. `uri` is OPAQUE to every line of this file: Go owns the address grammar,
-   * so this asks rather than parses, and the leaf is handed on as Go named it.
-   * `seek`, the text the opener is looking for there, is OPAQUE too: it is
-   * handed on with the leaf, unread. The leaf reaches the lens at the activation
-   * the open causes, which follows `open` resolving.
+   * Lets go of the text `pending` seeks when what was to show it did not open.
+   * @param {{uuid: string, text: string}} pending @param {boolean} opened @returns {boolean} opened
+   */
+  #sought(pending, opened) {
+    if (!opened && this.#pendingSought === pending) this.#pendingSought = null
+    return opened
+  }
+
+  /**
+   * Opens what an address names — the verb behind clicking a mention, a
+   * reference or a link — through the bound desktop's `Open`, which decides what
+   * that is: a container's tab, a file handed to the system, a web page in the
+   * browser. `uri` is OPAQUE to every line of this file. When Go answers a tab,
+   * that tab's lens reveals the leaf Go answered, handed `seek`, the text the
+   * opener is looking for there, unread: at once when it is the tab shown, else
+   * once the session Go tells shows it.
    * @param {string} uri @param {string} [seek]
-   * @returns {Promise<boolean>} whether a document was opened
+   * @returns {Promise<boolean>} whether Go opened anything
    */
   async openAddress(uri, seek) {
-    const target = await this.#mentionService.resolve(uri)
-    if (!target || !target.found || !target.uuid) {
-      if (uri) console.warn('[workspace] address opens nothing:', uri, target && target.error)
+    if (!uri) return false
+    let opened
+    try {
+      opened = await this.#services.desktop.Open(uri)
+    } catch (err) {
+      console.warn('[workspace] address opens nothing:', uri, err)
       return false
     }
-    this.#pendingReveal = target.blockId ? { uuid: target.uuid, leaf: target.blockId, seek: seek } : null
-    await this.open(target.uuid)
+    if (!opened.tab) return true
+    this.#pendingReveal = opened.leaf ? { uuid: opened.tab, leaf: opened.leaf, seek: seek } : null
+    if (this.#shown?.uuid === opened.tab && this.#session.active === opened.tab) this.#presentPending(opened.tab)
     return true
   }
 
-  /**
-   * Opens the file a block holds at a Sieve address with the system's own
-   * application for it. Go decides whether the file's type may be handed to the
-   * system and reveals it in the file manager when it may not; `uri` is as
-   * opaque here as it is to openAddress.
-   * @param {string} uri
-   * @returns {Promise<boolean>} whether the desktop was asked to open it
-   */
-  async openFile(uri) {
-    if (!uri) return false
-    try {
-      await this.#desktop.openAsset(uri)
-      return true
-    } catch (err) {
-      console.warn('[workspace] file opens nothing:', uri, err)
-      return false
-    }
-  }
-
-  /**
-   * Reveals the file an asset holds at a Sieve address in the desktop's file
-   * manager.
-   * @param {string} uri
-   * @returns {Promise<boolean>}
-   */
-  async revealFile(uri) {
-    if (!uri) return false
-    try {
-      await this.#desktop.revealAsset(uri)
-      return true
-    } catch (err) {
-      console.warn('[workspace] file reveals nothing:', uri, err)
-      return false
-    }
-  }
-
-  /**
-   * Exports the file an asset holds at a Sieve address via the desktop save dialog.
-   * @param {string} uri
-   * @returns {Promise<boolean>}
-   */
-  async exportFile(uri) {
-    if (!uri) return false
-    try {
-      await this.#desktop.exportAsset(uri)
-      return true
-    } catch (err) {
-      console.warn('[workspace] file exports nothing:', uri, err)
-      return false
-    }
-  }
-
-  /** @returns {Promise<any>} */
+  /** Makes a buffer and opens it in a tab. @returns {Promise<any>} */
   newNote() {
-    return this.#ajax('POST', '/api/note')
+    return this.#services.workspace.NewContainer(ContainerKind.KindBuffer)
+      .then((buffer) => this.open(buffer.uuid))
+      .catch((err) => this.#sayFailure(err))
   }
 
   /** Makes a chat and opens it in a tab. @returns {Promise<any>} */
   newChat() {
-    return this.#ajax('POST', '/api/chat')
+    return this.#services.workspace.NewContainer(ContainerKind.ChatKind)
+      .then((chat) => this.open(chat.uuid))
+      .catch((err) => this.#sayFailure(err))
+  }
+
+  /** Says in the status bar why a call failed. @param {unknown} err */
+  #sayFailure(err) {
+    const text = err instanceof Error ? err.message : String(err)
+    document.dispatchEvent(new CustomEvent('sieve:status-message', { detail: { text: text, error: true } }))
   }
 
   /** @param {string} uuid @returns {Promise<any>} */
   close(uuid) { return this.#closeTabs([uuid]) }
 
-  /** @returns {Promise<any>|void} */
-  closeActiveTab() {
-    if (this.#activeTab) return this.close(this.#activeTab.uuid)
+  /**
+   * Makes the stored version `version` of document `uuid` its content again.
+   * What Go restored resets the container's model as a load, and the lens
+   * showing it, when one does, is painted again as a whole from it: a restore
+   * is a load, never a change, so it wipes the lens's undo history. Rejects
+   * when Go refuses.
+   * @param {string} uuid @param {number} version @returns {Promise<void>}
+   */
+  async restore(uuid, version) {
+    const restoring = () => this.#documentService.restore(uuid, version)
+    const editor = this.getTab(uuid)?.editor
+    await (editor ? editor.reload(restoring) : restoring())
   }
 
-  /** The authoritative list of ALL open tab ids, read from the rendered strip and
-   *  NOT #tabs: #tabs holds only tabs ACTIVATED this session, so one loaded from
-   *  the session but never clicked has no entry.
-   *  @returns {string[]} */
+  /** @returns {Promise<any>|void} */
+  closeActiveTab() {
+    if (this.#shown) return this.close(this.#shown.uuid)
+  }
+
+  /** @returns {string[]} the id of every tab the session holds */
   #openTabIds() {
-    return Array.from(document.querySelectorAll('#tabs-area [data-tab-id]'))
-      .map((el) => /** @type {HTMLElement} */ (el).dataset.tabId)
-      .filter((id) => !!id)
+    return this.#session.tabs.map((tab) => tab.id)
   }
 
   /** Closes every open tab. The server empties the session and mints one fresh
-   *  note; the funnel prunes the old identities. @returns {Promise<any>} */
+   *  note. @returns {Promise<any>} */
   closeAll() { return this.#closeTabs(this.#openTabIds()) }
 
   /** @param {string} keepUuid @returns {Promise<any>} */
@@ -422,113 +509,49 @@ export class SieveWorkspace {
   }
 
   /**
-   * The ONE close path: POST the id SET as JSON. The server owns which tabs close,
-   * the active-tab re-point, the Smart-Close filing and the
-   * empty-becomes-fresh-note. Applied with htmx.swap rather than htmx.ajax so the
-   * body can be JSON, and the closed identities are pruned in afterSettleCallback
-   * — AFTER the OOB editor mount has destroyed the outgoing editor while
-   * #activeTab still pointed at it. Pruning earlier nulls #activeTab first and
-   * leaks that editor.
+   * The ONE close path: the bound workspace closes the id SET, once every call made
+   * about those containers has settled, and owns the active-tab re-point, the
+   * Smart-Close filing and the empty-becomes-fresh-note. When the shown tab is
+   * among them its editor's edits are saved first (flushSave), so the calls
+   * handing them over are on its container's queue ahead of the close. The
+   * session it answers is taken.
    * @param {string[]} uuids @returns {Promise<any>}
    */
   #closeTabs(uuids) {
-    if (!window.htmx || !uuids.length) return Promise.resolve()
-    return this.#swapStrip(fetch('/api/tabs/close', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: uuids }),
-    }), () => { for (const uuid of uuids) this.closeTab(uuid) })
+    if (!uuids.length) return Promise.resolve()
+    const shown = this.activeEditor
+    const saved = shown && uuids.includes(shown.uuid) ? this.flushSave() : Promise.resolve()
+    return saved.then(() => this.#ask(() => this.#documentService.closeTabs(uuids)))
+      .catch((err) => this.#sayFailure(err))
   }
 
   /**
-   * Moves the tab at `fromIdx` to insertion position `toPos` and resolves once
-   * the strip the server answers with has settled. It is fetched and swapped
-   * rather than sent through htmx.ajax: htmx keeps one request in flight per
-   * source and queues only the last, so a move asked while the strip is being
-   * refetched would be dropped.
+   * Moves the tab at `fromIdx` to insertion position `toPos` through the bound
+   * workspace and resolves once the session it answers is taken. A refusal is
+   * said in the status bar.
    * @param {number} fromIdx — source tab index
    * @param {number} toPos — target insertion position
-   * @returns {Promise<any>}
+   * @returns {Promise<void>} never rejects
    */
   reorder(fromIdx, toPos) {
-    return this.#swapStrip(fetch('/api/tabs/reorder', {
-      method: 'POST',
-      body: new URLSearchParams({ from: String(fromIdx), to: String(toPos) }),
-    }))
+    return this.#ask(() => this.#services.workspace.MoveTab(fromIdx, toPos))
+      .then(() => undefined, (err) => this.#sayFailure(err))
   }
 
-  /**
-   * Swaps the strip `response` answers with into #htmx-tabbar, settling as a
-   * request's swap does, and resolves once it has settled.
-   * @param {Promise<Response>} response
-   * @param {() => void} [settled] run once the strip has settled
-   * @returns {Promise<void>}
-   */
-  #swapStrip(response, settled) {
-    if (!window.htmx) return Promise.resolve()
-    return response
-      .then((res) => res.text())
-      .then((html) => new Promise((resolve) => {
-        const target = document.getElementById('htmx-tabbar')
-        window.htmx.swap('#htmx-tabbar', html, { swapStyle: 'innerHTML' }, {
-          eventInfo: { target },
-          afterSettleCallback: () => { if (settled) settled(); resolve() },
-        })
-      }))
-  }
-
-  /**
-   * Marks the tab of container uuid edited or not on the strip.
-   * @param {string} uuid
-   */
-  #markEdited(uuid) {
-    const tab = this.getTab(uuid)
-    this.#tabLabels.markEdited(uuid, !!(tab && tab.holdsEdits) || this.#saveStates.edited(uuid) === true)
-  }
-
-  /** Fetches and renders the tab strip. The boot and invalidation refetch entry
-   *  point — #htmx-tabbar carries no hx-get/hx-trigger of its own. After a
-   *  deletion took the active tab away, the strip's active tab is opened once it
-   *  lands, unless a tab has become active meanwhile.
-   *  @returns {Promise<any>} */
-  loadTabs() {
-    return Promise.resolve(this.#ajax('GET', '/ui/views/tabs')).then((result) => {
-      this.#reopenActive()
-      return result
-    })
-  }
-
-  #reopenActive() {
-    if (!this.#reopenAfterDeletion) return
-    this.#reopenAfterDeletion = false
-    if (this.#activeTab) return
-    const active = /** @type {HTMLElement|null} */ (document.querySelector('#tabs-area [data-tab-active]'))
-    const uuid = active ? active.dataset.tabId : ''
-    if (uuid) this.open(uuid)
-  }
-
-  /**
-   * Shared htmx.ajax over the tabbar mount. Always resolves to a promise, so
-   * `.then` prunes are safe even without htmx present.
-   * @param {'GET'|'POST'} method
-   * @param {string} url
-   * @param {object} [extraOpts] — merged into the swap options
-   * @returns {Promise<any>}
-   */
-  #ajax(method, url, extraOpts) {
-    if (!window.htmx) return Promise.resolve()
-    const opts = Object.assign({ target: '#htmx-tabbar', swap: 'innerHTML' }, extraOpts)
-    return window.htmx.ajax(method, url, opts)
+  /** Whether container uuid is edited, as SaveStates says of it and its tab's
+   *  lens. @param {string} uuid @returns {boolean} */
+  #edited(uuid) {
+    return this.#saveStates.edited(uuid, !!this.getTab(uuid)?.holdsEdits) === true
   }
 
   /**
    * Activates the document for a uuid, owning the editor lifecycle end-to-end.
    * The SINGLE place a previous editor is destroyed:
    *
-   * - tab SWITCH: the previous editor is destroyed (its WS closes) BEFORE the new
-   *   one is created. That ordering is load-bearing for the Go WS takeover guard.
-   * - TEARDOWN (uuid ''): the active editor is destroyed and its tab closed.
-   * - Same-uuid re-activation: the editor and its live socket are KEPT.
+   * - tab SWITCH: the previous editor and its mount are destroyed BEFORE the new
+   *   one is created, so one container never has two models.
+   * - TEARDOWN (uuid ''): the shown editor is destroyed and its tab let go.
+   * - Same-uuid re-activation: the editor and its mount are KEPT.
    *
    * The leaf an `openAddress` of this uuid asked revealed, and the text it
    * sought there, are handed to the tab's lens here, new or kept, before it is
@@ -537,26 +560,24 @@ export class SieveWorkspace {
    * @param {string} uuid — target container uuid, or '' to tear down
    * @param {object} [options] — passed to the lens constructor; the provider and
    *   loader are the host's own
-   * @param {string} [kind] the container's kind, as the server stated it
+   * @param {string} [kind] the container's kind, as the session states it
    * @returns {SieveTab|null} the activated Tab, or null after a teardown
    */
   activateDocument(uuid, options, kind) {
     const reveal = this.#pendingReveal
     this.#pendingReveal = null
-    const prev = this.#activeTab
+    const prev = this.#shown
     if (prev && prev.uuid !== uuid) {
       if (prev.editor) {
     // The ONE place a tab's editor goes away: pull its scroll coordinate and flush
     // it BEFORE the SelectionModel holding it is destroyed.
         this.#persistScroll(prev)
         prev.recordViewState(prev.editor.viewState)
-        prev.editor.destroy()
-        prev.detachEditor()
       }
-      // The MOUNT goes with the editor: closing it closes the container's channel
-      // and discards its follower model.
-      this.#detachMount(prev)
-      if (!uuid) this.closeTab(prev.uuid)
+      // The MOUNT goes with the editor: closing it discards the container's
+      // follower model. The tab still holds the container in Go.
+      this.#unmount(prev)
+      if (!uuid) this.#forget(prev.uuid)
     }
     if (!uuid) {
       this.#sidebarView?.setActive('')
@@ -564,19 +585,16 @@ export class SieveWorkspace {
     }
     this.#sidebarView?.setActive(uuid)
 
-    const tab = this.openTab(uuid, kind)
+    const tab = this.#tabFor(uuid, kind)
+    this.#setShown(tab)
     if (!tab.editor) {
-    // Close-before-open on ONE uuid is the whole rule: two live claims on a
-    // container's channel is a takeover, and the loser is a silently dead UI.
+    // Close-before-open on ONE uuid: one container, one model.
       this.#detachMount(tab)
-    // THE MOUNT SEQUENCE. The host resolves the container, opens its channel, and
-    // hands the lens ONE dependency: the provider. Which lens and which provider
-    // depend on what the container IS, and that decision is the LensTable's.
+    // THE MOUNT SEQUENCE. The host builds the container's model and hands the
+    // lens ONE dependency: the provider. Which lens and which provider depend on
+    // what the container IS, and that decision is the LensTable's.
       const mounting = SieveWorkspace.#LENSES.lookup(tab.kind)
-      const mount = new MountBinding(uuid, this.#documentService, this.#feed, tab.kind, mounting)
-    // Transport routing, NOT a repaint path: content reaches the lens through its
-    // subscription, and what is left is nobody's document truth.
-      if (mounting.channel) mount.openChannel({ onMessage: (msg) => this.routeServerMessage(msg) })
+      const mount = new MountBinding(uuid, this.#documentService, this.#feed, tab.kind, mounting, this.#services)
       tab.attachMount(mount)
       this.#inkConnections.adopt(mount.provider)
       tab.attachEditor(new mounting.lens(uuid, Object.assign({
@@ -586,6 +604,7 @@ export class SieveWorkspace {
         macroCatalog: this.#macroCatalog,
         codeFormattingService: this.#codeFormattingService,
         inkPages: this.#inkConnections,
+        lensHost: this.#lensHost,
         fileDropsArriveNatively: () => this.#nativeFileDrops,
         viewState: tab.viewState,
         focusComposer: () => this.#askPanel?.focusComposer(),
@@ -594,6 +613,29 @@ export class SieveWorkspace {
     if (reveal && reveal.uuid === uuid && tab.editor) tab.editor.reveal(reveal.leaf, reveal.seek)
     this.#toolbar.show(tab.editor)
     return tab
+  }
+
+  /**
+   * Loads a mounted container again, into its model as a load, when `update`
+   * says its content changed (`content`) and its traits say its view is to be
+   * read again then. Any other change leaves the editor alone.
+   * @param {Readonly<{uuid: string, change?: string}>} update
+   */
+  #reloadOnContentChange(update) {
+    if (update.change !== ContainerChange.ChangeContent) return
+    const mount = this.getTab(update.uuid)?.mount
+    if (!mount?.traits?.reloadOnContentChange) return
+    mount.load().catch((err) => console.warn('[workspace] the container could not be loaded again', update.uuid, err))
+  }
+
+  /** Destroys `tab`'s editor, when it has one, and closes its mount.
+   *  @param {SieveTab} tab */
+  #unmount(tab) {
+    if (tab.editor) {
+      tab.editor.destroy()
+      tab.detachEditor()
+    }
+    this.#detachMount(tab)
   }
 
   /** Closes `tab`'s mount, the InkPagePort letting go of it first.
@@ -607,7 +649,7 @@ export class SieveWorkspace {
    *  DOMAIN methods; a disconnected editor no-ops transport-backed ops safely.
    *  @returns {import('../lens/abstract-editor.js').AbstractEditor|null} */
   get activeEditor() {
-    return this.#activeTab ? this.#activeTab.editor : null
+    return this.#shown ? this.#shown.editor : null
   }
 
   /** The active editor when it can edit blocks — the one a block verb (a caret
@@ -649,83 +691,66 @@ export class SieveWorkspace {
   }
 
   /**
-   * Public entry point called from index.html. Opens/activates the shell Tab and
-   * its editor, loads the body, and presents the surface. Falsy mountEl/uuid tears
-   * the active editor down.
+   * Mounts the lens of container uuid in `mountEl`, as the session's active
+   * tab is mounted: the shown tab's lens, new or kept, is stated to Go
+   * (#activate), and once that has settled the container is loaded and the
+   * surface presented in `mode`, with the presenting and scroll the session's
+   * tab of uuid holds (none and 0 when it holds no such tab). A lens kept restores its scroll; a
+   * new one is handed the view the last lens over the container left. A later
+   * mount, or a stop, supersedes the load. A falsy mountEl or uuid tears the
+   * shown lens down.
    * @param {HTMLElement|null} mountEl
    * @param {string} uuid
-   * @param {string} [mode]
-   * @param {string} [kind] the container's kind, as the server stated it
+   * @param {string} [mode] the session's mode of the tab
+   * @param {string} [kind] the container's kind, as the session states it
    */
   initEditor(mountEl, uuid, mode, kind) {
     const sought = this.#pendingSought && this.#pendingSought.uuid === uuid ? this.#pendingSought.text : ''
     if (sought) this.#pendingSought = null
-    // Flush the previous editor while it is still attached, so its edits go out on
-    // ITS socket before any teardown.
+    // Flush the previous editor while it is still attached, so its edits are
+    // queued on ITS container before any teardown. A tab Go has closed was
+    // saved before Go was asked to close it, and has nothing to save into now.
     const prev = this.activeEditor
-    if (prev && prev.surface) this.flushSave()
-    // initEditor never destroys editors directly: that is activateDocument's, and
-    // the previous surface is unmounted by presentSurface or editor.destroy().
+    if (prev && prev.surface && this.#holds(prev.uuid)) this.flushSave()
 
     if (!mountEl || !uuid) {
-      // Teardown — #syncShell('') destroys the active editor and closes its tab.
       this.#syncShell('')
-      this.#currentUuid = ''
       return
     }
 
-    const isReload = uuid === this.#currentUuid
-    // Set the staleness guard SYNCHRONOUSLY before the fetch: the load's `.then`
-    // re-checks it, so a later init supersedes this load.
-    this.#currentUuid = uuid
+    const kept = !!this.getTab(uuid)?.editor
     this.#syncShell(uuid, kind)
-    this.#currentMountEl = mountEl
-    const wantMode = mode || this.#activeTab?.mode || 'wysiwyg'
-
-    // The LOAD is a host act: it seeds the container's follower model and answers
-    // with the facts only the host acts on. The lens is handed none of it; it
-    // paints from the model on its subscription's bootstrap cue.
-    const tab = this.#activeTab
+    this.#mountEl = mountEl
+    const tab = this.#shown
     const mount = tab ? tab.mount : null
-    if (!mount) return
-    mount.load()
+    if (!tab || !mount) return
+    const current = () => this.#shown === tab && tab.mount === mount
+    // The LOAD is a host act: it seeds the container's follower model and answers
+    // with the facts only the host acts on. It is made once the tab has been
+    // stated shown, so a change Go tells only of the tab shown is either in the
+    // load or told after it.
+    this.#activate(uuid).then(() => current() ? mount.load() : null)
       .then((data) => {
-        if (this.#currentUuid !== uuid) return // a later init superseded this load
-
-        const isMarkdown = wantMode === 'markdown' || data.meta.mode === 'markdown'
-
-        const ed = this.activeEditor
+        if (!data || !current()) return
+        const ed = tab.editor
         if (!ed) return
-        // The editor's saved-fact baseline is the version this load served, and a
-        // save can land the moment it mounts.
-        ed.seedVersion(data.version)
+        const isMarkdown = mode === EditorMode.ModeMarkdown
+        const view = this.#session.tabs.find((t) => t.id === uuid)
         // The MODE is the host's to choose and the seed is the lens's to fetch:
-        // this load answer says which shape the reader left the container in, and
-        // nothing here hands over content. presentMode unmounts any previous
-        // surface, then subscribes — and the subscription's first cue is what
-        // paints.
-        return ed.presentMode(isMarkdown ? 'markdown' : 'wysiwyg', mountEl).then(() => {
-          if (this.#currentUuid !== uuid) return // a later init superseded this present
-          // mode-changed fires only on an actual flip, not on the initial mount.
-          if (this.#activeTab) this.#activeTab.recordMode(ed.mode)
-          document.body.classList.toggle('markdown-mode', ed.mode === 'markdown')
-          // The tab's own record is fresher than the persisted flag once this
-          // session has one: the frame recording a toggle may still be in flight.
-          const recorded = this.#activeTab?.presenting
-          return ed.setPresenting(recorded ?? data.presenting).then(() => {
-            if (this.#currentUuid !== uuid) return
-            this.#activeTab?.recordPresenting(ed.presenting)
+        // presentMode unmounts any previous surface, then subscribes — and the
+        // subscription's first cue is what paints.
+        return ed.presentMode(isMarkdown ? EditorMode.ModeMarkdown : EditorMode.ModeWysiwyg, mountEl).then(() => {
+          if (!current()) return
+          document.body.classList.toggle('markdown-mode', ed.mode === EditorMode.ModeMarkdown)
+          return ed.setPresenting(!!view?.presenting).then(() => {
+            if (!current()) return
             this.#mirrorPresenting()
-            const scroll = data.scroll || 0
-            if (isReload) {
+            const scroll = view?.scroll || 0
+            if (kept) {
               ed.restoreScroll(scroll)
             } else {
-              const activeTab = this.#activeTab
-              const fresh = activeTab ? !activeTab.hasActivated : true
-              // Read returning viewState strictly from teardown record to avoid race with fresh editor selection
-              const last = activeTab?.hasActivated ? activeTab.viewState : null
-              ed.activated({ scroll, fresh, last })
-              if (activeTab) activeTab.markActivated()
+              const last = tab.viewState
+              ed.activated({ scroll, fresh: last == null, last })
             }
             // After the reader's place is restored, which a match brought into view is to win over.
             this.#findDialog?.containerPresented(sought)
@@ -741,7 +766,7 @@ export class SieveWorkspace {
    * ATTACH-ONCE-PER-EDITOR-INSTANCE: a same-uuid re-init reuses the existing
    * editor and must NOT re-subscribe, or mode-changed would double-fire.
    * @param {string} uuid — target uuid, or '' to tear down
-   * @param {string} [kind] the container's kind, as the server stated it
+   * @param {string} [kind] the container's kind, as the session states it
    */
   #syncShell(uuid, kind) {
     const existing = this.getTab(uuid)
@@ -757,25 +782,19 @@ export class SieveWorkspace {
     }
   }
 
-  /** Handles the WS messages that are neither protocol, surface ops, nor awaited
-   *  mode replies: only surfaces a server error.
-   *  @param {{type?: string, message?: string}} msg */
-  routeServerMessage(msg) {
-    if (msg.type === 'error') {
-      window.alert(msg.message || 'An error occurred.')
-    }
-  }
-
   /** Toggles Presentation Mode on the active editor, records the outcome on the
    *  session's tab and mirrors it onto the chrome. An editor that cannot present —
-   *  a prompt, a document with no slide markers — changes nothing and sends nothing.
+   *  a document with no slide markers — changes nothing and sends nothing.
    *  @returns {Promise<boolean>} whether the active editor is now presenting */
   async togglePresentation() {
     const ed = this.activeEditor
     if (!ed || !ed.canEditBlocks) return false
     const before = ed.presenting
     const now = await ed.togglePresentation()
-    if (now !== before) this.#documentService.setPresenting(ed.uuid, now)
+    if (now !== before) {
+      this.#ask(() => this.#services.workspace.SetPresenting(ed.uuid, now))
+        .catch((err) => console.warn('[workspace] set-presenting failed', ed.uuid, err))
+    }
     this.#mirrorPresenting()
     return now
   }
@@ -788,138 +807,160 @@ export class SieveWorkspace {
   }
 
   /** The non-toolbar chrome reactions to the editor's view events: the body
-   *  `markdown-mode` class plus the tab-strip re-render, the failure alert, the
-   *  body `presenting` class, a lens asking for something to be opened, a lens
-   *  asking for its own menu, which the app's one context menu shows, and a lens
-   *  saying the reader quoted, which the Ask panel puts into its draft.
-   *
-   *  `open-file` hands its `uri` to `openFile`.
-   *  `open-url` hands its `uri` to the system browser.
-   *  `open-container` names what to open by EITHER `uri`, an address the lens
-   *  was handed, which `openAddress` resolves, OR `uuid`, a container the lens
-   *  was handed, which `open` opens; an address is taken when both are given.
-   *  The `seek` beside an address goes to `openAddress` with it, unread.
-   *  `quote` hands the panel what it carries, `blockId` and `text`, with the
-   *  uuid of the container the active tab holds.
-   *  @param {{type: string, mode?: string, error?: unknown, uuid?: string, uri?: string, seek?: string, blockId?: string, text?: string, x?: number, y?: number, items?: ReadonlyArray<any>}} event */
+   *  `markdown-mode` class, the failure alert, the
+   *  body `presenting` class, a lens asking for a container it was handed to be
+   *  opened (`open-container`, its `uuid`), a lens asking for its own menu,
+   *  which the app's one context menu shows, and a lens saying the reader
+   *  quoted, which the Ask panel puts into its draft: `quote` hands the panel
+   *  what it carries, `blockId` and `text`, with the uuid of the container the
+   *  active tab holds.
+   *  @param {{type: string, mode?: string, error?: unknown, uuid?: string, blockId?: string, text?: string, x?: number, y?: number, items?: ReadonlyArray<any>}} event */
   onEditorModeEvent(event) {
     if (event.type === SurfaceIntent.OPEN_CONTAINER) {
-      if (event.uri) this.openAddress(event.uri, event.seek)
-      else if (event.uuid) this.open(event.uuid)
-    } else if (event.type === SurfaceIntent.OPEN_FILE) {
-      if (event.uri) this.openFile(event.uri)
-    } else if (event.type === SurfaceIntent.OPEN_URL) {
-      if (event.uri) this.#desktop.openURL(event.uri)
+      if (event.uuid) this.open(event.uuid)
     } else if (event.type === SurfaceIntent.QUOTE) {
-      const tab = this.#activeTab
+      const tab = this.#shown
       if (tab) this.#askPanel?.insertQuote(tab.uuid, event.blockId || '', event.text || '')
     } else if (event.type === SurfaceIntent.CONTEXT_MENU) {
-      document.dispatchEvent(new CustomEvent('sieve:contextmenu', {
-        detail: { x: event.x || 0, y: event.y || 0, context: { type: 'sieveBlock', items: [...(event.items || [])] } },
-      }))
+      this.#contextMenu?.open(event.x || 0, event.y || 0, [...(event.items || [])])
     } else if (event.type === 'presenting-changed') {
       this.#mirrorPresenting()
     } else if (event.type === 'mode-changed') {
-      document.body.classList.toggle('markdown-mode', this.activeEditor?.mode === 'markdown')
-      this.loadTabs()
+      document.body.classList.toggle('markdown-mode', this.activeEditor?.mode === EditorMode.ModeMarkdown)
     } else if (event.type === 'mode-change-failed') {
       console.error('[editor] mode toggle failed; staying in ' + event.mode, event.error)
       window.alert('Mode switch failed — staying in ' + event.mode + ' mode.')
     }
   }
 
-  /** @returns {Promise<any>} */
-  flushSave() {
-    return this.activeEditor ? this.activeEditor.flushSave() : Promise.resolve()
+  /**
+   * Ends the app as its window closes: the desktop is told first that this page
+   * owns the shutdown, the AI jobs running now are waited for, the workspace
+   * stops (its edits saved), and then the desktop is asked to quit.
+   * @returns {Promise<void>}
+   */
+  async #close() {
+    this.#services.desktop.ClosingAck().catch((err) => console.warn('[workspace] the desktop was not told the page owns the shutdown', err))
+    await new RunningJobs(document, this.jobs).ended('Closing...', 'Waiting for AI background tasks to finish')
+    await this.stop()
+    this.#services.desktop.Quit().catch((err) => console.warn('[workspace] the desktop did not quit', err))
   }
 
-  /** Saves and resolves once the save has LANDED — for a caller whose next step
-   *  reads the document from disk over another wire. @returns {Promise<void>} */
-  saveAndSettle() {
-    return this.activeEditor ? this.activeEditor.saveAndSettle() : Promise.resolve()
+  /**
+   * Files container `uuid`, the active tab's when none is given, by `verb` once
+   * its save has been written (flushSave): filing reads what is on disk, and
+   * the verb's call is not ordered with the save's.
+   * Nothing is filed when there is no container.
+   * @param {import('../generated/bindings/sieve/sieve/command/models.js').Word} verb a filing verb @param {string} [uuid]
+   * @returns {Promise<void>}
+   */
+  fileContainer(verb, uuid) {
+    const id = uuid || this.#shown?.uuid
+    if (!id) return Promise.resolve()
+    return this.flushSave(id).then(() => { this.#commandService.dispatchFiling(verb, id) })
+  }
+
+  /**
+   * Saves container `uuid`, the active editor's when none is given; a container
+   * no tab holds has nothing unsaved, and resolves at once. When the
+   * active editor shows it, the editor first hands over the edits it holds
+   * (flushEdits); one bound Flush is queued behind the calls carrying them,
+   * both before this returns, and this resolves once Go has written it. Never
+   * rejects.
+   * @param {string} [uuid]
+   * @returns {Promise<void>}
+   */
+  flushSave(uuid = this.activeEditor?.uuid) {
+    const tab = uuid ? this.getTab(uuid) : null
+    if (!tab) return Promise.resolve()
+    const ed = this.activeEditor
+    if (ed && ed.uuid === uuid) ed.flushEdits()
+    return this.#services.editor.Flush(uuid)
+      .then(() => undefined, (err) => console.warn('[workspace] the save did not land', uuid, err))
+  }
+
+  /**
+   * Stops everything this workspace calls Go for on its own, as a library
+   * switch and the window closing require before they ask Go to end what it
+   * serves: the shown editor's edits are saved (flushSave), then every tab's
+   * editor and mount go, with their debounces and the ink they follow, and so
+   * do the focus dwell, the scroll-position save, the page drawings the app
+   * asks for and the session calls not yet made. It resolves once the save has
+   * landed and the session call already made has settled; from then on the
+   * workspace makes no call of its own and takes no session. It does not start
+   * again: the page is loaded again to be used.
+   * @returns {Promise<void>} never rejects
+   */
+  stop() {
+    const saved = this.flushSave()
+    this.#stopped = true
+    this.#dwell?.stop()
+    if (this.#scrollPersistTimer) { clearTimeout(this.#scrollPersistTimer); this.#scrollPersistTimer = null }
+    for (const tab of this.#tabs.values()) this.#unmount(tab)
+    this.#toolbar.show(null)
+    this.#inkConnections.stop()
+    this.#inkPageDrawer.stop()
+    return Promise.all([saved, this.#calls]).then(() => undefined)
   }
 
   /** Registers the app-level editor DOM listeners. Called once at module load. */
   bootEditorLifecycle() {
-    // The backend emits BOTH prompts:changed and notes:changed on a prompt revert.
-    // A container on a channel hears its own changes there and is left alone
-    // while typing; one without hears of them only this way, and reloads.
-    const reloadChannelless = () => {
-      const tab = this.#activeTab
-      if (tab && tab.uuid === this.#currentUuid && !SieveWorkspace.#LENSES.lookup(tab.kind).channel) {
-        this.initEditor(this.#currentMountEl, this.#currentUuid, this.activeEditor?.mode, tab.kind)
-      }
-    }
-    document.addEventListener('prompts:changed', reloadChannelless)
-    document.addEventListener('notes:changed', reloadChannelless)
+    // The session as the app tells it whenever it is written.
+    this.#services.events.on(AppEvent.SessionUpdated, (updated) => {
+      if (updated?.session) this.#take(updated.session)
+    })
 
-    // RECONCILIATION, not an operation: the server broadcasts that a container is
+    // RECONCILIATION, not an operation: the app tells that a container is
     // already gone, and everything this workspace still holds for it goes too.
-    // Deleting a BACKGROUND note reaches no element the delete's own response
-    // swaps, which is why the news arrives on the workspace wire. A container that
-    // goes with no response at all (the Live view ending) leaves the active tab
-    // to the next tab strip rendered.
-    //
-    // Tearing down a MOUNTED editor here is the ORDINARY path, and it is safe:
-    // destroy() performs exactly the unmount and channel-close activateDocument
-    // performs on a switch. It deliberately does NOT flush the scroll coordinate —
-    // there is no document left to restore it into. Either order is idempotent.
-    document.addEventListener('sieve:container-deleted', (e) => {
-      const uuid = /** @type {CustomEvent} */ (e).detail?.uuid
+    // Which tab is shown next is the session's, which Go writes and tells.
+    // Tearing down a MOUNTED editor here does NOT flush the scroll coordinate:
+    // there is no document left to restore it into.
+    this.#services.events.on(AppEvent.ContainerDeleted, (deleted) => {
+      const uuid = deleted?.uuid
       if (!uuid) return
-      const tab = this.getTab(uuid)
-      if (tab) {
-        if (this.#activeTab === tab) this.#reopenAfterDeletion = true
-        if (tab.editor) {
-          tab.editor.destroy()
-          tab.detachEditor()
-        }
-        this.#detachMount(tab)
-        this.closeTab(uuid)
-      }
+      this.#forget(uuid)
       this.#inkConnections.deleted(uuid)
     })
 
-    document.addEventListener('sieve:container-updated', (e) => {
-      const update = /** @type {CustomEvent<import('../container/container-model.js').ContainerUpdate>} */ (e).detail
+    // What a container now is reaches its mounted model; a content write loads
+    // it again when its traits say so.
+    this.#services.events.on(AppEvent.ContainerUpdated, (update) => {
       if (!update?.uuid) return
       this.#feed.get(update.uuid)?.applyContainerUpdate(update)
-      this.#tabLabels.rename(update.uuid, update.name)
+      this.#reloadOnContentChange(update)
     })
+
+    // What a job changed of a block, and what inspection found, reach the model
+    // of the container they name, when one is mounted; else they are dropped.
+    this.#services.events.on(AppEvent.EditorBlockChanged, (changed) => { this.#feed.get(changed?.uuid)?.applyBlockChanged(changed) })
+    this.#services.events.on(AppEvent.EditorMarks, (marks) => { this.#feed.get(marks?.uuid)?.applyMarks(marks) })
 
     // A tab is marked edited from the same two words the status bar reads: what
     // the wire last said of its container, and that its lens still holds an edit
-    // (openTab hears each tab say so). The strip is drawn again by the server, which marks
-    // nothing, so every settle marks it again.
-    this.#saveStates.onChanged((uuid) => this.#markEdited(uuid))
-    const markAll = () => { for (const uuid of this.#tabLabels.shown()) this.#markEdited(uuid) }
-    document.addEventListener('htmx:afterSettle', markAll)
-    document.addEventListener('htmx:oobAfterSwap', markAll)
+    // (#tabFor hears each tab say so).
+    this.#saveStates.onChanged((uuid) => {
+      this.getTab(uuid)?.saveStateHeard()
+      this.#strip?.markEdited(uuid)
+    })
 
     // A file dropped on the page is told by the desktop app, not by the DOM:
     // the active editor places it where it landed.
-    this.#desktop.onFilesDropped((at) => { this.activeBlockEditor()?.placeFileDrop(at.x, at.y) })
-      .then((hosted) => { this.#nativeFileDrops = hosted })
+    this.#services.events.on(AppEvent.AppFilesDropped, (at) => { this.activeBlockEditor()?.placeFileDrop(at.x, at.y) })
+    this.#nativeFileDrops = true
+
+    this.#services.events.on(AppEvent.AppClosing, () => { this.#close() })
 
     // Capture phase is load-bearing: it must win before link handlers.
     document.addEventListener('click', (e) => {
-      if (window.isMod(e)) {
+      if (ModKey.held(e)) {
         const a = e.target.closest ? e.target.closest('a') : null
         if (a && a.href && a.href.match(/^https?:\/\//)) {
           e.preventDefault()
           e.stopPropagation()
-          this.#desktop.openURL(a.href)
+          this.#services.desktop.OpenURL(a.href).catch((err) => console.warn('[workspace] the browser opens nothing:', a.href, err))
         }
       }
     }, true)
-
-    // A restore is a genuine whole-container LOAD: reload() reseeds the model —
-    // never a flat setContent re-parse, which re-mints ids.
-    document.body.addEventListener('editor:restore', (e) => {
-      const data = e.detail
-      if (!data || !data.uuid) return
-      this.activeEditor?.reload()
-    })
 
     // Suppress the native context menu inside ANY mounted lens (capture).
     document.addEventListener('contextmenu', (e) => {
@@ -963,11 +1004,8 @@ export class SieveWorkspace {
 
   findPrev() { this.#findDialog?.prev() }
 
-  /** @param {string} [url] optional href prefill */
-  openWebClipDialog(url) { this.#insertDialogs?.openWebClip(url) }
-
-  /** @param {string} [url] optional href prefill */
-  openUrlCardDialog(url) { this.#insertDialogs?.openUrlCard(url) }
+  /** Puts the caret in the Library search, the sidebar's. */
+  findInNotes() { this.#sidebarView?.focusSearch() }
 
   /**
    * Copies the active container's export in `format` to the clipboard. A HOST
@@ -976,58 +1014,22 @@ export class SieveWorkspace {
    * typed.
    *
    * The menu that asks for it is native, so the copy goes through the desktop
-   * app's clipboard (DesktopBridge.copyText). A tab whose kind is mounted as no
+   * app's clipboard (the bound desktop's CopyText). A tab whose kind is mounted as no
    * document has nothing to export, and nothing is asked or shown.
-   * @param {'markdown'|'confluence'|'confluence-cloud'} format the export format word Go renders
+   * @param {ExportFormat} format the export format Go renders
    * @returns {Promise<void>}
    */
   copyDocumentAs(format) {
-    const tab = this.#activeTab
+    const tab = this.#shown
     const mount = tab ? tab.mount : null
     if (!tab || !mount || !SieveWorkspace.#LENSES.lookup(tab.kind).document) return Promise.resolve()
     return this.flushSave()
       .then(() => mount.exportAs(format))
       .then((text) => {
         if (text == null) return
-        return this.#desktop.copyText(text)
+        return this.#services.desktop.CopyText(text)
       })
       .catch((err) => { console.warn(`export (${format}) copy failed`, err) })
-  }
-
-  /**
-   * Opens the file picker for an attach, capturing the insert ANCHOR first:
-   * opening the picker blurs the editor, and the caret would re-derive to the end
-   * of the document. NON-consuming, so a cancelled pick leaves the blank line.
-   * It names no block kind: the paste-match registry decides that from the bytes.
-   * No-op without a block-capable active editor.
-   */
-  beginFileAttach() {
-    const editor = this.activeBlockEditor()
-    if (!editor) return
-    this.#pendingAttachAnchor = editor.captureImageInsert()
-    const input = document.getElementById('tb-attach-input')
-    if (input) /** @type {HTMLInputElement} */ (input).click()
-  }
-
-  /**
-   * Attaches the file the picker returned, after the anchor `beginFileAttach`
-   * captured, and spends that anchor. The created block arrives as a container
-   * change; the promise reports only a failure.
-   * @param {{mimeType: string, content: string, filename: string}} file
-   * @returns {Promise<unknown>}
-   */
-  attachFile(file) {
-    const afterBlockId = this.#pendingAttachAnchor
-    this.#pendingAttachAnchor = undefined
-    const mount = this.#activeTab ? this.#activeTab.mount : null
-    const provider = mount ? /** @type {any} */ (mount.provider) : null
-    if (!provider || typeof provider.paste !== 'function') return Promise.resolve()
-    // context.filename is what says "this came from a FILE" rather than "this is
-    // pasted text": without it a picked .yml is claimed by nobody.
-    return provider.paste({
-      kind: 'smart',
-      entries: [{ mimeType: file.mimeType, content: file.content, context: { filename: file.filename } }],
-    }, afterBlockId)
   }
 
   /** @param {(tab: SieveTab|null) => void} fn @returns {() => void} unsubscribe */
@@ -1054,8 +1056,8 @@ export class SieveWorkspace {
 
   /** @returns {import('../lens/document-editor/selection-model.js').SelectionContext|null} */
   getSelectionContext() {
-    return this.#activeTab && this.#activeTab.editor
-      ? this.#activeTab.editor.getSelectionContext()
+    return this.#shown && this.#shown.editor
+      ? this.#shown.editor.getSelectionContext()
       : null
   }
 
@@ -1063,21 +1065,22 @@ export class SieveWorkspace {
    *  the frozen context. Safe no-op when nothing is open.
    *  @param {import('../lens/document-editor/selection-model.js').SelectionContext|null} ctx */
   setPosition(ctx) {
-    if (ctx && this.#activeTab && this.#activeTab.editor) {
-      this.#activeTab.editor.applyPosition(ctx)
+    if (ctx && this.#shown && this.#shown.editor) {
+      this.#shown.editor.applyPosition(ctx)
     }
   }
 
-  /** @param {SieveTab|null} tab */
-  #setActiveTab(tab) {
-    if (this.#activeTab === tab) {
-      this.#askPanel?.pinFor(tab && SieveWorkspace.#LENSES.lookup(tab.kind).pinsAskPanel ? tab.uuid : null)
-      if (tab && SieveWorkspace.#LENSES.lookup(tab.kind).pinsAskPanel && tab.editor) {
-        tab.editor.activated({ fresh: false })
-      }
+  /** Makes `tab` the shown one; a chat's tab shown again is told it is
+   *  activated again. @param {SieveTab} tab */
+  #setShown(tab) {
+    if (this.#shown === tab) {
+      const pins = SieveWorkspace.#LENSES.lookup(tab.kind).pinsAskPanel
+      this.#askPanel?.pinFor(pins ? tab.uuid : null)
+      if (pins && tab.editor) tab.editor.activated({ fresh: false })
       return
     }
-    this.#activeTab = tab
+    this.#shown = tab
+    this.#dwell?.arm(tab.uuid)
     this.#switchSelectionSource(tab)
     this.#notifyActiveTabListeners()
   }
@@ -1100,7 +1103,7 @@ export class SieveWorkspace {
   }
 
   #notifyActiveTabListeners() {
-    const tab = this.#activeTab
+    const tab = this.#shown
     this.#askPanel?.pinFor(tab && SieveWorkspace.#LENSES.lookup(tab.kind).pinsAskPanel ? tab.uuid : null)
     for (const fn of this.#activeTabListeners) {
       try { fn(tab) } catch (e) { console.error('[SieveWorkspace] activeTabChanged listener threw', e) }
@@ -1125,21 +1128,22 @@ export class SieveWorkspace {
     }, 3000)
   }
 
-  /** Pulls a tab's scroll coordinate — a PULL, never a push — and persists it over
-   *  the workspace channel. Fire-and-forget: scroll is caret-class state.
+  /** Pulls a tab's scroll coordinate — a PULL, never a push — and persists it
+   *  through the bound workspace. Fire-and-forget: scroll is caret-class state.
    *  @param {SieveTab} tab */
   #persistScroll(tab) {
     if (this.#scrollPersistTimer) { clearTimeout(this.#scrollPersistTimer); this.#scrollPersistTimer = null }
     const ctx = tab.editor ? tab.editor.getSelectionContext() : null
     if (!ctx || ctx.scroll == null) return
-    this.#workspaceService.persistScroll(tab.uuid, ctx.scroll)
+    if (!tab.uuid || !this.#holds(tab.uuid)) return
+    const offset = Math.round(ctx.scroll)
+    this.#ask(() => this.#services.workspace.SetScroll(tab.uuid, offset))
+      .catch((err) => console.warn('[workspace] scroll', tab.uuid, err))
   }
 
   /** @type {AskPanel|null} the permanent Ask-panel child (constructed once) */
   #askPanel = null
 
-  /** @type {InsertDialogs|null} the URL insert dialogs child */
-  #insertDialogs = null
 
   /** @type {FindDialog|null} the find-and-replace bar child */
   #findDialog = null
@@ -1150,11 +1154,8 @@ export class SieveWorkspace {
   /** @type {StatusBar|null} the status-bar child (stats/save/blockid slots) */
   #statusBar = null
 
-  /** @type {SaveStates} whether each container is edited, as the workspace wire last said */
-  #saveStates = new SaveStates()
-
-  /** @type {TabLabels} what each tab of the strip shows of its container */
-  #tabLabels = new TabLabels(document)
+  /** @type {SaveStates} whether each container is edited, as the app last said */
+  #saveStates
 
   /** @type {SidebarView|null} keeps the sidebar's tree/search mode across invalidations */
   #sidebarView = null
@@ -1162,34 +1163,83 @@ export class SieveWorkspace {
   /** @type {AssetPlacement|null} the Assets tab's Insert and drag */
   #assetPlacement = null
 
+  /** @type {ContainerActions|null} what a rendered dialog or menu item declares done to a container */
+  #containerActions = null
+
+  /** @type {ContextMenu|null} the one context menu, answering the editor's and the workspace's contexts */
+  #contextMenu = null
+
+  #contextMenuAttached = false
+
+  /** @type {JobsStatus|null} the AI jobs running, drawn in the status bar */
+  #jobs = null
+
+  /** @type {FocusDwell|null} counts the user's dwell on the active tab's container */
+  #dwell = null
+
   /** Constructs the Workspace-owned chrome children, once at module load. Each
    *  null-guards its structural DOM, so a headless import leaves writes no-ops. */
   bootChrome() {
-    if (!this.#commandBadges) this.#commandBadges = new CommandBadges(null, (docUuid, element, holderId) => this.#addToDocument(docUuid, element, holderId))
+    if (!this.#commandBadges) this.#commandBadges = new CommandBadges(null, (docUuid, element, holderId) => this.#addToDocument(docUuid, element, holderId), this.#lensHost)
     if (!this.#askPanel) this.#askPanel = new AskPanel(this, this.#commandService, this.#commandBadges, this.#mentionService)
-    if (!this.#insertDialogs) this.#insertDialogs = new InsertDialogs(this)
     if (!this.#findDialog) this.#findDialog = new FindDialog(this)
     if (!this.#statusBar) this.#statusBar = new StatusBar(this, this.#saveStates)
     if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
-    if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this).attach()
+    if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this, this.#lensHost).attach()
+    if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.workspace, this).attach()
+    const strip = document.getElementById('htmx-tabbar')
+    if (!this.#strip && strip) {
+      this.#strip = new TabStrip(strip, this, (uuid) => this.#edited(uuid)).attach()
+      this.#strip.paint(this.#session)
+    }
+    if (this.#contextMenu && !this.#contextMenuAttached) {
+      this.#contextMenuAttached = true
+      this.#contextMenu.attach()
+      this.#dwell?.attach()
+      SieveWorkspace.#drawIcons(document)
+    }
+  }
+
+  /** Draws into each `[data-icon]` element of the page's own markup the icon it names.
+   *  @param {Document} doc */
+  static #drawIcons(doc) {
+    for (const el of doc.querySelectorAll('[data-icon]')) {
+      const icon = SieveIcons[el.getAttribute('data-icon') || '']
+      if (icon) el.insertAdjacentHTML('afterbegin', icon)
+    }
   }
 
   /**
-   * Dials the workspace channel, the page's ONLY way to hear the server speak.
-   * It must be dialled EXPLICITLY at boot, because WorkspaceService.open() is
-   * otherwise reached only from send() — so a page where nobody runs a command
-   * would hear nothing at all, with no error to explain it.
-   *
-   * Called after every tenant is registered, because the server speaks first: the
-   * jobs snapshot is written the instant the socket connects, and a tenant
-   * registering after that would have it dropped as unclaimed.
+   * Forgets every save state said before (SaveStates.forgetAll: the app says
+   * each again once the page listens), tells every view what it may have
+   * missed before it listened (InvalidationService.resync), then reads the
+   * session and takes it, which
+   * mounts its active tab and states it shown: until the page states the tab
+   * it shows, the app tells it nothing of a container's blocks or marks.
+   * Called once, after the boots that install the views' DOM listeners.
+   * @returns {Promise<void>} never rejects
    */
-  bootPushChannel() {
-    this.#workspaceService.open()
+  bootEvents() {
+    this.#saveStates.forgetAll()
+    return this.#invalidationService.resync().then(() => this.#refresh())
   }
 
-  /** @returns {CommandBadges|null} */
-  get commandBadges() { return this.#commandBadges }
+  /**
+   * Reads the page's settings once (the bound workspace's PageSettings) and hands
+   * each to its owner: the commands to the CommandService, and whether spelling
+   * is checked to the DocumentService's SpellControl. With no library open there
+   * are none, and each owner keeps its own default.
+   * @returns {Promise<void>} never rejects
+   */
+  bootSettings() {
+    return Promise.resolve()
+      .then(() => this.#services.workspace.PageSettings())
+      .then((settings) => {
+        this.#commandService.setCommands(settings.commands)
+        this.#documentService.spelling.enabled = settings.spellcheckEnabled
+      })
+      .catch((err) => console.warn('[workspace] the page settings were not read', err))
+  }
 
   /**
    * Places a copy of a block of a popup answer in the document docUuid, when
@@ -1206,53 +1256,4 @@ export class SieveWorkspace {
 
   /** @returns {AskPanel|null} the permanent Ask-panel child */
   get askPanel() { return this.#askPanel }
-
-  /** @returns {InsertDialogs|null} the URL insert dialogs child */
-  get insertDialogs() { return this.#insertDialogs }
-
-  /** @returns {FindDialog|null} the find-and-replace bar child */
-  get findDialog() { return this.#findDialog }
-
-  /**
-   * Boots the tab strip and subscribes to the refresh signals every other panel
-   * declares as an hx-trigger; the Workspace OWNS the tabbar render, so its mount
-   * has no attributes of its own to carry them. The strip shows which tabs are
-   * open (the session) and what each container is (its name, kind, filed state
-   * and intent), so it refetches on the session topic and on a container-updated
-   * that says the .meta or the location of a container one of its tabs shows
-   * changed. Whether a container is edited is marked in place (#markEdited).
-   *
-   * TWO SIGNALS, ONE SUBJECT: the push (reaching every client) and the
-   * HX-Trigger response event (reaching only the client that made the request).
-   * Both are listened for because they answer different questions, and a
-   * duplicate refetch is cheaper than a strip that lags its own click.
-   */
-  startTabbar() {
-    const boot = () => { if (document.getElementById('htmx-tabbar')) this.loadTabs() }
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', boot, { once: true })
-    } else {
-      boot()
-    }
-    const refresh = () => this.loadTabs()
-    document.addEventListener('sieve:invalidate-session', refresh)
-    document.addEventListener('sieve:container-updated', (e) => {
-      const detail = /** @type {CustomEvent} */ (e).detail
-      const shown = detail?.change === ContainerChange.META || detail?.change === ContainerChange.LOCATION
-      if (shown && detail.uuid && this.getTab(detail.uuid)) this.loadTabs()
-    })
-    document.addEventListener('session:changed', refresh)
-    document.addEventListener('notes:changed', refresh)
-  }
-}
-
-const workspace = new SieveWorkspace()
-window.sieveWorkspace = workspace
-
-// The push channel is dialled LAST: its first frame arrives the moment the socket
-// connects, and its consumers are the DOM listeners the boots above install.
-// Dialling first would publish into a page where nothing is listening yet.
-if (typeof document !== 'undefined') {
-  workspace.startTabbar(); workspace.bootChrome(); workspace.bootEditorLifecycle()
-  if (typeof WebSocket === 'function') workspace.bootPushChannel()
 }

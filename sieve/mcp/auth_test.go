@@ -45,12 +45,9 @@ func TestAuth_RejectsWithoutToken(t *testing.T) {
 	}
 }
 
-// The WS upgrade credential (App.WSToken) and the MCP registry are disjoint in
-// BOTH directions: requesthandlers proves an MCP token cannot open a wire, and
-// this proves the mirror — a well-formed 64-hex credential that is valid
-// elsewhere in the process opens nothing here, because membership of THIS
-// server's set is the only thing that passes. Minted inline since the WS token
-// itself lives in package main; any non-member is equivalent by construction.
+// A well-formed 64-hex credential this server never issued opens nothing,
+// because membership of THIS server's set is the only thing that passes; any
+// non-member is equivalent by construction.
 func TestAuth_RejectsAForeignToken(t *testing.T) {
 	s := newTestServer(t)
 
@@ -108,11 +105,8 @@ func TestAuth_EndpointForBindsDocumentOverHTTP(t *testing.T) {
 	}))
 	defer pageSrv.Close()
 
-	s, ds := newTestServerWithDocs(t)
-	buf, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	s, ds := newTestServerWithDocs(t, newTestRegistry())
+	buf := newBuffer(t, ds)
 	doc, err := ds.Save(buf)
 	if err != nil {
 		t.Fatalf("Save buffer: %v", err)
@@ -157,7 +151,7 @@ func TestAuth_EndpointForBindsDocumentOverHTTP(t *testing.T) {
 // not write. Once the run has ended, its token is refused as unauthorised.
 func TestAuth_EndpointForBindsTheExchangeOverHTTP(t *testing.T) {
 	ex := domain.Exchange{Container: "0198c1a0-0001-7000-8000-000000000001", Block: "0198c1a0-0001-7000-8000-000000000020"}
-	s, w, _ := newAnswerServer(t, domain.Exchange{}, true)
+	s, w, _ := newAnswerServer(t, newTestRegistry(), domain.Exchange{}, true)
 	mcpSrv := httptest.NewServer(s)
 	defer mcpSrv.Close()
 	s.SetBaseURL(mcpSrv.URL)
@@ -226,7 +220,7 @@ func TestAuth_EndpointForBindsTheExchangeOverHTTP(t *testing.T) {
 // once it is empty.
 func TestEndpoint_ScratchDirectoryLifecycle(t *testing.T) {
 	const container = "0198c1a0-0001-7000-8000-000000000001"
-	s, _, _ := newAnswerServer(t, domain.Exchange{}, true)
+	s, _, _ := newAnswerServer(t, newTestRegistry(), domain.Exchange{}, true)
 	real := t.TempDir()
 	link := filepath.Join(t.TempDir(), "tmp")
 	if err := os.Symlink(real, link); err != nil {
@@ -273,11 +267,42 @@ func TestEndpoint_ScratchDirectoryLifecycle(t *testing.T) {
 	}
 }
 
+// EndJob ends at once every run issued for an exchange naming the job, and no other run; a job of
+// "" ends nothing.
+func TestAuth_EndJobEndsTheRunsOfThatJob(t *testing.T) {
+	s, _, _ := newAnswerServer(t, newTestRegistry(), domain.Exchange{}, true)
+	s.SetBaseURL("http://127.0.0.1:1")
+	const doc = "0198c1a0-0001-7000-8000-000000000001"
+	runs := map[string]domain.Exchange{
+		"first of j1":  {Container: doc, Block: "0198c1a0-0001-7000-8000-000000000021", Job: "j1"},
+		"second of j1": {Container: doc, Block: "0198c1a0-0001-7000-8000-000000000022", Job: "j1"},
+		"of j2":        {Container: doc, Block: "0198c1a0-0001-7000-8000-000000000023", Job: "j2"},
+		"of no job":    {Container: doc, Block: "0198c1a0-0001-7000-8000-000000000024"},
+	}
+	tokens := map[string]string{}
+	for name, ex := range runs {
+		_, tok, _, _ := s.EndpointFor(ex, false)
+		if tok == "" {
+			t.Fatalf("no token for the run %s", name)
+		}
+		tokens[name] = tok
+	}
+	s.EndJob("")
+	s.EndJob("j1")
+	for name, tok := range tokens {
+		_, live := s.grantOf(tok)
+		if want := runs[name].Job != "j1"; live != want {
+			t.Errorf("the run %s is live %v, want %v", name, live, want)
+		}
+		s.EndRun(tok)
+	}
+}
+
 // A symlink where sieve/ or sieve/{container}/ should be is refused, since the
 // temp directory is shared; the run gets no scratch directory.
 func TestEndpoint_ScratchRefusesASymlinkedParent(t *testing.T) {
 	const container = "0198c1a0-0001-7000-8000-000000000001"
-	s, _, _ := newAnswerServer(t, domain.Exchange{}, true)
+	s, _, _ := newAnswerServer(t, newTestRegistry(), domain.Exchange{}, true)
 	for _, linked := range []string{"sieve", filepath.Join("sieve", container)} {
 		root := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(root, "sieve"), 0o700); err != nil {
@@ -300,7 +325,7 @@ func TestEndpoint_ScratchRefusesASymlinkedParent(t *testing.T) {
 // keeps a younger one, which may be a live run of another instance; however
 // short the longest run, nothing younger than the floor goes.
 func TestSweepScratch_RemovesOnlyStaleRuns(t *testing.T) {
-	s, _, _ := newAnswerServer(t, domain.Exchange{}, true)
+	s, _, _ := newAnswerServer(t, newTestRegistry(), domain.Exchange{}, true)
 	ex := domain.Exchange{Container: "0198c1a0-0001-7000-8000-000000000001"}
 	_, _, _, stale := s.EndpointFor(ex, true)
 	_, _, _, fresh := s.EndpointFor(ex, true)

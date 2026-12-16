@@ -31,6 +31,8 @@ import { ComposerHints } from './composer-hints.js'
 import { ComposerMount } from './composer-mount.js'
 import { TargetChips } from './target-chips.js'
 import { QuestionList } from '../renderers/question-list.js'
+import { ModKey } from '../renderers/mod-key.js'
+import { Panel } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 export class AskPanel {
   /** What the footer says while no mount can hold an answer, so only commands run. */
@@ -96,8 +98,8 @@ export class AskPanel {
   constructor(ws, commandService, badges, mentionService, composer) {
     this.#ws = ws
     this.#commandService = commandService || (ws && /** @type {any} */ (ws).commandService) || null
-    this.#mentionService = mentionService || (ws && /** @type {any} */ (ws).mentionService) || null
-    this.#badges = badges || (ws && /** @type {any} */ (ws).commandBadges) || null
+    this.#mentionService = mentionService || null
+    this.#badges = badges || null
     this.#panel = document.getElementById('ask-panel')
     if (!this.#panel) return
     // The composer is the SOCKET, and it comes first: the chips are a view of the
@@ -106,6 +108,7 @@ export class AskPanel {
       mentionService: this.#mentionService,
       commandService: this.#commandService,
       macroCatalog: (ws && /** @type {any} */ (ws).macroCatalog) || null,
+      lensHost: (ws && /** @type {any} */ (ws).lensHost) || null,
     })
     // The hint row takes the footer's left edge, so it is built FIRST — it
     // inserts at the front, and both chip rows insert before Send.
@@ -130,7 +133,6 @@ export class AskPanel {
     this.#wireDom()
     this.#wirePinToggle()
     this.#wireGlobalHotkey()
-    this.#wireAiEvents()
     // The workspace republishes only the active tab and synthesizes on
     // tab-switch, so the target chip refreshes on caret move, focus change AND
     // tab change.
@@ -252,12 +254,14 @@ export class AskPanel {
   }
 
   /** Dismisses the panel. "View Ask panel on/off" and "pin" are ONE persisted
-   *  boolean, so when pinned ON, ✕ untoggles it through the same endpoint the View
-   *  menu uses; a transient ambient open just hands focus back and hides. A panel
-   *  pinned for a container is not dismissed: it hands focus back and stays. */
+   *  boolean, so when pinned ON, ✕ untoggles it through the bound workspace's
+   *  TogglePanel, as the View menu does; a transient ambient open just hands
+   *  focus back and hides. A panel pinned for a container is not dismissed: it
+   *  hands focus back and stays. */
   #dismiss() {
-    if (this.#pinned && !this.#pinnedFor && window.htmx) {
-      window.htmx.ajax('POST', '/api/session/toggle/askpanel', { swap: 'none' })
+    if (this.#pinned && !this.#pinnedFor && this.#ws) {
+      this.#ws.workspace.TogglePanel(Panel.PanelAskPanel)
+        .catch((/** @type {unknown} */ err) => console.warn('[ask-panel] the panel could not be unpinned', err))
     }
     this.close()
   }
@@ -270,14 +274,6 @@ export class AskPanel {
     } else {
       this.open()
     }
-  }
-
-  /** Run an explain job over the active editor's CURRENT selection context.
-   *  Explain is caret-contextual, so "what is at the caret now" IS the target
-   *  and no target chip is involved. The editor owns the markdown abort. */
-  explainActive() {
-    const ed = this.#ws.activeBlockEditor()
-    if (ed) ed.askAi({ type: 'explain', context: ed.getSelectionContext() })
   }
 
   /**
@@ -428,21 +424,12 @@ export class AskPanel {
    *  sidebar or a modal dialog. */
   #wireGlobalHotkey() {
     document.addEventListener('keydown', (e) => {
-      if ((e.key !== 'a' && e.key !== 'A') || !window.isMod(e) || !e.shiftKey || e.altKey) return
+      if ((e.key !== 'a' && e.key !== 'A') || !ModKey.held(e) || !e.shiftKey || e.altKey) return
       const ae = document.activeElement
       if (ae && ae.closest && ae.closest('#htmx-sidebar, dialog')) return
       e.preventDefault()
       this.toggle()
     })
-  }
-
-  /** TRANSITIONAL: the sieve:ai-ask / sieve:ai-explain events still ride from the
-   *  producers that lack a clean handle to reach this child directly. Their
-   *  consumers live HERE, so the single business seam is relocated rather than
-   *  split. */
-  #wireAiEvents() {
-    document.addEventListener('sieve:ai-ask', () => this.open())
-    document.addEventListener('sieve:ai-explain', () => this.explainActive())
   }
 
   /**
@@ -478,9 +465,8 @@ export class AskPanel {
       const handle = cs.dispatch(
         command.cmd.name, command.text, context, undefined, attachments, command.body,
       )
-      const badges = this.#badges || (this.#ws && /** @type {any} */ (this.#ws).commandBadges)
-      if (badges) {
-        badges.track(handle, { cmd: command.cmd.name, text: command.text, docUuid: (context && context.docUuid) || '' })
+      if (this.#badges) {
+        this.#badges.track(handle, { cmd: command.cmd.name, text: command.text, docUuid: (context && context.docUuid) || '' })
       }
       this.#clearComposer()
       return

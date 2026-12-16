@@ -348,18 +348,6 @@ textarea::selection {
 .sidebar__file:hover { background: var(--theme-bgAlt); color: var(--theme-text); }
 .sidebar__file--open { color: var(--theme-text); opacity: 0.8; }
 
-/* ── Sidebar Prompts ────────────────────────────────────────────────── */
-
-.sidebar__prompts-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.sidebar__prompts-list .sidebar__file {
-  font-size: 14px;
-  padding: 0.25rem 1rem 0.25rem 1.5rem;
-}
-
 /* ── Sidebar resize handle ───────────────────────────────────────────── */
 
 .sidebar-handle {
@@ -2059,8 +2047,8 @@ pre.tiptap-code-block code {
    the keyword, where the clipping still holds. */
 #editor-col { overflow: hidden; overflow: clip; position: relative; }
 
-/* Resizable panel: display toggle + explicit (persisted) height, mirroring
-   #prompts-panel. Height is --ask-panel-h (shell.css); the drag handle
+/* Resizable panel: display toggle + explicit (persisted) height. Height is
+   --ask-panel-h (shell.css); the drag handle
    (layout.js) sets it and persists on mouseup. */
 .ask-panel {
   flex-shrink: 0;
@@ -2129,7 +2117,7 @@ pre.tiptap-code-block code {
 /* Drag-to-resize grip — the box's OWN top edge, so it shows/hides with the box
    and reads as part of the floating unit rather than a separate panel strip.
    `overflow: hidden` on .ask-composer clips its hover fill to the box's rounded
-   top corners. Matches .prompts-handle's row-resize vocabulary. */
+   top corners. */
 .ask-handle {
   height: 6px;
   flex-shrink: 0;
@@ -2767,6 +2755,18 @@ pre.tiptap-code-block code {
   color: var(--theme-textDim);
   line-height: 1.6;
   margin-bottom: 2.5rem;
+}
+
+.bootstrap-card .bootstrap-error {
+  font-size: 0.95rem;
+  color: var(--theme-accentRed);
+  background: color-mix(in srgb, var(--theme-accentRed) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-accentRed) 40%, transparent);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin-top: -1.5rem;
+  margin-bottom: 2rem;
+  overflow-wrap: anywhere;
 }
 
 .bootstrap-actions {

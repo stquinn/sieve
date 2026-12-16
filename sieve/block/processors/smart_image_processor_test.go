@@ -57,7 +57,7 @@ func TestSmartImageProcessor_MarkdownRepresentation(t *testing.T) {
 // whatever spelling the src takes.
 func TestSmartImageProcessor_BuildContext_namesTheKeyAndTheAddress(t *testing.T) {
 	p := NewSmartImageProcessor(block.BlockServices{})
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: imageDocUUID}}
+	doc := block.NewDocView(imageDocUUID, nil, newTestRegistry())
 	want := "image: {\n  path: 日本.png\n  uri: " + domain.NewLeafAddress(imageDocUUID, "日本.png").String() + "\n}\n"
 	for _, src := range []string{
 		"sieve://" + imageDocUUID + "/%E6%97%A5%E6%9C%AC.png",
@@ -169,12 +169,12 @@ type imageFixture struct {
 
 func newImageFixture(t *testing.T) imageFixture {
 	t.Helper()
-	ds, fs := newTestDocumentService(t)
+	ds, fs := newTestDocumentService(t, newTestRegistry())
 	assets := services.NewAssetService(fs, "")
 	svc := block.BlockServices{Documents: ds, Assets: assets}
 	f := imageFixture{p: NewSmartImageProcessor(svc), assets: assets, png: testPNG(t, 4, 3)}
 	for _, uuid := range []*string{&f.source, &f.target} {
-		doc, err := ds.New()
+		doc, err := ds.New(domain.KindBuffer)
 		if err != nil {
 			t.Fatalf("new document: %v", err)
 		}
@@ -298,14 +298,14 @@ func TestSmartImageProcessor_Transform_placementShares(t *testing.T) {
 		entry      block.ContentEntry
 		into       string
 		wantSrc    func(src string) bool
-		wantStatus string
+		wantStatus domain.BlockStatus
 	}{
 		{"an unused asset's address is adopted", block.ContentEntry{MIMEType: "text/uri-list", Content: own}, f.source,
-			func(src string) bool { return src == own }, block.BlockStatusPending},
+			func(src string) bool { return src == own }, domain.BlockStatusPending},
 		{"a held asset's view is shared", view(own), f.source,
-			func(src string) bool { return src == own }, block.BlockStatusComplete},
+			func(src string) bool { return src == own }, domain.BlockStatusComplete},
 		{"another document's asset is copied in", view(own), f.target,
-			func(src string) bool { return f.heldCopy(t, src) == "chart.png" }, block.BlockStatusComplete},
+			func(src string) bool { return f.heldCopy(t, src) == "chart.png" }, domain.BlockStatusComplete},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			attrs := f.p.Transform([]block.ContentEntry{tc.entry}, tc.into, ident.New(), block.ActionPlace)
@@ -316,7 +316,7 @@ func TestSmartImageProcessor_Transform_placementShares(t *testing.T) {
 			if _, err := f.assets.ServeAssetData(f.source, "chart-2.png"); err == nil {
 				t.Error("a placement wrote a copy into the source document")
 			}
-			if got := f.p.InitAttrs("b1", attrs)["status"]; got != tc.wantStatus {
+			if got := f.p.InitAttrs("b1", attrs)["status"]; got != string(tc.wantStatus) {
 				t.Errorf("status = %v, want %s", got, tc.wantStatus)
 			}
 		})
@@ -421,11 +421,11 @@ func TestSmartImageProcessor_Transform_copiedBlock(t *testing.T) {
 
 	t.Run("a described source is born complete, an undescribed one pending", func(t *testing.T) {
 		described := f.p.InitAttrs("b1", f.p.Transform(view(f.source, sourceSrc), f.target, ident.New(), block.ActionPaste))
-		if described["status"] != block.BlockStatusComplete || described["summary"] != "Q3" {
+		if described["status"] != string(domain.BlockStatusComplete) || described["summary"] != "Q3" {
 			t.Errorf("described copy: status = %v, summary = %v; want COMPLETE with the summary", described["status"], described["summary"])
 		}
 		undescribed := f.p.InitAttrs("b2", map[string]interface{}{"src": sourceSrc})
-		if undescribed["status"] != block.BlockStatusPending {
+		if undescribed["status"] != string(domain.BlockStatusPending) {
 			t.Errorf("undescribed src: status = %v, want PENDING", undescribed["status"])
 		}
 	})

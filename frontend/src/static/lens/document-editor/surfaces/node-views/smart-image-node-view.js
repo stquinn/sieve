@@ -11,6 +11,7 @@ import { DiagramRenderer } from '../../../../renderers/diagram-renderer.js'
 import { SmartImageRenderer } from '../../../../renderers/smart-image-renderer.js'
 import { ImageClipboard } from '../../../../renderers/copy-image.js'
 import { LiveRenderers } from './live-renderers.js'
+import { SieveIcons } from '../../../../base/icons.js'
 
 ;(function () {
   'use strict'
@@ -54,7 +55,7 @@ import { LiveRenderers } from './live-renderers.js'
   }
 
   var SmartImageNodeView = {
-    getIcon: function() { return window.SieveIcons && window.SieveIcons.image },
+    getIcon: function() { return SieveIcons.image },
     getFriendlyName: function() { return 'Image' },
 
     // Atom: arrows treat it as a single caret stop.
@@ -116,7 +117,7 @@ import { LiveRenderers } from './live-renderers.js'
       var n = ctx.node
       return [
         { type: 'header', label: "Image"},
-        { icon: window.SieveIcons.copy, label: 'Copy Image', action: function () {
+        { icon: SieveIcons.copy, label: 'Copy Image', action: function () {
           var src = SmartImageRenderer.resolveSrc(n.attrs.src, ctx && ctx.getEditor() && ctx.getEditor().uuid)
           if (src) new ImageClipboard().copySource(src)
         }},
@@ -124,12 +125,10 @@ import { LiveRenderers } from './live-renderers.js'
         // is a lie. The toggle persists showSummary, so the choice survives a
         // reopen.
         n.attrs.summary ? {
-          icon: window.SieveIcons.info,
+          icon: SieveIcons.info,
           label: n.attrs.showSummary ? 'Hide Description' : 'Show Description',
           action: function () {
-            if (ctx && ctx.provider) {
-              ctx.provider.requestSetBlock(n.attrs.id, { showSummary: !n.attrs.showSummary })
-            }
+            if (ctx && ctx.updateAttributes) ctx.updateAttributes({ showSummary: !n.attrs.showSummary })
           }
         } : null,
       ].filter(Boolean)

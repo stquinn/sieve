@@ -30,8 +30,12 @@ type stateFile[T stateValue[T]] struct {
 	parse func([]byte) T
 	// seed is whether a missing file is written with the default when first read.
 	seed bool
+	// written hears each write update makes, with the value stored before it and
+	// the value stored now, inside the write: it must not update this file. Nil
+	// hears none.
+	written func(before, after T)
 
-	// writes is held across update's read, change and write.
+	// writes is held across update's read, change, write and telling.
 	writes sync.Mutex
 	// mu guards held.
 	mu   sync.RWMutex
@@ -50,9 +54,10 @@ func (f *stateFile[T]) load() T {
 }
 
 // update runs edit on a copy of the value as stored and, when edit changed it,
-// writes the file and then holds what was written, all under writes. It answers
-// the value as stored afterwards, the caller's own. A failed write changes
-// nothing held and answers the zero value with the error.
+// writes the file, holds what was written and tells written, all under writes,
+// so two writes are told in the order they were made. It answers the value as
+// stored afterwards, the caller's own. A failed write changes nothing held,
+// tells nothing and answers the zero value with the error.
 func (f *stateFile[T]) update(edit func(*T)) (T, error) {
 	var zero T
 	f.writes.Lock()
@@ -81,6 +86,9 @@ func (f *stateFile[T]) update(edit func(*T)) (T, error) {
 	f.mu.Lock()
 	f.held = &written
 	f.mu.Unlock()
+	if f.written != nil {
+		f.written(current.Clone(), written.Clone())
+	}
 	return written.Clone(), nil
 }
 

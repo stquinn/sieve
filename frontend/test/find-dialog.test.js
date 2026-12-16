@@ -11,11 +11,12 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { FindDialog } from '../src/static/shell/find-dialog.js'
-import { Ability, Feature } from '../src/static/generated/protocol.js'
+import { DocumentService } from '../src/static/container/document-service.js'
+import { AbilityWord, Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 
 /** The lens's answers about what it has drawn, and the verbs the bar drives.
  *  Its provider states the container's abilities, a note's by default. */
-function fakeEditor(position = { current: 0, total: 0 }, abilities = { [Ability.FIND]: true, [Ability.REPLACE]: true }) {
+function fakeEditor(position = { current: 0, total: 0 }, abilities = { [AbilityWord.AbilityFind]: true, [AbilityWord.AbilityReplace]: true }) {
   /** @type {Array<(e: any) => void>} */ const listeners = []
   return {
     provider: { getAbilities: () => abilities },
@@ -43,7 +44,7 @@ function fakeMount(uuid = 'doc-1') {
     setFeature: vi.fn(),
     replaceText: vi.fn(() => new Promise((resolve) => settle.push(resolve))),
     /** Settles the oldest in-flight spend. @param {string} [outcome] */
-    answer: (outcome = 'ok') => { const r = settle.shift(); if (r) r(outcome) },
+    answer: (outcome = DocumentService.TextReplaceOutcome.OK) => { const r = settle.shift(); if (r) r(outcome) },
     inFlight: () => settle.length,
   }
 }
@@ -85,7 +86,7 @@ describe('FindDialog — switching the feature on and off', () => {
   it('opening sends the search on the container that is open, without waiting for a debounce', () => {
     const { dialog, mount } = staged()
     dialog.open()
-    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FIND, true, { term: '', caseSensitive: false })
+    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FeatureFind, true, { term: '', caseSensitive: false })
   })
 
   it('typing settles into ONE search', () => {
@@ -102,7 +103,7 @@ describe('FindDialog — switching the feature on and off', () => {
 
     vi.advanceTimersByTime(250)
     expect(mount.setFeature).toHaveBeenCalledTimes(1)
-    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FIND, true, { term: 'the', caseSensitive: false })
+    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FeatureFind, true, { term: 'the', caseSensitive: false })
   })
 
   it('the case toggle is a parameters change like any other, and says so to a reader', () => {
@@ -114,7 +115,7 @@ describe('FindDialog — switching the feature on and off', () => {
     expect(control('Match case').getAttribute('aria-pressed')).toBe('true')
 
     vi.advanceTimersByTime(250)
-    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FIND, true, { term: 'the', caseSensitive: true })
+    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FeatureFind, true, { term: 'the', caseSensitive: true })
   })
 
   it('an emptied term still goes as an enabled search — that is what clears the highlights', () => {
@@ -123,7 +124,7 @@ describe('FindDialog — switching the feature on and off', () => {
     termInput().value = ''
     termInput().dispatchEvent(new Event('input'))
     vi.advanceTimersByTime(250)
-    expect(mount.setFeature).toHaveBeenLastCalledWith(Feature.FIND, true, { term: '', caseSensitive: false })
+    expect(mount.setFeature).toHaveBeenLastCalledWith(Feature.FeatureFind, true, { term: '', caseSensitive: false })
   })
 
   it('closing switches the feature OFF, and drops a search that had not been sent yet', () => {
@@ -135,7 +136,7 @@ describe('FindDialog — switching the feature on and off', () => {
 
     dialog.close()
     expect(mount.setFeature).toHaveBeenCalledTimes(1)
-    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FIND, false, {})
+    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FeatureFind, false, {})
 
     vi.advanceTimersByTime(250)
     expect(mount.setFeature).toHaveBeenCalledTimes(1)
@@ -155,7 +156,7 @@ describe('FindDialog — switching the feature on and off', () => {
     expect([dialog.isOpen, document.activeElement, mount.setFeature.mock.calls]).toEqual([true, termInput(), []])
     dialog.toggle()
     expect(dialog.isOpen).toBe(false)
-    expect(mount.setFeature).toHaveBeenLastCalledWith(Feature.FIND, false, {})
+    expect(mount.setFeature).toHaveBeenLastCalledWith(Feature.FeatureFind, false, {})
   })
 
   it('following the reader to another tab switches the old container OFF and the new one ON', () => {
@@ -169,11 +170,11 @@ describe('FindDialog — switching the feature on and off', () => {
     termInput().dispatchEvent(new Event('input'))
     vi.advanceTimersByTime(250)
 
-    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FIND, false, {})
-    expect(second.setFeature).toHaveBeenCalledWith(Feature.FIND, true, { term: 'the', caseSensitive: false })
+    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FeatureFind, false, {})
+    expect(second.setFeature).toHaveBeenCalledWith(Feature.FeatureFind, true, { term: 'the', caseSensitive: false })
 
     dialog.close()
-    expect(second.setFeature).toHaveBeenLastCalledWith(Feature.FIND, false, {})
+    expect(second.setFeature).toHaveBeenLastCalledWith(Feature.FeatureFind, false, {})
     expect(mount.setFeature).toHaveBeenCalledTimes(1)
   })
 
@@ -188,8 +189,8 @@ describe('FindDialog — switching the feature on and off', () => {
     ws.activeTab = { editor: secondEditor, mount: second }
 
     dialog.next()
-    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FIND, false, {})
-    expect(second.setFeature).toHaveBeenCalledWith(Feature.FIND, true, { term: 'the', caseSensitive: false })
+    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FeatureFind, false, {})
+    expect(second.setFeature).toHaveBeenCalledWith(Feature.FeatureFind, true, { term: 'the', caseSensitive: false })
     expect(secondEditor.findStep).toHaveBeenCalledWith(1)
     expect(countText()).toBe('1 of 5')
   })
@@ -206,8 +207,8 @@ describe('FindDialog — switching the feature on and off', () => {
     // Left switched on, the old container keeps its highlights while the reader
     // looks at another document — and the count says nothing about what is on
     // screen.
-    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FIND, false, {})
-    expect(second.setFeature).toHaveBeenCalledWith(Feature.FIND, true, { term: 'the', caseSensitive: false })
+    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FeatureFind, false, {})
+    expect(second.setFeature).toHaveBeenCalledWith(Feature.FeatureFind, true, { term: 'the', caseSensitive: false })
     expect(countText()).toBe('1 of 5')
   })
 
@@ -231,7 +232,7 @@ describe('FindDialog — switching the feature on and off', () => {
 })
 
 describe('FindDialog — a text sought at an open', () => {
-  const FOUND = Object.freeze({ type: 'marks-changed', feature: Feature.FIND })
+  const FOUND = Object.freeze({ type: 'marks-changed', feature: Feature.FeatureFind })
   /** The frames sent on a mount, as [enabled, term]. @param {any} mount */
   const sent = (mount) => mount.setFeature.mock.calls.map((/** @type {any[]} */ c) => [c[1], c[2].term])
 
@@ -274,7 +275,7 @@ describe('FindDialog — a text sought at an open', () => {
     vi.runOnlyPendingTimers()
     mount.setFeature.mockClear()
     dialog.containerPresented('ledger')
-    expect(mount.setFeature.mock.calls.at(-1)).toEqual([Feature.FIND, true, { term: 'ledger', caseSensitive: false }])
+    expect(mount.setFeature.mock.calls.at(-1)).toEqual([Feature.FeatureFind, true, { term: 'ledger', caseSensitive: false }])
     expect(control('Match case').getAttribute('aria-pressed')).toBe('false')
   })
 
@@ -319,7 +320,7 @@ describe('FindDialog — walking the matches', () => {
     expect(document.querySelector('.editor-find__count')?.getAttribute('aria-live')).toBe('polite')
 
     editor.position = { current: 2, total: 7 }
-    editor.emit({ type: 'marks-changed', feature: Feature.FIND })
+    editor.emit({ type: 'marks-changed', feature: Feature.FeatureFind })
     expect(countText()).toBe('2 of 7')
   })
 
@@ -327,7 +328,7 @@ describe('FindDialog — walking the matches', () => {
     const { dialog, editor } = staged({ current: 1, total: 1 })
     dialog.open()
     editor.position = { current: 4, total: 9 }
-    editor.emit({ type: 'marks-changed', feature: Feature.SPELL_CHECK })
+    editor.emit({ type: 'marks-changed', feature: Feature.FeatureSpellCheck })
     expect(countText()).toBe('1 of 1')
   })
 
@@ -386,7 +387,7 @@ describe('FindDialog — the two replaces', () => {
     dialog.replaceOne() // hammering the button spends nothing more
     expect(mount.replaceText).toHaveBeenCalledTimes(1)
 
-    mount.answer('ok')
+    mount.answer(DocumentService.TextReplaceOutcome.OK)
     await vi.waitFor(() => expect(button.disabled).toBe(false))
   })
 
@@ -409,7 +410,7 @@ describe('FindDialog — the two replaces', () => {
     dialog.open()
     const button = /** @type {HTMLButtonElement} */ (control('Replace this match'))
     dialog.replaceOne()
-    mount.answer('stale')
+    mount.answer(DocumentService.TextReplaceOutcome.STALE)
     await vi.waitFor(() => expect(button.disabled).toBe(false))
   })
 
@@ -440,7 +441,7 @@ describe('FindDialog — the two replaces', () => {
     mount.setFeature.mockClear()
 
     dialog.replaceAll()
-    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FIND, true, {
+    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FeatureFind, true, {
       term: 'the', caseSensitive: false, replacement: 'a', replaceAll: true,
     })
     expect(mount.replaceText).not.toHaveBeenCalled()
@@ -480,7 +481,7 @@ describe('FindDialog — the two replaces', () => {
     expect(/** @type {HTMLButtonElement} */ (control('Replace every match')).disabled).toBe(true)
 
     editor.position = { current: 1, total: 2 }
-    editor.emit({ type: 'marks-changed', feature: Feature.FIND })
+    editor.emit({ type: 'marks-changed', feature: Feature.FeatureFind })
     expect(/** @type {HTMLButtonElement} */ (control('Replace every match')).disabled).toBe(false)
     expect(/** @type {HTMLButtonElement} */ (control('Replace this match')).disabled).toBe(false)
   })
@@ -508,7 +509,7 @@ describe('FindDialog — what the container offers', () => {
     const row = /** @type {HTMLElement} */ (document.querySelector('.editor-find-bar')).children[2]
     expect(/** @type {HTMLElement} */ (row).style.display).toBe('')
 
-    note.ws.activate({ editor: fakeEditor({ current: 1, total: 2 }, { [Ability.FIND]: true, [Ability.REPLACE]: false }), mount: fakeMount('chat-1') })
+    note.ws.activate({ editor: fakeEditor({ current: 1, total: 2 }, { [AbilityWord.AbilityFind]: true, [AbilityWord.AbilityReplace]: false }), mount: fakeMount('chat-1') })
     expect(/** @type {HTMLElement} */ (row).style.display).toBe('none')
     note.ws.activeTab.mount.setFeature.mockClear()
     note.dialog.replaceOne()
@@ -520,7 +521,7 @@ describe('FindDialog — what the container offers', () => {
 
   it.each(['toggle', 'next', 'prev'])('opens no bar from %s where find is not offered', (verb) => {
     const { dialog, ws, mount } = staged()
-    const editor = fakeEditor(undefined, { [Ability.FIND]: false })
+    const editor = fakeEditor(undefined, { [AbilityWord.AbilityFind]: false })
     ws.activeTab = { editor: editor, mount: mount }
     const verbs = /** @type {any} */ (dialog)
     verbs[verb]()
@@ -539,7 +540,7 @@ describe('FindDialog — what the container offers', () => {
     dialog.next()
     dialog.prev()
     expect(chat.setFeature).not.toHaveBeenCalled()
-    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FIND, false, {})
+    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FeatureFind, false, {})
     expect(chatEditor.findStep).not.toHaveBeenCalled()
     expect(dialog.isOpen).toBe(true)
   })

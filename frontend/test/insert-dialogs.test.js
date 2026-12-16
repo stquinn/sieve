@@ -1,24 +1,19 @@
-// insert-dialogs.test.js — P4.C/P4.F. The two URL insert dialogs (the smart-card
-// one and the four-rung "Insert from URL" ladder) are now a Workspace-owned child
-// (shell/insert-dialogs.js) — ONE class holding BOTH lazily-built <dialog>s. It
-// builds no DOM in the constructor (vitest-safe), creates each dialog on first open
-// (document.body.appendChild), validates the URL via the shared http/https gate, and
-// inserts through the editor's own verbs. Backs workspace.openUrlCardDialog(url?) /
-// openWebClipDialog(url?).
+// insert-dialogs.test.js — the two URL insert dialogs a document lens owns (the
+// smart-card one and the four-rung "Insert from URL" ladder): ONE class holding
+// BOTH lazily-built <dialog>s. It builds no DOM in the constructor, creates each
+// dialog on first open, validates the URL via the shared http/https gate, and
+// inserts through its lens's own verbs.
 //
-// The insert guard is "the workspace has an active BLOCK editor", and the create
-// path is createBlock (it derives the caret anchor itself).
-//
-// TWO editor verbs, pinned here because the asymmetry is deliberate (#67): the three
+// TWO lens verbs, pinned here because the asymmetry is deliberate (#67): the three
 // block rungs call createBlock; the LINK rung calls insertLink, because a link is an
 // inline mark with no block to create. The ladder's ORDER is pinned too — it reads
 // as one dial (Link · Card · Summarise · Fetch: least of the page in the document to
 // most), not four unrelated buttons.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { InsertDialogs } from '../src/static/shell/insert-dialogs.js'
+import { InsertDialogs } from '../src/static/lens/document-editor/insert-dialogs.js'
 
-// A fake editor exposing exactly the public NoteEditor surface InsertDialogs
+// A fake lens exposing exactly the public NoteEditor surface InsertDialogs
 // touches: mode (the link rung's guard), createBlock (the block create path)
 // and insertLink (the inline one).
 function fakeEditor({ mode = 'wysiwyg' } = {}) {
@@ -26,14 +21,6 @@ function fakeEditor({ mode = 'wysiwyg' } = {}) {
     mode,
     createBlock: vi.fn(),
     insertLink: vi.fn(() => Promise.resolve(true)),
-  }
-}
-
-function fakeWorkspace(editor) {
-  return {
-    _editor: editor,
-    get activeTab() { return this._editor ? { editor: this._editor } : null },
-    activeBlockEditor() { return this._editor || null },
   }
 }
 
@@ -46,19 +33,22 @@ describe('InsertDialogs — construction is headless-safe', () => {
   it('the constructor builds NO DOM (no dialog appended on new)', () => {
     const before = document.querySelectorAll('dialog').length
     // eslint-disable-next-line no-new
-    new InsertDialogs(fakeWorkspace(fakeEditor()))
+    new InsertDialogs(fakeEditor())
     expect(document.querySelectorAll('dialog').length).toBe(before)
   })
 
-  it('open verbs null-guard a missing active editor (no throw, no dialog crash)', () => {
-    const dialogs = new InsertDialogs(fakeWorkspace(null))
-    expect(() => { dialogs.openUrlCard(); dialogs.openWebClip() }).not.toThrow()
+  it('destroy removes every dialog it built', () => {
+    const dialogs = new InsertDialogs(fakeEditor())
+    dialogs.openUrlCard()
+    dialogs.openWebClip()
+    dialogs.destroy()
+    expect(document.querySelectorAll('dialog').length).toBe(0)
   })
 })
 
 describe('InsertDialogs — URL Card dialog', () => {
   it('openUrlCard lazily builds a single <dialog> and prefills the url input', () => {
-    const dialogs = new InsertDialogs(fakeWorkspace(fakeEditor()))
+    const dialogs = new InsertDialogs(fakeEditor())
     dialogs.openUrlCard('https://example.com/a')
     const dialog = document.querySelector('dialog.internalize-popup')
     expect(dialog).toBeTruthy()
@@ -70,7 +60,7 @@ describe('InsertDialogs — URL Card dialog', () => {
 
   it('a valid URL + Insert Card inserts a smart-card block through the editor methods', () => {
     const editor = fakeEditor()
-    const dialogs = new InsertDialogs(fakeWorkspace(editor))
+    const dialogs = new InsertDialogs(editor)
     dialogs.openUrlCard()
     const dialog = document.querySelector('dialog.internalize-popup')
     dialog.querySelector('input').value = 'https://good.example'
@@ -82,7 +72,7 @@ describe('InsertDialogs — URL Card dialog', () => {
 
   it('an invalid URL shows the error row and does NOT insert', () => {
     const editor = fakeEditor()
-    const dialogs = new InsertDialogs(fakeWorkspace(editor))
+    const dialogs = new InsertDialogs(editor)
     dialogs.openUrlCard()
     const dialog = document.querySelector('dialog.internalize-popup')
     dialog.querySelector('input').value = 'ftp://nope'
@@ -94,7 +84,7 @@ describe('InsertDialogs — URL Card dialog', () => {
 
   it('garbage (unparseable) URL is rejected, no insert', () => {
     const editor = fakeEditor()
-    const dialogs = new InsertDialogs(fakeWorkspace(editor))
+    const dialogs = new InsertDialogs(editor)
     dialogs.openUrlCard()
     const dialog = document.querySelector('dialog.internalize-popup')
     dialog.querySelector('input').value = 'not a url at all'
@@ -105,7 +95,7 @@ describe('InsertDialogs — URL Card dialog', () => {
 
 describe('InsertDialogs — Insert from URL ladder (Link / Card / Summarise / Fetch)', () => {
   function openClip(editor) {
-    const dialogs = new InsertDialogs(fakeWorkspace(editor))
+    const dialogs = new InsertDialogs(editor)
     dialogs.openWebClip('https://clip.example')
     return document.querySelector('dialog.internalize-popup')
   }
@@ -153,7 +143,7 @@ describe('InsertDialogs — Insert from URL ladder (Link / Card / Summarise / Fe
 
   it('an invalid URL blocks every rung', () => {
     const editor = fakeEditor()
-    const dialogs = new InsertDialogs(fakeWorkspace(editor))
+    const dialogs = new InsertDialogs(editor)
     dialogs.openWebClip('javascript:alert(1)')
     const dialog = document.querySelector('dialog.internalize-popup')
     const btns = [...dialog.querySelectorAll('.internalize-popup__btn')]
@@ -183,17 +173,5 @@ describe('InsertDialogs — Insert from URL ladder (Link / Card / Summarise / Fe
     const dialog = openClip(editor)
     ;[...dialog.querySelectorAll('.internalize-popup__btn')].find((b) => b.textContent === 'Card').click()
     expect(editor.createBlock).toHaveBeenCalledWith('smart-card', { href: 'https://clip.example' })
-  })
-})
-
-describe('InsertDialogs — insert guard', () => {
-  it('does NOT insert when the active editor is not a block editor', () => {
-    const editor = fakeEditor({ mode: 'markdown' })
-    const ws = Object.assign(fakeWorkspace(editor), { activeBlockEditor: () => null })
-    new InsertDialogs(ws).openUrlCard()
-    const dialog = document.querySelector('dialog.internalize-popup')
-    dialog.querySelector('input').value = 'https://ok.example'
-    dialog.querySelector('.internalize-popup__btn').click()
-    expect(editor.createBlock).not.toHaveBeenCalled()
   })
 })

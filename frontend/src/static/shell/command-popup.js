@@ -25,6 +25,7 @@ import { commandPopupStyles } from './command-popup.styles.js'
 import { CommandResultRenderer } from '../renderers/command-result-renderer.js'
 import { QuestionListView } from '../renderers/question-list-view.js'
 import { REGION } from '../renderers/block-renderer.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {{ cmd: string, text: string, error?: string, docUuid?: string }} CommandMeta */
 
@@ -47,6 +48,7 @@ export class CommandPopup {
   /** @type {HTMLElement} */ #anchor
   /** @type {() => void} */ #onDelete
   /** @type {((element: {kind: string, attrs: Record<string, any>}, holderId: string) => boolean)|null} */ #onAddToDocument
+  /** @type {import('../contract/lens-host.js').LensHost|null} */ #lensHost
   /** @type {HTMLElement|null} */ #root = null
   /** @type {import('../renderers/block-renderer.js').BlockRenderer|null} */ #renderer = null
   /** @type {import('../contract/sieve-block.js').SieveBlock|null} */ #block = null
@@ -58,16 +60,17 @@ export class CommandPopup {
   /** @type {Array<() => void>} */ #unlisten = []
 
   /**
-   * @param {{ anchor: HTMLElement, onDelete: () => void, onAddToDocument?: (element: {kind: string, attrs: Record<string, any>}, holderId: string) => boolean }} options
+   * @param {{ anchor: HTMLElement, onDelete: () => void, onAddToDocument?: (element: {kind: string, attrs: Record<string, any>}, holderId: string) => boolean, lensHost?: import('../contract/lens-host.js').LensHost }} options
    *   onAddToDocument places a copy of one answer block in the document the
    *   popup was opened over, reporting whether it could; absent, no block
-   *   offers it.
+   *   offers it. What an answer block asks to open goes to `lensHost`'s desktop.
    */
-  constructor({ anchor, onDelete, onAddToDocument }) {
+  constructor({ anchor, onDelete, onAddToDocument, lensHost }) {
     rendererStyles.register(CommandPopup)
     this.#anchor = anchor
     this.#onDelete = onDelete
     this.#onAddToDocument = onAddToDocument || null
+    this.#lensHost = lensHost || null
   }
 
   get visible() { return !!this.#root }
@@ -168,8 +171,8 @@ export class CommandPopup {
     if (!this.#titleEl) return
     const cmdName = this.#meta.cmd || 'command'
     let suffix
-    if (this.#block ? this.#block.status === 'ERROR' : this.#meta.error) suffix = ' failed'
-    else if (!this.#block || this.#block.status === 'PENDING') suffix = ' …'
+    if (this.#block ? this.#block.status === BlockStatus.BlockStatusError : this.#meta.error) suffix = ' failed'
+    else if (!this.#block || this.#block.status === BlockStatus.BlockStatusPending) suffix = ' …'
     else suffix = ' answer'
     this.#titleEl.textContent = '/' + cmdName + suffix
   }
@@ -217,7 +220,7 @@ export class CommandPopup {
     if (region !== REGION.BODY || typeof (/** @type {any} */ (renderer)).bodyElements !== 'function') return true
     container.className = 'sieve-block__content'
     this.#answerEl = container
-    this.#answerView = new QuestionListView()
+    this.#answerView = new QuestionListView('', { lensHost: this.#lensHost })
     return false
   }
 

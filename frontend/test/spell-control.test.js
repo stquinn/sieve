@@ -1,63 +1,51 @@
 // @ts-check
-// spell-control.test.js — the workspace's spelling verbs and its share of the
-// text-service lifecycle. NEW FILE because SpellControl is a new unit, and the
-// shell's services are tested one file each (command-service, mention-service,
-// invalidation-service).
-//
-// The whole class is a sender plus one boolean, so the assertions are about
-// exactly that: which frame went out, and what the button would read afterwards.
+// spell-control.test.js — whether spelling is checked, and the spelling verbs,
+// through the bound workspace.
 import { describe, it, expect, beforeEach } from 'vitest'
-import { SpellControl } from '../src/static/shell/spell-control.js'
-import { Feature, WorkspaceFrame } from '../src/static/generated/protocol.js'
-
-/** A stand-in for the wire owner: records the frames put on it. */
-function fakePlane() {
-  return {
-    sent: /** @type {any[]} */ ([]),
-    /** @param {Record<string, any>} frame */
-    send(frame) { this.sent.push(frame) },
-  }
-}
+import { SpellControl } from '../src/static/container/spell-control.js'
+import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
+import { fakeServices } from './helpers/service-rig.js'
 
 describe('SpellControl', () => {
-  /** @type {ReturnType<typeof fakePlane>} */ let plane
+  /** @type {ReturnType<typeof fakeServices>['workspace']} */ let workspace
 
-  beforeEach(() => { plane = fakePlane() })
+  beforeEach(() => { workspace = fakeServices().workspace })
 
-  it('starts from the setting the page was served, and ON when it was served none', () => {
-    expect(new SpellControl(/** @type {any} */ (plane), true).enabled).toBe(true)
-    expect(new SpellControl(/** @type {any} */ (plane), false).enabled).toBe(false)
-    expect(new SpellControl(/** @type {any} */ (plane), /** @type {any} */ (undefined)).enabled).toBe(true)
+  it('is ON until the persisted setting is read, and then what it says', () => {
+    const spell = new SpellControl(/** @type {any} */ (workspace))
+    expect(spell.enabled).toBe(true)
+    spell.enabled = false
+    expect(spell.enabled).toBe(false)
   })
 
-  // The toggle is the SHARED lifecycle frame naming spelling, not a spelling
+  // The switch is the SHARED feature switch naming spelling, not a spelling
   // verb: it carries the feature word, the state it was put into, and the empty
-  // parameter bag every feature's frame has room for.
-  it('toggle sends the feature-control frame for the state it flipped INTO, and reads back as that state at once', () => {
-    const spell = new SpellControl(/** @type {any} */ (plane), true)
-    expect(spell.toggle()).toBe(false)
+  // parameter bag every feature has room for.
+  it('check switches the feature to the state asked, and reads back as that state at once', () => {
+    const spell = new SpellControl(/** @type {any} */ (workspace))
+    spell.check(false)
     expect(spell.enabled).toBe(false)
-    expect(spell.toggle()).toBe(true)
-    expect(plane.sent).toEqual([
-      { type: WorkspaceFrame.FEATURE_CONTROL, feature: Feature.SPELL_CHECK, enabled: false, parameters: {} },
-      { type: WorkspaceFrame.FEATURE_CONTROL, feature: Feature.SPELL_CHECK, enabled: true, parameters: {} },
+    spell.check(true)
+    expect(spell.enabled).toBe(true)
+    expect(workspace.SetWorkspaceFeature.mock.calls).toEqual([
+      [Feature.FeatureSpellCheck, false, {}],
+      [Feature.FeatureSpellCheck, true, {}],
     ])
   })
 
-  it('ignore and learn send the word as it was written — the server folds it', () => {
-    const spell = new SpellControl(/** @type {any} */ (plane), true)
+  it('ignore and learn give the word as it was written — the server folds it', () => {
+    const spell = new SpellControl(/** @type {any} */ (workspace))
     spell.ignore('Zzblorp’s')
     spell.learn('Zzblorp’s')
-    expect(plane.sent).toEqual([
-      { type: 'spell-ignore', word: 'Zzblorp’s' },
-      { type: 'spell-learn', word: 'Zzblorp’s' },
-    ])
+    expect(workspace.IgnoreWord).toHaveBeenCalledWith('Zzblorp’s')
+    expect(workspace.LearnWord).toHaveBeenCalledWith('Zzblorp’s')
   })
 
-  it('an empty word is not a verb — nothing goes on the wire', () => {
-    const spell = new SpellControl(/** @type {any} */ (plane), true)
+  it('an empty word is not a verb — nothing is asked', () => {
+    const spell = new SpellControl(/** @type {any} */ (workspace))
     spell.ignore('')
     spell.learn('')
-    expect(plane.sent).toEqual([])
+    expect(workspace.IgnoreWord).not.toHaveBeenCalled()
+    expect(workspace.LearnWord).not.toHaveBeenCalled()
   })
 })

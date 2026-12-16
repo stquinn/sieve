@@ -3,15 +3,15 @@
 // It owns its own JS-created overlay DOM, built lazily on first open and hung in
 // the editor pane it searches.
 //
-// THE SEARCH RUNS IN GO. This sends the find feature's control frame on the
-// container's own channel and nothing else: the matching, the case folding and
+// THE SEARCH RUNS IN GO. This sets the container's find feature through its
+// provider and does nothing else: the matching, the case folding and
 // every replacement are the server's, and what arrives back are marks the lens
 // draws. Nothing here reads the document.
 //
 // THE TWO REPLACES ARE DIFFERENT SPECIES. Replace-one SPENDS the match the
 // reader is standing on — one anchored write, answered — so it disarms until the
-// answer comes back. Replace-all is not a spend at all: it rides the control
-// frame as a parameter the find feature obeys against the live document, so it
+// answer comes back. Replace-all is not a spend at all: it rides the feature's
+// setting as a parameter the find feature obeys against the live document, so it
 // is idempotent and unanswered, and needs no ack gate. Both are offered only
 // where the container's abilities say `replace`, and armed only while there
 // is a match to replace.
@@ -24,7 +24,7 @@
 // the lens holds the reader's place in that result (`findPosition`), and this
 // shows it.
 
-import { Ability, Feature } from '../generated/protocol.js'
+import { AbilityWord, Feature } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** How long typing settles before the search is sent. Long enough that a typed
  *  word is one search, short enough that the highlights feel like typing. */
@@ -71,7 +71,7 @@ export class FindDialog {
    *  elsewhere, and closes one that already has it. */
   toggle() {
     if (this.#open && this.#bar && this.#bar.contains(document.activeElement)) this.close()
-    else if (this.#open || this.#offers(Ability.FIND)) this.open()
+    else if (this.#open || this.#offers(AbilityWord.AbilityFind)) this.open()
   }
 
   /**
@@ -125,7 +125,7 @@ export class FindDialog {
    */
   containerPresented(sought = '') {
     const text = sought.trim()
-    if (text && this.#offers(Ability.FIND)) this.#seek(text)
+    if (text && this.#offers(AbilityWord.AbilityFind)) this.#seek(text)
     else this.#follow()
     this.#renderCount()
   }
@@ -148,7 +148,7 @@ export class FindDialog {
       this.#send()
       return
     }
-    mount.setFeature(Feature.FIND, true, { term: text, caseSensitive: false })
+    mount.setFeature(Feature.FeatureFind, true, { term: text, caseSensitive: false })
   }
 
   /** Brings the first match of the text sought into view, once there is one. It
@@ -188,7 +188,7 @@ export class FindDialog {
    */
   replaceOne() {
     if (this.#spending) return
-    if (!this.#offers(Ability.REPLACE)) return
+    if (!this.#offers(AbilityWord.AbilityReplace)) return
     this.#follow()
     const editor = this.#activeEditor()
     const mount = this.#activeMount()
@@ -223,13 +223,13 @@ export class FindDialog {
    * what would change nor that anything did.
    */
   replaceAll() {
-    if (!this.#offers(Ability.REPLACE)) return
+    if (!this.#offers(AbilityWord.AbilityReplace)) return
     this.#follow()
     const mount = this.#activeMount()
     if (!mount || !this.#searchTerm() || !this.#matchCount()) return
     this.#cancelPending()
     this.#arm(mount)
-    mount.setFeature(Feature.FIND, true, {
+    mount.setFeature(Feature.FeatureFind, true, {
       term: this.#searchTerm(),
       caseSensitive: this.#caseSensitive,
       replacement: this.#replacementText(),
@@ -266,7 +266,7 @@ export class FindDialog {
    * @param {number} delta
    */
   #walk(delta) {
-    if (!this.#offers(Ability.FIND)) return
+    if (!this.#offers(AbilityWord.AbilityFind)) return
     if (!this.#open) { this.open(); return }
     this.#endSought()
     this.#follow()
@@ -290,7 +290,7 @@ export class FindDialog {
    */
   #follow() {
     if (!this.#open) return
-    if (!this.#offers(Ability.FIND)) { this.#disarm(); return }
+    if (!this.#offers(AbilityWord.AbilityFind)) { this.#disarm(); return }
     const mount = this.#activeMount()
     if (!mount || mount === this.#armedMount) return
     this.#send()
@@ -320,7 +320,7 @@ export class FindDialog {
     const mount = this.#activeMount()
     if (!mount) return
     this.#arm(mount)
-    mount.setFeature(Feature.FIND, true, { term: this.#searchTerm(), caseSensitive: this.#caseSensitive })
+    mount.setFeature(Feature.FeatureFind, true, { term: this.#searchTerm(), caseSensitive: this.#caseSensitive })
   }
 
   /**
@@ -339,7 +339,7 @@ export class FindDialog {
 
   /** Switches the feature off where it was switched on, and stops following it. */
   #disarm() {
-    if (this.#armedMount) this.#armedMount.setFeature(Feature.FIND, false, {})
+    if (this.#armedMount) this.#armedMount.setFeature(Feature.FeatureFind, false, {})
     this.#armedMount = null
     if (this.#unsub) { this.#unsub(); this.#unsub = null }
   }
@@ -350,7 +350,7 @@ export class FindDialog {
     const editor = this.#activeEditor()
     if (!editor || typeof editor.onEvent !== 'function') return
     this.#unsub = editor.onEvent((/** @type {{type: string, feature?: string}} */ e) => {
-      if (e && e.type === 'marks-changed' && e.feature === Feature.FIND) { this.#renderCount(); this.#showSought() }
+      if (e && e.type === 'marks-changed' && e.feature === Feature.FeatureFind) { this.#renderCount(); this.#showSought() }
     })
   }
 
@@ -369,7 +369,7 @@ export class FindDialog {
     const nothingToReplace = this.#spending || at.total === 0
     if (this.#replaceButton) this.#replaceButton.disabled = nothingToReplace
     if (this.#replaceAllButton) this.#replaceAllButton.disabled = nothingToReplace
-    if (this.#replaceRow) this.#replaceRow.style.display = this.#offers(Ability.REPLACE) ? '' : 'none'
+    if (this.#replaceRow) this.#replaceRow.style.display = this.#offers(AbilityWord.AbilityReplace) ? '' : 'none'
   }
 
   /**

@@ -1,8 +1,6 @@
 package block
 
 import (
-	"testing"
-
 	"sieve/sieve/domain"
 )
 
@@ -47,22 +45,28 @@ func (fakePageProc) Children(blk *domain.SieveBlock) []*domain.SieveBlock {
 }
 
 func (fakePageProc) SteadyAttrs() map[string]interface{} {
-	return map[string]interface{}{"name": "", fakePageTranscript: []interface{}{}, "status": BlockStatusComplete, "error": ""}
+	return map[string]interface{}{"name": "", fakePageTranscript: []interface{}{}, "status": string(domain.BlockStatusComplete), "error": ""}
 }
 
 // fakePageTranscript is the attr a fakePageProc page holds its elements under.
 const fakePageTranscript = "transcript"
 
-// registerPageKind installs fakePageProc under domain.PageKind, and a fakeTextProc
-// under fakePageText for what a transcript holds, for one test.
-func registerPageKind(t *testing.T) {
-	t.Helper()
-	RegisterProcessor(&fakePageProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: domain.PageKind}}})
-	RegisterProcessor(&fakeTextProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: fakePageText}}})
-	t.Cleanup(func() {
-		UnregisterProcessor(domain.PageKind)
-		UnregisterProcessor(fakePageText)
-	})
+// newTestRegistry is a registry holding processors, registered in order.
+func newTestRegistry(processors ...BlockProcessor) *Registry {
+	r := NewRegistry()
+	for _, p := range processors {
+		r.Register(p)
+	}
+	return r
+}
+
+// pageProcs are fakePageProc under domain.PageKind, and a fakeTextProc under
+// fakePageText for what a transcript holds.
+func pageProcs() []BlockProcessor {
+	return []BlockProcessor{
+		&fakePageProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: domain.PageKind}}},
+		&fakeTextProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: fakePageText}}},
+	}
 }
 
 // fakePageText is the kind of a text element a fakePageProc page's transcript holds.
@@ -78,7 +82,7 @@ func (fakeDatedProc) OutOfDate(blk domain.SieveBlock) bool {
 }
 
 const (
-	// fakeDatedKind is the kind registerDatedKind installs fakeDatedProc under.
+	// fakeDatedKind is the kind datedProc is a fakeDatedProc of.
 	fakeDatedKind = "fk-dated"
 	// fakeDatedAttr is what a fakeDatedProc block's result was made for.
 	fakeDatedAttr = "madeFor"
@@ -86,9 +90,7 @@ const (
 	fakeDatedNow = "now"
 )
 
-// registerDatedKind installs fakeDatedProc under fakeDatedKind for one test.
-func registerDatedKind(t *testing.T) {
-	t.Helper()
-	RegisterProcessor(&fakeDatedProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: fakeDatedKind}}})
-	t.Cleanup(func() { UnregisterProcessor(fakeDatedKind) })
+// datedProc is fakeDatedProc under fakeDatedKind.
+func datedProc() BlockProcessor {
+	return &fakeDatedProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: fakeDatedKind}}}
 }

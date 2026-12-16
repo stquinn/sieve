@@ -89,8 +89,14 @@ import { expandBlock } from '../../../ui/media-lightbox.js'
 import { HeaderBar } from '../../../renderers/header-bar.js'
 import { BlockClipboard } from '../../../renderers/copy-block.js'
 import { SieveBlock } from '../../../contract/sieve-block.js'
+import { INERT_LENS_HOST, EditorCall } from '../../../contract/lens-host.js'
 import { BlockSelection } from '../block-selection.js'
 import { RetryControl } from '../../../renderers/retry-control.js'
+import { BlockJob } from '../../../renderers/block-job.js'
+import { SieveIcons } from '../../../base/icons.js'
+import { ContextMenu } from '../../../renderers/context-menu.js'
+import { Action, OpType } from '../../../generated/bindings/sieve/sieve/block/models.js'
+import { BlockStatus } from '../../../generated/bindings/sieve/sieve/domain/models.js'
 
 // The SEAM's block constructor for adapters. MODEL-FIRST: the node's id resolves
 // the mounted container's follower model — what Go holds — and on a hit that
@@ -198,8 +204,10 @@ export function resolveEntriesForKind(kind, sourceNode, entries, containerUuid) 
 var BASE_ATTRS = {
   kind:             { default: '',        parseHTML: function (el) { return el.getAttribute('data-kind')        || '' } },
   id:               { default: '',        parseHTML: function (el) { return el.getAttribute('data-id')          || '' } },
-  status:           { default: 'PENDING', parseHTML: function (el) { return el.getAttribute('data-status')      || 'PENDING' } },
+  status:           { default: BlockStatus.BlockStatusPending, parseHTML: function (el) { return el.getAttribute('data-status')      || BlockStatus.BlockStatusPending } },
   createdAt:        { default: null,      parseHTML: function (el) { return el.getAttribute('data-created-at')  || null } },
+  jobDeadline:      { default: null,      parseHTML: function (el) { return el.getAttribute('data-job-deadline') || null } },
+  jobId:            { default: null,      parseHTML: function (el) { return el.getAttribute('data-job-id') || null } },
   supportsEmbedding: { default: false, parseHTML: function (el) { return el.getAttribute('data-supports-embedding') === 'true' } },
   smartPaste: { default: false, parseHTML: function (el) { return el.getAttribute('data-smart-paste') === 'true' } },
 }
@@ -332,6 +340,12 @@ class NodeViewRegistry {
     if (data.createdAt) {
       htmlAttrs.push('data-created-at="' + esc(data.createdAt) + '"')
     }
+    if (data.jobDeadline) {
+      htmlAttrs.push('data-job-deadline="' + esc(data.jobDeadline) + '"')
+    }
+    if (data.jobId) {
+      htmlAttrs.push('data-job-id="' + esc(data.jobId) + '"')
+    }
     if (data.supportsEmbedding) {
       htmlAttrs.push('data-supports-embedding="true"')
     }
@@ -405,30 +419,25 @@ class NodeViewRegistry {
   // sourceRange says the source is a RANGE INSIDE a block rather than the block
   // itself — a prose link, which has no block id. It is carried untouched to
   // editor.extract, which owns the playback difference.
-  detectAndAppendExtractions(spec) {
-    return this.extractionItems(spec).then(function (items) {
-      if (!items.length || !window.SieveContextMenu || !window.SieveContextMenu.appendItems) return
-      window.SieveContextMenu.appendItems([{ type: 'divider' }].concat(items))
-    })
-  }
-
+  //
   // The menu section one source's offers make: a FROM <source> header, then an
   // item per offered (kind, action). Resolves [] when nothing is offered, and
   // never rejects — discovery is an offer, and its failure must not take the menu
   // down.
   /** @returns {Promise<any[]>} */
   extractionItems({ sourceNode, sourceKind, entries, blockId, sourcePos, sourceRange, extractSourceLabel, editor }) {
-    // Capability discovery is a facade QUERY: the lens asks its container which
-    // kinds this content could become, and is answered with offers — never with
-    // document content, and never over a transport it can see.
+    // Capability discovery is a QUERY on the host's editor: which kinds this
+    // content could become in the lens's container, answered with offers, never
+    // with document content. A host whose editor detects none (a draft's)
+    // offers none.
     var self = this
-    var provider = editor && editor.provider
-    if (!provider || typeof provider.detectExtractions !== 'function') return Promise.resolve([])
+    var bound = editor && editor.lensHost && editor.lensHost.editor
+    if (!bound || typeof bound.DetectExtractions !== 'function') return Promise.resolve([])
     var nested = (entries || []).some(function (en) { return !!(en && en.context && en.context.parentId) })
-    return provider.detectExtractions(sourceKind, entries).then(function (offers) {
+    return bound.DetectExtractions(editor.uuid, sourceKind, entries || []).then(function (offers) {
       if (!offers || offers.length === 0) return []
 
-      var IC = window.SieveIcons || {}
+      var IC = SieveIcons
       var extraItems = [{ type: 'header', label: NodeViewRegistry.#sectionLabel(extractSourceLabel, sourceKind) }]
 
       var FRIENDLY = { prose: 'Text' }
@@ -441,7 +450,7 @@ class NodeViewRegistry {
             : offer.kind.split('-').map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1) }).join(' '))
 
         ;(offer.actions || []).forEach(function (action) {
-          if (action !== 'extract' && action !== 'transform' && action !== 'undo-smart-paste') return
+          if (action !== Action.ActionExtract && action !== Action.ActionTransform && action !== Action.ActionUndoSmartPaste) return
 
           var dispatch = function (context) {
             if (!editor) return
@@ -464,7 +473,7 @@ class NodeViewRegistry {
           // Prose's TRANSFORM is the universal "flatten this block into the
           // document" affordance, NOT "convert to a block kind", so "Convert to
           // Text" misnames it.
-          var isEmbed = offer.kind === 'prose' && action === 'transform'
+          var isEmbed = offer.kind === 'prose' && action === Action.ActionTransform
           extraItems.push({
             icon: isEmbed ? (IC.promote || icon) : icon,
             label: (labelForAction || function (a, k) { return a + ' ' + k })(action, prettyKind, offer, sourceKind, nested),
@@ -492,22 +501,23 @@ class NodeViewRegistry {
   // The block menu's item that runs the job of `node` again, by one rule for
   // every kind and wherever the block sits: the kind's own, when its adapter
   // has retryItem (asked with the node and `dom`, the view drawing it); else
-  // Retry while the job failed (ERROR, TIMEOUT) or is stale (PENDING or
-  // DISPATCHED, and no longer running), and Replay once it is COMPLETE, either
+  // Retry while the job is unfinished (RetryControl.unfinished: ERROR, TIMEOUT,
+  // STOPPED) or is stale (isJobStale), and
+  // Replay once it is COMPLETE, either
   // of which calls `rerun`. Null when none is offered.
   /** @param {any} node @param {SieveBlockAdapter|null|undefined} adapter @param {HTMLElement} dom
    *  @param {() => void} rerun @returns {{icon: any, label: string, action: () => void}|null} */
   static #runAgainItem(node, adapter, dom, rerun) {
-    var IC = /** @type {any} */ (window).SieveIcons || {}
+    var IC = SieveIcons
     if (adapter && typeof adapter.retryItem === 'function') {
       var own = adapter.retryItem(node, dom)
       return own ? { icon: IC.refresh, label: own.label, action: own.act } : null
     }
-    var status = node.attrs.status || 'PENDING'
-    var isStale = (status === 'PENDING' || status === 'DISPATCHED') && isJobStale(node.attrs.createdAt, node.attrs.id)
-    var isError = status === 'ERROR' || status === 'TIMEOUT'
-    if (!isStale && !isError && status !== 'COMPLETE') return null
-    return { icon: IC.refresh, label: (isStale || isError) ? 'Retry' : 'Replay', action: rerun }
+    var status = node.attrs.status || BlockStatus.BlockStatusPending
+    var isStale = isJobStale(node.attrs)
+    var unfinished = RetryControl.unfinished(status)
+    if (!isStale && !unfinished && status !== BlockStatus.BlockStatusComplete) return null
+    return { icon: IC.refresh, label: (isStale || unfinished) ? 'Retry' : 'Replay', action: rerun }
   }
 
   // What a right-click on `target` names when it lands on an ELEMENT of the
@@ -653,54 +663,26 @@ class NodeViewRegistry {
     }
   }
 
-  // The BlockRetryPort an ELEMENT is handed: bound to the top-level block
-  // holding it, which is read when Retry is pressed, and spoken through the
-  // mounted container's provider. Null when that provider has no
-  // requestRetryHeld.
-  /** @param {any} editorPane @param {any} getPos
-   *  @returns {import('../../../contract/container-provider.js').BlockRetryPort|null} */
-  static #heldRetryPort(editorPane, getPos) {
-    var provider = editorPane && editorPane.blockProvider
-    if (!provider || typeof provider.requestRetryHeld !== 'function') return null
-    return Object.freeze({
-      retry: function (/** @type {string} */ blockId) {
-        var holder = NodeViewRegistry.#holderAt(editorPane, getPos)
-        if (holder) provider.requestRetryHeld(holder, blockId)
-      },
-    })
-  }
-
-  // The id of the top-level block holding the node at getPos(); '' when the
-  // position no longer resolves.
-  /** @param {any} editorPane @param {any} getPos @returns {string} */
-  static #holderAt(editorPane, getPos) {
-    try {
-      var $pos = editorPane.state.doc.resolve(getPos())
-      return $pos.depth >= 1 ? String($pos.node(1).attrs.id || '') : ''
-    } catch (err) {
-      return ''
-    }
-  }
-
   // Keeps one RetryControl at the end of an element's view while its node is
-  // failed and its kind draws no Retry of its own, through every update the
-  // view takes; a view without update is rebuilt by ProseMirror on a change.
-  // The control's own DOM changes are no mutation of the document.
+  // unfinished, its kind draws no Retry of its own and `jobOf` gives it a job,
+  // through every update the view takes; a view without update is rebuilt by
+  // ProseMirror on a change. The control's own DOM changes are no mutation of
+  // the document.
   /** @param {any} view @param {any} node
-   *  @param {import('../../../contract/container-provider.js').BlockRetryPort} port */
-  static #offerRetry(view, node, port) {
+   *  @param {(id: string) => BlockJob|null} jobOf the job of the block `id` names */
+  static #offerRetry(view, node, jobOf) {
     if (view.renderer && view.renderer.drawsOwnRetry) return
     /** @type {HTMLElement|null} */
     var control = null
     var shown = ''
     var sync = function (/** @type {any} */ n) {
-      var status = RetryControl.failed(n.attrs.status) ? String(n.attrs.status) : ''
+      var job = RetryControl.unfinished(n.attrs.status) ? jobOf(String(n.attrs.id || '')) : null
+      var status = job ? String(n.attrs.status) : ''
       if (status === shown) return
       shown = status
       if (control) { control.remove(); control = null }
-      if (!status) return
-      var id = n.attrs.id
-      control = new RetryControl(status, function () { port.retry(id) }).element
+      if (!job) return
+      control = new RetryControl(status, job).element
       view.dom.appendChild(control)
     }
     sync(node)
@@ -852,14 +834,17 @@ class NodeViewRegistry {
           // An element has no controls of its own but Retry: what is done to it
           // is done through the block hosting it. It gets no provider, no
           // identity in its DOM, no chrome, and none of the framework's block
-          // verbs, so a gesture on it resolves to its host. It is handed the
-          // BlockRetryPort bound to the top-level block holding it, and while
-          // it is failed and its kind draws no Retry of its own, the framework
-          // places one RetryControl in it.
+          // verbs, so a gesture on it resolves to its host. It is told
+          // `runsJob`, and while it is failed, its kind draws no Retry of its
+          // own and the host's editor can run its job, the framework places one
+          // RetryControl in it.
           var elementMode = NodeViewRegistry.isElementPosition(editorPane, getPos)
-          var blockRetry = elementMode ? NodeViewRegistry.#heldRetryPort(editorPane, getPos) : null
-          var renderOptions = Object.freeze({ readOnly: elementMode, drawnBlocks: editorPane.drawnBlocks || null,
-            inkPages: editorPane.inkPages || null, blockRetry: blockRetry })
+          var lensHost = editorPane.lensHost || INERT_LENS_HOST
+          var containerUuid = editorPane.blockProvider ? editorPane.blockProvider.getUuid() : ''
+          var jobOf = function (/** @type {string} */ id) { return BlockJob.of(lensHost.editor, containerUuid, id) }
+          var renderOptions = Object.freeze({ readOnly: elementMode, runsJob: elementMode,
+            container: containerUuid, drawnBlocks: editorPane.drawnBlocks || null,
+            inkPages: editorPane.inkPages || null, lensHost: lensHost })
 
           var blockCtx = {
             id: node.attrs.id,
@@ -894,15 +879,18 @@ class NodeViewRegistry {
               var host = editorPane.sieveHost
               return (host && host.addressStatus) || null
             },
-            updateAttributes: function (patch) {
+            // Merges `patch` into the block's attrs by an update op on the
+            // host's editor, naming the provider's container; null where
+            // nothing can (an element, or a host that edits nothing).
+            get updateAttributes() {
               var p = blockCtx.provider
-              if (p) p.requestSetBlock(node.attrs.id, patch)
-            },
-            retry: function () {
-              // Go's retry handler writes PENDING and echoes immediately, and
-              // the echo is the paint.
-              var p = blockCtx.provider
-              if (p) p.requestRetry(node.attrs.id)
+              var editor = lensHost.editor
+              if (!p || !editor || typeof editor.ApplyOp !== 'function') return null
+              return function (/** @type {Record<string, any>} */ patch) {
+                EditorCall.settle(editor.ApplyOp(p.getUuid(), /** @type {any} */ ({
+                  type: OpType.OpUpdateBlock, blockId: node.attrs.id, kind: kind, attrs: patch,
+                })), 'update of ' + node.attrs.id)
+              }
             },
             refreshHeader: function () { if (renderHeaderBar) renderHeaderBar() },
           }
@@ -952,16 +940,18 @@ class NodeViewRegistry {
               e.stopPropagation()
               var currentNode = (typeof getPos === 'function') ? editorPane.state.doc.nodeAt(getPos()) : node
               var n = currentNode || node
-              var IC = window.SieveIcons || {}
+              var IC = SieveIcons
 
-              // The provider is passed so a menu item can COMMIT a change through
-              // the wall instead of reaching for a window.* global, and getEditor
-              // for the items that need the document uuid.
+              // updateAttributes is passed so a menu item can COMMIT a change
+              // to the block (null where it cannot), and getEditor for the
+              // items that need the document uuid.
               var items = renderer.buildContextMenuItems
                 ? renderer.buildContextMenuItems({
                     node: n, editorPane: editorPane, getPos: getPos,
                     provider: blockCtx.provider,
+                    updateAttributes: blockCtx.updateAttributes,
                     getEditor: blockCtx.getEditor,
+                    lensHost: renderOptions.lensHost,
                   })
                 : []
 
@@ -980,22 +970,26 @@ class NodeViewRegistry {
                 }
               }
 
-              // Ask AI + Explain — universal for every sieve block. The intent
-              // enters the SELECTION stream: setNodeSelection(getPos()) makes THIS
-              // block the resolved AI target, so the handlers pull it live.
-              items = items.concat([
-                { type: 'divider' },
-                { icon: IC.sparkle, label: 'Ask AI…', action: function () {
-                  if (typeof getPos === 'function') editorPane.chain().focus().setNodeSelection(getPos()).run()
-                  else editorPane.commands.focus()
-                  document.dispatchEvent(new CustomEvent('sieve:ai-ask'))
-                }},
-                { icon: IC.info,    label: 'Explain',  action: function () {
-                  if (typeof getPos === 'function') editorPane.chain().focus().setNodeSelection(getPos()).run()
-                  else editorPane.commands.focus()
-                  document.dispatchEvent(new CustomEvent('sieve:ai-explain'))
-                }},
-              ])
+              // Ask AI + Explain — universal for every sieve block, each the
+              // lens's own verb. The block is SELECTED first:
+              // setNodeSelection(getPos()) makes THIS block what the lens's
+              // selection names, which is what both act on.
+              var lens = editorPane.sieveHost || null
+              if (lens && typeof lens.ask === 'function') {
+                items = items.concat([
+                  { type: 'divider' },
+                  { icon: IC.sparkle, label: 'Ask AI…', action: function () {
+                    if (typeof getPos === 'function') editorPane.chain().focus().setNodeSelection(getPos()).run()
+                    else editorPane.commands.focus()
+                    lens.ask()
+                  }},
+                  { icon: IC.info,    label: 'Explain',  action: function () {
+                    if (typeof getPos === 'function') editorPane.chain().focus().setNodeSelection(getPos()).run()
+                    else editorPane.commands.focus()
+                    lens.explain()
+                  }},
+                ])
+              }
 
               items = items.concat([
                 { type: 'divider' },
@@ -1007,13 +1001,14 @@ class NodeViewRegistry {
                 }},
               ])
 
-              var retryItem = NodeViewRegistry.#runAgainItem(n, renderer, view.dom, function () { blockCtx.retry() })
+              var job = jobOf(String(n.attrs.id || ''))
+              var retryItem = job ? NodeViewRegistry.#runAgainItem(n, renderer, view.dom, function () { job.retry() }) : null
               if (retryItem) items = items.concat([{ type: 'divider' }, retryItem])
 
               var x = e.clientX, y = e.clientY
-              var openMenu = function (/** @type {any[]} */ menuItems) {
-                document.dispatchEvent(new CustomEvent('sieve:contextmenu', {
-                  detail: { x: x, y: y, context: { type: 'sieveBlock', items: menuItems } },
+              var openMenu = function (/** @type {any[]} */ menuItems, /** @type {Promise<any[]>|undefined} */ more) {
+                document.dispatchEvent(new CustomEvent(ContextMenu.EVENT, {
+                  detail: { x: x, y: y, context: { type: ContextMenu.ITEMS, items: menuItems, more: more } },
                 }))
               }
 
@@ -1065,21 +1060,18 @@ class NodeViewRegistry {
               var wholeHost = hostsElements && !sub
               if (wholeHost) hostSource.extractSourceLabel = 'the whole ' + hostSource.extractSourceLabel
               if (!nested) {
-                openMenu(items)
-                self.detectAndAppendExtractions(hostSource)
+                openMenu(items, self.extractionItems(hostSource))
                 return
               }
               // The element's section ends with its own run-again item, by the
               // rule this block's follows, run through the block holding it.
               // Only a structured element has a job.
               nested.editor = hostSource.editor
-              var heldProvider = editorPane.blockProvider
               var element = nested.sourceNode
-              var elementRetry = (heldProvider && typeof heldProvider.requestRetryHeld === 'function' &&
-                  element.type && String(element.type.name).indexOf('sieve-') === 0)
-                ? NodeViewRegistry.#runAgainItem(element, self.adapterFor(element.attrs.kind), hit.dom, function () {
-                    heldProvider.requestRetryHeld(n.attrs.id, element.attrs.id)
-                  })
+              var elementJob = (element.type && String(element.type.name).indexOf('sieve-') === 0)
+                ? jobOf(String(element.attrs.id || '')) : null
+              var elementRetry = elementJob
+                ? NodeViewRegistry.#runAgainItem(element, self.adapterFor(element.attrs.kind), hit.dom, function () { elementJob.retry() })
                 : null
               // Both sections are awaited, so the menu opens whole and nothing
               // moves under the pointer once it is shown.
@@ -1116,7 +1108,7 @@ class NodeViewRegistry {
             })
           }
 
-          if (blockRetry && view.dom) NodeViewRegistry.#offerRetry(view, node, blockRetry)
+          if (elementMode && view.dom) NodeViewRegistry.#offerRetry(view, node, jobOf)
 
           // The anonymiser outlives the build, so it is released with the view.
           if (anonymiser) {
@@ -1267,7 +1259,7 @@ class NodeViewRegistry {
                   var xb = document.createElement('button')
                   xb.className = 'sieve-block__expand-btn'
                   xb.setAttribute('aria-label', 'Expand')
-                  xb.innerHTML = (window.SieveIcons && window.SieveIcons.expand) || '⤢'
+                  xb.innerHTML = (SieveIcons.expand) || '⤢'
                   xb.addEventListener('mousedown', function (e) {
                     e.preventDefault(); e.stopPropagation()
                     var p = (typeof getPos === 'function') ? getPos() : -1
@@ -1400,14 +1392,16 @@ export function getSieveNodes() { return registry.nodes() }
 export function getSieveBlockLabel(node) { return registry.blockLabel(node) }
 /** @param {string} kind @returns {SieveBlockAdapter|undefined} */
 export function rendererFor(kind) { return registry.adapterFor(kind) }
-export function detectAndAppendExtractions(spec) { return registry.detectAndAppendExtractions(spec) }
+/** The context-menu section of Go's offers for one source (NodeViewRegistry.extractionItems).
+ *  @param {any} spec @returns {Promise<any[]>} */
+export function extractionItems(spec) { return registry.extractionItems(spec) }
 
 export { NodeViewRegistry }
 
-// Uses CodeBlockLowlight's decoration system; appearance is the existing
-// .sieve-typeset .code-block CSS plus .hljs-* token colours.
-if (typeof window !== 'undefined' && T.CodeBlockLowlight) {
-  window.SieveNativeCodeBlock = T.CodeBlockLowlight.extend({
+/** The native code block, on CodeBlockLowlight's decorations and drawn by the
+ *  `.sieve-typeset .code-block` CSS and the `.hljs-*` token colours; null where the
+ *  vendor bundle has no CodeBlockLowlight. */
+export const NativeCodeBlock = (typeof window !== 'undefined' && T.CodeBlockLowlight) ? T.CodeBlockLowlight.extend({
     // The bundled tiptap-markdown serialiser for code blocks hardcodes a
     // 3-backtick fence, so a code block whose own content contains a ``` run has
     // its fence collapsed to 3 ticks on save, corrupting the document on reload.
@@ -1445,5 +1439,4 @@ if (typeof window !== 'undefined' && T.CodeBlockLowlight) {
   }).configure({
     lowlight: getLowlight(),
     HTMLAttributes: { class: 'code-block' },
-  })
-}
+  }) : null

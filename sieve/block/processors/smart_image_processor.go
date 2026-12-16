@@ -24,6 +24,7 @@ import (
 	"sieve/logger"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 )
 
 // errEntryNotImage marks a content entry this processor does not ingest, so the
@@ -70,7 +71,7 @@ func (p *SmartImageProcessor) InitAttrs(id string, overrides map[string]interfac
 		// under them and most do not, so the choice is per-block and remembered.
 		// Default off — an auto-generated line is never shown unasked (#73).
 		"showSummary":       false,
-		"status":            block.BlockStatusComplete,
+		"status":            string(domain.BlockStatusComplete),
 		"supportsEmbedding": true,
 	}
 	for k, v := range overrides {
@@ -83,7 +84,7 @@ func (p *SmartImageProcessor) InitAttrs(id string, overrides map[string]interfac
 	// arrives with its description (a copy) is already complete.
 	if src, _ := attrs["src"].(string); src != "" {
 		if summary, _ := attrs["summary"].(string); summary == "" {
-			attrs["status"] = block.BlockStatusPending
+			attrs["status"] = string(domain.BlockStatusPending)
 		}
 		attrs["createdAt"] = time.Now().UTC().Format(time.RFC3339)
 	}
@@ -332,7 +333,7 @@ var copiedAttrs = [...]string{"width", "height", "title", "alt", "summary", "det
 // storedSource reads a smart-image's own sieve view: its attrs, and the address
 // of the asset its src names, resolved against the document it came from.
 func (p *SmartImageProcessor) storedSource(e block.ContentEntry, uuid, blockID string) (map[string]interface{}, domain.Address, bool) {
-	source := e.AsAttrsForNewBlock(p, uuid)
+	source := e.AsAttrsForNewBlock(p)
 	from, ok := e.SourceContainer()
 	if !ok {
 		from = uuid
@@ -583,7 +584,7 @@ func (p *SmartImageProcessor) BuildContext(blk domain.SieveBlock, doc block.Cont
 
 // DescribeJob is AI-only, or nil when there is no src to describe. The predicate
 // mirrors InitAttrs (PENDING iff src != ""): an src-less image is born COMPLETE and
-// never dispatched. The image file is already saved; Work calls DescribeImage and
+// never dispatched. The image file is already saved; its Job calls DescribeImage and
 // Apply writes the description attrs. The error path (status ERROR/TIMEOUT) is the
 // framework's job, so Apply is success-only.
 func (p *SmartImageProcessor) DescribeJob(jctx block.JobContext) *block.ProcessorJob {
@@ -596,7 +597,7 @@ func (p *SmartImageProcessor) DescribeJob(jctx block.JobContext) *block.Processo
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    "Describing image…",
-		Work: func() (any, error) {
+		Job: services.NewJob(jctx.JobID, func() (any, error) {
 			logger.Info("smart-image: calling DescribeImage", "block", id, "src", src)
 			desc, err := p.svc.AI.DescribeImage(uuid, src, id)
 			if err != nil {
@@ -605,13 +606,13 @@ func (p *SmartImageProcessor) DescribeJob(jctx block.JobContext) *block.Processo
 			}
 			logger.Info("smart-image: DescribeImage complete", "block", id, "summary_len", len(desc.Summary))
 			return desc, nil
-		},
+		}),
 		Apply: func(result any, b *domain.SieveBlock) {
 			desc := result.(domain.ImageDesc)
 			b.Attrs["summary"] = desc.Summary
 			b.Attrs["alt"] = desc.Alt
 			b.Attrs["detect"] = desc.Detect
-			b.Attrs["status"] = block.BlockStatusComplete
+			b.Attrs["status"] = string(domain.BlockStatusComplete)
 		},
 	}
 }

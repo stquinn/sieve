@@ -48,12 +48,19 @@ import (
 // answer that is not there is never invented.
 //
 // Every ai-block at every depth is converted (Registry.Rewrite).
-type AIBlockMigrator struct{}
+type AIBlockMigrator struct {
+	registry *Registry
+}
+
+// NewAIBlockMigrator makes the migrator over the blocks registry walks.
+func NewAIBlockMigrator(registry *Registry) AIBlockMigrator {
+	return AIBlockMigrator{registry: registry}
+}
 
 // Migrate returns the tree with every ai-block's legacy exchange folded into its
 // element lists, plus whether anything changed. The input is never mutated.
 func (m AIBlockMigrator) Migrate(blocks []domain.SieveBlock, documentUUID string) ([]domain.SieveBlock, bool) {
-	return GlobalRegistry().Rewrite(blocks, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
+	return m.registry.Rewrite(blocks, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
 		return b.Kind == "ai-block" && m.migrateAttrs(b.Attrs, documentUUID)
 	})
 }

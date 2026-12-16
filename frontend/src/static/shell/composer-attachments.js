@@ -39,12 +39,14 @@ import { MentionTokens } from '../renderers/mention-tokens.js'
 // definition of it, so what the draft holds is what the wire carries.
 import { QuestionList } from '../renderers/question-list.js'
 import { Ident } from '../ident/ident.js'
+import { EditorCall } from '../contract/lens-host.js'
+import { OpType } from '../generated/bindings/sieve/sieve/block/models.js'
 
 /**
  * A candidate as the picker offers it. `kind`/`detail` are display-only — they
  * exist to tell two same-titled offers apart while choosing — and are NEVER
  * persisted: only `{uri, title}` leaves the composer.
- * @typedef {import('./mention-service.js').MentionCandidate} MentionCandidate
+ * @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').Candidate} MentionCandidate
  */
 
 /**
@@ -236,16 +238,22 @@ export class ComposerAttachments {
     const element = QuestionList.attachment(uri, title)
     if (!provider || !element) return null
     const held = this.#pool().find((a) => a.uri === uri)
-    if (held) provider.requestRemoveBlock(held.id)
+    if (held) this.#apply(provider, { type: OpType.OpDeleteBlock, blockId: held.id })
     const id = Ident.mint()
-    provider.requestAddBlock(element.kind, Object.assign({ id: id }, element.attrs))
+    this.#apply(provider, { type: OpType.OpCreateBlock, blockId: id, kind: element.kind, attrs: Object.assign({ id: id }, element.attrs) })
     return { id: id, uri: uri, title: title }
   }
 
   /** Takes one attachment's element out of the draft. @param {Attachment} item */
   #discard(item) {
     const provider = this.#provider()
-    if (provider) provider.requestRemoveBlock(item.id)
+    if (provider) this.#apply(provider, { type: OpType.OpDeleteBlock, blockId: item.id })
+  }
+
+  /** Applies `op` to the draft through its own editor.
+   *  @param {any} provider the draft container @param {Record<string, any>} op */
+  #apply(provider, op) {
+    EditorCall.settle(provider.editor.ApplyOp(provider.getUuid(), op), op.type + ' of an attachment')
   }
 
   /** @returns {any} the live draft container (null when headless) */

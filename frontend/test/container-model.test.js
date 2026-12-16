@@ -1,11 +1,14 @@
 // @ts-check
 // container-model.test.js — the fold, the copies and the cue (issue #96 P1).
-// ContainerModel is driven by DATA only: no socket, no service, no DOM.
+// ContainerModel is driven by DATA only: no service, no DOM.
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
-import { DocumentFrame, Feature } from '../src/static/generated/protocol.js'
+import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
+import { change, marksFound } from './helpers/service-rig.js'
+import { ChangeKind } from '../src/static/generated/bindings/sieve/sieve/editor/models.js'
+
 
 /** A recording ContainerUpdateListener.
  *  @param {(change: any) => void} [onEach]  runs inside the cue, to read the model mid-emit
@@ -93,30 +96,30 @@ describe('ContainerModel.applyLoad', () => {
   })
 })
 
-describe('ContainerModel fold — insert-block', () => {
-  it('splices at the frame index', () => {
+describe('ContainerModel fold — inserted', () => {
+  it('splices at the change index', () => {
     const model = seeded()
-    model.applyFrame({ type: DocumentFrame.INSERT_BLOCK, id: 'i1', kind: 'smart-image', attrs: { src: 'a.png' }, index: 1 })
+    model.applyChange(change.inserted('i1', 'smart-image', { src: 'a.png' }, 1))
     expect(model.getOrder()).toEqual(['p1', 'i1', 'c1', 'a1'])
     expect(model.getBlock('i1')).toEqual({ id: 'i1', kind: 'smart-image', attrs: { src: 'a.png', id: 'i1' } })
   })
 
   it('appends on Go\'s append index (-1) and on an index past the end', () => {
     const model = seeded()
-    model.applyFrame({ type: DocumentFrame.INSERT_BLOCK, id: 'i1', kind: 'code', attrs: {}, index: -1 })
-    model.applyFrame({ type: DocumentFrame.INSERT_BLOCK, id: 'i2', kind: 'code', attrs: {}, index: 99 })
+    model.applyChange(change.inserted('i1', 'code', {}, -1))
+    model.applyChange(change.inserted('i2', 'code', {}, 99))
     expect(model.getOrder()).toEqual(['p1', 'c1', 'a1', 'i1', 'i2'])
   })
 
   it('defaults an unnamed kind to code (the WYSIWYG surface default)', () => {
     const model = new ContainerModel('doc-1')
-    model.applyFrame({ type: DocumentFrame.INSERT_BLOCK, id: 'i1', attrs: {}, index: 0 })
+    model.applyChange({ kind: ChangeKind.ChangeInserted, block: { id: 'i1', kind: '', attrs: {} }, index: 0 })
     expect(model.getBlock('i1').kind).toBe('code')
   })
 
   it('re-inserting a known id refreshes the node without moving it', () => {
     const model = seeded()
-    model.applyFrame({ type: DocumentFrame.INSERT_BLOCK, id: 'c1', kind: 'code', attrs: { source: 'x=2' }, index: 0 })
+    model.applyChange(change.inserted('c1', 'code', { source: 'x=2' }, 0))
     expect(model.getOrder()).toEqual(['p1', 'c1', 'a1'])
     expect(model.getBlock('c1').attrs.source).toBe('x=2')
   })
@@ -125,16 +128,16 @@ describe('ContainerModel fold — insert-block', () => {
     const model = seeded()
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.INSERT_BLOCK, kind: 'code', attrs: {}, index: 0 })
+    model.applyChange(change.inserted('', 'code', {}, 0))
     expect(model.getOrder()).toEqual(['p1', 'c1', 'a1'])
     expect(rec.seen).toHaveLength(1) // the bootstrap cue only
   })
 })
 
-describe('ContainerModel fold — replace-block', () => {
+describe('ContainerModel fold — replaced', () => {
   it('takes the old block\'s slot with the new identity and drops the old node', () => {
     const model = seeded()
-    model.applyFrame({ type: DocumentFrame.REPLACE_BLOCK, oldId: 'c1', newId: 'd1', newKind: 'diagram', attrs: { source: 'graph' } })
+    model.applyChange(change.replaced('c1', 'd1', 'diagram', { source: 'graph' }))
     expect(model.getOrder()).toEqual(['p1', 'd1', 'a1'])
     expect(model.getBlock('c1')).toBeNull()
     expect(model.getBlock('d1')).toEqual({ id: 'd1', kind: 'diagram', attrs: { source: 'graph', id: 'd1' } })
@@ -142,7 +145,7 @@ describe('ContainerModel fold — replace-block', () => {
 
   it('appends when the old id is not held', () => {
     const model = seeded()
-    model.applyFrame({ type: DocumentFrame.REPLACE_BLOCK, oldId: 'ghost', newId: 'd1', newKind: 'diagram', attrs: {} })
+    model.applyChange(change.replaced('ghost', 'd1', 'diagram', {}))
     expect(model.getOrder()).toEqual(['p1', 'c1', 'a1', 'd1'])
   })
 
@@ -150,7 +153,7 @@ describe('ContainerModel fold — replace-block', () => {
     const model = seeded()
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.REPLACE_BLOCK, oldId: 'c1', newId: 'd1', newKind: 'diagram', attrs: {} })
+    model.applyChange(change.replaced('c1', 'd1', 'diagram', {}))
     expect(rec.seen[1].blockIds).toEqual(['c1', 'd1'])
     expect(rec.seen[1].orderChanged).toBe(true)
     expect(rec.seen[1].replaced).toEqual(['d1'])
@@ -164,9 +167,7 @@ describe('ContainerModel fold — replace-block', () => {
     const model = seeded()
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({
-      type: DocumentFrame.REPLACE_BLOCK, oldId: 'p1', newId: 'p1', newKind: 'prose', attrs: { content: 'the cat' },
-    })
+    model.applyChange(change.replaced('p1', 'p1', 'prose', { content: 'the cat' }))
     expect(model.getOrder()).toEqual(['p1', 'c1', 'a1'])
     expect(model.getBlock('p1')).toEqual({ id: 'p1', kind: 'prose', attrs: { content: 'the cat', id: 'p1' } })
     expect(rec.seen[1]).toEqual({ blockIds: ['p1'], orderChanged: false, replaced: ['p1'] })
@@ -174,25 +175,27 @@ describe('ContainerModel fold — replace-block', () => {
 
   it('ignores a replace that names no new id', () => {
     const model = seeded()
-    model.applyFrame({ type: DocumentFrame.REPLACE_BLOCK, oldId: 'c1', newKind: 'diagram', attrs: {} })
+    model.applyChange(change.replaced('c1', '', 'diagram', {}))
     expect(model.getOrder()).toEqual(['p1', 'c1', 'a1'])
   })
 })
 
-describe('ContainerModel fold — block-attrs-updated', () => {
-  it('merges onto the prior attrs, keeping the kind', () => {
+describe('ContainerModel fold — updated', () => {
+  it('takes the attrs whole, keeping the kind when the change names none', () => {
     const model = seeded()
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'a1', attrs: { status: 'COMPLETE', answer: 'A.' } })
+    model.applyChange(change.updated('a1', '', { question: 'Q?', status: 'COMPLETE', answer: 'A.' }))
     expect(model.getBlock('a1')).toEqual({
       id: 'a1', kind: 'ai-block', attrs: { question: 'Q?', status: 'COMPLETE', answer: 'A.', id: 'a1' },
     })
+    model.applyChange(change.updated('a1', '', { status: 'FAILED' }))
+    expect(model.getBlock('a1').attrs).toEqual({ status: 'FAILED', id: 'a1' })
   })
 
   it('leaves order alone', () => {
     const model = seeded()
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'a1', attrs: { status: 'COMPLETE' } })
+    model.applyChange(change.updated('a1', '', { status: 'COMPLETE' }))
     expect(model.getOrder()).toEqual(['p1', 'c1', 'a1'])
     expect(rec.seen[1]).toEqual({ blockIds: ['a1'], orderChanged: false, replaced: [] })
   })
@@ -201,16 +204,16 @@ describe('ContainerModel fold — block-attrs-updated', () => {
     const model = seeded()
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'ghost', attrs: { status: 'COMPLETE' } })
+    model.applyChange(change.updated('ghost', '', { status: 'COMPLETE' }))
     expect(model.getBlock('ghost')).toBeNull()
     expect(rec.seen).toHaveLength(1)
   })
 })
 
-describe('ContainerModel fold — remove-block', () => {
+describe('ContainerModel fold — removed', () => {
   it('drops the id from the order and the nodes', () => {
     const model = seeded()
-    model.applyFrame({ type: DocumentFrame.REMOVE_BLOCK, id: 'c1' })
+    model.applyChange(change.removed('c1'))
     expect(model.getOrder()).toEqual(['p1', 'a1'])
     expect(model.getBlock('c1')).toBeNull()
   })
@@ -219,32 +222,32 @@ describe('ContainerModel fold — remove-block', () => {
     const model = seeded()
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.REMOVE_BLOCK, id: 'c1' })
+    model.applyChange(change.removed('c1'))
     expect(rec.seen[1]).toEqual({ blockIds: ['c1'], orderChanged: true, replaced: [] })
   })
 
-  it('is a no-op for an id the container never held, and for an id-less frame', () => {
+  it('is a no-op for an id the container never held, and for an id-less change', () => {
     const model = seeded()
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.REMOVE_BLOCK, id: 'ghost' })
-    model.applyFrame({ type: DocumentFrame.REMOVE_BLOCK })
+    model.applyChange(change.removed('ghost'))
+    model.applyChange({ kind: ChangeKind.ChangeRemoved })
     expect(model.getOrder()).toEqual(['p1', 'c1', 'a1'])
     expect(rec.seen).toHaveLength(1)
   })
 
   it('retires the id for good — a later attrs update has nothing to merge onto', () => {
     const model = seeded()
-    model.applyFrame({ type: DocumentFrame.REMOVE_BLOCK, id: 'c1' })
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'c1', attrs: { source: 'x=2' } })
+    model.applyChange(change.removed('c1'))
+    model.applyChange(change.updated('c1', '', { source: 'x=2' }))
     expect(model.getBlock('c1')).toBeNull()
   })
 })
 
-describe('ContainerModel fold — order-changed', () => {
+describe('ContainerModel fold — order', () => {
   it('installs the whole new order without touching the nodes', () => {
     const model = seeded()
-    model.applyFrame({ type: DocumentFrame.ORDER_CHANGED, order: ['a1', 'p1', 'c1'] })
+    model.applyChange(change.order(['a1', 'p1', 'c1']))
     expect(model.getOrder()).toEqual(['a1', 'p1', 'c1'])
     expect(model.getBlock('c1')).toEqual({ id: 'c1', kind: 'code', attrs: { source: 'x=1', id: 'c1' } })
   })
@@ -253,30 +256,30 @@ describe('ContainerModel fold — order-changed', () => {
     const model = seeded()
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.ORDER_CHANGED, order: ['a1', 'p1', 'c1'] })
+    model.applyChange(change.order(['a1', 'p1', 'c1']))
     expect(rec.seen[1]).toEqual({ blockIds: [], orderChanged: true, replaced: [] })
   })
 
   it('drops a name it has no node for', () => {
     const model = seeded()
-    model.applyFrame({ type: DocumentFrame.ORDER_CHANGED, order: ['a1', 'ghost', 'p1', 'c1'] })
+    model.applyChange(change.order(['a1', 'ghost', 'p1', 'c1']))
     expect(model.getOrder()).toEqual(['a1', 'p1', 'c1'])
     expect(model.getBlock('ghost')).toBeNull()
   })
 
-  it('installs an empty order, and ignores a frame carrying no order at all', () => {
+  it('installs an empty order, and ignores a change carrying no order at all', () => {
     const model = seeded()
-    model.applyFrame({ type: DocumentFrame.ORDER_CHANGED, order: [] })
+    model.applyChange(change.order([]))
     expect(model.getOrder()).toEqual([])
-    model.applyFrame({ type: DocumentFrame.ORDER_CHANGED })
+    model.applyChange({ kind: ChangeKind.ChangeOrder })
     expect(model.getOrder()).toEqual([])
   })
 
-  it('takes the order from the frame, not from a copy the caller keeps mutating', () => {
+  it('takes the order from the change, not from a copy the caller keeps mutating', () => {
     const model = seeded()
-    const frame = { type: DocumentFrame.ORDER_CHANGED, order: ['a1', 'p1', 'c1'] }
-    model.applyFrame(frame)
-    frame.order.push('p1')
+    const order = change.order(['a1', 'p1', 'c1'])
+    model.applyChange(order)
+    order.order.push('p1')
     expect(model.getOrder()).toEqual(['a1', 'p1', 'c1'])
   })
 })
@@ -313,17 +316,95 @@ describe('ContainerModel.mergeOrder', () => {
   })
 })
 
-describe('ContainerModel fold — unclaimed frames', () => {
-  it('drops frames that are not container truth, without a cue', () => {
+describe('ContainerModel fold — unknown changes', () => {
+  it('drops a change of no kind it knows, without a cue', () => {
     const model = seeded()
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.PONG })
-    model.applyFrame({ type: DocumentFrame.BLOCK_OP_ACK, opId: 'op-1', ok: true })
-    model.applyFrame({ type: 'invented-frame', id: 'c1' })
-    model.applyFrame(/** @type {any} */ (undefined))
+    model.applyChange(/** @type {any} */ ({ kind: 'invented', id: 'c1' }))
+    model.applyChange(/** @type {any} */ (undefined))
     expect(rec.seen).toHaveLength(1)
     expect(model.getOrder()).toEqual(['p1', 'c1', 'a1'])
+  })
+})
+
+describe('ContainerModel.applyBlockChanged', () => {
+  it.each([
+    ['updates a block it holds, in its slot',
+      { uuid: 'doc-1', block: { id: 'a1', kind: 'ai-block', attrs: { status: 'COMPLETE' } } },
+      ['p1', 'c1', 'a1'], { a1: { status: 'COMPLETE', id: 'a1' } }, [{ blockIds: ['a1'], orderChanged: false, replaced: [] }]],
+    ['replaces the block in the slot `replaces` names',
+      { uuid: 'doc-1', block: { id: 'd1', kind: 'diagram', attrs: { source: 'g' } }, replaces: 'c1' },
+      ['p1', 'd1', 'a1'], { d1: { source: 'g', id: 'd1' }, c1: null }, [{ blockIds: ['c1', 'd1'], orderChanged: true, replaced: ['d1'] }]],
+    ['holds back a change to a block it does not hold',
+      { uuid: 'doc-1', block: { id: 'ghost', kind: 'code', attrs: {} } },
+      ['p1', 'c1', 'a1'], { ghost: null }, []],
+    ['holds back a replacement of a block it does not hold',
+      { uuid: 'doc-1', block: { id: 'd1', kind: 'diagram', attrs: {} }, replaces: 'ghost' },
+      ['p1', 'c1', 'a1'], { d1: null }, []],
+  ])('%s', (_, changed, order, attrs, cues) => {
+    const model = seeded()
+    const rec = recorder()
+    model.subscribe(rec)
+    model.applyBlockChanged(/** @type {any} */ (changed))
+    expect(model.getOrder()).toEqual(order)
+    for (const [id, want] of Object.entries(attrs)) expect(model.getBlock(id)?.attrs ?? null).toEqual(want)
+    expect(rec.seen.slice(1)).toEqual(cues)
+  })
+
+  /** A change no page call made to block `id`, its status `status`.
+   *  @param {string} id @param {string} status @param {string} [replaces] */
+  const changedTo = (id, status, replaces) =>
+    /** @type {any} */ ({ uuid: 'doc-1', block: { id, kind: 'ai-block', attrs: { status } }, ...(replaces ? { replaces } : {}) })
+  /** @param {string} id @returns {any} the block arriving by a page call's answer */
+  const answered = (id) => change.inserted(id, 'ai-block', { status: 'PENDING' }, 3)
+
+  it.each([
+    ['a change waiting for a block is folded when the block arrives by an answer',
+      (/** @type {ContainerModel} */ m) => { m.applyBlockChanged(changedTo('n1', 'COMPLETE')); m.applyChange(answered('n1')) },
+      { n1: 'COMPLETE' }],
+    ['the latest change waiting for a block replaces an earlier one',
+      (/** @type {ContainerModel} */ m) => {
+        m.applyBlockChanged(changedTo('n1', 'RUNNING'))
+        m.applyBlockChanged(changedTo('n1', 'COMPLETE'))
+        m.applyChange(answered('n1'))
+      },
+      { n1: 'COMPLETE' }],
+    ['a replacement waiting for the block it replaces is folded when that block arrives',
+      (/** @type {ContainerModel} */ m) => { m.applyBlockChanged(changedTo('d1', 'COMPLETE', 'n1')); m.applyChange(answered('n1')) },
+      { n1: null, d1: 'COMPLETE' }],
+    ['a change waiting for a block a load holds is folded after the load',
+      (/** @type {ContainerModel} */ m) => {
+        m.applyBlockChanged(changedTo('n1', 'COMPLETE'))
+        m.applyLoad({ uuid: 'doc-1', blocks: [{ id: 'n1', kind: 'ai-block', attrs: { status: 'PENDING' } }] })
+      },
+      { n1: 'COMPLETE' }],
+    ['a load drops every change waiting for a block it does not hold',
+      (/** @type {ContainerModel} */ m) => {
+        m.applyBlockChanged(changedTo('n1', 'COMPLETE'))
+        m.applyLoad({ uuid: 'doc-1', blocks: [] })
+        m.applyChange(answered('n1'))
+      },
+      { n1: 'PENDING' }],
+    ['a change to a block removed is not folded, and brings it back by no later arrival',
+      (/** @type {ContainerModel} */ m) => {
+        m.applyChange(change.removed('a1'))
+        m.applyBlockChanged(changedTo('a1', 'COMPLETE'))
+        m.applyChange(change.removed('a1'))
+        m.applyChange(answered('a1'))
+      },
+      { a1: 'PENDING' }],
+    ['a replacement waiting for a block removed goes with it',
+      (/** @type {ContainerModel} */ m) => {
+        m.applyBlockChanged(changedTo('d1', 'COMPLETE', 'n1'))
+        m.applyChange(change.removed('n1'))
+        m.applyChange(answered('n1'))
+      },
+      { n1: 'PENDING', d1: null }],
+  ])('%s', (_, steps, statuses) => {
+    const model = seeded()
+    steps(model)
+    for (const [id, want] of Object.entries(statuses)) expect(model.getBlock(id)?.attrs.status ?? null).toBe(want)
   })
 })
 
@@ -353,7 +434,7 @@ describe('ContainerModel container meta', () => {
     model.applyLoad({ uuid: 'nb-1', blocks: [{ id: 'pg1', kind: 'ink-page', attrs: {} }], meta: { note_title: 'Ideas' } })
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'nb-1', attrs: { note_title: 'Renamed' } })
+    model.applyChange(change.updated('nb-1', '', { note_title: 'Renamed' }))
     expect(model.getMeta()).toEqual({ note_title: 'Ideas' })
     expect(model.getBlock('nb-1')).toBeNull()
     expect(rec.seen).toHaveLength(1)
@@ -397,39 +478,33 @@ describe('ContainerModel — applyContainerUpdate', () => {
     expect(model.getOrder()).toEqual(['pg1'])
   })
 
-  it('ignores an update for another container, and one arriving on the document channel', () => {
+  it('ignores an update for another container', () => {
     const model = new ContainerModel('nb-1', 'digital-note')
     model.applyLoad(LOADED)
     const rec = recorder()
     model.subscribe(rec)
     model.applyContainerUpdate({ uuid: 'nb-2', kind: 'digital-note', name: 'Kitchen', meta: { note_title: 'Kitchen' } })
-    model.applyFrame({ type: 'container-updated', uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen' })
     expect(model.getName()).toBe('Ideas')
     expect(model.getMeta()).toEqual(LOADED.meta)
     expect(rec.seen).toHaveLength(1)
   })
 })
 
-describe('ContainerModel fold — text-marks', () => {
-  /** @param {string} quote @param {number} [occurrence] */
+describe('ContainerModel fold — marks', () => {
+  /** One mark as a lens reads it. @param {string} quote @param {number} [occurrence] */
   const mark = (quote, occurrence) => ({
-    locator: 'content', quote: quote, occurrence: occurrence || 0,
+    locator: 'content', quote: quote, occurrence: occurrence || 0, grain: '',
     start: 0, end: quote.length, class: 'prose', suggestions: [],
   })
 
-  const SPELL = Feature.SPELL_CHECK
+  const SPELL = Feature.FeatureSpellCheck
   const OTHER = 'find'
 
   /** One feature's push for one block. @param {string} feature @param {string} blockId @param {any[]} marks */
-  const push = (feature, blockId, marks) =>
-    ({ type: DocumentFrame.TEXT_MARKS, feature: feature, complete: false, count: marks.length, blocks: [{ blockId: blockId, marks: marks }] })
+  const push = (feature, blockId, marks) => marksFound('doc-1', feature, false, [[blockId, marks]])
 
   /** One feature's whole result. @param {string} feature @param {Array<[string, any[]]>} blocks */
-  const whole = (feature, blocks) => ({
-    type: DocumentFrame.TEXT_MARKS, feature: feature, complete: true,
-    count: blocks.reduce((n, [, m]) => n + m.length, 0),
-    blocks: blocks.map(([blockId, marks]) => ({ blockId, marks })),
-  })
+  const whole = (feature, blocks) => marksFound('doc-1', feature, true, blocks)
 
   /** A recorder that also hears the optional marks cue. Each cue is recorded as
    *  the triple it arrives as, so a test can assert WHOSE marks landed where.
@@ -449,7 +524,7 @@ describe('ContainerModel fold — text-marks', () => {
     const model = seeded()
     const rec = marksRecorder()
     model.subscribe(rec)
-    model.applyFrame(push(SPELL, 'p1', [mark('teh')]))
+    model.applyMarks(push(SPELL, 'p1', [mark('teh')]))
     expect(rec.marks).toEqual([[SPELL, 'p1', [mark('teh')]]])
     // Marks are a reading OF the container, not a change TO it.
     expect(rec.seen).toHaveLength(1)
@@ -460,8 +535,8 @@ describe('ContainerModel fold — text-marks', () => {
     const model = seeded()
     const rec = marksRecorder()
     model.subscribe(rec)
-    model.applyFrame(push(SPELL, 'p1', [mark('teh'), mark('adn')]))
-    model.applyFrame(push(SPELL, 'p1', [mark('adn')]))
+    model.applyMarks(push(SPELL, 'p1', [mark('teh'), mark('adn')]))
+    model.applyMarks(push(SPELL, 'p1', [mark('adn')]))
     expect(rec.marks[1]).toEqual([SPELL, 'p1', [mark('adn')]])
   })
 
@@ -469,8 +544,8 @@ describe('ContainerModel fold — text-marks', () => {
     const model = seeded()
     const rec = marksRecorder()
     model.subscribe(rec)
-    model.applyFrame(push(SPELL, 'p1', [mark('teh')]))
-    model.applyFrame(push(SPELL, 'p1', []))
+    model.applyMarks(push(SPELL, 'p1', [mark('teh')]))
+    model.applyMarks(push(SPELL, 'p1', []))
     expect(rec.marks[1]).toEqual([SPELL, 'p1', []])
 
     // …and the cleared set is not replayed to whoever subscribes next.
@@ -485,9 +560,9 @@ describe('ContainerModel fold — text-marks', () => {
     const model = seeded()
     const rec = marksRecorder()
     model.subscribe(rec)
-    model.applyFrame(push(SPELL, 'p1', [mark('teh')]))
-    model.applyFrame(push(OTHER, 'p1', [mark('cat')]))
-    model.applyFrame(push(SPELL, 'p1', []))
+    model.applyMarks(push(SPELL, 'p1', [mark('teh')]))
+    model.applyMarks(push(OTHER, 'p1', [mark('cat')]))
+    model.applyMarks(push(SPELL, 'p1', []))
     expect(rec.marks).toEqual([
       [SPELL, 'p1', [mark('teh')]],
       [OTHER, 'p1', [mark('cat')]],
@@ -502,8 +577,8 @@ describe('ContainerModel fold — text-marks', () => {
 
   it('replays every held set at subscribe — bootstrap, the way onChanged is', () => {
     const model = seeded()
-    model.applyFrame(push(SPELL, 'p1', [mark('teh')]))
-    model.applyFrame(push(OTHER, 'c1', [mark('adn')]))
+    model.applyMarks(push(SPELL, 'p1', [mark('teh')]))
+    model.applyMarks(push(OTHER, 'c1', [mark('adn')]))
     const rec = marksRecorder()
     model.subscribe(rec)
     expect(rec.marks).toEqual([[SPELL, 'p1', [mark('teh')]], [OTHER, 'c1', [mark('adn')]]])
@@ -511,7 +586,7 @@ describe('ContainerModel fold — text-marks', () => {
 
   it('keeps marks for a block the container does not hold yet — a push can outrun the load', () => {
     const model = new ContainerModel('doc-1')
-    model.applyFrame(push(SPELL, 'p1', [mark('teh')]))
+    model.applyMarks(push(SPELL, 'p1', [mark('teh')]))
     model.applyLoad({ uuid: 'doc-1', blocks: [{ id: 'p1', kind: 'prose', attrs: { content: 'teh' } }] })
     const rec = marksRecorder()
     model.subscribe(rec)
@@ -520,33 +595,33 @@ describe('ContainerModel fold — text-marks', () => {
 
   it('retires a block\'s marks with the block, on remove and on a transform\'s new identity', () => {
     const model = seeded()
-    model.applyFrame(push(SPELL, 'p1', [mark('teh')]))
-    model.applyFrame(push(OTHER, 'p1', [mark('cat')]))
-    model.applyFrame(push(SPELL, 'c1', [mark('adn')]))
-    model.applyFrame({ type: DocumentFrame.REMOVE_BLOCK, id: 'p1' })
-    model.applyFrame({ type: DocumentFrame.REPLACE_BLOCK, oldId: 'c1', newId: 'c2', newKind: 'diagram', attrs: {} })
+    model.applyMarks(push(SPELL, 'p1', [mark('teh')]))
+    model.applyMarks(push(OTHER, 'p1', [mark('cat')]))
+    model.applyMarks(push(SPELL, 'c1', [mark('adn')]))
+    model.applyChange(change.removed('p1'))
+    model.applyChange(change.replaced('c1', 'c2', 'diagram', {}))
     const rec = marksRecorder()
     model.subscribe(rec)
     expect(rec.marks).toEqual([])
   })
 
-  it('drops a blockId-less frame, and a listener that cannot draw marks is not asked to', () => {
+  it('drops a block named by no id, and a listener that cannot draw marks is not asked to', () => {
     const model = seeded()
     const plain = recorder()
     model.subscribe(plain)
-    expect(() => model.applyFrame(push(SPELL, '', [mark('teh')]))).not.toThrow()
-    expect(() => model.applyFrame(push('', 'p1', [mark('teh')]))).not.toThrow()
-    expect(() => model.applyFrame(push(SPELL, 'p1', [mark('teh')]))).not.toThrow()
+    expect(() => model.applyMarks(push(SPELL, '', [mark('teh')]))).not.toThrow()
+    expect(() => model.applyMarks(push('', 'p1', [mark('teh')]))).not.toThrow()
+    expect(() => model.applyMarks(push(SPELL, 'p1', [mark('teh')]))).not.toThrow()
     expect(plain.seen).toHaveLength(1)
   })
 
-  it('a complete frame replaces the feature\'s whole result, clears what it left out, and keeps its order', () => {
+  it('a complete result replaces the feature\'s whole result, clears what it left out, and keeps its order', () => {
     const model = seeded()
     /** @type {any[]} */ const results = []
     const rec = { ...marksRecorder(), onMarkResult: (/** @type {string} */ f, /** @type {any} */ r) => { results.push([f, r]) } }
     model.subscribe(rec)
-    model.applyFrame(whole(OTHER, [['c1', [mark('x')]], ['p1', [mark('x'), mark('x', 1)]]]))
-    model.applyFrame(whole(OTHER, [['el-9', [mark('x')]], ['c1', [mark('x')]]]))
+    model.applyMarks(whole(OTHER, [['c1', [mark('x')]], ['p1', [mark('x'), mark('x', 1)]]]))
+    model.applyMarks(whole(OTHER, [['el-9', [mark('x')]], ['c1', [mark('x')]]]))
     expect(rec.marks.slice(2)).toEqual([[OTHER, 'el-9', [mark('x')]], [OTHER, 'c1', [mark('x')]], [OTHER, 'p1', []]])
     const [feature, result] = results[results.length - 1]
     expect(feature).toBe(OTHER)
@@ -555,11 +630,11 @@ describe('ContainerModel fold — text-marks', () => {
     expect(model.markResult(OTHER)).toEqual(result)
   })
 
-  it('a frame that is not complete replaces only the blocks it names', () => {
+  it('a result that is not complete replaces only the blocks it names', () => {
     const model = seeded()
-    model.applyFrame(push(SPELL, 'p1', [mark('teh')]))
-    model.applyFrame(push(SPELL, 'c1', [mark('adn')]))
-    model.applyFrame(push(SPELL, 'p1', []))
+    model.applyMarks(push(SPELL, 'p1', [mark('teh')]))
+    model.applyMarks(push(SPELL, 'c1', [mark('adn')]))
+    model.applyMarks(push(SPELL, 'p1', []))
     expect(model.markResult(SPELL)).toEqual({ count: 1, blocks: [{ blockId: 'c1', marks: [mark('adn')] }] })
   })
 
@@ -569,7 +644,7 @@ describe('ContainerModel fold — text-marks', () => {
     const good = marksRecorder()
     model.subscribe(bad)
     model.subscribe(good)
-    expect(() => model.applyFrame(push(SPELL, 'p1', [mark('teh')]))).not.toThrow()
+    expect(() => model.applyMarks(push(SPELL, 'p1', [mark('teh')]))).not.toThrow()
     expect(good.marks).toHaveLength(1)
   })
 
@@ -578,7 +653,7 @@ describe('ContainerModel fold — text-marks', () => {
     const rec = marksRecorder()
     model.subscribe(rec)
     const sent = [mark('teh')]
-    model.applyFrame(push(SPELL, 'p1', sent))
+    model.applyMarks(push(SPELL, 'p1', sent))
     const [, , held] = rec.marks[0]
     expect(Object.isFrozen(held)).toBe(true)
     expect(Object.isFrozen(held[0])).toBe(true)
@@ -626,15 +701,15 @@ describe('ContainerModel reads are frozen copies', () => {
 })
 
 describe('ContainerModel owns its state', () => {
-  it('copies out of the frame: mutating the frame afterwards never reaches the model', () => {
+  it('copies out of the change: mutating it afterwards never reaches the model', () => {
     const model = new ContainerModel('doc-1')
-    const frame = { type: DocumentFrame.INSERT_BLOCK, id: 'i1', kind: 'code', attrs: { meta: { lang: 'go' } }, index: 0 }
-    model.applyFrame(frame)
-    frame.attrs.meta.lang = 'rust'
+    const inserted = change.inserted('i1', 'code', { meta: { lang: 'go' } }, 0)
+    model.applyChange(inserted)
+    inserted.block.attrs.meta.lang = 'rust'
     expect(model.getBlock('i1').attrs.meta.lang).toBe('go')
   })
 
-  it('leaves the caller\'s frame unfrozen — freezing an argument is not this class\'s business', () => {
+  it('leaves the caller\'s answer unfrozen — freezing an argument is not this class\'s business', () => {
     const model = new ContainerModel('doc-1')
     const content = { uuid: 'doc-1', blocks: [{ id: 'p1', kind: 'prose', attrs: { meta: { tone: 'dry' } } }] }
     model.applyLoad(content)
@@ -643,9 +718,7 @@ describe('ContainerModel owns its state', () => {
 
   it('refuses an attr that could not cross a process boundary', () => {
     const model = new ContainerModel('doc-1')
-    expect(() => model.applyFrame({
-      type: DocumentFrame.INSERT_BLOCK, id: 'i1', kind: 'code', attrs: { render: () => 'nope' }, index: 0,
-    })).toThrow()
+    expect(() => model.applyChange(change.inserted('i1', 'code', { render: () => 'nope' }, 0))).toThrow()
     expect(model.getBlock('i1')).toBeNull()
   })
 })
@@ -678,7 +751,7 @@ describe('ContainerModel subscription', () => {
       readDuring.push({ order: model.getOrder(), block: model.getBlock('i1') })
     })
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.INSERT_BLOCK, id: 'i1', kind: 'code', attrs: { source: 'new' }, index: 0 })
+    model.applyChange(change.inserted('i1', 'code', { source: 'new' }, 0))
     expect(readDuring[1].order).toEqual(['i1', 'p1', 'c1', 'a1'])
     expect(readDuring[1].block.attrs.source).toBe('new')
   })
@@ -689,7 +762,7 @@ describe('ContainerModel subscription', () => {
     const b = recorder()
     model.subscribe(a)
     model.subscribe(b)
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'a1', attrs: { status: 'COMPLETE' } })
+    model.applyChange(change.updated('a1', '', { status: 'COMPLETE' }))
     expect(a.seen).toHaveLength(2)
     expect(b.seen).toHaveLength(2)
   })
@@ -700,7 +773,7 @@ describe('ContainerModel subscription', () => {
     model.subscribe(rec)
     model.unsubscribe(rec)
     model.unsubscribe(recorder())
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'a1', attrs: { status: 'COMPLETE' } })
+    model.applyChange(change.updated('a1', '', { status: 'COMPLETE' }))
     expect(rec.seen).toHaveLength(1)
   })
 
@@ -710,7 +783,7 @@ describe('ContainerModel subscription', () => {
     const good = recorder()
     model.subscribe(bad)
     model.subscribe(good)
-    expect(() => model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'a1', attrs: { status: 'COMPLETE' } })).not.toThrow()
+    expect(() => model.applyChange(change.updated('a1', '', { status: 'COMPLETE' }))).not.toThrow()
     expect(good.seen).toHaveLength(2)
     expect(model.getBlock('a1').attrs.status).toBe('COMPLETE')
   })
@@ -720,22 +793,20 @@ describe('ContainerModel cue shape — origin-blind', () => {
   // The cue says WHAT changed. It never says who asked, and a stray correlation
   // reappearing on it is the whole regression this pins: a lens that could read
   // one would start treating its own effects differently from everyone else's.
-  // The first frame carries a correlation field to prove the fold copies nothing
-  // off a frame but ids and order.
-  it('emits exactly blockIds, orderChanged and replaced, whatever the frame carried', () => {
+  it('emits exactly blockIds, orderChanged and replaced, whatever the change carried', () => {
     const model = seeded()
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.INSERT_BLOCK, id: 'i1', kind: 'code', attrs: {}, index: 0, opId: 'op-7' })
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'i1', attrs: { status: 'COMPLETE' } })
-    model.applyFrame({ type: DocumentFrame.REPLACE_BLOCK, oldId: 'i1', newId: 'd1', newKind: 'diagram', attrs: {} })
-    model.applyFrame({ type: DocumentFrame.ORDER_CHANGED, order: ['d1', 'p1', 'c1', 'a1'] })
-    model.applyFrame({ type: DocumentFrame.REMOVE_BLOCK, id: 'd1' })
+    model.applyChange({ ...change.inserted('i1', 'code', {}, 0), opId: 'op-7' })
+    model.applyChange(change.updated('i1', '', { status: 'COMPLETE' }))
+    model.applyChange(change.replaced('i1', 'd1', 'diagram', {}))
+    model.applyChange(change.order(['d1', 'p1', 'c1', 'a1']))
+    model.applyChange(change.removed('d1'))
     model.applyLoad({ uuid: 'doc-1', blocks: [{ id: 'p1', kind: 'prose', attrs: {} }] })
 
     expect(rec.seen).toHaveLength(7) // the subscribe cue, then one per fold
-    for (const change of rec.seen) {
-      expect(Object.keys(change).sort()).toEqual(['blockIds', 'orderChanged', 'replaced'])
+    for (const cue of rec.seen) {
+      expect(Object.keys(cue).sort()).toEqual(['blockIds', 'orderChanged', 'replaced'])
     }
   })
 })

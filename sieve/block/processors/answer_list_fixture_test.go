@@ -54,13 +54,13 @@ var answerShowcaseEmbed = strings.NewReplacer(
 // loadAnswerShowcase returns the note's markdown and the shadow the load path
 // builds from it — deserialize plus the whole migrator pipeline, exactly as
 // opening the note in the app does.
-func loadAnswerShowcase(t *testing.T) (string, *block.ShadowDocument) {
+func loadAnswerShowcase(t *testing.T, reg *block.Registry) (string, *block.ShadowDocument) {
 	t.Helper()
 	src, err := os.ReadFile(filepath.Join(answerShowcaseDir, answerShowcaseUUID+".md"))
 	if err != nil {
 		t.Fatalf("read showcase note: %v", err)
 	}
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(reg)
 	return string(src), block.NewShadow(answerShowcaseUUID, string(src), codec, 0, nil)
 }
 
@@ -68,10 +68,10 @@ func loadAnswerShowcase(t *testing.T) (string, *block.ShadowDocument) {
 // the bytes on disk. A mixed-kind ANSWER list survives the trip, and a ``` fence
 // INSIDE an answer element's source does not close the block that carries it.
 func TestAnswerShowcase_RoundTripsThroughTheStoreForm(t *testing.T) {
-	registerShowcaseKinds(t)
-	src, shadow := loadAnswerShowcase(t)
+	reg := showcaseRegistry()
+	src, shadow := loadAnswerShowcase(t, reg)
 
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(reg)
 	out, err := codec.Serialize(shadow.SnapshotBlocks())
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
@@ -108,10 +108,10 @@ func TestAnswerShowcase_RoundTripsThroughTheStoreForm(t *testing.T) {
 // THREAD entry carrying a multi-block answer reads to a model the way each of
 // its kinds reads.
 func TestAnswerShowcase_RendersEveryKindIntoTheThreadEntry(t *testing.T) {
-	registerShowcaseKinds(t)
-	_, shadow := loadAnswerShowcase(t)
+	reg := showcaseRegistry()
+	_, shadow := loadAnswerShowcase(t, reg)
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	blk, doc, ok := shadow.SnapshotForJob(answerShowcaseAskID)
 	if !ok {
 		t.Fatalf("SnapshotForJob(%s) not found", answerShowcaseAskID)
@@ -131,10 +131,10 @@ func TestAnswerShowcase_RendersEveryKindIntoTheThreadEntry(t *testing.T) {
 // every answer element renders under it in list order, each as its own kind's
 // markdown.
 func TestAnswerShowcase_EmbedsTheWholeAnswer(t *testing.T) {
-	registerShowcaseKinds(t)
-	_, shadow := loadAnswerShowcase(t)
+	reg := showcaseRegistry()
+	_, shadow := loadAnswerShowcase(t, reg)
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	var ask domain.SieveBlock
 	for _, b := range shadow.SnapshotBlocks() {
 		if b.ID == answerShowcaseAskID {
@@ -151,10 +151,10 @@ func TestAnswerShowcase_EmbedsTheWholeAnswer(t *testing.T) {
 // Both slots are element lists, so both are children — the answer's five kinds
 // included.
 func TestAnswerShowcase_ChildrenSpanBothSlots(t *testing.T) {
-	registerShowcaseKinds(t)
-	_, shadow := loadAnswerShowcase(t)
+	reg := showcaseRegistry()
+	_, shadow := loadAnswerShowcase(t, reg)
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	blocks := shadow.SnapshotBlocks()
 	ask := blocks[1]
 

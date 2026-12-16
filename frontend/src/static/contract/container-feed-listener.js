@@ -3,8 +3,8 @@
 
 /**
  * One event of a container's feed: a frozen object, frozen all the way down,
- * whose `type` the container's kind defines, with that kind's fields beside it.
- * @typedef {Readonly<{type: string, [field: string]: any}>} ContainerFeedEvent
+ * whose shape the container's kind defines.
+ * @typedef {Readonly<{[field: string]: any}>} ContainerFeedEvent
  */
 
 /**

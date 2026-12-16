@@ -38,7 +38,7 @@ func uriOf(uuid string) string { return domain.NewContainerAddress(uuid).String(
 // get_by_uri is the Router exposed as a tool: it takes the coordinate exactly as
 // persisted and returns what that address names, body included.
 func TestGetByURI_ResolvesAContainerAddressAndReturnsItsContent(t *testing.T) {
-	s, ds := newTestServerWithDocs(t)
+	s, ds := newTestServerWithDocs(t, newTestRegistry())
 	uuid := seedNote(t, ds, "Auth Design", "design", "auth-design",
 		[]string{"auth"}, "how tokens rotate", "# Auth Design\n\nTokens rotate hourly.")
 
@@ -63,7 +63,7 @@ func TestGetByURI_ResolvesAContainerAddressAndReturnsItsContent(t *testing.T) {
 // A body left Sieve, so the audit line that makes that visible must exist —
 // naming the verb, the target and how much was read.
 func TestGetByURI_LogsTheBodyReadAudit(t *testing.T) {
-	s, ds := newTestServerWithDocs(t)
+	s, ds := newTestServerWithDocs(t, newTestRegistry())
 	rec := auditing(s)
 	uuid := seedNote(t, ds, "Auth Design", "design", "auth-design", nil, "", "# Auth Design\n\nbody")
 
@@ -92,7 +92,7 @@ func TestGetByURI_LogsTheBodyReadAudit(t *testing.T) {
 // of the knowledge base now; they must both be visible in the same way, or the
 // containment story stops being checkable by looking for one line.
 func TestBodyRead_BothBodyBearingVerbsAuditIdentically(t *testing.T) {
-	s, ds := newTestServerWithDocs(t)
+	s, ds := newTestServerWithDocs(t, newTestRegistry())
 	rec := auditing(s)
 	uuid := seedNote(t, ds, "Auth Design", "design", "auth-design", nil, "", "# Auth Design\n\nbody")
 
@@ -120,7 +120,7 @@ func TestBodyRead_BothBodyBearingVerbsAuditIdentically(t *testing.T) {
 // tool, no new input shape. That is what the address grammar bought: a model
 // handed sieve://{container}/{block} reads that block and nothing else.
 func TestGetByURI_DereferencesABlockAddress(t *testing.T) {
-	s, ds := newTestServerWithDocs(t)
+	s, ds := newTestServerWithDocs(t, newTestRegistry())
 	const blockUUID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c01"
 	uuid := seedNote(t, ds, "Auth Design", "design", "auth-design", nil, "how tokens rotate",
 		"Tokens rotate hourly.\n\n<!--s:"+blockUUID+"-->\nRefresh needs the rotation window.\n<!--/s:"+blockUUID+"-->\n")
@@ -145,17 +145,18 @@ func TestGetByURI_DereferencesABlockAddress(t *testing.T) {
 // answer names the block holding it by that block's address; a top-level block
 // names none.
 func TestGetByURI_AChildIsNamedByItsOwnIDAndNamesItsHolder(t *testing.T) {
-	s, ds := newTestServerWithDocs(t)
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry()
+	s, ds := newTestServerWithDocs(t, reg)
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 	const (
 		hostID  = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c11"
 		childID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c12"
 	)
-	host := domain.NewSieveBlock(block.KindAIBlock, hostID, map[string]interface{}{"status": block.BlockStatusComplete})
+	host := domain.NewSieveBlock(block.KindAIBlock, hostID, map[string]interface{}{"status": string(domain.BlockStatusComplete)})
 	host.SetElements(block.AnswerAttr, domain.Elements{
 		domain.NewSieveBlock(block.KindProse, childID, map[string]interface{}{"content": "Rotation is hourly."}),
 	})
-	body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{host})
+	body, err := block.NewDocumentCodec(reg).Serialize([]domain.SieveBlock{host})
 	if err != nil {
 		t.Fatalf("Serialize: %v", err)
 	}
@@ -195,10 +196,7 @@ func TestGetByURI_AnAssetIsListedByItsContainerAndStatesWhereItsBytesAre(t *test
 			return seedNote(t, ds, "Auth Design", "design", "auth-design", nil, "", "# Auth Design\n"+held)
 		}},
 		{"in an unfiled buffer", domain.WorkingCopy, func(t *testing.T, ds *services.DocumentService) string {
-			buf, err := ds.New()
-			if err != nil {
-				t.Fatalf("New buffer: %v", err)
-			}
+			buf := newBuffer(t, ds)
 			buf.SetBody([]byte("Scratch thoughts.\n" + held))
 			if _, err := ds.Save(buf); err != nil {
 				t.Fatalf("Save buffer: %v", err)
@@ -208,8 +206,7 @@ func TestGetByURI_AnAssetIsListedByItsContainerAndStatesWhereItsBytesAre(t *test
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s, ds, fs := newTestServerWithStore(t)
-			block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
+			s, ds, fs := newTestServerWithStore(t, newTestRegistry(processors.NewSmartImageProcessor(block.BlockServices{})))
 			uuid := tc.seed(t, ds)
 			if _, err := fs.CreateAsset(tc.category, uuid, "spec.pdf", []byte(pdf)); err != nil {
 				t.Fatalf("CreateAsset: %v", err)
@@ -274,7 +271,7 @@ func TestGetByURI_AnAssetIsListedByItsContainerAndStatesWhereItsBytesAre(t *test
 // beside it, or the document a leaf read came out of survives nowhere but inside
 // the uri string.
 func TestGetByURI_AuditNamesTheContainerOfALeafRead(t *testing.T) {
-	s, ds := newTestServerWithDocs(t)
+	s, ds := newTestServerWithDocs(t, newTestRegistry())
 	rec := auditing(s)
 	const blockUUID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c02"
 	uuid := seedNote(t, ds, "Auth Design", "design", "auth-design", nil, "",
@@ -296,14 +293,14 @@ func TestGetByURI_AuditNamesTheContainerOfALeafRead(t *testing.T) {
 // The Router's refusals ARE the tool's refusals — surfaced, never re-checked.
 // Each is a clear error and no content, and none of them is a body read.
 func TestGetByURI_SurfacesTheRoutersRefusals(t *testing.T) {
-	s, ds := newTestServerWithDocs(t)
+	s, ds := newTestServerWithDocs(t, newTestRegistry())
 	live := seedNote(t, ds, "Auth Design", "design", "auth-design", nil, "", "body")
 	doomed := seedNote(t, ds, "Doomed", "", "doomed", nil, "", "gone soon")
 	doc, err := ds.LoadByUUID(doomed)
 	if err != nil {
 		t.Fatalf("load doomed: %v", err)
 	}
-	if err := ds.Delete(doc); err != nil {
+	if err := ds.Delete(doc.UUID()); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 
@@ -348,7 +345,7 @@ func TestGetByURI_SurfacesTheRoutersRefusals(t *testing.T) {
 // coordinate. Every phrasing a model might reach for is refused the same way, and
 // none reaches the resolver at all.
 func TestGetByURI_CannotBeUsedToFetchTheWeb(t *testing.T) {
-	s, _ := newTestServerWithDocs(t)
+	s, _ := newTestServerWithDocs(t, newTestRegistry())
 	counting := &countingResolver{}
 	s.nodes = counting
 
@@ -425,7 +422,7 @@ func requireNoIdentityField(t *testing.T, result any) {
 // nothing spelled otherwise; the audit of the two body-reading verbs names the
 // document read and its address; a refusal reaches no read at all.
 func TestAddressVerbs_AcceptOnlyAnAddress(t *testing.T) {
-	s, ds := newTestServerWithDocs(t)
+	s, ds := newTestServerWithDocs(t, newTestRegistry())
 	const blockUUID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c03"
 	uuid := seedNote(t, ds, "Auth Design", "design", "auth-design", nil, "",
 		"<!--s:"+blockUUID+"-->\nRefresh needs the rotation window.\n<!--/s:"+blockUUID+"-->\n")
@@ -504,7 +501,7 @@ func (c *countingResolver) Resolve(domain.Address) (domain.NodeDescriptor, error
 
 // An unwired resolver is a wiring bug, not a crash inside the MCP handler.
 func TestGetByURI_WithoutAResolverErrsRatherThanPanicking(t *testing.T) {
-	s, _ := newTestServerWithDocs(t)
+	s, _ := newTestServerWithDocs(t, newTestRegistry())
 	s.nodes = nil
 
 	if _, _, err := s.getByURI(context.Background(), nil, URIInput{URI: uriOf("11111111-2222-4333-8444-555555555555")}); err == nil {

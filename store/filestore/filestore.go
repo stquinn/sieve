@@ -50,6 +50,7 @@ package filestore
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -99,6 +100,8 @@ type FileStore struct {
 	categories map[string]store.Category // Category.Key → the category as PrepareCategory declared it
 
 	sniffedBytes atomic.Int64 // bytes read from asset files to infer encodings
+
+	closed atomic.Bool // set by Close
 }
 
 // NewFileStore initialises a FileStore rooted at root for the given hostname.
@@ -121,12 +124,32 @@ func NewFileStore(root, hostname string) (*FileStore, error) {
 	return fs, nil
 }
 
+// ErrClosed is what every store.Store method that can fail answers once the
+// FileStore is closed.
+var ErrClosed = errors.New("filestore: the store is closed")
+
+// Close ends the FileStore: from now on every store.Store method that can fail
+// fails with ErrClosed, touching nothing on disk. It may be called more than
+// once.
+func (fs *FileStore) Close() { fs.closed.Store(true) }
+
+// refusal is ErrClosed once the store is closed, and nil before.
+func (fs *FileStore) refusal() error {
+	if fs.closed.Load() {
+		return ErrClosed
+	}
+	return nil
+}
+
 // SetMaxVersions overrides the snapshot retention limit. 0 = keep all.
 func (fs *FileStore) SetMaxVersions(n int) { fs.maxVersions = n }
 
 // ── Store interface ───────────────────────────────────────────────────────────
 
 func (fs *FileStore) CreateMetaText(cat store.Category, key string, body []byte) (store.MetaStorable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	if key == "" {
 		key = fs.generateKey(cat)
 	}
@@ -135,6 +158,9 @@ func (fs *FileStore) CreateMetaText(cat store.Category, key string, body []byte)
 }
 
 func (fs *FileStore) CreateTyped(cat store.Category, key, contentType string, meta map[string]string, body []byte) (store.MetaStorable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	if !fs.holdsContent(contentType) {
 		return nil, fmt.Errorf("filestore: create %s: type %q holds no content", key, contentType)
 	}
@@ -149,6 +175,9 @@ func (fs *FileStore) CreateTyped(cat store.Category, key, contentType string, me
 }
 
 func (fs *FileStore) CreateAsset(cat store.Category, parentKey string, assetID string, body []byte) (store.AssetStorable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	parentKey = strings.TrimSuffix(parentKey, ".md")
 	filename := assetID
 	if filepath.Ext(assetID) == "" {
@@ -193,6 +222,9 @@ func (fs *FileStore) CreateAsset(cat store.Category, parentKey string, assetID s
 // that is not a plain filename, or that names the owner's .meta or content
 // file, is refused.
 func (fs *FileStore) AppendAsset(cat store.Category, uuid string, assetKey string, data []byte) (store.AssetStorable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	cached, ok := fs.LookupUUID(uuid)
 	if !ok {
 		return nil, fmt.Errorf("filestore: AppendAsset: UUID %s not found", uuid)
@@ -222,6 +254,9 @@ func (fs *FileStore) AppendAsset(cat store.Category, uuid string, assetKey strin
 }
 
 func (fs *FileStore) CreateText(cat store.Category, key string, body []byte) (store.Storable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	if key == "" {
 		key = fs.generateKey(cat)
 	}
@@ -233,6 +268,9 @@ func (fs *FileStore) CreateText(cat store.Category, key string, body []byte) (st
 }
 
 func (fs *FileStore) CreateOrLoadFolder(category store.Category, name string) (store.FolderStorable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	if cached, ok := fs.LookupUUID(name); ok {
 		category = cached.Category()
 		name = dirKey(cached)
@@ -292,6 +330,9 @@ func (fs *FileStore) ensureFolderMeta(category store.Category, key string) error
 }
 
 func (fs *FileStore) LoadFolder(category store.Category, name string) (store.FolderStorable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	if cached, ok := fs.LookupUUID(name); ok {
 		category = cached.Category()
 		name = dirKey(cached)
@@ -311,6 +352,9 @@ func (fs *FileStore) LoadFolder(category store.Category, name string) (store.Fol
 }
 
 func (fs *FileStore) Save(s store.Storable) (store.Storable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	switch typed := s.(type) {
 	case *fileMetaStorable:
 		return fs.saveContent(typed)
@@ -324,6 +368,9 @@ func (fs *FileStore) Save(s store.Storable) (store.Storable, error) {
 }
 
 func (fs *FileStore) SaveMeta(s store.MetaStorable) (store.MetaStorable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	ms, ok := s.(*fileMetaStorable)
 	if !ok {
 		return nil, fmt.Errorf("filestore: SaveMeta: unsupported type %T", s)
@@ -369,6 +416,9 @@ func (fs *FileStore) SaveMeta(s store.MetaStorable) (store.MetaStorable, error) 
 }
 
 func (fs *FileStore) LoadByUUID(uuid string) (store.Storable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	cached, ok := fs.LookupUUID(uuid)
 	if !ok {
 		return nil, fmt.Errorf("filestore: UUID %s not found", uuid)
@@ -377,6 +427,9 @@ func (fs *FileStore) LoadByUUID(uuid string) (store.Storable, error) {
 }
 
 func (fs *FileStore) Load(cat store.Category, key string) (store.Storable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	if cached, ok := fs.LookupUUID(key); ok {
 		cat = cached.Category()
 		key = dirKey(cached)
@@ -457,6 +510,9 @@ func (fs *FileStore) loadAt(cat store.Category, key string) (store.Storable, err
 }
 
 func (fs *FileStore) LoadAsset(cat store.Category, uuid string, assetKey string) (store.AssetStorable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	cached, ok := fs.LookupUUID(uuid)
 	if !ok {
 		return nil, fmt.Errorf("filestore: LoadAsset: UUID %s not found", uuid)
@@ -476,6 +532,9 @@ func (fs *FileStore) LoadAsset(cat store.Category, uuid string, assetKey string)
 }
 
 func (fs *FileStore) DeleteAsset(cat store.Category, uuid string, assetKey string) error {
+	if err := fs.refusal(); err != nil {
+		return err
+	}
 	cached, ok := fs.LookupUUID(uuid)
 	if !ok {
 		return fmt.Errorf("filestore: DeleteAsset: UUID %s not found", uuid)
@@ -509,6 +568,9 @@ func (fs *FileStore) DeleteAsset(cat store.Category, uuid string, assetKey strin
 }
 
 func (fs *FileStore) Delete(s store.Storable) error {
+	if err := fs.refusal(); err != nil {
+		return err
+	}
 	path := dirKey(s)
 	logger.Debug("Deleting: %s", s.ExternalRef())
 
@@ -526,10 +588,16 @@ func (fs *FileStore) Delete(s store.Storable) error {
 }
 
 func (fs *FileStore) List(cat store.Category, prefix string) ([]store.Storable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	return fs.scanCategory(cat, prefix)
 }
 
 func (fs *FileStore) ListFrom(categories []store.Category, prefix string) ([]store.Storable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	var items []store.Storable
 	for _, cat := range categories {
 		newItems, err := fs.scanCategory(cat, prefix)
@@ -544,6 +612,9 @@ func (fs *FileStore) ListFrom(categories []store.Category, prefix string) ([]sto
 // Move transfers s to a different category via a directory rename.
 // History and assets travel with the document directory automatically.
 func (fs *FileStore) Move(s store.Storable, to store.Category) (store.Storable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	path := dirKey(s)
 	srcDir := fs.docDir(s.Category(), path)
 	dstDir := fs.docDir(to, path)
@@ -560,6 +631,9 @@ func (fs *FileStore) Move(s store.Storable, to store.Category) (store.Storable, 
 
 // Reparent moves s under folder by directory rename.
 func (fs *FileStore) Reparent(s store.Storable, folder store.FolderStorable) (store.Storable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	ff := folder.(*fileFolderStorable)
 	newKey := ff.path + "/" + filepath.Base(s.(*fileMetaStorable).path)
 	return fs.renameKey(s, newKey)
@@ -568,6 +642,9 @@ func (fs *FileStore) Reparent(s store.Storable, folder store.FolderStorable) (st
 // Rename changes the basename of s's key. Appends to the names history in
 // .meta and performs a single atomic directory rename.
 func (fs *FileStore) Rename(s store.Storable, name string) (store.Storable, error) {
+	if err := fs.refusal(); err != nil {
+		return nil, err
+	}
 	path := dirKey(s)
 	dir := filepath.Dir(path)
 	var newKey string
@@ -580,6 +657,9 @@ func (fs *FileStore) Rename(s store.Storable, name string) (store.Storable, erro
 }
 
 func (fs *FileStore) RetrieveVersion(s store.Storable, ref store.VersionRef) (store.VersionedStorable, error) {
+	if err := fs.refusal(); err != nil {
+		return store.VersionedStorable{}, err
+	}
 	ms, ok := s.(store.MetaStorable)
 	if !ok {
 		return store.VersionedStorable{}, fmt.Errorf("filestore: RetrieveVersion: storable has no metadata")
@@ -1290,6 +1370,9 @@ func (fs *FileStore) Root() string { return fs.root }
 // declaration for its Key. Per-document .history/ and asset directories are
 // created on demand; no shared subdirs needed.
 func (fs *FileStore) PrepareCategory(cat store.Category) error {
+	if err := fs.refusal(); err != nil {
+		return err
+	}
 	dir := fs.categoryDir(cat)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("filestore: prepare category %s: %w", cat.DisplayName, err)

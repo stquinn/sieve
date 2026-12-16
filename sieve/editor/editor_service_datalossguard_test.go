@@ -9,11 +9,11 @@ import (
 // content; flushing that must NOT wipe a non-empty file. The user lost data when an
 // empty derive was saved over their document.
 func TestEditorService_FlushDoesNotWipeNonEmptyDocWithEmptyContent(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	es.SetLifecycleListener(&mockLifecycleListener{})
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Important content the user wrote\n\nmore"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -40,11 +40,11 @@ func TestEditorService_FlushDoesNotWipeNonEmptyDocWithEmptyContent(t *testing.T)
 // re-parses it into nothing. Only the flush guard keeps that off disk — the
 // condition the enter-wysiwyg WARN reports.
 func TestEditorService_EnterWysiwygOverEmptyBufferKeepsTheFileIntact(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	es.SetLifecycleListener(&mockLifecycleListener{})
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("alpha alpha alpha\n\nbravo bravo"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -53,8 +53,8 @@ func TestEditorService_EnterWysiwygOverEmptyBufferKeepsTheFileIntact(t *testing.
 	}
 
 	es.EnterWysiwyg(uuid) // no markdown was ever handed over: the buffer is empty
-	if blocks, ok := es.FrontendBlocks(uuid); !ok || len(blocks) != 0 {
-		t.Fatalf("expected the empty buffer to re-parse into no blocks, got %d (ok=%v)", len(blocks), ok)
+	if blocks := openBlocks(t, es, uuid); len(blocks) != 0 {
+		t.Fatalf("expected the empty buffer to re-parse into no blocks, got %d", len(blocks))
 	}
 	_ = es.Flush(uuid)
 

@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import MarkdownIt from 'markdown-it'
 import { WebClipRenderer } from '../src/static/renderers/web-clip-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
-import { providerRig } from './helpers/service-rig.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('web-clip', payload) }
@@ -45,15 +45,15 @@ function isVisible(el) {
   return !!el && getComputedStyle(el).display !== 'none'
 }
 
-/** render() ALONE = the complete block. */
+/** render() ALONE = the complete block, under a host with an editor unless `options` hands another. */
 function mount(attrs, provider, options) {
-  const renderer = new WebClipRenderer(blk(attrs), provider || null, undefined, options)
+  const renderer = new WebClipRenderer(blk(attrs), provider || null, undefined, Object.assign({ lensHost: new FakeLensHost() }, options))
   const dom = renderer.render()
   return { renderer, dom }
 }
 
-/** A provider a clip can retry through, which records nothing. */
-const WRITABLE = /** @type {any} */ ({ getUuid: () => 'c', requestRetry() {} })
+/** The provider of container 'c', which records nothing. */
+const WRITABLE = /** @type {any} */ ({ getUuid: () => 'c' })
 
 describe('WebClipRenderer (Phase 4 — bare-page DoD)', () => {
   /** @type {HTMLStyleElement} */
@@ -102,9 +102,9 @@ describe('WebClipRenderer (Phase 4 — bare-page DoD)', () => {
     expect(isVisible(dom.querySelector('.web-clip-block__retry'))).toBe(false)
   })
 
-  it('status chrome: a stale PENDING job shows "interrupted" + a VISIBLE retry button', () => {
+  it('status chrome: a stale DISPATCHED job shows "interrupted" + a VISIBLE retry button', () => {
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
-    const { dom } = mount({ id: 'wc-c3d4', source: 'example.com', mode: 'summarise', status: 'PENDING', createdAt: stale }, WRITABLE)
+    const { dom } = mount({ id: 'wc-c3d4', source: 'example.com', mode: 'summarise', status: 'DISPATCHED', jobDeadline: stale }, WRITABLE)
     document.body.appendChild(dom)
     expect(dom.querySelector('.web-clip-block__label')?.textContent).toContain('interrupted')
     expect(isVisible(dom.querySelector('.web-clip-block__retry'))).toBe(true)
@@ -126,6 +126,14 @@ describe('WebClipRenderer (Phase 4 — bare-page DoD)', () => {
     expect(isVisible(dom.querySelector('.web-clip-block__retry'))).toBe(true)
   })
 
+  it('status chrome: STOPPED says so, with no warning or error icon, + a VISIBLE retry button', () => {
+    const { dom } = mount({ id: 'wc-e5f7', source: 'example.com', mode: 'fetch', status: 'STOPPED' }, WRITABLE)
+    document.body.appendChild(dom)
+    expect(dom.querySelector('.web-clip-block__label')?.textContent).toBe('Stopped — example.com')
+    expect(dom.querySelector('.web-clip-block__icon')?.className).toBe('web-clip-block__icon')
+    expect(isVisible(dom.querySelector('.web-clip-block__retry'))).toBe(true)
+  })
+
   it('status chrome: ERROR shows the error message + a VISIBLE retry button', () => {
     const { dom } = mount({ id: 'wc-f6a7', source: 'example.com', mode: 'fetch', status: 'ERROR', error: 'DNS lookup failed' }, WRITABLE)
     document.body.appendChild(dom)
@@ -135,21 +143,20 @@ describe('WebClipRenderer (Phase 4 — bare-page DoD)', () => {
 
   it.each([
     ['a writable provider', WRITABLE, {}, true],
-    ['a port and no provider, drawn read-only', null, { readOnly: true, blockRetry: { retry() {} } }, true],
+    ['runsJob and its container, drawn read-only', null, { readOnly: true, runsJob: true, container: 'c' }, true],
     ['a provider, drawn read-only', WRITABLE, { readOnly: true }, false],
+    ['a writable provider, under a host with no editor', WRITABLE, { lensHost: new FakeLensHost({ editor: false }) }, false],
     ['neither', null, {}, false],
   ])('a failed clip draws its own Retry only when it can retry: with %s', (_name, provider, options, drawn) => {
     const { renderer, dom } = mount({ id: 'wc-r1', source: 'example.com', status: 'ERROR', error: 'boom' }, provider, options)
     expect([renderer.canRetry, !!dom.querySelector('.web-clip-block__retry')]).toEqual([drawn, drawn])
   })
 
-  it('retry button frames the FROZEN retry-block-job through a real ContainerTransport (semantic verb)', () => {
-    const { provider, sock } = providerRig({ blocks: [{ id: 'wc-g7b8', kind: 'web-clip' }] })
-    const { dom } = mount({ id: 'wc-g7b8', source: 'example.com', mode: 'fetch', status: 'ERROR', error: 'boom' }, provider);
+  it('retry button runs the block\'s job again in its container, through the host\'s editor (semantic verb)', () => {
+    const host = new FakeLensHost()
+    const { dom } = mount({ id: 'wc-g7b8', source: 'example.com', mode: 'fetch', status: 'ERROR', error: 'boom' }, WRITABLE, { lensHost: host });
     /** @type {HTMLButtonElement} */ (dom.querySelector('.web-clip-block__retry')).click()
-    expect(sock.sentOfType('retry-block-job')).toEqual([
-      { type: 'retry-block-job', uuid: 'doc-1', id: 'wc-g7b8' },
-    ])
+    expect(host.editor?.RetryBlockJob.mock.calls).toEqual([['c', 'wc-g7b8']])
   })
 
   it('SECURITY: a hostile error string with an <img onerror> payload renders inert as plain text', () => {

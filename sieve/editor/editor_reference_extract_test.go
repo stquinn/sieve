@@ -47,18 +47,16 @@ func (s stubAssets) ServeAssetData(_, filename string) ([]byte, error) {
 // same bytes describe — because that is the only gesture that makes a held file.
 // A bare coordinate would be a POINTER: no `mime` would be stamped, and without
 // one the block hands over nothing and every offer below is empty.
-func newEditorHoldingFile(t *testing.T, filename string, data []byte) (*EditorService, string, string) {
+func newEditorHoldingFile(t *testing.T, filename string, data []byte) (*editorService, string, string) {
 	t.Helper()
-	resetRegistry()
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 	assets := block.BlockServices{Assets: stubAssets{files: map[string][]byte{filename: data}}}
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewReferenceProcessor(assets))
+	reg.Register(processors.NewReferenceProcessor(assets, reg))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	es.SetLifecycleListener(&mockLifecycleListener{})
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(""))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -67,14 +65,14 @@ func newEditorHoldingFile(t *testing.T, filename string, data []byte) (*EditorSe
 	}
 	t.Cleanup(func() { waitJobs(t, es, uuid) })
 
-	id, _, err := es.CreateBlock(uuid, "reference", map[string]interface{}{
+	id, _, err := created(es, uuid, "reference", map[string]interface{}{
 		"uri":   domain.NewLeafAddress(uuid, filename).String(),
 		"title": filename,
 		"mime":  "text/plain",
 		"bytes": strconv.Itoa(len(data)),
-	}, -1)
+	})
 	if err != nil {
-		t.Fatalf("CreateBlock(reference): %v", err)
+		t.Fatalf("creating a block(reference): %v", err)
 	}
 	return es, uuid, id
 }
@@ -82,7 +80,7 @@ func newEditorHoldingFile(t *testing.T, filename string, data []byte) (*EditorSe
 // referenceEntries is the ContentEntry array the frontend sends for a reference
 // source: the framework's universal sieve/<kind> view of its attrs, and nothing
 // else — a held file has no text form on the client at all.
-func referenceEntries(t *testing.T, es *EditorService, uuid, blockID string) []block.ContentEntry {
+func referenceEntries(t *testing.T, es *editorService, uuid, blockID string) []block.ContentEntry {
 	t.Helper()
 	blk, ok := es.shadowFor(uuid).SnapshotBlock(blockID)
 	if !ok {
@@ -170,9 +168,9 @@ func TestCreateBlockFromEntries_extractCodeFromReference_keepsTheReference(t *te
 	es, uuid, referenceID := newEditorHoldingFile(t, "snippet.txt", []byte(heldGo))
 	entries := referenceEntries(t, es, uuid, referenceID)
 
-	codeID, _, err := es.CreateBlockFromEntries(uuid, "code", entries, block.ActionExtract, referenceID)
+	codeID, err := idOf(es.Extract(uuid, "code", entries, block.ActionExtract, referenceID))
 	if err != nil {
-		t.Fatalf("CreateBlockFromEntries: %v", err)
+		t.Fatalf("creating a blockFromEntries: %v", err)
 	}
 
 	blocks := es.shadowFor(uuid).SnapshotBlocks()
@@ -215,9 +213,9 @@ func TestDetectExtractions_referenceHoldingSQL_offersCodeExtract(t *testing.T) {
 		t.Fatalf("a .sql reference must offer a code extraction; got %v ok=%v", code.Actions, ok)
 	}
 
-	codeID, _, err := es.CreateBlockFromEntries(uuid, "code", entries, block.ActionExtract, blockID)
+	codeID, err := idOf(es.Extract(uuid, "code", entries, block.ActionExtract, blockID))
 	if err != nil {
-		t.Fatalf("CreateBlockFromEntries: %v", err)
+		t.Fatalf("creating a blockFromEntries: %v", err)
 	}
 	extracted, _ := es.shadowFor(uuid).SnapshotBlock(codeID)
 	if lang, _ := extracted.Attrs["language"].(string); lang != "sql" {

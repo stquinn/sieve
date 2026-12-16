@@ -6,8 +6,7 @@ import { describe, it, expect } from 'vitest'
 import { MarkDelivery } from '../src/static/lens/mark-delivery.js'
 import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
-import { FIND_FEATURE } from '../src/static/contract/container-update-listener.js'
-import { Feature } from '../src/static/generated/protocol.js'
+import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 
 const { mark } = FakeHighlights
 
@@ -24,7 +23,7 @@ describe('MarkDelivery', () => {
   it('hands each block its marks, shows the first as current without revealing it, and counts what nothing drew', () => {
     const drawn = new DrawnBlocks(), log = /** @type {string[]} */ ([])
     drawn.add('a', recorder('a', log)); drawn.add('b', recorder('b', log))
-    const d = new MarkDelivery(drawn, 'find')
+    const d = new MarkDelivery(drawn, Feature.FeatureFind)
     d.setResult(result([['a', [mark('x'), mark('x', 1)]], ['b', [mark('y')]], ['unseen', [mark('z')]]]))
     expect(log).toEqual(['a:marks:2', 'b:marks:1', 'a:current:0:false'])
     expect(d.position()).toEqual({ current: 1, total: 4 })
@@ -33,7 +32,7 @@ describe('MarkDelivery', () => {
   it('reveals only on a step: the first forward one shows the mark it stands on, the next moves and takes current off the block it left', () => {
     const drawn = new DrawnBlocks(), log = /** @type {string[]} */ ([])
     drawn.add('a', recorder('a', log)); drawn.add('b', recorder('b', log))
-    const d = new MarkDelivery(drawn, 'find')
+    const d = new MarkDelivery(drawn, Feature.FeatureFind)
     d.setResult(result([['a', [mark('x')]], ['b', [mark('y')]]]))
     log.length = 0
     expect([d.currentRevealed, d.step(1), d.currentRevealed]).toEqual([false, { current: 1, total: 2 }, true])
@@ -58,7 +57,7 @@ describe('MarkDelivery', () => {
   it('clears a block absent from the new result, and the current mark with it when the result empties', () => {
     const drawn = new DrawnBlocks(), log = /** @type {string[]} */ ([])
     drawn.add('a', recorder('a', log)); drawn.add('b', recorder('b', log))
-    const d = new MarkDelivery(drawn, 'find')
+    const d = new MarkDelivery(drawn, Feature.FeatureFind)
     d.setResult(result([['a', [mark('x')]], ['b', [mark('y')]]]))
     log.length = 0
     d.setResult(result([['b', [mark('y')]]]))
@@ -71,7 +70,7 @@ describe('MarkDelivery', () => {
 
   it('hands a block drawn after the result its marks and, when the reader stands on it, its current mark', () => {
     const drawn = new DrawnBlocks(), log = /** @type {string[]} */ ([])
-    const d = new MarkDelivery(drawn, 'find')
+    const d = new MarkDelivery(drawn, Feature.FeatureFind)
     d.setResult(result([['a', [mark('x'), mark('x', 1)]]]))
     d.step(1)
     d.step(1)
@@ -86,7 +85,7 @@ describe('MarkDelivery', () => {
   it('hands a drawer that drew again the marks it holds, and says whether it holds any', () => {
     const drawn = new DrawnBlocks(), log = /** @type {string[]} */ ([])
     drawn.add('a', recorder('a', log))
-    const d = new MarkDelivery(drawn, 'find')
+    const d = new MarkDelivery(drawn, Feature.FeatureFind)
     expect(d.holdsMarks).toBe(false)
     d.setResult(result([['a', [mark('x')]]]))
     expect(d.holdsMarks).toBe(true)
@@ -100,7 +99,7 @@ describe('MarkDelivery', () => {
   it('calls bring with the block id just before a step or showCurrent reveals its mark, and not when a result only arrives', () => {
     const drawn = new DrawnBlocks(), log = /** @type {string[]} */ ([])
     drawn.add('a', recorder('a', log)); drawn.add('b', recorder('b', log))
-    const d = new MarkDelivery(drawn, 'find', { bring: (id) => log.push(`bring:${id}`) })
+    const d = new MarkDelivery(drawn, Feature.FeatureFind, { bring: (id) => log.push(`bring:${id}`) })
     d.setResult(result([['a', [mark('x')]], ['b', [mark('y')]]]))
     expect(log).not.toContain('bring:a')
     log.length = 0
@@ -114,14 +113,10 @@ describe('MarkDelivery', () => {
   it('reveals without moving on showCurrent when it was given no bring', () => {
     const drawn = new DrawnBlocks(), log = /** @type {string[]} */ ([])
     drawn.add('a', recorder('a', log))
-    const d = new MarkDelivery(drawn, 'find')
+    const d = new MarkDelivery(drawn, Feature.FeatureFind)
     d.setResult(result([['a', [mark('x'), mark('x', 1)]]]))
     log.length = 0
     expect(d.showCurrent()).toEqual({ current: 1, total: 2 })
     expect(log).toEqual(['a:current:0:true'])
-  })
-
-  it('names the feature the find verbs walk by the wire word', () => {
-    expect(FIND_FEATURE).toBe(Feature.FIND)
   })
 })

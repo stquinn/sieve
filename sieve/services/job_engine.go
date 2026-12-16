@@ -16,24 +16,25 @@ import (
 // is worker count, not depth.
 const queueBacklog = 1024
 
-// JobDescriptor is the unit of work the engine runs. Category is opaque data the
-// engine routes on — it never switches on its meaning.
+// JobDescriptor is a job and what its owner hears of it. Category is opaque
+// data the engine routes on — it never switches on its meaning. Meta is how the
+// tracker shows the job; its JobID is the job's id, whatever Meta says.
 //
-// A submitter guarantees that Work returns. The engine cannot stop a Work that
-// does not: it holds its worker for good, and a pool whose workers are all held
-// runs nothing more. Work that waits on a device, a network or a person carries
-// its own deadline and returns an error once it has passed.
+// A submitter guarantees that the job's Run returns. The engine cannot end a
+// Run that does not: it holds its worker for good, and a pool whose workers are
+// all held runs nothing more. Work that waits on a device, a network or a
+// person carries its own deadline and returns an error once it has passed.
 //
-// Exactly one of OnFinished and OnError is called when Work returns, unless the
-// job was cancelled. A panic in Work is the job's error, given to OnError. A
-// panic in OnFinished or OnError ends that call and is logged; the job's owner
-// hears nothing more of the job, and OnError is never called after OnFinished.
-// Whatever panics, the tracker no longer shows the job and its worker goes on to
-// the next.
+// Exactly one of OnFinished and OnError is called for a job, unless it was
+// cancelled: when Run returns, or, for a job stopped while queued
+// (JobEngine.StopJob), OnError with ErrJobStopped. A panic in Run is the job's
+// error, given to OnError. A panic in OnFinished or OnError ends that call and
+// is logged; the job's owner hears nothing more of the job. Whatever panics,
+// the tracker no longer shows the job and its worker goes on to the next.
 type JobDescriptor struct {
 	Category   string
 	Meta       domain.JobInfo
-	Work       func() (any, error)
+	Job        Job
 	OnFinished func(result any)
 	OnError    func(err error)
 }
@@ -42,53 +43,179 @@ type JobDescriptor struct {
 // stopped before the job began.
 var ErrJobEngineStopped = errors.New("the job engine was stopped before the job began")
 
+// ErrNoSuchJob is a stop asked of a job the engine is neither running nor
+// holding queued.
+var ErrNoSuchJob = errors.New("no such job is queued or running")
+
 // JobEngine is the one communal producer/consumer engine: a bounded worker pool
 // per Category, all pools identical, differing only by configured worker count.
-type JobEngine struct {
+// Its Start and Stop are the engine's own lifecycle (domain.Lifecycle); a job
+// is stopped by StopJob.
+type JobEngine interface {
+	domain.Lifecycle
+	// Submit queues d on its Category's pool. On a stopped engine d is not run:
+	// it is settled as Stop settles a job it finds queued.
+	Submit(d JobDescriptor)
+	// StopJob stops the job id, queued or running, by asking the job to stop
+	// (Job.Stop). A queued job that stops never runs: the tracker no longer
+	// shows it and its OnError is given ErrJobStopped before StopJob returns. A
+	// running job's outcome arrives as any outcome does, when its Run returns
+	// (ErrJobStopped). A job that refuses is left as it was and its error
+	// returned (ErrJobNotStoppable). An id the engine neither runs nor holds
+	// queued is ErrNoSuchJob.
+	StopJob(id string) error
+	// Cancel marks the job id cancelled, best-effort: a still-queued job never
+	// runs (skipped at drain, removed from the tracker); a running job's Run
+	// goes on to its end, but its OnFinished and OnError are not called and its
+	// result is dropped.
+	Cancel(id string)
+}
+
+// jobEngine is the JobEngine.
+type jobEngine struct {
 	tracker   *JobTracker
 	defaultN  int
 	sizes     map[string]int
 	mu        sync.Mutex
 	pools     map[string]*workerPool
+	jobs      map[string]*jobEntry // job id → the job submitted under it and not yet ended
 	stopped   bool
 	cancelled sync.Map
 }
 
-func NewJobEngine(sizes map[string]int, defaultN int, tracker *JobTracker) *JobEngine {
+// jobState is where a submitted job is.
+type jobState int
+
+const (
+	jobQueued jobState = iota
+	jobRunning
+	jobEnded
+)
+
+// jobEntry is one submitted job and where it is; mu orders the job's start,
+// its stop and its end.
+type jobEntry struct {
+	d     JobDescriptor
+	mu    sync.Mutex
+	state jobState
+}
+
+func NewJobEngine(sizes map[string]int, defaultN int, tracker *JobTracker) JobEngine {
 	if defaultN < 1 {
 		defaultN = 1
 	}
 	if sizes == nil {
 		sizes = map[string]int{}
 	}
-	return &JobEngine{tracker: tracker, defaultN: defaultN, sizes: sizes, pools: map[string]*workerPool{}}
+	return &jobEngine{tracker: tracker, defaultN: defaultN, sizes: sizes, pools: map[string]*workerPool{}, jobs: map[string]*jobEntry{}}
 }
 
-// Cancel marks jobID cancelled, best-effort: a still-queued job never runs
-// (skipped at drain, removed from the tracker); an active job completes its
-// Work — an in-flight CLI process is NOT interrupted, it runs to its own
-// timeout — but its OnFinished/OnError are suppressed and the result dropped.
-func (e *JobEngine) Cancel(jobID string) {
+func (e *jobEngine) Cancel(jobID string) {
 	e.cancelled.Store(jobID, struct{}{})
 }
 
-func (e *JobEngine) takeCancelled(jobID string) bool {
+func (e *jobEngine) takeCancelled(jobID string) bool {
 	_, ok := e.cancelled.LoadAndDelete(jobID)
 	return ok
 }
 
-// Submit queues d on its Category's pool. On a stopped engine d is not run: it
-// is settled as Stop settles a job it finds queued.
-func (e *JobEngine) Submit(d JobDescriptor) {
+func (e *jobEngine) Submit(d JobDescriptor) {
+	d.Meta.JobID = d.Job.ID()
+	en := &jobEntry{d: d}
+	e.mu.Lock()
+	e.jobs[d.Meta.JobID] = en
+	e.mu.Unlock()
 	if e.tracker != nil {
 		meta := d.Meta
 		meta.Category = d.Category
 		e.tracker.Enqueue(meta)
 	}
-	if p := e.poolFor(d.Category); p == nil || !p.submit(d) {
-		e.settleUnrun(d)
+	if p := e.poolFor(d.Category); p == nil || !p.submit(en) {
+		e.settleUnrun(en)
 	}
 }
+
+func (e *jobEngine) StopJob(id string) error {
+	e.mu.Lock()
+	en := e.jobs[id]
+	e.mu.Unlock()
+	if en == nil {
+		return fmt.Errorf("job %s: %w", id, ErrNoSuchJob)
+	}
+	en.mu.Lock()
+	if en.state == jobEnded {
+		en.mu.Unlock()
+		return fmt.Errorf("job %s: %w", id, ErrNoSuchJob)
+	}
+	if err := en.d.Job.Stop(); err != nil {
+		en.mu.Unlock()
+		return err
+	}
+	queued := en.state == jobQueued
+	if queued {
+		en.state = jobEnded
+	}
+	en.mu.Unlock()
+	if queued {
+		e.forget(en)
+		e.tellStoppedQueued(en)
+	}
+	return nil
+}
+
+// tellStoppedQueued tells the tracker and the owner that en was stopped before
+// it ran.
+func (e *jobEngine) tellStoppedQueued(en *jobEntry) {
+	defer e.contain(en.d, "stopping")
+	if e.tracker != nil {
+		e.tracker.Finish(en.d.Meta.JobID)
+	}
+	if en.d.OnError != nil {
+		en.d.OnError(fmt.Errorf("job %s: %w", en.d.Meta.JobID, ErrJobStopped))
+	}
+}
+
+// forget drops en from the jobs the engine can find; a later job submitted
+// under the same id is not dropped by it.
+func (e *jobEngine) forget(en *jobEntry) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.jobs[en.d.Meta.JobID] == en {
+		delete(e.jobs, en.d.Meta.JobID)
+	}
+}
+
+// begin moves en from queued to running and reports whether it may run: a job
+// stopped while queued may not.
+func (e *jobEngine) begin(en *jobEntry) bool {
+	en.mu.Lock()
+	defer en.mu.Unlock()
+	if en.state != jobQueued {
+		return false
+	}
+	en.state = jobRunning
+	if e.tracker != nil {
+		e.tracker.Activate(en.d.Meta.JobID)
+	}
+	return true
+}
+
+// end marks en ended and reports whether it had ended already, stopped while
+// queued, in which case its stop has already told its end.
+func (e *jobEngine) end(en *jobEntry) (ended bool) {
+	en.mu.Lock()
+	ended = en.state == jobEnded
+	en.state = jobEnded
+	en.mu.Unlock()
+	if !ended {
+		e.forget(en)
+	}
+	return ended
+}
+
+// Start begins nothing: a category's pool starts its workers at the first job
+// submitted to it.
+func (e *jobEngine) Start() error { return nil }
 
 // Stop ends the engine. A job already running runs to its end and has its
 // OnFinished or OnError called as usual; a job queued but not begun, and every
@@ -96,9 +223,9 @@ func (e *JobEngine) Submit(d JobDescriptor) {
 // OnError is given ErrJobEngineStopped, or, when it was cancelled, it is only
 // removed from the tracker. When Stop returns, every worker of every pool has
 // exited. Stop may be called more than once and concurrently with Submit. It
-// must not be called from a job's Work, OnFinished or OnError, whose worker it
+// must not be called from a job's Run or its owner's callbacks, whose worker it
 // would wait on.
-func (e *JobEngine) Stop() {
+func (e *jobEngine) Stop() {
 	e.mu.Lock()
 	e.stopped = true
 	pools := make([]*workerPool, 0, len(e.pools))
@@ -113,7 +240,7 @@ func (e *JobEngine) Stop() {
 
 // poolFor is category's pool, started on first use; nil once the engine is
 // stopped and no pool for category was started before.
-func (e *JobEngine) poolFor(category string) *workerPool {
+func (e *jobEngine) poolFor(category string) *workerPool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if p, ok := e.pools[category]; ok {
@@ -132,9 +259,14 @@ func (e *JobEngine) poolFor(category string) *workerPool {
 }
 
 // settleUnrun ends a job the engine will never run: the tracker forgets it and,
-// unless it was cancelled, its OnError is given ErrJobEngineStopped.
-func (e *JobEngine) settleUnrun(d JobDescriptor) {
+// unless it was stopped (already told) or cancelled, its OnError is given
+// ErrJobEngineStopped.
+func (e *jobEngine) settleUnrun(en *jobEntry) {
+	d := en.d
 	defer e.contain(d, "settling")
+	if e.end(en) {
+		return
+	}
 	if e.tracker != nil {
 		e.tracker.Finish(d.Meta.JobID)
 	}
@@ -146,20 +278,23 @@ func (e *JobEngine) settleUnrun(d JobDescriptor) {
 	}
 }
 
-// run runs d on its worker. A panic in Work is d's error; a panic anywhere else
-// in it, OnFinished and OnError included, is contained to d.
-func (e *JobEngine) run(d JobDescriptor) {
+// run runs en on its worker. A panic in Run is en's error; a panic anywhere
+// else in it, OnFinished and OnError included, is contained to en.
+func (e *jobEngine) run(en *jobEntry) {
+	d := en.d
 	defer e.contain(d, "running")
+	if !e.begin(en) {
+		return
+	}
 	if e.takeCancelled(d.Meta.JobID) { // cancelled while queued: never run
+		e.end(en)
 		if e.tracker != nil {
 			e.tracker.Finish(d.Meta.JobID)
 		}
 		return
 	}
-	if e.tracker != nil {
-		e.tracker.Activate(d.Meta.JobID)
-	}
-	result, err := e.safeWork(d)
+	result, err := e.safeRun(d)
+	e.end(en)
 	if e.tracker != nil {
 		e.tracker.Finish(d.Meta.JobID)
 	}
@@ -180,7 +315,7 @@ func (e *JobEngine) run(d JobDescriptor) {
 // contain is deferred around what the engine does with d, its running or its
 // settling: a panic is recovered, logged with d's id, label and category, and d
 // is taken off the tracker.
-func (e *JobEngine) contain(d JobDescriptor, during string) {
+func (e *jobEngine) contain(d JobDescriptor, during string) {
 	r := recover()
 	if r == nil {
 		return
@@ -191,24 +326,20 @@ func (e *JobEngine) contain(d JobDescriptor, during string) {
 	}
 }
 
-// safeWork runs d's Work, a panic in it logged and made its error. A nil Work is
-// an immediate success.
-func (e *JobEngine) safeWork(d JobDescriptor) (result any, err error) {
+// safeRun runs d's job, a panic in it logged and made its error.
+func (e *jobEngine) safeRun(d JobDescriptor) (result any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			e.logPanic(d, "Work", r)
+			e.logPanic(d, "Run", r)
 			err = fmt.Errorf("job panicked: %v", r)
 		}
 	}()
-	if d.Work == nil {
-		return nil, nil
-	}
-	return d.Work()
+	return d.Job.Run()
 }
 
 // logPanic logs r, a panic in what d's during names, with d's id, label and
 // category and the stack it was raised on.
-func (e *JobEngine) logPanic(d JobDescriptor, during string, r any) {
+func (e *jobEngine) logPanic(d JobDescriptor, during string, r any) {
 	logger.Error("job engine: a job panicked", "during", during, "job", d.Meta.JobID, "label", d.Meta.Label,
 		"category", d.Category, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
 }
@@ -217,9 +348,9 @@ func (e *JobEngine) logPanic(d JobDescriptor, during string, r any) {
 // the same implementation; only n differs. Once stopped, a worker hands each job
 // it still drains to settle instead of run.
 type workerPool struct {
-	jobs     chan JobDescriptor
-	run      func(JobDescriptor)
-	settle   func(JobDescriptor)
+	jobs     chan *jobEntry
+	run      func(*jobEntry)
+	settle   func(*jobEntry)
 	workers  sync.WaitGroup
 	stopping atomic.Bool
 	// mu is held to send on jobs and to close it: read-held by submit, held by
@@ -228,11 +359,11 @@ type workerPool struct {
 	closed bool
 }
 
-func newWorkerPool(n int, run, settle func(JobDescriptor)) *workerPool {
+func newWorkerPool(n int, run, settle func(*jobEntry)) *workerPool {
 	if n < 1 {
 		n = 1
 	}
-	p := &workerPool{jobs: make(chan JobDescriptor, queueBacklog), run: run, settle: settle}
+	p := &workerPool{jobs: make(chan *jobEntry, queueBacklog), run: run, settle: settle}
 	p.workers.Add(n)
 	for i := 0; i < n; i++ {
 		go p.work()
@@ -253,7 +384,7 @@ func (p *workerPool) work() {
 }
 
 // submit queues d and reports whether it did; a stopped pool queues nothing.
-func (p *workerPool) submit(d JobDescriptor) bool {
+func (p *workerPool) submit(d *jobEntry) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	if p.closed {

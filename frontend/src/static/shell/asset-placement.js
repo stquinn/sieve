@@ -28,7 +28,8 @@ import { ASSET_DRAG_TYPE } from '../contract/container-provider.js'
 /** @typedef {import('../contract/container-provider.js').ContentEntry} ContentEntry */
 
 export class AssetPlacement {
-  /** @type {{activeTab: any, activeBlockEditor: () => any, openFile?: (uri: string) => any, revealFile?: (uri: string) => any, exportFile?: (uri: string) => any}} */ #ws
+  /** @type {{activeTab: any, activeBlockEditor: () => any}} */ #ws
+  /** @type {Readonly<import('../contract/lens-host.js').LensHost>} */ #lensHost
   /** @type {EventTarget} */ #root
   /** @type {(e: Event) => void} */ #onClick
   /** @type {(e: Event) => void} */ #onDragStart
@@ -36,11 +37,13 @@ export class AssetPlacement {
   /** @type {(e: Event) => void} */ #onDoubleClick
 
   /**
-   * @param {{activeTab: any, activeBlockEditor: () => any, openFile?: (uri: string) => any, revealFile?: (uri: string) => any, exportFile?: (uri: string) => any}} ws the workspace whose active tab receives placements
+   * @param {{activeTab: any, activeBlockEditor: () => any}} ws the workspace whose active tab receives placements
+   * @param {Readonly<import('../contract/lens-host.js').LensHost>} lensHost what opens, reveals and exports a row's asset
    * @param {EventTarget} [root] the stable ancestor listened on (the document in the app)
    */
-  constructor(ws, root) {
+  constructor(ws, lensHost, root) {
     this.#ws = ws
+    this.#lensHost = lensHost
     this.#root = root || document
     this.#onClick = (e) => this.#click(/** @type {MouseEvent} */ (e))
     this.#onDragStart = (e) => this.#dragStart(/** @type {DragEvent} */ (e))
@@ -113,10 +116,13 @@ export class AssetPlacement {
     if (exportBtn) {
       const row = exportBtn.closest('[data-asset-row]')
       const address = row?.getAttribute('data-asset-address') || ''
-      if (address && typeof this.#ws.exportFile === 'function') {
-        this.#ws.exportFile(address)
-      }
+      if (address) this.#export(address)
     }
+  }
+
+  /** Asks the desktop to save a copy of the file `address` names. @param {string} address */
+  #export(address) {
+    this.#lensHost.desktop.ExportAsset(address).catch((err) => console.warn('[asset-placement] the file exports nothing:', address, err))
   }
 
   /** @param {MouseEvent} e */
@@ -124,9 +130,9 @@ export class AssetPlacement {
     if (!(e.target instanceof Element) || e.target.closest('button')) return
     const row = e.target.closest('[data-asset-row]')
     const address = row?.getAttribute('data-asset-address') || ''
-    if (!address || typeof this.#ws.openFile !== 'function') return
+    if (!address) return
     e.preventDefault()
-    this.#ws.openFile(address)
+    this.#lensHost.tabs.open(address)
   }
 
   /** @param {DragEvent} e */
@@ -154,19 +160,21 @@ export class AssetPlacement {
     items.push({
       label: 'Open',
       action: () => {
-        if (address && typeof this.#ws.openFile === 'function') this.#ws.openFile(address)
+        if (address) this.#lensHost.tabs.open(address)
       },
     })
     items.push({
       label: 'Show in Files',
       action: () => {
-        if (address && typeof this.#ws.revealFile === 'function') this.#ws.revealFile(address)
+        if (address) {
+          this.#lensHost.desktop.RevealAsset(address).catch((err) => console.warn('[asset-placement] the file reveals nothing:', address, err))
+        }
       },
     })
     items.push({
       label: 'Export…',
       action: () => {
-        if (address && typeof this.#ws.exportFile === 'function') this.#ws.exportFile(address)
+        if (address) this.#export(address)
       },
     })
     items.push({

@@ -178,13 +178,15 @@ export const smartImageStyles = /* css */ `
   }
 
   .smart-image-status--pending,
+  .smart-image-status--stopped,
   .smart-image-status--error {
     display: block;
     /* Deliberate exception to the theme-var-only house rule — see file header. */
     color: #fff;
   }
 
-  .smart-image-status--pending {
+  .smart-image-status--pending,
+  .smart-image-status--stopped {
     background: color-mix(in srgb, var(--theme-bgDark) 55%, transparent);
   }
 

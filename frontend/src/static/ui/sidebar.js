@@ -2,12 +2,6 @@
   var draggedId = null;
   var draggedParentId = null;
 
-  window.sieveShowInFiles = function(id) {
-    window.sieveWorkspace.desktop.showInFiles(id).catch(function(e) {
-      console.error('[sieve] ShowInFiles failed', e);
-    });
-  };
-
   document.addEventListener('dragstart', function(e) {
     const file = e.target.closest('.sidebar__file');
     if (file) {
@@ -79,12 +73,8 @@
       e.preventDefault();
       dir.classList.remove('sidebar__dir--drag-over');
       const targetFolder = dir.dataset.ctxId;
-      if (window.htmx) {
-        window.htmx.ajax('POST', '/api/sidebar/move?id=' + encodeURIComponent(draggedId) + '&target=' + encodeURIComponent(targetFolder), {
-          target: '#htmx-sidebar',
-          swap: 'innerHTML'
-        });
-      }
+      window.sieveWorkspace.library.Move(draggedId, targetFolder)
+        .catch((err) => console.warn('[sidebar] the note was not moved', err));
     }
   });
 
@@ -95,7 +85,6 @@
     var id = target.dataset.ctxId;
     var isDir = target.dataset.ctxIsDir === 'true';
     var isTab = target.dataset.ctxIsTab === 'true';
-    var isVirtual = target.dataset.ctxIsVirtual === 'true';
     var name = target.dataset.ctxName || '';
     var intent = target.dataset.ctxIntent || '';
     var deleteRefused = target.dataset.ctxDeleteRefused || '';
@@ -105,7 +94,7 @@
     document.dispatchEvent(new CustomEvent('sieve:contextmenu', {
       detail: {
         x: e.clientX, y: e.clientY,
-        context: { type: ctxType, id: id, name: name, intent: intent, isTab: isTab, isVirtual: isVirtual, deleteRefused: deleteRefused, nameFixed: nameFixed }
+        context: { type: ctxType, id: id, name: name, intent: intent, isTab: isTab, deleteRefused: deleteRefused, nameFixed: nameFixed }
       }
     }));
   });

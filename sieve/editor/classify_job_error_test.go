@@ -4,25 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sieve/sieve/domain"
 	"testing"
-
-	"sieve/sieve/block"
 )
 
 // classifyJobError is the framework's single error-to-status mapper. A
 // deadline/timeout (wrapped context.DeadlineExceeded or a "timeout" string the
 // CLI produces without wrapping it) settles as TIMEOUT; everything else is ERROR.
 func TestClassifyJobError(t *testing.T) {
-	es := &EditorService{}
+	es := &editorService{}
 	cases := []struct {
 		name string
 		err  error
-		want string
+		want domain.BlockStatus
 	}{
-		{"wrapped DeadlineExceeded", fmt.Errorf("run failed: %w", context.DeadlineExceeded), block.BlockStatusTimeout},
-		{"bare DeadlineExceeded", context.DeadlineExceeded, block.BlockStatusTimeout},
-		{"cli timeout string (unwrapped)", errors.New("cli timeout after 20 seconds"), block.BlockStatusTimeout},
-		{"generic error", errors.New("boom"), block.BlockStatusError},
+		{"wrapped DeadlineExceeded", fmt.Errorf("run failed: %w", context.DeadlineExceeded), domain.BlockStatusTimeout},
+		{"bare DeadlineExceeded", context.DeadlineExceeded, domain.BlockStatusTimeout},
+		{"cli timeout string (unwrapped)", errors.New("cli timeout after 20 seconds"), domain.BlockStatusTimeout},
+		{"generic error", errors.New("boom"), domain.BlockStatusError},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -9,6 +9,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { SidebarView } from '../src/static/shell/sidebar-view.js'
 
+/** The page's window, as the scripts that are not modules see it. */
+const win = /** @type {any} */ (window)
+
 /** The htmx:configRequest detail shape this class reads (htmx 2.0.10). */
 function configRequest(elt, path) {
   const detail = { elt, path, parameters: /** @type {Record<string, any>} */ ({}), verb: 'get' }
@@ -39,6 +42,21 @@ describe('SidebarView — mode survives the invalidation refetch', () => {
     input.value = query
     return input
   }
+
+  it.each([
+    ['the search shown: its input takes the caret, its query selected, and nothing is fetched', 'plan', true],
+    ['the tree shown: the search is fetched into the sidebar', null, false],
+  ])('focusSearch puts the caret in the Library search with %s', (_name, query, focused) => {
+    const ajax = vi.fn(() => Promise.resolve())
+    const prev = /** @type {any} */ (window).htmx
+    win.htmx = { ajax }
+    const input = query === null ? null : mountSearch(query)
+    view.focusSearch()
+    win.htmx = prev
+    expect(document.activeElement === input).toBe(focused)
+    if (input) expect([input.selectionStart, input.selectionEnd]).toEqual([0, query.length])
+    expect(ajax.mock.calls).toEqual(focused ? [] : [['GET', '/ui/views/sidebar/search?q=', { target: '#htmx-sidebar', swap: 'innerHTML' }]])
+  })
 
   it('leaves the tree refetch alone in tree mode', () => {
     sidebar.innerHTML = '<div class="sidebar__file"></div>'

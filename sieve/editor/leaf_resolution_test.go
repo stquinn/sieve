@@ -39,11 +39,9 @@ const (
 // aliases and attrs — parsed prose mints its own ids, which is the wrong end of
 // the lookup to pin — and prose stays registered because it is what mops up the
 // gaps between fences, exactly as in production.
-func withCodeProcessor(t *testing.T) {
+func withCodeProcessor(t *testing.T, reg *block.Registry) {
 	t.Helper()
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg.Register(processors.NewCodeBlockProcessor(block.BlockServices{}))
 }
 
 // codeFence spells one code block's on-disk form. attrs are extra YAML lines.
@@ -81,8 +79,9 @@ func attachAsset(t *testing.T, fs *filestore.FileStore, note domain.Document, ke
 }
 
 func TestNotesSource_ResolvesABlockLeafByID(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds := newTestNotesSource(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds := newTestNotesSource(t, reg)
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID,
 		"title: The retry loop",
 		"summary: Exponential backoff, capped.",
@@ -117,8 +116,9 @@ func TestNotesSource_ResolvesABlockLeafByID(t *testing.T) {
 }
 
 func TestNotesSource_ResolvesABlockLeafByAlias(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds := newTestNotesSource(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds := newTestNotesSource(t, reg)
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID,
 		"aliases:\n  - the-retry-loop",
 		"source: backoff()"))
@@ -140,8 +140,9 @@ func TestNotesSource_ResolvesABlockLeafByAlias(t *testing.T) {
 // Case never distinguishes two Sieve coordinates: a hand-typed address in the
 // wrong case names the same block, in both lookups.
 func TestNotesSource_LeafLookupFoldsCase(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds := newTestNotesSource(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds := newTestNotesSource(t, reg)
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID,
 		"aliases:\n  - the-retry-loop",
 		"source: backoff()"))
@@ -170,10 +171,11 @@ func TestNotesSource_LeafLookupFoldsCase(t *testing.T) {
 // Folding only ever rescues what would otherwise be a miss — a precise address
 // still reaches the precise thing, in both lookups.
 func TestNotesSource_ExactLeafMatchBeatsAFoldedOne(t *testing.T) {
-	withCodeProcessor(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
 
 	t.Run("id", func(t *testing.T) {
-		src, ds := newTestNotesSource(t)
+		src, ds := newTestNotesSource(t, reg)
 		// The folded candidate is written FIRST, so a lookup that stopped at the
 		// first case-insensitive hit would answer with it.
 		note := seedNoteWithBlocks(t, ds,
@@ -190,7 +192,7 @@ func TestNotesSource_ExactLeafMatchBeatsAFoldedOne(t *testing.T) {
 	})
 
 	t.Run("alias", func(t *testing.T) {
-		src, ds := newTestNotesSource(t)
+		src, ds := newTestNotesSource(t, reg)
 		note := seedNoteWithBlocks(t, ds,
 			codeFence(testOtherBlockUUID, "aliases:\n  - The-Retry-Loop", "source: folded")+"\n\n"+
 				codeFence(testLowerBlockUUID, "aliases:\n  - the-retry-loop", "source: exact"))
@@ -209,10 +211,11 @@ func TestNotesSource_ExactLeafMatchBeatsAFoldedOne(t *testing.T) {
 // alias is a name given on top of one, so the whole id lookup — folded matches
 // included — runs before the alias lookup is consulted at all.
 func TestNotesSource_TheIDLookupOutranksTheAliasLookup(t *testing.T) {
-	withCodeProcessor(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
 
 	t.Run("exact id beats exact alias", func(t *testing.T) {
-		src, ds := newTestNotesSource(t)
+		src, ds := newTestNotesSource(t, reg)
 		note := seedNoteWithBlocks(t, ds,
 			codeFence(testOtherBlockUUID, "aliases:\n  - "+testLowerBlockUUID, "source: by alias")+"\n\n"+
 				codeFence(testLowerBlockUUID, "source: by id"))
@@ -227,7 +230,7 @@ func TestNotesSource_TheIDLookupOutranksTheAliasLookup(t *testing.T) {
 	})
 
 	t.Run("folded id beats exact alias", func(t *testing.T) {
-		src, ds := newTestNotesSource(t)
+		src, ds := newTestNotesSource(t, reg)
 		note := seedNoteWithBlocks(t, ds,
 			codeFence(testOtherBlockUUID, "aliases:\n  - "+testUpperBlockUUID, "source: by alias")+"\n\n"+
 				codeFence(testLowerBlockUUID, "source: by id"))
@@ -245,8 +248,9 @@ func TestNotesSource_TheIDLookupOutranksTheAliasLookup(t *testing.T) {
 // THE point of pinning a leaf: the block is read out of the snapshot the address
 // names, not out of whatever the container says today.
 func TestNotesSource_PinnedBlockLeafReadsTheSnapshot(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds := newTestNotesSource(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds := newTestNotesSource(t, reg)
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID, "source: backoff()"))
 	pinned := latestVersion(t, note)
 	revised := reviseNote(t, ds, note, codeFence(testLowerBlockUUID, "source: backoffWithJitter()"))
@@ -281,8 +285,9 @@ func TestNotesSource_PinnedBlockLeafReadsTheSnapshot(t *testing.T) {
 // names, so the pinned coordinate dangles — the pin is honoured for a block
 // leaf, never quietly widened to "somewhere in this document's history".
 func TestNotesSource_PinnedLeafDoesNotSeeLaterBlocks(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds := newTestNotesSource(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds := newTestNotesSource(t, reg)
 	note := seedNoteWithBlocks(t, ds, codeFence(testOtherBlockUUID, "source: original()"))
 	pinned := latestVersion(t, note)
 	reviseNote(t, ds, note, codeFence(testOtherBlockUUID, "source: original()")+"\n\n"+
@@ -298,8 +303,9 @@ func TestNotesSource_PinnedLeafDoesNotSeeLaterBlocks(t *testing.T) {
 // address goes on to name — the leaf never gets a chance to be looked up,
 // because there is no content to look it up in.
 func TestNotesSource_LeafPinnedToAVersionNobodyWroteDangles(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds := newTestNotesSource(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds := newTestNotesSource(t, reg)
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID, "source: backoff()"))
 
 	uri := leafURI(note.UUID(), testLowerBlockUUID) + "?version=" + strconv.Itoa(latestVersion(t, note)+99)
@@ -311,8 +317,9 @@ func TestNotesSource_LeafPinnedToAVersionNobodyWroteDangles(t *testing.T) {
 // Every miss dangles, and dangling is NORMAL — a reference outliving the block
 // it named is the ordinary way one goes stale, not a failure to report.
 func TestNotesSource_LeafMissesDangle(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds := newTestNotesSource(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds := newTestNotesSource(t, reg)
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID,
 		"aliases:\n  - the-retry-loop", "source: backoff()"))
 
@@ -336,14 +343,15 @@ func TestNotesSource_LeafMissesDangle(t *testing.T) {
 // no segment naming its holder, and its node names the block holding it by that
 // block's address, pin and all. A top-level block's node names no holder.
 func TestNotesSource_ResolvesAChildByItsOwnID(t *testing.T) {
-	withCodeProcessor(t)
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	src, ds := newTestNotesSource(t)
-	host := domain.NewSieveBlock(block.KindAIBlock, testLowerBlockUUID, map[string]interface{}{"status": block.BlockStatusComplete})
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
+	src, ds := newTestNotesSource(t, reg)
+	host := domain.NewSieveBlock(block.KindAIBlock, testLowerBlockUUID, map[string]interface{}{"status": string(domain.BlockStatusComplete)})
 	host.SetElements(block.AnswerAttr, domain.Elements{
 		domain.NewSieveBlock(block.KindProse, testOtherBlockUUID, map[string]interface{}{"content": "Back off exponentially."}),
 	})
-	body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{host})
+	body, err := block.NewDocumentCodec(reg).Serialize([]domain.SieveBlock{host})
 	if err != nil {
 		t.Fatalf("Serialize: %v", err)
 	}
@@ -374,12 +382,10 @@ func TestNotesSource_ResolvesAChildByItsOwnID(t *testing.T) {
 
 // A leaf resolves inside an unfiled buffer exactly as inside a filed note.
 func TestNotesSource_ResolvesALeafInsideABuffer(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds := newTestNotesSource(t)
-	buf, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds := newTestNotesSource(t, reg)
+	buf := newBuffer(t, ds)
 	buf.SetBody([]byte(codeFence(testLowerBlockUUID, "source: backoff()")))
 	if _, err := ds.Save(buf); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -398,8 +404,9 @@ func TestNotesSource_ResolvesALeafInsideABuffer(t *testing.T) {
 // answered yet — still RESOLVES: the address names it, and identity is what a
 // caller asked for. Only the body is empty.
 func TestNotesSource_LeafWithNoMarkdownStillResolves(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds := newTestNotesSource(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds := newTestNotesSource(t, reg)
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID, "title: Empty so far"))
 
 	node, err := src.Resolve(mustAddress(t, leafURI(note.UUID(), testLowerBlockUUID)))
@@ -422,15 +429,16 @@ func TestNotesSource_LeafWithNoMarkdownStillResolves(t *testing.T) {
 
 // newTestNotesSourceWithStore is newTestNotesSource plus the store behind it,
 // which is what an asset has to be created through.
-func newTestNotesSourceWithStore(t *testing.T) (*NotesSource, *services.DocumentService, *filestore.FileStore) {
+func newTestNotesSourceWithStore(t *testing.T, reg *block.Registry) (*NotesSource, *services.DocumentService, *filestore.FileStore) {
 	t.Helper()
-	ds, fs := newTestDocumentService(t)
-	return NewNotesSource(ds), ds, fs
+	ds, fs := newTestDocumentService(t, reg)
+	return NewNotesSource(ds, reg), ds, fs
 }
 
 func TestNotesSource_ResolvesAnAssetLeafByKey(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds, fs := newTestNotesSourceWithStore(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds, fs := newTestNotesSourceWithStore(t, reg)
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID, "source: backoff()"))
 	attachAsset(t, fs, note, "diagram.png")
 
@@ -463,8 +471,9 @@ func TestNotesSource_ResolvesAnAssetLeafByKey(t *testing.T) {
 // with the extension would have to ask the host what an extension means, and the
 // host is exactly what must not be able to change an address's answer.
 func TestNotesSource_EveryAssetReportsTheSameKind(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds, fs := newTestNotesSourceWithStore(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds, fs := newTestNotesSourceWithStore(t, reg)
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID, "source: backoff()"))
 
 	for _, key := range []string{"diagram.png", "clip.mp4", "capture.zzz", "notes.txt"} {
@@ -480,8 +489,9 @@ func TestNotesSource_EveryAssetReportsTheSameKind(t *testing.T) {
 }
 
 func TestNotesSource_AssetLookupFoldsCaseButPrefersTheExactKey(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds, fs := newTestNotesSourceWithStore(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds, fs := newTestNotesSourceWithStore(t, reg)
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID, "source: backoff()"))
 	attachAsset(t, fs, note, "diagram.png")
 	attachAsset(t, fs, note, "Diagram.png")
@@ -516,10 +526,11 @@ func TestNotesSource_AssetLookupFoldsCaseButPrefersTheExactKey(t *testing.T) {
 // The block index is consulted first: an asset keyed like a block's alias is
 // reached only when no block answers to that name.
 func TestNotesSource_TheBlockLookupsOutrankTheAssetLookup(t *testing.T) {
-	withCodeProcessor(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
 
 	t.Run("exact alias beats exact asset key", func(t *testing.T) {
-		src, ds, fs := newTestNotesSourceWithStore(t)
+		src, ds, fs := newTestNotesSourceWithStore(t, reg)
 		note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID,
 			"aliases:\n  - diagram.png", "source: backoff()"))
 		attachAsset(t, fs, note, "diagram.png")
@@ -539,7 +550,7 @@ func TestNotesSource_TheBlockLookupsOutrankTheAssetLookup(t *testing.T) {
 	// re-rank the vocabularies — turning it on may only rescue a miss, never
 	// change which THING an address names.
 	t.Run("folded alias beats exact asset key", func(t *testing.T) {
-		src, ds, fs := newTestNotesSourceWithStore(t)
+		src, ds, fs := newTestNotesSourceWithStore(t, reg)
 		note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID,
 			"aliases:\n  - Diagram.PNG", "source: backoff()"))
 		attachAsset(t, fs, note, "diagram.png")
@@ -560,8 +571,9 @@ func TestNotesSource_TheBlockLookupsOutrankTheAssetLookup(t *testing.T) {
 // judged against what the container owns now, so an asset added after the pinned
 // version still resolves.
 func TestNotesSource_PinnedAssetLeafIgnoresThePin(t *testing.T) {
-	withCodeProcessor(t)
-	src, ds, fs := newTestNotesSourceWithStore(t)
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	src, ds, fs := newTestNotesSourceWithStore(t, reg)
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID, "source: backoff()"))
 	pinned := latestVersion(t, note)
 	revised := reviseNote(t, ds, note, codeFence(testLowerBlockUUID, "source: backoffWithJitter()"))
@@ -584,6 +596,7 @@ func TestNotesSource_PinnedAssetLeafIgnoresThePin(t *testing.T) {
 // Router answers a smart-image's own src the moment the paste that wrote it
 // returns, for a buffer and for a filed note alike.
 func TestRouter_ResolvesAnAssetAPasteJustSaved(t *testing.T) {
+	reg := newTestRegistry()
 	var encoded bytes.Buffer
 	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
 		t.Fatalf("encode png: %v", err)
@@ -597,10 +610,7 @@ func TestRouter_ResolvesAnAssetAPasteJustSaved(t *testing.T) {
 		doc  func(t *testing.T, ds *services.DocumentService) domain.Document
 	}{
 		{"a buffer", func(t *testing.T, ds *services.DocumentService) domain.Document {
-			doc, err := ds.New()
-			if err != nil {
-				t.Fatalf("new buffer: %v", err)
-			}
+			doc := newBuffer(t, ds)
 			return doc
 		}},
 		{"a filed note", func(t *testing.T, ds *services.DocumentService) domain.Document {
@@ -609,9 +619,7 @@ func TestRouter_ResolvesAnAssetAPasteJustSaved(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resetRegistry()
-			t.Cleanup(resetRegistry)
-			ds, fs := newTestDocumentService(t)
+			ds, fs := newTestDocumentService(t, reg)
 			doc := tc.doc(t, ds)
 			images := processors.NewSmartImageProcessor(block.BlockServices{
 				Documents: ds,
@@ -627,7 +635,7 @@ func TestRouter_ResolvesAnAssetAPasteJustSaved(t *testing.T) {
 				t.Fatalf("paste stored src %q, want the absolute address of an asset of %s", src, doc.UUID())
 			}
 
-			node, err := NewRouter(NewNotesSource(ds)).Resolve(addr)
+			node, err := NewRouter(NewNotesSource(ds, reg)).Resolve(addr)
 			if err != nil {
 				t.Fatalf("Resolve %s straight after the save: %v", addr, err)
 			}
@@ -646,22 +654,23 @@ func TestRouter_ResolvesAnAssetAPasteJustSaved(t *testing.T) {
 // lists, in the same shape, those of them the block holds, what its children hold
 // included, and nothing when it holds none; an asset's node lists nothing.
 func TestRouter_NodeListsItsAssets(t *testing.T) {
-	withCodeProcessor(t)
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	ds, fs := newTestDocumentService(t)
-	router := NewRouter(NewNotesSource(ds))
+	reg := newTestRegistry()
+	withCodeProcessor(t, reg)
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
+	ds, fs := newTestDocumentService(t, reg)
+	router := NewRouter(NewNotesSource(ds, reg))
 	owned := store.OwnedAssets{Store: fs}
 
 	asked := domain.NewSieveBlock("ai-block", testOtherBlockUUID, map[string]interface{}{"id": testOtherBlockUUID})
 	asked.SetElements(block.AnswerAttr, domain.Elements{
 		domain.NewSieveBlock("smart-image", "", map[string]interface{}{"src": "/alpha.png"}),
 	})
-	asking, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{asked})
+	asking, err := block.NewDocumentCodec(reg).Serialize([]domain.SieveBlock{asked})
 	if err != nil {
 		t.Fatalf("Serialize: %v", err)
 	}
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID, "source: backoff()")+"\n\n"+asking)
-	buffer, err := ds.New()
+	buffer, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("New buffer: %v", err)
 	}

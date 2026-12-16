@@ -1,9 +1,11 @@
 // @ts-check
 // mount-binding.js — MountBinding: one mounted container, from the host's side.
-// One binding holds ONE uuid: it owns that container's model, its channel and
-// the single provider a lens is constructed against, and it IS the lens's
-// selection listener. It never constructs a lens — which lens a container gets
-// is a workspace decision. A closed binding is spent; a re-mount builds a new one.
+// One binding holds ONE uuid: it owns that container's model, from the mount to
+// its close, and the single provider a lens is constructed against, and it IS
+// the lens's selection listener. It opens and closes nothing in Go: the tab
+// holds the container there. It never constructs a lens — which lens a container
+// gets is a workspace decision. A closed binding is spent; a re-mount builds a
+// new one.
 //
 // WHICH PROVIDER a container gets is its kind's Mounting (shell/lens-table.js):
 // the provider TYPE is the container's capability, and the host is what knows
@@ -11,10 +13,8 @@
 
 import { ContainerModelFeed } from '../container/container-model-feed.js'
 import { ContractViolation } from '../contract/sieve-block.js'
-
-/** The outcome a write that never reached the wire reports, spelled as the ack
- *  spells its own failure — a caller reads one word, not two. */
-const REPLACE_FAILED = 'error'
+import { DocumentService } from '../container/document-service.js'
+import { ExportFormat } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** How long a run of membership changes settles before one announcement. */
 const MEMBERSHIP_SETTLE_MS = 100
@@ -27,14 +27,15 @@ export class MountBinding {
 
   /** @type {string} */ #uuid
   /** @type {import('../container/document-service.js').DocumentService} */ #documents
+  /** @type {import('./service-context.js').ServiceContext} */ #services
   /** @type {ContainerModelFeed} */ #feed
   /** @type {import('../container/container-model.js').ContainerModel} */ #model
   /** @type {any} */ #provider
   /** @type {Array<(context: Readonly<any>) => void>} */ #advertListeners = []
   /** @type {Readonly<any>|null} */ #lastAdvert = null
-  /** @type {boolean} */ #channelOpen = false
   /** @type {import('../contract/container-update-listener.js').ContainerUpdateListener|null} */ #membership = null
   /** @type {ReturnType<typeof setTimeout>|null} */ #membershipTimer = null
+  /** @type {Readonly<import('../container/document-service.js').ContainerTraits>|null} what the last load said the container is */ #traits = null
 
   /**
    * @param {string} uuid
@@ -43,25 +44,25 @@ export class MountBinding {
    *   shared across mounts: one feed per workspace, one model per container
    * @param {string} kind the container's kind as a DATA word
    * @param {Readonly<import('./lens-table.js').Mounting>} mounting what the kind is
-   *   mounted with: the provider is built from it, and only a container on a
-   *   channel announces membership — one without changes through its own lens alone
+   *   mounted with: the provider is built from it
+   * @param {import('./service-context.js').ServiceContext} services the Go
+   *   services hosting the page, handed to the provider beside the DocumentService
    */
-  constructor(uuid, documentService, feed, kind, mounting) {
+  constructor(uuid, documentService, feed, kind, mounting, services) {
     if (!uuid) throw new ContractViolation('MountBinding: uuid is required')
     if (!documentService) throw new ContractViolation('MountBinding: construct over the DocumentService')
     if (!(feed instanceof ContainerModelFeed)) throw new ContractViolation('MountBinding: construct over a ContainerModelFeed')
     if (!mounting || typeof mounting.provider !== 'function') throw new ContractViolation("MountBinding: construct with the kind's Mounting")
     this.#uuid = uuid
     this.#documents = documentService
+    this.#services = services
     this.#feed = feed
     this.#model = feed.open(uuid, kind)
-    this.#provider = new mounting.provider(this.#model, documentService)
-    if (mounting.channel) {
-      let seeded = false
-      this.#membership = { onChanged: (change) => { if (seeded && change.orderChanged) this.#announceMembership() } }
-      this.#model.subscribe(this.#membership)
-      seeded = true
-    }
+    this.#provider = new mounting.provider(this.#model, documentService, services)
+    let seeded = false
+    this.#membership = { onChanged: (change) => { if (seeded && change.orderChanged) this.#announceMembership() } }
+    this.#model.subscribe(this.#membership)
+    seeded = true
   }
 
   #announceMembership() {
@@ -84,32 +85,33 @@ export class MountBinding {
   get provider() { return this.#provider }
 
   /**
-   * Opens the container's live channel. The model already observes from the
-   * constructor, so it folds every frame from the first. The delegate receives
-   * the transport's own inbound routing, NOT a repaint path — the lens hears
-   * about content through its subscription.
-   * @param {import('../container/container-transport.js').ChannelDelegate} delegate
+   * Loads what the mount shows through the editor: its model is reset, and a
+   * uuid that names nothing is refused, rejecting. This answers what the host
+   * presents at open, and the traits it answers are the mount's from then on.
+   * @returns {Promise<import('../container/document-service.js').Loaded>}
    */
-  openChannel(delegate) {
-    this.#documents.open(this.#uuid, delegate)
-    this.#channelOpen = true
+  load() {
+    return this.#documents.load(this.#uuid).then((loaded) => {
+      this.#traits = loaded.traits
+      return loaded
+    })
   }
 
   /**
-   * Loads the container. The load ANSWER seeds the model through the feed's own
-   * subscription; this returns the typed shape only, for the host that presents
-   * at open. Requires an open channel for a channel-bearing container.
-   * @returns {Promise<{body: string, blocks: object[], meta: {mode: string}, scroll: number, version: number, presenting: boolean}>}
+   * What the container's last load said it is; null before one has answered.
+   * @returns {Readonly<import('../container/document-service.js').ContainerTraits>|null}
    */
-  load() { return this.#documents.load(this.#uuid) }
+  get traits() { return this.#traits }
 
   /**
    * The server's clean whole-container export — the "Copy as Markdown" text. Its
    * filtering (ai-blocks dropped, cards and clips reduced to links) is Go's.
-   * @param {string} [format]
-   * @returns {Promise<string|null>}
+   * @param {ExportFormat} [format]
+   * @returns {Promise<string>}
    */
-  exportAs(format = 'markdown') { return this.#documents.exportAs(this.#uuid, format) }
+  exportAs(format = ExportFormat.ExportFormatMarkdown) {
+    return this.#services.editor.ExportAs(this.#uuid, format)
+  }
 
   /**
    * Switches a text-service feature on or off for THIS container, carrying what
@@ -120,16 +122,19 @@ export class MountBinding {
    * @param {string} feature @param {boolean} enabled
    * @param {Record<string, any>} [parameters]
    */
-  setFeature(feature, enabled, parameters) { this.#documents.setFeature(this.#uuid, feature, enabled, parameters) }
+  setFeature(feature, enabled, parameters) {
+    const uuid = this.#uuid
+    this.#services.editor.SetFeature(uuid, /** @type {any} */ (feature), enabled, parameters || {})
+      .catch((err) => console.warn('[mount-binding] feature ' + feature + ' failed', uuid, err))
+  }
 
   /**
    * Writes what belongs in a marked run's place, and RESOLVES WITH THE OUTCOME.
    *
-   * It is the same lane and the same mapping the provider's `requestReplaceText`
-   * takes; what differs is that this one answers. A provider verb is void by
-   * contract — a lens acts and reads the result as an ordinary container change
-   * — but chrome that disarms a button until the write settles needs to be told
-   * when it did, and `ok` / `stale` / `error` is that telling.
+   * A lens makes the same call on its host's editor and reads the result as an
+   * ordinary container change; chrome that disarms a button until the write
+   * settles needs to be told when it did, and `ok` / `stale` / `error` is that
+   * telling.
    *
    * A mark on a block this container no longer holds resolves as `error`: the
    * write did not happen, which is what a caller gating on the answer needs to
@@ -139,22 +144,19 @@ export class MountBinding {
    * @returns {Promise<string>} the outcome word
    */
   replaceText(mark, replacement) {
-    if (!mark || !this.#model.getBlock(mark.blockId || '')) return Promise.resolve(REPLACE_FAILED)
+    if (!mark || !this.#model.getBlock(mark.blockId || '')) return Promise.resolve(DocumentService.TextReplaceOutcome.ERROR)
     return this.#documents.replaceText(this.#uuid, mark, replacement)
   }
 
   /**
-   * Closes the channel and discards the model. After this the binding is spent:
-   * the provider a lens holds is bound to the model this one discarded.
+   * Discards the model. After this the binding is spent: the provider a lens
+   * holds is bound to the model this one discarded. A model the feed holds for
+   * the container that is not this binding's — a later mount's — is left alone.
    */
   close() {
-    if (this.#channelOpen) {
-      this.#documents.close(this.#uuid)
-      this.#channelOpen = false
-    }
     if (this.#membership) { this.#model.unsubscribe(this.#membership); this.#membership = null }
     if (this.#membershipTimer) { clearTimeout(this.#membershipTimer); this.#membershipTimer = null }
-    this.#feed.close(this.#uuid)
+    if (this.#feed.get(this.#uuid) === this.#model) this.#feed.close(this.#uuid)
     this.#advertListeners = []
     this.#lastAdvert = null
   }

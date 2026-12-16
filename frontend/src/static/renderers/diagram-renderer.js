@@ -134,17 +134,16 @@ export class DiagramRenderer extends BlockRenderer {
 
   /** @type {Promise<void>|null} */
   static #mermaidReady = null
-  /** @type {Set<DiagramRenderer>} */
-  static #liveInstances = new Set()
-  static #themeListenerInstalled = false
   static #renderCounter = 0
 
   // The theme is an INPUT to a rendered diagram under BOTH engines — mermaid
   // bakes it into the SVG, plantuml renders it into the persisted asset — but it
-  // lives in CSS custom properties, not in a block's attrs. This counter is the
-  // theme's identity for render-signature purposes: it moves exactly when the
-  // theme does, which is what makes a signature comparison honest.
-  static #themeEpoch = 0
+  // lives in CSS custom properties, not in a block's attrs. The host's look
+  // version (LensHost.look.getVersion) is the theme's identity for
+  // render-signature purposes: it moves exactly when the theme does, which is
+  // what makes a signature comparison honest. This is the look the SVG cache
+  // and mermaid's theme were last brought to.
+  static #look = 0
 
   /** Rendered SVG text by render signature, so a NodeView that ProseMirror
    *  recreates repaints from memory rather than from a mermaid render or an
@@ -172,20 +171,17 @@ export class DiagramRenderer extends BlockRenderer {
   /** @returns {any} */
   static #mermaidGlobal() { return /** @type {any} */ (window).mermaid }
 
-  static #installThemeListener() {
-    if (DiagramRenderer.#themeListenerInstalled) return
-    DiagramRenderer.#themeListenerInstalled = true
-    document.addEventListener('settings:changed', () => {
-      // The epoch moves FIRST: every cached SVG and every rendered signature is
-      // keyed by it, so this one increment is what invalidates them. The clear
-      // then reclaims what the increment just made unreachable.
-      DiagramRenderer.#themeEpoch++
-      DiagramRenderer.#svgCache.clear()
-      // Re-init mermaid's theme variables (if it is loaded) so mermaid
-      // instances re-render under the new theme.
-      if (DiagramRenderer.#mermaidGlobal()) DiagramRenderer.#initMermaid()
-      DiagramRenderer.#liveInstances.forEach((instance) => instance.rerenderForThemeChange())
-    })
+  /**
+   * Brings what every diagram shares to the host's look `look`: the SVG cache
+   * emptied of what another look drew, and mermaid's theme variables read again
+   * when mermaid is loaded. Once per look, whichever renderer reaches it first.
+   * @param {number} look
+   */
+  static #adoptLook(look) {
+    if (look === DiagramRenderer.#look) return
+    DiagramRenderer.#look = look
+    DiagramRenderer.#svgCache.clear()
+    if (DiagramRenderer.#mermaidGlobal()) DiagramRenderer.#initMermaid()
   }
 
   static #initMermaid() {
@@ -292,6 +288,9 @@ export class DiagramRenderer extends BlockRenderer {
    *  paint. @type {string|null} */
   #renderedSignature = null
   #destroyed = false
+  /** What the host's redraw signal reaches: a theme change.
+   *  @type {import('../contract/lens-host.js').RedrawListener} */
+  #redraw = Object.freeze({ onRedraw: () => this.rerenderForThemeChange() })
 
   /** The editable <code> the adapter binds as ProseMirror's contentDOM. Stable
    *  across mode swaps. @returns {HTMLElement|null} */
@@ -364,8 +363,7 @@ export class DiagramRenderer extends BlockRenderer {
     this.#renderBody = this.#buildRenderBodyShell()
     surfaces.appendChild(this.#editBody)
     surfaces.appendChild(this.#renderBody)
-    DiagramRenderer.#liveInstances.add(this)
-    DiagramRenderer.#installThemeListener()
+    this._lensHost.look.subscribe(this.#redraw)
     this.#applyMode(/** @type {DiagramAttrs} */ (this.block.payload))
     return surfaces
   }
@@ -450,7 +448,7 @@ export class DiagramRenderer extends BlockRenderer {
     this.#highlights.clear()
     super.destroy()
     if (this.#panzoomCleanup) { this.#panzoomCleanup(); this.#panzoomCleanup = null }
-    DiagramRenderer.#liveInstances.delete(this)
+    this._lensHost.look.unsubscribe(this.#redraw)
   }
 
   // Presentational hook for the adapter's live-typing sync, OUTSIDE the render/update lifecycle.
@@ -563,10 +561,10 @@ export class DiagramRenderer extends BlockRenderer {
    */
   #renderSignature(attrs) {
     const engine = attrs.diagramType || 'mermaid'
-    const parts = [engine, String(DiagramRenderer.#themeEpoch), attrs.source || '']
+    const parts = [engine, String(this._lensHost.look.getVersion()), attrs.source || '']
     if (engine === 'plantuml') {
       parts.push(
-        StatusBadge.classify(attrs.status, attrs.createdAt, attrs.id),
+        StatusBadge.classify(attrs),
         String(attrs.svgAsset || ''),
         String(attrs.error || ''),
       )
@@ -580,6 +578,7 @@ export class DiagramRenderer extends BlockRenderer {
    *  @param {DiagramAttrs} attrs */
   #renderInto(attrs) {
     if (!this.#renderBody) return
+    DiagramRenderer.#adoptLook(this._lensHost.look.getVersion())
     const signature = this.#renderSignature(attrs)
     if (signature === this.#renderedSignature) return
     this.#renderedSignature = signature
@@ -626,7 +625,7 @@ export class DiagramRenderer extends BlockRenderer {
     const src = (attrs.source || '').trim()
     if (!src) { this.#showEmptyHint(); return }
 
-    const state = StatusBadge.classify(attrs.status, attrs.createdAt, attrs.id)
+    const state = StatusBadge.classify(attrs)
     if (state === 'pending') { this.#showLoading(); return }
     if (state === 'complete') {
       const raw = String(attrs.svgAsset || '')

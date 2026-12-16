@@ -12,6 +12,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { DiagramRenderer } from '../src/static/renderers/diagram-renderer.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('diagram', payload) }
@@ -59,9 +60,10 @@ function installMermaidStub(opts) {
   }
 }
 
-/** render() alone = the complete block. Scratch construction: (block) only. */
-function mount(attrs) {
-  const renderer = new DiagramRenderer(blk(attrs))
+/** render() alone = the complete block. Scratch construction: (block) only,
+ *  unless a lens host is handed. @param {object} attrs @param {FakeLensHost} [lensHost] */
+function mount(attrs, lensHost) {
+  const renderer = new DiagramRenderer(blk(attrs), null, undefined, lensHost ? { lensHost } : undefined)
   const dom = renderer.render()
   return { renderer, dom }
 }
@@ -220,20 +222,19 @@ describe('DiagramRenderer (Phase 2 pilot — bare-page DoD)', () => {
     expect(select.value).toBe('plantuml')
   })
 
-  it('picking an engine pushes diagramType through the provider (no source translation)', () => {
-    /** @type {{id: string, patch: object}[]} */
-    const pushes = []
-    const provider = { requestSetBlock: (id, patch) => { pushes.push({ id, patch }) }, getBlock: () => null }
-    const renderer = new DiagramRenderer(blk({ id: 'di-x', source: 'A->B', diagramType: 'mermaid', mode: 'edit' }), provider)
+  it('picking an engine pushes diagramType through the host\'s editor (no source translation)', () => {
+    const provider = /** @type {any} */ ({ getBlock: () => null, getUuid: () => 'doc-uuid' })
+    const lensHost = new FakeLensHost()
+    const renderer = new DiagramRenderer(blk({ id: 'di-x', source: 'A->B', diagramType: 'mermaid', mode: 'edit' }), provider, undefined, { lensHost })
     const dom = renderer.render()
     const select = /** @type {HTMLSelectElement} */ (dom.querySelector('select.diagram-block__engine'))
     select.value = 'plantuml'
     select.dispatchEvent(new Event('change'))
-    expect(pushes).toEqual([{ id: 'di-x', patch: { diagramType: 'plantuml' } }])
+    expect(lensHost.updates()).toEqual([{ id: 'di-x', patch: { diagramType: 'plantuml' } }])
     // Re-picking the current engine is a no-op (no redundant push).
-    const renderer2 = new DiagramRenderer(blk({ id: 'di-y', source: 'A->B', diagramType: 'mermaid', mode: 'edit' }), provider)
+    const renderer2 = new DiagramRenderer(blk({ id: 'di-y', source: 'A->B', diagramType: 'mermaid', mode: 'edit' }), provider, undefined, { lensHost })
     renderer2.setDiagramType('mermaid')
-    expect(pushes.length).toBe(1)
+    expect(lensHost.updates().length).toBe(1)
   })
 
   it('the header is mode-aware: edit holds the chip, engine and title field; render holds only the title', () => {
@@ -258,10 +259,10 @@ describe('DiagramRenderer (Phase 2 pilot — bare-page DoD)', () => {
 
   it('the header\'s Edit / Render toggle is the shared one: it acts on mousedown without taking focus, pushes the mode, and is absent from a record', () => {
     installMermaidStub()
-    /** @type {{id: string, patch: object}[]} */
-    const pushes = []
-    const provider = { requestSetBlock: (id, patch) => { pushes.push({ id, patch }) }, getBlock: () => null }
-    const renderer = new DiagramRenderer(blk({ id: 'di-m', source: 'A->B', diagramType: 'mermaid', mode: 'render' }), provider)
+    const provider = /** @type {any} */ ({ getBlock: () => null, getUuid: () => 'doc-uuid' })
+    const lensHost = new FakeLensHost()
+    const pushes = () => lensHost.updates()
+    const renderer = new DiagramRenderer(blk({ id: 'di-m', source: 'A->B', diagramType: 'mermaid', mode: 'render' }), provider, undefined, { lensHost })
     const dom = renderer.render()
     const buttons = Array.from(dom.querySelectorAll('.sieve-block__toggle .sieve-block__toggle-btn'))
     expect(buttons.map((b) => b.textContent?.trim())).toEqual(['Edit', 'Render'])
@@ -270,27 +271,27 @@ describe('DiagramRenderer (Phase 2 pilot — bare-page DoD)', () => {
     const down = new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true })
     buttons[0].dispatchEvent(down)
     expect(down.defaultPrevented).toBe(true)
-    expect(pushes).toEqual([{ id: 'di-m', patch: { mode: 'edit' } }])
+    expect(pushes()).toEqual([{ id: 'di-m', patch: { mode: 'edit' } }])
     buttons[1].dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }))
-    expect(pushes.length).toBe(1)
+    expect(pushes().length).toBe(1)
 
     const record = new DiagramRenderer(blk({ source: 'A->B', mode: 'render' }), null, undefined, { readOnly: true }).render()
     expect(record.querySelector('.sieve-block__toggle')).toBeNull()
   })
 
   it('the title field pushes a trimmed title once on change, and an unchanged title pushes nothing', () => {
-    /** @type {{id: string, patch: object}[]} */
-    const pushes = []
-    const provider = { requestSetBlock: (id, patch) => { pushes.push({ id, patch }) }, getBlock: () => null, getUuid: () => 'doc-uuid' }
-    const renderer = new DiagramRenderer(blk({ id: 'di-t', source: 'A->B', diagramType: 'mermaid', mode: 'edit', title: 'Old' }), provider)
+    const provider = /** @type {any} */ ({ getBlock: () => null, getUuid: () => 'doc-uuid' })
+    const lensHost = new FakeLensHost()
+    const pushes = () => lensHost.updates()
+    const renderer = new DiagramRenderer(blk({ id: 'di-t', source: 'A->B', diagramType: 'mermaid', mode: 'edit', title: 'Old' }), provider, undefined, { lensHost })
     const dom = renderer.render()
     const input = /** @type {HTMLInputElement} */ (dom.querySelector('input.diagram-block__title-input'))
     input.value = 'Old'
     input.dispatchEvent(new Event('change'))
-    expect(pushes).toEqual([])
+    expect(pushes()).toEqual([])
     input.value = '  Request flow  '
     input.dispatchEvent(new Event('change'))
-    expect(pushes).toEqual([{ id: 'di-t', patch: { title: 'Request flow' } }])
+    expect(pushes()).toEqual([{ id: 'di-t', patch: { title: 'Request flow' } }])
   })
 
   it('the title field keeps its keys and clipboard from the editor, and Escape restores the committed title', () => {
@@ -413,19 +414,39 @@ describe('DiagramRenderer — the rendered SVG is memoized', () => {
     expect(svgIn(dom)?.getAttribute('id')).not.toBe(first)
   })
 
-  it('a theme change repaints, though engine and source are unchanged', async () => {
+  it('the host\'s redraw repaints, though engine and source are unchanged', async () => {
     const mermaid = installCountingMermaid()
+    const lensHost = new FakeLensHost()
     const source = 'graph TD; theme --> swap'
-    const { dom } = mount({ id: 'di-mem-4', source, diagramType: 'mermaid', mode: 'render' })
+    const { dom } = mount({ id: 'di-mem-4', source, diagramType: 'mermaid', mode: 'render' }, lensHost)
     document.body.appendChild(dom)
     await settle()
     const first = svgIn(dom)?.getAttribute('id')
     expect(mermaid.sources.filter((s) => s === source).length).toBe(1)
 
-    document.dispatchEvent(new Event('settings:changed'))
+    lensHost.redraw()
     await settle()
     expect(mermaid.sources.filter((s) => s === source).length).toBe(2)
     expect(svgIn(dom)?.getAttribute('id')).not.toBe(first)
+  })
+
+  it('a document event repaints nothing: the redraw is heard only from the host', async () => {
+    const mermaid = installCountingMermaid()
+    const { dom } = mount({ id: 'di-mem-6', source: 'graph TD; deaf --> doc', diagramType: 'mermaid', mode: 'render' }, new FakeLensHost())
+    document.body.appendChild(dom)
+    await settle()
+    document.dispatchEvent(new Event('sieve:invalidate-settings'))
+    await settle()
+    expect(mermaid.sources.length).toBe(1)
+  })
+
+  it('listens to its host from its render to its destroy', () => {
+    installCountingMermaid()
+    const lensHost = new FakeLensHost()
+    const { renderer } = mount({ id: 'di-mem-7', source: 'graph TD; a --> b', diagramType: 'mermaid', mode: 'render' }, lensHost)
+    expect(lensHost.redrawListeners).toBe(1)
+    renderer.destroy()
+    expect(lensHost.redrawListeners).toBe(0)
   })
 
   it('flipping to edit and back repaints nothing — the render surface was only hidden', async () => {
@@ -533,13 +554,12 @@ describe('DiagramRenderer — plantuml passive display branch', () => {
   // out of date, so the client sends nothing back.
   it('a theme change pushes nothing for a rendered plantuml block', () => {
     stubFetch('<svg></svg>')
-    /** @type {{id: string, patch: object}[]} */
-    const pushes = []
-    const provider = { requestSetBlock: (id, patch) => { pushes.push({ id, patch }) }, getBlock: () => null, getUuid: () => 'doc-uuid' }
-    const renderer = new DiagramRenderer(blk({ id: 'di-t', source: '@startuml\nA->B\n@enduml', diagramType: 'plantuml', mode: 'render', status: 'COMPLETE', svgAsset: 'sieve://doc-uuid/di-t.svg', createdAt: NOW() }), provider)
+    const provider = /** @type {any} */ ({ getBlock: () => null, getUuid: () => 'doc-uuid' })
+    const lensHost = new FakeLensHost()
+    const renderer = new DiagramRenderer(blk({ id: 'di-t', source: '@startuml\nA->B\n@enduml', diagramType: 'plantuml', mode: 'render', status: 'COMPLETE', svgAsset: 'sieve://doc-uuid/di-t.svg', createdAt: NOW() }), provider, undefined, { lensHost })
     document.body.appendChild(renderer.render())
-    document.dispatchEvent(new Event('settings:changed'))
-    expect(pushes).toEqual([])
+    lensHost.redraw()
+    expect(lensHost.updates()).toEqual([])
   })
 
   it('PENDING shows the job-status spinner (no fetch, no error card)', () => {
@@ -573,7 +593,7 @@ describe('DiagramRenderer — plantuml passive display branch', () => {
 
   it('COMPLETE with a legacy relative svgAsset resolves against provider container and fetches', async () => {
     const f = countingFetch('<svg id="puml-rel"></svg>')
-    const fakeProvider = { getUuid: () => 'doc-uuid', requestSetBlock() {}, flush() {}, requestRetry() {} }
+    const fakeProvider = { getUuid: () => 'doc-uuid' }
     const renderer = new DiagramRenderer(blk({
       id: 'di-rel', source: '@startuml\nA->B\n@enduml', diagramType: 'plantuml', mode: 'render',
       status: 'COMPLETE', svgAsset: '/di-rel.svg', createdAt: NOW(),
@@ -655,14 +675,15 @@ describe('DiagramRenderer — plantuml passive display branch', () => {
   // bytes are remembered under, or a recreation would serve the old theme's SVG.
   it('after a theme change a recreated renderer refetches rather than serving pre-theme bytes', async () => {
     const f = countingFetch('<svg id="puml-theme"></svg>')
+    const lensHost = new FakeLensHost()
     const attrs = puml('memo-3')
-    const first = mount(attrs)
+    const first = mount(attrs, lensHost)
     document.body.appendChild(first.dom)
     await settle()
     expect(f.calls.length).toBe(1)
 
-    document.dispatchEvent(new Event('settings:changed'))
-    mount(Object.assign({}, attrs))
+    lensHost.redraw()
+    mount(Object.assign({}, attrs), lensHost)
     await settle()
     expect(f.calls.length).toBe(2)
   })

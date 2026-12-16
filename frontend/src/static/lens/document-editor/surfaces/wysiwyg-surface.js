@@ -11,7 +11,6 @@
 // A whole repaint is only ever used for a LOAD, never for a change.
 
 import { AbstractSurface, SurfaceEvent } from '../../abstract-surface.js'
-import { EditorMode } from '../editor-mode.js'
 import { ToolbarButton, ButtonGroup } from '../../../renderers/toolbar-button.js'
 import { T } from './tiptap-vendor.js'
 import { BlockId } from './prose-block.js'
@@ -20,11 +19,12 @@ import { BlockChrome, getBlockSelectionRange } from '../block-chrome.js'
 import { AiTargetDecoration } from './ai-target-decoration.js'
 import { MentionDecorations } from './mention-decoration.js'
 import { CommandVerbDecorations } from './command-verb-decoration.js'
-import { SpellDecorations, SPELL_FEATURE } from './spell-decoration.js'
+import { SpellDecorations } from './spell-decoration.js'
 import { NativeProseMarks } from './native-prose-marks.js'
 import { MarkDelivery } from '../../mark-delivery.js'
 import { DrawnBlocks } from '../../../renderers/drawn-blocks.js'
-import { FIND_FEATURE } from '../../../contract/container-update-listener.js'
+import { Feature, EditorMode } from '../../../generated/bindings/sieve/sieve/domain/models.js'
+import { OpType, PasteOutcome } from '../../../generated/bindings/sieve/sieve/block/models.js'
 import { FlatText } from './flat-text.js'
 import { VerticalScroll } from '../../../renderers/vertical-scroll.js'
 import { SelectionHighlight, HighlightMark, AiShortcuts, HeadingShortcuts, SoftBreakKeys } from '../../extensions.js'
@@ -34,7 +34,7 @@ import {
   ActionMacro, BlockInsertProvider, EmojiProvider, MentionProvider, SlashCommandProvider,
 } from '../../../shell/trigger-providers.js'
 import { ProseMirrorHost, BlockMakingProseMirrorHost, CaretPlacement } from '../../../shell/trigger-host.js'
-import { getSieveNodes, getSieveBlockLabel, serializeNode, sieveBlockAttrs } from './sieve-block-extension.js'
+import { getSieveNodes, getSieveBlockLabel, serializeNode, sieveBlockAttrs, NativeCodeBlock } from './sieve-block-extension.js'
 import { BlockSelection } from '../block-selection.js'
 import { ClipboardSlice } from '../clipboard-slice.js'
 import { isNativeProseNodeName } from '../../../renderers/block-kinds.js'
@@ -55,8 +55,11 @@ import { ProseText } from './prose-text.js'
 import { ProseLink } from './prose-link.js'
 import { BlockDropTarget } from './block-drop-target.js'
 import { ASSET_DRAG_TYPE } from '../../../contract/container-provider.js'
+import { EditorCall } from '../../../contract/lens-host.js'
 import { BlockIdentity } from '../../../renderers/block-identity.js'
 import { BlockRenderer } from '../../../renderers/block-renderer.js'
+import { ModKey } from '../../../renderers/mod-key.js'
+import { SieveIcons } from '../../../base/icons.js'
 
 const FORMATTING_GROUPS = Object.freeze([
   Object.freeze([
@@ -154,7 +157,7 @@ export class WysiwygSurface extends AbstractSurface {
   #drawn = new DrawnBlocks()
 
   /** @type {MarkDelivery} the host's find result, handed to what drew each block */
-  #find = new MarkDelivery(this.#drawn, FIND_FEATURE)
+  #find = new MarkDelivery(this.#drawn, Feature.FeatureFind)
 
   /** @type {Map<string, NativeProseMarks>} the NativeProseMarks this surface added
    *  to #drawn, by block or element id */
@@ -244,8 +247,8 @@ export class WysiwygSurface extends AbstractSurface {
     this.#T = T
   }
 
-  /** @returns {import('../editor-mode.js').EditorModeValue} */
-  get mode() { return EditorMode.WYSIWYG }
+  /** @returns {import('../../../generated/bindings/sieve/sieve/domain/models.js').EditorMode} */
+  get mode() { return EditorMode.ModeWysiwyg }
 
   /** @returns {unknown|null} the live TipTap instance */
   get editorPane() { return this.#editorPane }
@@ -295,7 +298,7 @@ export class WysiwygSurface extends AbstractSurface {
    *  @param {string} feature
    *  @param {Readonly<import('../../../contract/container-update-listener.js').MarkResult>} result */
   setMarkResult(feature, result) {
-    if (feature !== FIND_FEATURE) return
+    if (feature !== Feature.FeatureFind) return
     const ed = /** @type {any} */ (this.#editorPane)
     const names = !!(result && result.blocks && result.blocks.length)
     if (names && !this.#drawnDoc && ed && ed.view) this.#startDrawing(ed.view)
@@ -498,7 +501,7 @@ export class WysiwygSurface extends AbstractSurface {
    */
   toolbarContents() {
     const self = this
-    const icons = /** @type {any} */ (window).SieveIcons || {}
+    const icons = SieveIcons
     return FORMATTING_GROUPS.map((specs) => new ButtonGroup(specs.map((spec) => new ToolbarButton({
       iconHtml: icons[spec.icon] || '',
       title: spec.title,
@@ -601,7 +604,7 @@ export class WysiwygSurface extends AbstractSurface {
             ]
           }
         }),
-      ].concat(window.SieveNativeCodeBlock ? [window.SieveNativeCodeBlock] : [])
+      ].concat(NativeCodeBlock ? [NativeCodeBlock] : [])
        .concat(ProseGroup ? [ProseGroup] : [])
        .concat(getSieveNodes()).concat([
         T.TaskList,
@@ -612,7 +615,11 @@ export class WysiwygSurface extends AbstractSurface {
         T.Markdown.configure({ html: true, transformPastedText: true }),
         AiShortcuts.configure({
           // ASK (Mod+Shift+A) is owned by the Ask panel's document listener.
-          onExplain: function () { document.dispatchEvent(new CustomEvent('sieve:ai-explain')) },
+          // EXPLAIN is the lens's own verb, where the lens has one.
+          onExplain: () => {
+            const lens = /** @type {any} */ (this.#host)
+            if (typeof lens.explain === 'function') lens.explain()
+          },
         }),
       ]),
       // Seed one empty native paragraph. renderBlocksIntoEditor replaces it for a
@@ -648,7 +655,7 @@ export class WysiwygSurface extends AbstractSurface {
             event.preventDefault()
             return true
           }
-          if (event.key === 's' && window.isMod(event)) {
+          if (event.key === 's' && ModKey.held(event)) {
             event.preventDefault()
             self.#host.flushSave()
             return true
@@ -716,6 +723,8 @@ export class WysiwygSurface extends AbstractSurface {
     editorPane.drawnBlocks = this.#drawn
     // And the host's InkPagePort, which every renderer is handed.
     editorPane.inkPages = this.#host.inkPages || null
+    // And the host's LensHost, which every renderer and node view is handed.
+    editorPane.lensHost = this.#host.lensHost || null
     this.#redrawn = new MutationObserver(function (records) { self.#drawnAgain(records) })
     // The global names THE DOCUMENT pane (X-C debt: block-chrome and the app
     // menu read it). A mount that holds no blocks is not a document, so it
@@ -787,7 +796,7 @@ export class WysiwygSurface extends AbstractSurface {
     this.#drawnDoc = null
     this.#find.destroy()
     this.#drawn = new DrawnBlocks()
-    this.#find = new MarkDelivery(this.#drawn, FIND_FEATURE)
+    this.#find = new MarkDelivery(this.#drawn, Feature.FeatureFind)
     this.#blockContentCache = null
     if (this.#claimsDocumentGlobals()) window.__tiptap = null
   }
@@ -874,7 +883,7 @@ export class WysiwygSurface extends AbstractSurface {
    */
   setTextMarks(feature, blockId, marks) {
     const ed = /** @type {any} */ (this.editorPane)
-    if (feature === SPELL_FEATURE && ed && ed.view && this.#spell) this.#spell.apply(ed.view, blockId, marks)
+    if (feature === Feature.FeatureSpellCheck && ed && ed.view && this.#spell) this.#spell.apply(ed.view, blockId, marks)
   }
 
   /**
@@ -991,23 +1000,32 @@ export class WysiwygSurface extends AbstractSurface {
 
   /**
    * The `{` picker's entries for ONE mount: everything the host's catalog offers,
-   * then this surface's presets bound to `pane`, keeping only what the mounted
-   * lens supports.
+   * then the lens's own insert verbs, then this surface's presets bound to
+   * `pane`, keeping only what the mounted lens supports.
    *
-   * ONE RULE FOR BOTH HALVES. A catalog entry and a preset alike name the
-   * capability they require, and the lens's published spec answers — so the same
-   * catalog serves every mount and no entry ever names one.
+   * ONE RULE FOR EVERY PART. A catalog entry, a lens verb and a preset alike
+   * name the capability they require, and the lens's published spec answers — so
+   * the same catalog serves every mount and no entry ever names one.
    *
    * COMPOSING IS NOT REGISTERING. The presets are read afresh and minted here, so
    * a second mount produces a second list rather than a longer one.
    * @param {{list: () => import('../../../shell/trigger-providers.js').Macro[]}|null} catalog
    * @param {any} pane  the live TipTap editor a preset acts on
    * @param {Readonly<Record<string, boolean>>} caps  the mounted lens's published capabilities
+   * @param {ReadonlyArray<import('../prosemirror-editor.js').InsertVerb>} [verbs]  the lens's own insert verbs
    * @returns {import('../../../shell/trigger-providers.js').Macro[]}
    */
-  static macrosFor(catalog, pane, caps) {
-    const icons = /** @type {any} */ (window).SieveIcons || {}
-    return (catalog ? catalog.list() : []).concat(WysiwygSurface.#PRESETS.map((preset) => new ActionMacro({
+  static macrosFor(catalog, pane, caps, verbs = []) {
+    const icons = SieveIcons
+    const own = verbs.map((verb) => new ActionMacro({
+      label: verb.label,
+      name: verb.name,
+      description: verb.description,
+      icon: verb.icon,
+      requires: verb.requires,
+      action: (/** @type {string|undefined} */ arg) => verb.run(arg),
+    }))
+    return (catalog ? catalog.list() : []).concat(own, WysiwygSurface.#PRESETS.map((preset) => new ActionMacro({
       label: preset.label,
       name: preset.name,
       description: preset.description,
@@ -1045,7 +1063,7 @@ export class WysiwygSurface extends AbstractSurface {
     if (!editorPane) return
     const host = /** @type {any} */ (this.#host)
     const caps = host.getCapabilities()
-    const macros = WysiwygSurface.macrosFor(host.macroCatalog || null, editorPane, caps)
+    const macros = WysiwygSurface.macrosFor(host.macroCatalog || null, editorPane, caps, host.insertVerbs || [])
     const port = new CaretTriggerPort(editorPane, this.#host, () => this.flushPending())
     /** @type {import('../../../shell/trigger-providers.js').TriggerProvider[]} */
     const providers = [new BlockInsertProvider({ list: () => macros }), new EmojiProvider()]
@@ -1077,14 +1095,14 @@ export class WysiwygSurface extends AbstractSurface {
    * not recognise degrades to `none`, including a `content` outcome carrying no
    * fragment: an unknown future outcome must fall back to the native paste of
    * the clipboard, never to a silently swallowed paste.
-   * @param {{outcome?: string, content?: string, id?: string}|null|undefined} decision
-   * @returns {'block'|'content'|'none'}
+   * @param {{outcome?: PasteOutcome, content?: string, id?: string}|null|undefined} decision
+   * @returns {PasteOutcome}
    */
   #pasteOutcome(decision) {
-    if (!decision) return 'none'
-    if (decision.outcome === 'block') return 'block'
-    if (decision.outcome === 'content' && decision.content) return 'content'
-    return 'none'
+    if (!decision) return PasteOutcome.OutcomeNothing
+    if (decision.outcome === PasteOutcome.OutcomeBlock) return PasteOutcome.OutcomeBlock
+    if (decision.outcome === PasteOutcome.OutcomeContent && decision.content) return PasteOutcome.OutcomeContent
+    return PasteOutcome.OutcomeNothing
   }
 
   /**
@@ -1101,22 +1119,22 @@ export class WysiwygSurface extends AbstractSurface {
    *   none    — nothing is placed and the anchor is left intact; a caller
    *             holding the clipboard hands it to `#replayNatively`.
    *
-   * @param {{outcome?: string, content?: string, id?: string}|null|undefined} decision
+   * @param {{outcome?: PasteOutcome, content?: string, id?: string}|null|undefined} decision
    * @param {{anchor: {id: string}|null, at?: number}} placement
    *   `at` — an explicit DROP coordinate; omitted = the live caret.
-   * @returns {'block'|'content'|'none'} the outcome that was applied
+   * @returns {PasteOutcome} the outcome that was applied
    */
   #applyPasteResult(decision, placement) {
     const ed = this.#editorPane
-    if (!ed) return 'none'
+    if (!ed) return PasteOutcome.OutcomeNothing
     const outcome = this.#pasteOutcome(decision)
-    if (outcome === 'block') {
+    if (outcome === PasteOutcome.OutcomeBlock) {
       const id = decision && decision.id
       if (id && placement.anchor && !this.#findNodeById(ed, id)) this.#pendingAnchors.set(id, placement.anchor)
       else this.#host.consumeInsertAnchor(placement.anchor)
       return outcome
     }
-    const content = outcome === 'content' ? (decision && decision.content) : null
+    const content = outcome === PasteOutcome.OutcomeContent ? (decision && decision.content) : null
     if (!content) return outcome
     if (placement.at != null) {
       ed.commands.insertContentAt(placement.at, content)
@@ -1142,13 +1160,13 @@ export class WysiwygSurface extends AbstractSurface {
    * @returns {Promise<boolean>} true when Go's content (or block) landed
    */
   insertLink(url) {
-    const provider = this.#pasteProvider()
-    if (!url || !this.#editorPane || !provider) return Promise.resolve(false)
+    const paster = this.#paster()
+    if (!url || !this.#editorPane || !paster) return Promise.resolve(false)
     const peek = this.#host.peekInsertAnchorForBlock()
-    return provider
+    return paster
       .paste({ kind: 'smart', entries: [{ mimeType: 'text/plain', content: url }] }, peek.afterBlockId)
       .then((decision) => {
-        if (this.#applyPasteResult(decision, { anchor: peek.anchor }) !== 'none') return true
+        if (this.#applyPasteResult(decision, { anchor: peek.anchor }) !== PasteOutcome.OutcomeNothing) return true
         this.#replayNatively('', url)
         return false
       })
@@ -1166,32 +1184,32 @@ export class WysiwygSurface extends AbstractSurface {
    * nothing.
    * @param {string} text its text/plain view
    * @param {string} [html] its text/html view, where the platform offers one
-   * @returns {Promise<'block'|'content'|'none'>}
+   * @returns {Promise<PasteOutcome>}
    */
   pasteText(text, html = '') {
     const ed = this.#editorPane
-    if (!ed || (!text && !html) || caretInReadOnlyRegion(ed)) return Promise.resolve('none')
+    if (!ed || (!text && !html) || caretInReadOnlyRegion(ed)) return Promise.resolve(PasteOutcome.OutcomeNothing)
     const inCell = caretInTableCell(ed)
-    if (inCell && ProseLink.pasteURL(ed.view, text)) return Promise.resolve('none')
-    const provider = inCell ? null : this.#pasteProvider()
-    if (!provider) {
+    if (inCell && ProseLink.pasteURL(ed.view, text)) return Promise.resolve(PasteOutcome.OutcomeNothing)
+    const paster = inCell ? null : this.#paster()
+    if (!paster) {
       this.#replayNatively(html, text)
-      return Promise.resolve('none')
+      return Promise.resolve(PasteOutcome.OutcomeNothing)
     }
     const entries = [{ mimeType: 'text/plain', content: text }, { mimeType: 'text/html', content: html }]
       .filter((entry) => entry.content)
     const peek = this.#host.peekInsertAnchorForBlock()
-    return provider
+    return paster
       .paste({ kind: 'smart', entries }, peek.afterBlockId)
       .then((decision) => {
         const outcome = this.#applyPasteResult(decision, { anchor: peek.anchor })
-        if (outcome === 'none') this.#replayNatively(html, text)
+        if (outcome === PasteOutcome.OutcomeNothing) this.#replayNatively(html, text)
         return outcome
       })
       .catch((err) => {
         console.error('[wysiwyg-surface] menu paste failed', err)
         this.#replayNatively(html, text)
-        return 'none'
+        return PasteOutcome.OutcomeNothing
       })
   }
 
@@ -1319,20 +1337,20 @@ export class WysiwygSurface extends AbstractSurface {
    * as a `place`, after the caret's block; with no caret placed since
    * this surface mounted, at the end of the document.
    * @param {import('../../../contract/container-provider.js').ContentEntry[]} entries
-   * @returns {Promise<'block'|'content'|'none'>}
+   * @returns {Promise<PasteOutcome>}
    */
   pasteEntries(entries) {
-    const provider = this.#pasteProvider()
-    if (!provider || !this.#editorPane || !entries || !entries.length) return Promise.resolve('none')
+    const paster = this.#paster()
+    if (!paster || !this.#editorPane || !entries || !entries.length) return Promise.resolve(PasteOutcome.OutcomeNothing)
     const peek = this.#hasCaret
       ? this.#host.peekInsertAnchorForBlock()
       : { afterBlockId: undefined, anchor: null }
-    return provider
+    return paster
       .paste({ kind: 'place', entries }, peek.afterBlockId)
       .then((decision) => this.#applyPasteResult(decision, { anchor: peek.anchor }))
       .catch((err) => {
         console.error('[wysiwyg-surface] entry paste failed', err)
-        return 'none'
+        return PasteOutcome.OutcomeNothing
       })
   }
 
@@ -1343,7 +1361,7 @@ export class WysiwygSurface extends AbstractSurface {
    * @returns {boolean} true when the drag is an asset placement
    */
   #trackAssetDrag(view, event) {
-    if (!WysiwygSurface.#carriesAsset(event.dataTransfer) || !this.#pasteProvider()) return false
+    if (!WysiwygSurface.#carriesAsset(event.dataTransfer) || !this.#paster()) return false
     event.preventDefault()
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
     const boundary = BlockDropTarget.boundaryAtCoords(view, event.clientX, event.clientY)
@@ -1361,14 +1379,14 @@ export class WysiwygSurface extends AbstractSurface {
     const ed = this.#editorPane
     if (!ed || !WysiwygSurface.#carriesAsset(event.dataTransfer)) return false
     BlockDropTarget.show(ed.view, null)
-    const provider = this.#pasteProvider()
-    if (!provider) return false
+    const paster = this.#paster()
+    if (!paster) return false
     event.preventDefault()
     let entries = null
     try { entries = JSON.parse(event.dataTransfer?.getData(ASSET_DRAG_TYPE) || 'null') } catch (e) { entries = null }
     const boundary = BlockDropTarget.boundaryAtCoords(ed.view, event.clientX, event.clientY)
     if (!Array.isArray(entries) || !entries.length || !boundary) return true
-    provider.paste({ kind: 'place', entries }, boundary.afterBlockId)
+    paster.paste({ kind: 'place', entries }, boundary.afterBlockId)
       .then((decision) => this.#applyPasteResult(decision, { anchor: null, at: boundary.pos }))
       .catch((err) => { console.error('[wysiwyg-surface] asset drop failed', err) })
     return true
@@ -1379,12 +1397,12 @@ export class WysiwygSurface extends AbstractSurface {
     return !!transfer && Array.from(transfer.types || []).includes(ASSET_DRAG_TYPE)
   }
 
-  /** The container's paste query, or null. The prompt pseudo-document is excluded
-   *  by TYPE, not by a uuid test: its provider carries no block extension.
+  /** What a paste into the container is asked of (the host's `paste`), or
+   *  null when the host's editor does not paste (`canPaste`).
    *  @returns {any} */
-  #pasteProvider() {
-    const provider = this.#host.provider
-    return (provider && typeof provider.paste === 'function') ? provider : null
+  #paster() {
+    const host = /** @type {any} */ (this.#host)
+    return host.canPaste && typeof host.paste === 'function' ? host : null
   }
 
   /**
@@ -1434,7 +1452,7 @@ export class WysiwygSurface extends AbstractSurface {
     }
 
     // Two shapes leave through Go: gestures the webview can see but not READ.
-    if (this.#pasteProvider()) {
+    if (this.#paster()) {
       // A COPIED FILE the page can name still routes to the NATIVE clipboard
       // read. The list the page read is only the RECOGNISER; Go asks GTK itself.
       if (WysiwygSurface.#localFileURIs(event.clipboardData) !== null) {
@@ -1449,7 +1467,7 @@ export class WysiwygSurface extends AbstractSurface {
       }
     }
 
-    if (this.#pasteProvider()) {
+    if (this.#paster()) {
       var self = this
       if (event.clipboardData && event.clipboardData.items) {
         var promises = []
@@ -1485,11 +1503,11 @@ export class WysiwygSurface extends AbstractSurface {
           if (!sliceData && self.#pasteSlice(readView('sieve/slice'))) return
           var replayHTML = readView('text/html') || html
           var replayText = readView('text/plain') || text
-          var provider = self.#pasteProvider()
-          if (!provider) return
-          provider.paste({ kind: 'smart', entries: ClipboardSlice.withSliceContext(read, sliceData) }, peek.afterBlockId)
+          var paster = self.#paster()
+          if (!paster) return
+          paster.paste({ kind: 'smart', entries: ClipboardSlice.withSliceContext(read, sliceData) }, peek.afterBlockId)
             .then(function (decision) {
-              if (self.#applyPasteResult(decision, { anchor: peek.anchor }) === 'none') {
+              if (self.#applyPasteResult(decision, { anchor: peek.anchor }) === PasteOutcome.OutcomeNothing) {
                 self.#replayNatively(replayHTML, replayText)
               }
             })
@@ -1502,7 +1520,7 @@ export class WysiwygSurface extends AbstractSurface {
       }
     }
 
-    if (!this.#pasteProvider() && /** @type {any} */ (this.#host).takesDraftPaste) {
+    if (!this.#paster() && /** @type {any} */ (this.#host).takesDraftPaste) {
       return this.#offerToDraft(event, html, text)
     }
 
@@ -1571,7 +1589,7 @@ export class WysiwygSurface extends AbstractSurface {
    * @returns {boolean} whether it was pasted as a slice
    */
   #pasteSlice(sliceData) {
-    if (!sliceData || !this.#pasteProvider()) return false
+    if (!sliceData || !this.#paster()) return false
     var slice
     try {
       slice = JSON.parse(sliceData)
@@ -1580,7 +1598,7 @@ export class WysiwygSurface extends AbstractSurface {
       return false
     }
     if (!Array.isArray(slice) || slice.length < 2) return false
-    this.#pasteProvider()
+    this.#paster()
       .paste({ kind: 'slice', slice: slice }, this.#host.insertAnchorForBlock())
       .catch(function (err) { console.error('[wysiwyg-surface] paste-slice failed', err) })
     return true
@@ -1600,9 +1618,9 @@ export class WysiwygSurface extends AbstractSurface {
   #pasteThroughGo(event, label) {
     const peek = this.#host.peekInsertAnchorForBlock()
     event.preventDefault()
-    const provider = this.#pasteProvider()
-    if (!provider) return true // no block extension: paste suppressed, dropped
-    provider.paste({ kind: 'native-clipboard' }, peek.afterBlockId)
+    const paster = this.#paster()
+    if (!paster) return true // no block extension: paste suppressed, dropped
+    paster.paste({ kind: 'native-clipboard' }, peek.afterBlockId)
       .then((decision) => this.#applyPasteResult(decision, { anchor: peek.anchor }))
       .catch((err) => { console.error('[wysiwyg-surface] ' + label + ' failed', err) })
     return true
@@ -1645,8 +1663,8 @@ export class WysiwygSurface extends AbstractSurface {
    */
   #handleSmartDrop(event, slice, moved) {
     if (!event.dataTransfer || !this.#editorPane) return false
-    // A container with no block extension (a prompt) has no block tree to drop into.
-    if (!this.#pasteProvider()) return false
+    // A container with no block extension has no block tree to drop into.
+    if (!this.#paster()) return false
     // Internal PM drags are PM's own and never claimed. THE TRAP: `slice` is NOT
     // the discriminator, because PM parses any droppable content into a slice,
     // including an external drop's path text, so gating on it hands every
@@ -1690,7 +1708,7 @@ export class WysiwygSurface extends AbstractSurface {
    * @returns {boolean} whether the drop was placed
    */
   placeFileDrop(x, y) {
-    if (!this.#editorPane || !this.#pasteProvider()) return false
+    if (!this.#editorPane || !this.#paster()) return false
     this.#editorPane.view.dom.dispatchEvent(new Event('dragend'))
     this.#placeDrop(x, y, [])
     return true
@@ -1709,7 +1727,7 @@ export class WysiwygSurface extends AbstractSurface {
     const coords = this.#editorPane.view.posAtCoords({ left: x, top: y })
     const insertPos = coords ? coords.pos : this.#editorPane.state.selection.to
     const peek = this.#host.peekInsertAnchorAt(insertPos)
-    this.#pasteProvider().paste({ kind: 'native-drop', entries: hint }, peek.afterBlockId)
+    this.#paster().paste({ kind: 'native-drop', entries: hint }, peek.afterBlockId)
       .then((decision) => this.#applyPasteResult(decision, { anchor: peek.anchor, at: insertPos }))
       .catch((err) => { console.error('[wysiwyg-surface] native file drop failed', err) })
   }
@@ -2637,30 +2655,45 @@ export class WysiwygSurface extends AbstractSurface {
   }
 
   /**
-   * The ONE place the observer's op batch becomes facade verbs. Emission order is
-   * preserved, so the container sees the tick's creates before its order
-   * statement. A create-block block NAMES ITSELF: the id minted at birth rides in
-   * `attrs.id`, and the anchor is the block it follows — never an index. A surface
-   * with no block-capable provider drops the batch.
+   * The ONE place the observer's op batch becomes the host editor's ApplyOp
+   * calls, on the provider's container. Emission order is preserved, so the
+   * container sees the tick's creates before its order statement. A create-block
+   * block NAMES ITSELF: the id minted at birth rides in `attrs.id`, and the
+   * anchor is the block it follows — never an index. An update is sent under
+   * the kind the model holds. An order may name only what this surface paints,
+   * so it is merged into the model's whole order first (`mergeOrder`); one
+   * naming a block the model does not hold is dropped, and one that changes
+   * nothing is not sent. A surface whose host edits no blocks drops the batch.
    * @param {any[]} ops @param {any[]} curr the top-level blocks this batch was diffed from
    */
   #submitOps(ops, curr) {
     var provider = this.#host.provider
-    if (!provider || typeof provider.requestAddBlock !== 'function') return
+    var editor = this.#host.lensHost && this.#host.lensHost.editor
+    if (!provider || !editor || typeof editor.ApplyOp !== 'function') return
+    var uuid = provider.getUuid()
     for (var i = 0; i < ops.length; i++) {
       var op = ops[i]
-      if (op.type === 'create-block') {
-        var attrs = Object.assign({}, op.attrs, { id: op.blockId })
-        provider.requestAddBlock(op.kind, attrs, this.#anchorBefore(curr, op.index))
-      } else if (op.type === 'update-block') {
-        provider.requestSetBlock(op.blockId, op.attrs)
-      } else if (op.type === 'replace-block') {
-        provider.requestReplaceBlock(op.blockId, op.kind, op.attrs)
-      } else if (op.type === 'delete-block') {
-        provider.requestRemoveBlock(op.blockId)
-      } else if (op.type === 'set-order') {
-        provider.requestSetOrder(op.order)
+      /** @type {Record<string, any>|null} */
+      var sent = null
+      if (op.type === OpType.OpCreateBlock) {
+        sent = Object.assign({ type: op.type, blockId: op.blockId, kind: op.kind, attrs: Object.assign({}, op.attrs, { id: op.blockId }) },
+          EditorCall.anchor(this.#anchorBefore(curr, op.index)))
+      } else if (op.type === OpType.OpUpdateBlock) {
+        var held = provider.getBlock(op.blockId)
+        sent = { type: op.type, blockId: op.blockId, kind: held ? held.kind : op.kind, attrs: op.attrs || {} }
+      } else if (op.type === OpType.OpReplaceBlock) {
+        sent = { type: op.type, blockId: op.blockId, kind: op.kind, attrs: op.attrs || {} }
+      } else if (op.type === OpType.OpDeleteBlock) {
+        sent = { type: op.type, blockId: op.blockId }
+      } else if (op.type === OpType.OpSetOrder) {
+        var statement = provider.mergeOrder(op.order)
+        if (!statement.held) {
+          console.warn('[wysiwyg-surface] an order naming a block the container does not hold, dropped', Array.from(op.order || []).join(','))
+        } else if (statement.order) {
+          sent = { type: op.type, blockId: '', order: statement.order }
+        }
       }
+      if (sent) EditorCall.settle(editor.ApplyOp(uuid, /** @type {any} */ (sent)), sent.type + ' of ' + (sent.blockId || uuid))
     }
   }
 
@@ -2698,5 +2731,3 @@ export class WysiwygSurface extends AbstractSurface {
     return docPosForBlockIndex(editorPane.state.doc, idx)
   }
 }
-
-window.SieveWysiwygSurface = WysiwygSurface

@@ -245,7 +245,6 @@ The resulting order for one keystroke, highest first:
 | Mount | Claims | Everything else |
 |---|---|---|
 | Note / document (`NoteEditor`) | **nothing** | the matrix above, unchanged |
-| Prompt (`PromptEditor`) | **nothing** | the matrix above, unchanged |
 | Composer (`ComposerEditor`) | `Mod+Enter` → send the message; bare `ArrowUp` / `ArrowDown` only when its host recalls a question asked (below) | the matrix above, unchanged, `ArrowUp` / `ArrowDown` included whenever the host does not recall |
 | Block container whose kind has no lens (`BlockLens`) | **nothing** | none of the matrix: there is no editing surface. The block is drawn read-only by its kind's renderer, which keeps its read affordances (selection, copy, pan, filters) and drops every edit |
 | Digital Note (`DigitalNoteLens`) | `Mod+Enter` → switch between `page` and `transcript`; bare `PageUp` → previous page, bare `PageDown` → next page, in either mode; on a whiteboard shown as a page also the bare arrows → move the window, `+`/`=` and `-`/`_` → zoom | none of the matrix: there is no editing surface (below) |
@@ -329,17 +328,23 @@ never a toolbar button. Both drawings are made from that list each time they are
 action added to it appears in the menu, and in the toolbar unless it is menu-only. The ink lenses
 are drawn this way; view controls (a pager, a scale) are the toolbar's alone.
 
+**A button is the lens's verb.** The workspace draws the toolbar; the lens fills it with its own
+closures, and no toolbar verb lives on the workspace. A note's buttons reach the same verbs its
+slash menu, context menu and the native menu reach: `insertWebClip`, `attachFile`, `explain`,
+`ask`. Spell check reads and turns the document provider's spelling (`isSpellChecked` /
+`requestSpellCheck`), which is on in every document or in none. Ask and Help are the only buttons
+that reach the host, through the lens host's `ask.open()` and `help.show()`.
+
 **The mode toggle** is one button, `#tb-toggle-mode-btn`, offered by every lens with two or more
 modes, which steps to the lens's next mode exactly as Toggle Editor Mode (`Mod+Alt+M`) does; it is
 drawn with the face the lens gives the mode in force, saying what pressing it shows. A note shows
 the Markdown icon (`View Markdown Source`) in WYSIWYG and the eye (`Return to WYSIWYG`) in Markdown;
-a Digital Note shows `Transcript` on the page and `Page` in its transcript. A prompt, a block with no
-lens of its own and the Live view have one mode and offer no toggle.
+a Digital Note shows `Transcript` on the page and `Page` in its transcript. A block with no lens of
+its own and the Live view have one mode and offer no toggle.
 
 | Lens | Start | Middle | End |
 |---|---|---|---|
 | Note / document (`NoteEditor`) | the WYSIWYG surface's formatting groups (none in Markdown), then the mode toggle and Spell check; insert code, diagram, web clip, attach; Explain, Ask; Help | | |
-| Prompt (`PromptEditor`) | nothing | | |
 | Block container whose kind has no lens (`BlockLens`) | nothing | | |
 | Digital Note, page | the pager (`‹`, the page drop-down, `›`, `n unseen`) and, for a template it cannot draw, its notice | the scale drop-down on a fixed page, or `−` `+` `100%` `Fit all` on a whiteboard; then `⤢` (Expand) while the page is drawn or has an image | what came of the last action, `Open on device`, `Copy page`, `Live ↗`; then the mode toggle, last |
 | Digital Note, transcript | the pager | | what came of the last action, `Open on device`, `New document` (once there is a transcript of the page as it is); then the mode toggle, last |
@@ -532,8 +537,8 @@ lens draws the same controls in the workspace toolbar, as above, and holds the m
 
 **A page drawn as a block remembers its view.** The mode chosen, and a fixed page's scale (and its
 scroll, when it was scrolled) or a whiteboard's window (fitting, or where the reader put it) are kept
-in one attr of the block that holds the page, `view`, written as a diagram's mode is, through the
-block's provider, when a gesture ends: a run of the wheel settling (0.4 s after its last event), a
+in one attr of the block that holds the page, `view`, written as a diagram's mode is, on the host's
+editor for the block's container, when a gesture ends: a run of the wheel settling (0.4 s after its last event), a
 drag or a pinch released, a control pressed, the mode chosen; never for a wheel tick or a pointer
 move, and only when the view changed. A page opens as its `view` left it; with none, a fixed page is
 shown whole within its frame, a whiteboard framing its ink, and the mode is the default above. A
@@ -567,14 +572,26 @@ transcript is current and it can be asked (none while it is being transcribed or
 a page whose notebook answers for it asks the notebook. A replay transcribes the page again whatever
 it holds. A kind supplies that item through its
 adapter's `retryItem(node, dom)` (`{label, act}`, or `null` for none); a kind without one gets the
-framework's `Retry` while its job failed (`ERROR`, `TIMEOUT`) or is stale (`PENDING` or
-`DISPATCHED`, and no longer running) and `Replay` once it is `COMPLETE`. One rule
+framework's `Retry` while its job ended unfinished (`ERROR`, `TIMEOUT`, `STOPPED`) or is stale (`DISPATCHED`, its job
+no longer reported by Go, and the `jobDeadline` Go stamped at the claim passed) and `Replay` once it
+is `COMPLETE`. One rule
 (`NodeViewRegistry`'s run-again item) offers it to a block and to an element in its host's menu
 (*The host's menu over an element*, below). A page drawn as an element is read-only, offers no
 Transcribe, and so gets no item there. It is moved by the gutter handle as
 any block is. Find reaches its transcript and opens it for a match as below. A page naming no
 `origin` that is in no notebook is transcribed from its `image`; with no image it fails, the page
 saying `This page has no image, so there is nothing to transcribe it from.`
+
+**Stop on an ai-block in a note.** While an ai-block's job runs (`DISPATCHED`, not given up on) and
+the block is drawn writable, its footer shows **Stop** under its status ("thinking"): a square stop
+icon on the Retry control's button face, whose tooltip and accessible name are "Stop" (`StopControl`,
+`renderers/stop-control.js`); it claims no key. Pressing it
+stops the job (`StopBlockJob` on the lens host's editor, naming the block's container and the
+block): once its run has ended (until then it is drawn running, and a second
+press changes nothing) the block settles `STOPPED`, keeping what its answer holds, with a
+neutral badge and "Stopped. Right-click to Retry." (or, holding no answer, a body saying so), and its
+block menu offers `Retry`. A block drawn read-only or as an element offers no Stop, and nor does a
+block under a host with no editor (a draft's), which offers no Retry either.
 
 A page block copied out of a note carries every attr a page has on its node (`name`, `origin`,
 `strokes`, `image`, `drawing`, `bounds`, `template`, `transcript`, `transcript_key`, `status`, `error`,
@@ -596,8 +613,8 @@ copies the transcript shown. A copy has no job of its own: nothing transcribes i
 **The copy caches what its notebook says.** Each time the notebook answers or says the page changed,
 the page compares the transcript, name, image and drawing its block holds with the notebook's (the
 transcript by its `transcript_key`; a block holding a transcript the notebook no longer holds is out
-of date too). Out of date, or holding a job's `status` or `error`, the block is written once, through
-its provider as its `view` is: the notebook's transcript, `transcript_key`, name, image and drawing,
+of date too). Out of date, or holding a job's `status` or `error`, the block is written once, as its
+`view` is: the notebook's transcript, `transcript_key`, name, image and drawing,
 and its `status` and `error` cleared. The state of the page's transcribing is never written: it is the
 notebook's, and shown live. The notebook's answer is taken, the block written, and only then is the
 page drawn, from the notebook's answer, so once the notebook answers the stale copy is never shown;
@@ -662,9 +679,22 @@ Nothing in it edits, removes, reorders, extracts or files an exchange, and nothi
   into a note makes the same blocks with everything they hold (a diagram's title and engine
   included), and pasting it anywhere else gives their markdown; a copy of prose alone is its
   markdown. Retry is offered on the answer of an exchange whose job
-  failed or timed out, and asks it again. A block of an answer whose own job
-  failed or timed out shows its own Retry, which runs that block's job again
-  (*An ELEMENT raises no menu of its own*, below); a block of a question shows none.
+  failed, timed out or was stopped, and asks it again. Only the chat's last exchange can be asked
+  again (Go refuses any other): each answer draws its Retry from its own state, and one rule of the
+  thread's stylesheet (`ChatThreadSurface.EARLIER_RETRY`) hides it on every answer but the last
+  child of the column, which is always the last exchange's answer, since a day separator only ever
+  precedes a message. Nothing is stored or redrawn when a later exchange arrives. A block of an
+  answer whose own job failed, timed out or was stopped shows its own Retry, which runs that
+  block's job again (*An ELEMENT raises no menu of its own*, below), on every exchange; a block of
+  a question shows none.
+- **Stop.** While an exchange's job runs (`DISPATCHED`, not given up on) its answer shows **Stop**
+  beside the pending slot: the same control as an ai-block's, a square stop icon named "Stop", on
+  the face of the answer's Retry. A batch of questions runs
+  under its last exchange, the only one `DISPATCHED`, so Stop is there. Pressing it stops the job
+  (`StopBlockJob` on the lens host's editor); once its run has ended the exchange settles `STOPPED`, keeping what its answer
+  holds (nothing the run writes after the press lands), and says
+  "Stopped." with Retry in the neutral look of the row, not an error's. A queued exchange
+  (`PENDING`) offers no Stop.
 - **Quote.** Quote on a message is an action, and every press is a quote: it quotes the text
   selected inside that message when the selection lies within it, otherwise its opening (about
   200 characters, cut on a word boundary). The lens raises the `quote` surface intent carrying the
@@ -970,12 +1000,14 @@ outline already marks one.
    because a reference the question names is either an attachment, which the
    footer shows, or a target, which is pointing and has no entry of its own.
    What opening means is decided by ONE rule, off the block's single address:
-   - points (`uri`) → the container, via `window.sieveWorkspace.openAddress`
-     (`MentionService.resolve` → the Router) — the same path ai-block chips take.
-   - holds (`src`) → the `sieve:attachment-open-asset` INTENT on `document`,
-     answered on desktop by revealing the document directory in the OS file
-     manager. The renderer names no mechanism, so a hosted build answers the
-     same gesture differently without the block changing.
+   whether the block points at something or holds a file, its address goes to
+   the lens host's `tabs.open` (the workspace's `openAddress` → the bound
+   desktop's `Open`, which resolves it through the Router and decides what
+   opening it is: a container's tab, a held file with the system's handler, a
+   web page in the browser) — the same path ai-block chips take. The renderer
+   names no mechanism and the lens never parses the address. A held file's
+   context menu also offers Show in Files and Export, the desktop's `reveal`
+   and `export`.
 
    The chevron ON the chip is not an open gesture: it reveals `summary` in
    place, and it swallows the double click that lands on it. Reading the asset
@@ -998,7 +1030,8 @@ Mechanism (no replace op, no backend emptiness-sniffing): at COMMIT time the
 frontend deletes the paragraph as an ordinary tracked prose edit (the same
 delete-block op a backspace emits), flushes the block-sync so Go's shadow
 applies the delete first, then sends create-block at the freed index — two
-existing primitives, ordered on one socket. Capture-time never consumes: a
+existing primitives, run in order on the container's one call chain (a call to
+Go for a container runs only after the one before it has settled). Capture-time never consumes: a
 cancelled dialog must not eat the blank line (known gap: the async image-upload
 dialog path commits outside the editor and does not consume — acceptable).
 
@@ -1057,8 +1090,8 @@ for every target kind:
 
 Mechanism — **no new server operation**: the two deletes are ordinary TRACKED
 prose edits (the same undo sanctity as the empty-paragraph consume above), the
-block-sync is flushed so Go's shadow applies them before the create arrives on
-the same socket, and the create is the existing additive `extract` at the freed
+block-sync is flushed so Go's shadow applies them before the create, which runs
+after them on the container's call chain, and the create is the existing additive `extract` at the freed
 index. `NoteEditor.extract` owns it (`sourceRange` ⇒ `#consumeSourceRange`);
 the MENU keeps the user-facing verb it was offered ("Convert to …") — which wire
 op carries it is not the user's concern. This is the frontend twin of Go's
@@ -1078,8 +1111,8 @@ node (keeping the holder's id), the node (a new id) and the part after (a new id
 an empty part dropped. The lift is one TRACKED prose edit, flushed before the
 transform, and the transform names the lifted node, so only it is replaced. The
 transform is sent only once the container holds the lifted node (Go's echo of its
-create, a round trip after the flush; the provider drops a verb naming a block it
-does not hold); if that echo never comes, no transform is sent and the split
+create, a round trip after the flush; Go refuses a call naming a block it does
+not hold); if that echo never comes, no transform is sent and the split
 stays. Undo is two steps: the conversion, then the split. `NoteEditor.extract`
 owns it (`sourcePos` ⇒ `#liftToBlock`, then `#whenHeld`).
 
@@ -1161,7 +1194,7 @@ plugin, and would answer before the policy's.
 | Anywhere | `sieve/slice` (>1) | Go paste-slice reconstructs blocks — whether `getData` answers it or WebKitGTK delivers it only among the clipboard's string items |
 | Anywhere | `sieve/<kind>` (a single block) | The kind's own processor rebuilds it from that view (`FirstPasteMatch` pass 1), never by detecting what its text looks like. The copy is a NEW block: a kind whose job OUTPUT is its own — a diagram's render, a smart-card's fetched image — drops that output so the copy produces its own, rather than reading an asset stored under the original block's id. |
 | Anywhere | ```` ```ai-block ```` fence | ai-block re-import |
-| Anywhere | a `text/uri-list` of `file:` URIs (a file-manager COPY) | Forwarded verbatim as a `native-drop` paste and read by Go — the same ingestion a desktop drag takes, at the CARET index rather than a drop coordinate. |
+| Anywhere | a `text/uri-list` of `file:` URIs (a file-manager COPY) | A `native-clipboard` paste: Go reads the OS clipboard itself, at the CARET index. A paste never reads a file a pasted text view names, and never takes the drop bucket. |
 | Anywhere | **nothing at all** (see below) | `native-clipboard`: Go reads the OS clipboard itself. |
 | Read-only region: a body inside a kind declaring `readOnlyText` or `caretStop: true` (log, web-clip, ai-block) | anything | consumed by the region's node view; Go is never asked. |
 | A smart-pasted block | **Undo Smart Paste** (its context menu) | the pasted text back verbatim, as one prose paragraph in the block's place: a hard break per line, a blank line kept as an empty line, every markdown-significant character escaped so nothing is read as markdown (`__init__` stays `__init__`), and indentation and runs of spaces kept as no-break spaces (a tab as four). |
@@ -1198,22 +1231,21 @@ the window takes a file drop natively: the app (`App.filesDropped`, on Wails'
 (`nativedrop.Default`) and tells the page `app:files-dropped` with the point it
 landed at, which the workspace hands to the active editor's `placeFileDrop`.
 The surface resolves that point to an index exactly as it resolves a DOM
-drop's, takes the drop cursor down, and sends a `native-drop` frame carrying
+drop's, takes the drop cursor down, and makes a `native-drop` paste carrying
 ONLY the index: "there was a drop at this position — take it from the bucket
 and place it here". With WebKitGTK 6 the page never receives the DOM `drop` of
 a file drag at all. Where a platform delivers it as well, a DOM drop whose
 `DataTransfer` carries `Files` is claimed and places nothing, while the editor's
 host delivers file drops (`fileDropsArriveNatively`): one gesture is one
 placement, and the bucket is redeemed once. Multi-file drags are one event, one
-frame, several blocks in drag order.
+paste, several blocks in drag order.
 
 | Drop | Outcome |
 |---|---|
-| Any external file drag, any source app | Claimed; placed at the point the app tells of; `native-drop` frame with the index only; **Go redeems the bucket** and ingests — one block per file, the registry picking each kind as for any paste. |
-| External text or link drag | Claimed, and the bucket holds no file — nothing happens. External text/link drag-in is NOT a supported gesture (copy-paste covers it); WebKitGTK never let the page read these anyway. |
+| Any external file drag, any source app | Claimed; placed at the point the app tells of; `native-drop` paste with the index only; **Go redeems the bucket** and ingests — one block per file, the registry picking each kind as for any paste. |
+| External text or link drag | Claimed. With no file in the bucket, Go reads the files the text the page could read names — `file:` URIs and bare absolute paths, each kept only when it is a regular file on disk — and otherwise pastes that text as a paste of it would be. WebKitGTK often lets the page read nothing of these, and then nothing happens. |
 | A row dragged from the Assets tab (`application/x-sieve-asset`, carrying the row's paste entries) | Claimed. While it is over the editor, an insertion line (a widget decoration) marks the top-level block boundary nearest the pointer — the half of the block under it picks before or after — and the stock drop cursor is hidden. The drop sends the row's entries as a `place` paste — matched like `smart`, sharing rather than copying a file a block already holds, and never marked a smart paste — anchored after the boundary's block; it never lands inside a block and never consumes an empty paragraph. |
 | Internal PM drag (`slice`/`moved` set) | Not claimed — PM handles it natively (block reorder, moved selections). |
-| Into a prompt pseudo-document | Not claimed — a prompt is a plain file with no block tree. |
 
 An external file drop's placement follows the block-insertion rule above, at
 the DROP coordinate rather than the caret: the index is PEEKED (side-effect-free) before the round trip and
@@ -1334,39 +1366,40 @@ Consequences:
 
 ### Menu accelerator table
 
+An item that only writes the session or the settings, and About and Quit, act in Go (`app.go`); every other item raises the `MenuCommand` event, whose `MenuVerb` the page's `MenuCommands` (`shell/menu-commands.js`) maps to the action below.
+
 | Chord | Menu item | Action |
 |---|---|---|
-| Mod+N | File › New Note | `htmx.ajax` POST `/api/note/new` |
-| Mod+Shift+N | File › New Chat | `window.sieveWorkspace?.newChat()`, which POSTs `/api/chat` |
+| Mod+N | File › New Note | `window.sieveWorkspace.newNote()`, which calls the bound `Editor.NewContainer('buffer')` and opens the buffer |
+| Mod+Shift+N | File › New Chat | `window.sieveWorkspace?.newChat()`, which calls the bound `Editor.NewContainer('chat')` and opens the chat |
 | Mod+S | File › Save | `window.sieveWorkspace?.activeTab?.editor?.flushSave()` |
-| Mod+W | File › Close Tab | `htmx.ajax` POST `/api/tabs/close/{id}` |
+| Mod+W | File › Close Tab | `window.sieveWorkspace.closeActiveTab()`, which calls the bound `Editor.CloseTabs` |
 | (menu-click only) | File › Export › Clipboard (Markdown) | `window.sieveWorkspace?.copyDocumentAs('markdown')` |
 | (menu-click only) | File › Export › Clipboard (Confluence Data Center storage) | `window.sieveWorkspace?.copyDocumentAs('confluence')` |
 | (menu-click only) | File › Export › Clipboard (Confluence Cloud storage, experimental) | `window.sieveWorkspace?.copyDocumentAs('confluence-cloud')` |
-| Mod+Shift+O | File › Open Library… | `window.sieveSelectLibrary()` |
+| Mod+Shift+O | File › Open Library… | `LibraryActions.open()`: the bound desktop's `ChooseDirectory`, then the bound library's `OpenLibrary` |
 | Mod+, | File › Settings/Preferences | open settings dialog |
 | Mod+Q | File › Quit (non-Mac) | `wailsruntime.Quit` |
-| Mod+Alt+S | View › Toggle Sidebar | `htmx.ajax` POST `/api/session/toggle/sidebar` |
-| Mod+Alt+I | View › Toggle Meta Panel | `htmx.ajax` POST `/api/session/toggle/meta` |
-| (menu-click only) | View › Toggle Prompts | `htmx.ajax` POST `/api/session/toggle/prompts` |
-| (menu-click only) | View › Toggle Line Numbers | `htmx.ajax` POST `/api/session/toggle/linenumbers` |
+| Mod+Alt+S | View › Toggle Sidebar | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
+| Mod+Alt+I | View › Toggle Meta Panel | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
+| (menu-click only) | View › Toggle Line Numbers | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
 | Mod+Alt+M | View › Toggle Editor Mode | `window.sieveWorkspace?.activeTab?.editor?.toggleMode()` |
 | Mod+F | Edit › Find › Find and Replace… (mac: Find › …) | `window.sieveWorkspace?.toggleFind()` |
 | F3 (non-mac) | Edit › Find › Find Next | `window.sieveWorkspace?.findNext()` |
 | Mod+G (mac) | Find › Find Next | `window.sieveWorkspace?.findNext()` |
 | Shift+F3 (non-mac) | Edit › Find › Find Previous | `window.sieveWorkspace?.findPrev()` |
 | Mod+Shift+G (mac) | Find › Find Previous | `window.sieveWorkspace?.findPrev()` |
-| Mod+Shift+F | Edit › Find › Find in Notes… (mac: Find › …) | `window.sieveSidebarSearch()` |
+| Mod+Shift+F | Edit › Find › Find in Notes… (mac: Find › …) | `window.sieveWorkspace.findInNotes()` |
 | Mod+Alt+J | View › Toggle AI Blocks | `window.sieveWorkspace?.activeTab?.editor?.toggleAiBlocks()` |
 | Mod+Alt+P | View › Toggle Presentation Mode | `window.sieveWorkspace?.togglePresentation()` |
 | Mod+P | View › Quick Switcher | open quick-switcher dialog |
-| Mod+Alt+B | View › Show Toolbar | `htmx.ajax` POST `/api/session/toggle/toolbar` |
-| Mod+= | View › Increase Editor Font | `htmx.ajax` POST `/api/settings/editor-scale/step?dir=up` |
-| Mod+- | View › Decrease Editor Font | `htmx.ajax` POST `/api/settings/editor-scale/step?dir=down` |
-| Mod+0 | View › Reset Editor Font | `htmx.ajax` POST `/api/settings/editor-scale/step?dir=reset` |
-| Mod+Shift+M | Tools › Smart Metadata | `window.SieveAI.smartMetadata()` |
-| Mod+Shift+E | Tools › Smart File | `window.SieveAI.smartFile()` |
-| Mod+Shift+Return | Tools › Keep & Smart File | `window.SieveAI.keepAndSmartFile()` |
+| Mod+Alt+B | View › Show Toolbar | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
+| Mod+= | View › Increase Editor Font | Go: `StateService.UpdateSettings`, `StepEditorScale` |
+| Mod+- | View › Decrease Editor Font | Go: `StateService.UpdateSettings`, `StepEditorScale` |
+| Mod+0 | View › Reset Editor Font | Go: `StateService.UpdateSettings`, `StepEditorScale` |
+| Mod+Shift+M | Tools › Smart Metadata | `Workspace.fileContainer('metadata')` |
+| Mod+Shift+E | Tools › Smart File | `Workspace.fileContainer('file')` |
+| Mod+Shift+Return | Tools › Keep & Smart File | `Workspace.fileContainer('keep-and-file')` |
 | Mod+Shift+W | Tools › Insert WebClip | `window.sieveWorkspace?.openWebClipDialog()` |
 | Mod+Shift+L | Tools › Insert URL Card | `window.sieveWorkspace?.openUrlCardDialog()` |
 | Mod+Shift+D | Tools › Insert Diagram | `window.sieveWorkspace?.activeTab?.editor?.createBlock('diagram', {})` |
@@ -1389,7 +1422,7 @@ Editor-owned caret chords (NOT in the menu, and NOT visible to
 
 | Chord | Action | Bound in |
 |---|---|---|
-| Mod+Shift+X | Explain block (generate tier) | `lens/extensions.js` (`AiShortcuts`) |
+| Mod+Shift+X | Explain block (generate tier): the mounted lens's `explain`; a lens without one (the composer) explains nothing | `lens/extensions.js` (`AiShortcuts`) |
 | Mod+K | edit/create a link | `lens/document-editor/interaction-policy.js` |
 | Mod+Alt+E | expand the block into the lightbox (appearance tier) | `interaction-policy.js`, plus a render-mode diagram's own listener |
 | Mod+A | select the caret's scope, escalating (see *Key matrix*) | `interaction-policy.js`, called pre-core from `wysiwyg-surface.js`; the document rung is PM's own `baseKeymap` |
@@ -1521,10 +1554,11 @@ framework decision taken once, at the NodeView factory, from the node's position
 no kind opts in or out of it.
 
 **A failed element of an answer shows one Retry.** While an element's own job has
-failed or timed out (`ERROR`, `TIMEOUT`), the view composing it places one small
-Retry control with it ("This block failed." / "This block timed out.", then
-**Retry**), and takes it away once the element is no longer failed. Pressing it
-runs that element's job again, through the block holding it. It is placed
+failed, timed out or been stopped (`ERROR`, `TIMEOUT`, `STOPPED`), the view composing it places one small
+Retry control with it ("This block failed." / "This block timed out." / "This block was stopped.",
+then **Retry**), and takes it away once the element is no longer unfinished. Pressing it
+runs that element's own job again (`RetryBlockJob` on the lens host's editor, naming the
+container and the element; Go finds the element inside the block holding it). It is placed
 kind-blind, by the composer (the NodeView factory here, `BlockRecordView` in the
 chat), except that a kind drawing a Retry of its own (a web clip) keeps its own
 and gets no second one. A question's elements are a record of what was asked and
@@ -1558,10 +1592,10 @@ the page's own drawing names the page alone. An element held this way offers no 
 The element section ends with the element's **run-again item**, by the one rule a
 block's own menu follows, whatever its kind: the kind's own `retryItem` when it has
 one, else **Retry** while the element's job failed or is stale and **Replay** once
-it is `COMPLETE`; nothing while it runs. Retry and Replay run that element's job
-again through the block holding it (`requestRetryHeld(host, element)`); Go runs a
-finished element again as it does a finished block. A mount whose provider has no
-`requestRetryHeld` offers none. An element with no extraction offer but a run-again
+it is `COMPLETE`; nothing while it runs. Retry and Replay run that element's own job
+again (`RetryBlockJob(container, element)` on the lens host's editor); Go runs a
+finished element again as it does a finished block. A host with no editor (a draft's)
+offers no run-again item, to an element or to the block holding it. An element with no extraction offer but a run-again
 item still gets its section, headed and holding that item alone; one with neither
 gets none. Only an element of the ANSWER is named this way: a question's elements
 are drawn in the host's title, outside its content, so a right-click there names the
@@ -1612,7 +1646,7 @@ only three:
 | Gate | Read | Effect |
 |---|---|---|
 | capability | the lens's published spec (`blocks`) | a verb that MAKES a block — Ask AI, Explain, `==` Highlight Target — is absent where none can be made |
-| provider shape | `typeof provider.detectExtractions` | Extract / Transform / Embed-in-Document are absent for a container that describes no extractions |
+| lens host | the lens host's `editor` (`DetectExtractions`) | Extract / Transform / Embed-in-Document are absent where the host carries no editor (a draft's) |
 | data | what the caret is actually in or on | the table, fence and attachment sections appear only over their subject |
 
 `==` is gated with Ask AI deliberately: it names an ask TARGET, so it means
@@ -1828,14 +1862,14 @@ reference is still not drawn there and shows only as its footer chip. A quote is
 the arrows select it as one stop, Backspace or Delete on it removes it as any block of the draft is
 removed, and its text cannot be edited (to quote less, select less). Double-click opens what it
 quotes, seeking there the text it quotes, exactly as a quote double-clicked in a chat's thread does
-(`window.sieveWorkspace.openAddress(uri, seek)`; the chat lens's *Taken to an exchange*). The harvest carries every quote in place, in order, with its attrs; the question as asked
+(the workspace's `openAddress(uri, seek)`; the chat lens's *Taken to an exchange*). The harvest carries every quote in place, in order, with its attrs; the question as asked
 draws them where they were written.
 
 ### A pasted image in the draft
 
 **A pasted image is a smart-image block of the draft.** A paste the draft's container cannot
 place (an image, or a clipboard the page reads as empty) is built by Go as a note's paste builds
-it (`draft-paste`): a smart-image whose bytes are an asset of the container being asked, COMPLETE,
+it (the bound `DraftPaste`): a smart-image whose bytes are an asset of the container being asked, COMPLETE,
 since no job runs on a draft. It goes into the draft where a quote would, after the block the
 caret is in, several in paste order. It is a block like any other: the arrows select it as one
 stop, Backspace or Delete removes it, undo puts it back, and its size can be set in the draft and
@@ -2015,8 +2049,8 @@ The picker offers three kinds of entry, each declared where its capability lives
 | Entry | Declared by | Accepting it |
 |---|---|---|
 | Code, Diagram, Log | the renderer class, as `static insertSpec()` | the token is deleted and the server creates an empty block of that kind |
-| Web Clip | the workspace, which owns the URL dialog | the token is deleted, then the dialog opens |
-| Attach File | the workspace, fronting the toolbar's own attach flow | the token is deleted, then the anchor is captured and the OS file picker opens — the paste pipeline decides the block, exactly as it does for the toolbar button |
+| Web Clip | the document lens (`NoteEditor.insertVerbs`), its own `insertWebClip`, which owns the URL dialog | the token is deleted, then the dialog opens |
+| Attach File | the document lens (`NoteEditor.insertVerbs`), its own `attachFile` — the verb its toolbar button runs | the token is deleted, then the anchor is captured and the host's `desktop.PickFile` opens the native file chooser; the chosen file is pasted through the lens's paste, on its host's editor, after the anchor, and the paste pipeline decides the block |
 | Table, Quote, Divider | the WYSIWYG surface, as class-level presets — the toolbar's native insert group, offered through a second door | the token is deleted, then the surface runs the toolbar's own command (`insertTable`, `toggleBlockquote`, `setHorizontalRule`) |
 | Slide marker | the WYSIWYG surface, a class-level preset (`{slide`) | the token is deleted, then the surface inserts a `slideMarker` node at the caret |
 | Fence | the WYSIWYG surface, as a class-level preset — a NATIVE code block, distinct from the Sieve Code block above it | the token is deleted, then the surface runs `setCodeBlock`, tagged with the token's argument as `language` when one was typed (`{fence=go`), untagged otherwise |
@@ -2151,7 +2185,7 @@ writes none; the markdown export keeps `<!-- SLIDE MARKER -->`, which renders as
 | Gesture | Result |
 |---|---|
 | Mod+Alt+P / View › Toggle Presentation Mode | enters or leaves Presentation Mode — the only ways out, since the tab bar is hidden; there is no Esc binding |
-| Toggle in a prompt, or a document with no markers | nothing happens and nothing is sent |
+| Toggle in a container that is no document, or a document with no markers | nothing happens and nothing is sent |
 | PageDown / Mod+ArrowDown while presenting | caret to the first position of the next slide; on the last slide, swallowed |
 | PageUp / Mod+ArrowUp while presenting | caret to the first position of the previous slide; on the first slide, swallowed |
 | Mod+Home / Mod+End while presenting | caret to the first position of the first / last slide; a bare Home/End still moves along the line |

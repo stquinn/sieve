@@ -31,7 +31,7 @@ func newSearchedDocumentService(t *testing.T, given givenTexts) (*DocumentServic
 		t.Fatalf("NewFileStore: %v", err)
 	}
 	format := &countingFormat{DocumentFormat: given}
-	ds, err := NewDocumentService(fs, format)
+	ds, err := NewDocumentService(fs, format, nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -105,10 +105,8 @@ func seedBlockIn(t *testing.T, fs *filestore.FileStore, cat store.Category, key 
 // and files it into the library.
 func seedFiledNote(t *testing.T, ds *DocumentService, title, folder string, tags []string, summary, body string) domain.Document {
 	t.Helper()
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	doc := newBuffer(t, ds)
+	var err error
 	doc.SetBody([]byte(body))
 	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save buffer: %v", err)
@@ -129,10 +127,7 @@ func TestDocumentService_FilePromotesBufferAndAssets(t *testing.T) {
 	ds, fs := newTestDocumentService(t)
 
 	// 1. Create a new buffer
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("Failed to create new buffer: %v", err)
-	}
+	doc := newBuffer(t, ds)
 
 	// 2. Attach an asset to the buffer via the FileStore
 	// We need to simulate what AssetService does
@@ -204,10 +199,7 @@ func TestDocumentService_FilePromotesBufferAndAssets(t *testing.T) {
 func TestDocumentService_ConcurrentWritesKeepEachField(t *testing.T) {
 	ds, _ := newTestDocumentService(t)
 	for i := range 50 {
-		doc, err := ds.New()
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
+		doc := newBuffer(t, ds)
 		uuid, name, body := doc.UUID(), fmt.Sprintf("Named %d", i), fmt.Sprintf("body %d", i)
 		loaded, err := ds.LoadByUUID(uuid)
 		if err != nil {
@@ -250,10 +242,8 @@ func TestDocumentService_ConcurrentWritesKeepEachField(t *testing.T) {
 // tags Smart Metadata gives it.
 func seedBuffer(t *testing.T, ds *DocumentService, title, summary string, tags []string, body string) domain.Document {
 	t.Helper()
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	doc := newBuffer(t, ds)
+	var err error
 	doc.SetBody([]byte(body))
 	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save buffer: %v", err)
@@ -263,6 +253,18 @@ func seedBuffer(t *testing.T, ds *DocumentService, title, summary string, tags [
 		t.Fatalf("UpdateAiMetadata: %v", err)
 	}
 	return doc
+}
+
+// A user intent for a uuid that names no document is refused, and stores nothing.
+func TestDocumentService_SetUserIntentRefusesAnUnknownDocument(t *testing.T) {
+	ds, _ := newTestDocumentService(t)
+	ghost := "019ff000-0000-7000-8000-00000000dead"
+	if doc, err := ds.SetUserIntent(ghost, "keep"); err == nil || doc != nil {
+		t.Errorf("SetUserIntent(ghost) = %v, %v; want an error", doc, err)
+	}
+	if _, err := ds.LoadByUUID(ghost); err == nil {
+		t.Error("the refused intent stored a document")
+	}
 }
 
 // Search answers every document, note or buffer, on all four fields, under the
@@ -444,7 +446,7 @@ func TestDocumentService_DeleteDropsHeldTexts(t *testing.T) {
 		name   string
 		delete func(ds *DocumentService, doc domain.Document) error
 	}{
-		{"Delete", func(ds *DocumentService, doc domain.Document) error { return ds.Delete(doc) }},
+		{"Delete", func(ds *DocumentService, doc domain.Document) error { return ds.Delete(doc.UUID()) }},
 		{"DeleteFolder", func(ds *DocumentService, _ domain.Document) error {
 			_, err := ds.DeleteFolder("doomed")
 			return err
@@ -672,7 +674,7 @@ func TestDocumentService_RefusesABlockInEveryCategory(t *testing.T) {
 			}
 			walk(entries)
 
-			buffer, err := ds.New()
+			buffer, err := ds.New(domain.KindBuffer)
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
@@ -703,7 +705,7 @@ func TestDocumentService_BuffersAreOldestCreatedFirst(t *testing.T) {
 			ds, fs := newTestDocumentService(t)
 			var uuids []string
 			for i, created := range tc.created {
-				doc, err := ds.New()
+				doc, err := ds.New(domain.KindBuffer)
 				if err != nil {
 					t.Fatalf("New: %v", err)
 				}
@@ -742,4 +744,14 @@ func TestDocumentService_BuffersAreOldestCreatedFirst(t *testing.T) {
 			}
 		})
 	}
+}
+
+// newBuffer is a new, empty buffer made through ds.
+func newBuffer(t testing.TB, ds *DocumentService) domain.Document {
+	t.Helper()
+	made, err := ds.New(domain.KindBuffer)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return made.(domain.Document)
 }

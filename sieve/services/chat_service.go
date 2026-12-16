@@ -31,51 +31,47 @@ type ChatFormat interface {
 }
 
 // ChatService owns every store.TypeChat storable: it is to a domain.Chat what
-// NotebookService is to a domain.Notebook. Every chat lives in
+// notebook.NotebookService is to a domain.Notebook. Every chat lives in
 // domain.Chats, in a directory of its own that holds its files. It is their one
-// writer, and tells its ContainerEvents of each write: a Save as saved, and as
-// updated too when the chat is called something else after it; a .meta write
-// and a create as updated; a delete as deleted.
+// writer, and tells Go each write (ContainerEvents) inside it, so the writes of
+// one chat are told in the order they were made: a Save as ContentWritten, and
+// as MetaChanged too when the chat is called something else after it; a .meta
+// write as MetaChanged; a create as Created; a delete, once made, as Deleted.
 type ChatService struct {
 	store  store.Store
 	format ChatFormat
 	events ContainerEvents
-	// writes is held while Save or editMeta reads a chat's stored .meta and writes
-	// it.
+	// writes is held while Save or editMeta reads a chat's stored .meta, writes
+	// it and tells the write.
 	writes sync.Mutex
 }
 
-// NewChatService prepares the Chats category and builds the service.
-func NewChatService(st store.Store, format ChatFormat) (*ChatService, error) {
+// NewChatService prepares the Chats category and builds the service, which
+// publishes its writes to events; nil publishes none.
+func NewChatService(st store.Store, format ChatFormat, events domain.EventPublisher) (*ChatService, error) {
 	if err := st.PrepareCategory(domain.Chats); err != nil {
 		return nil, err
 	}
-	return &ChatService{store: st, format: format, events: silentEvents{}}, nil
+	return &ChatService{store: st, format: format, events: NewContainerEvents(events)}, nil
 }
 
-// SetEvents registers who hears each write; nil hears nothing. It must be called
-// before the service is shared: the field is read without a lock.
-func (s *ChatService) SetEvents(events ContainerEvents) {
-	if events == nil {
-		events = silentEvents{}
-	}
-	s.events = events
+func (s *ChatService) StoreChanged(change store.Change, c domain.Container) {
+	s.events.StoreChanged(change, c)
 }
 
-// Create makes a new chat with no exchanges. A title, trimmed, is a name given by
-// hand, as Rename gives one; "" leaves the chat to be called by its first
+// New makes a new chat (domain.ChatKind) with no exchanges, called by its first
 // question until it is described. Its uuid is minted here and names its
-// directory.
-func (s *ChatService) Create(title string) (*domain.Chat, error) {
+// directory. Any other kind is ErrNotMadeHere.
+func (s *ChatService) New(kind domain.ContainerKind) (domain.Container, error) {
+	if kind != domain.ChatKind {
+		return nil, fmt.Errorf("%w: %q is not a chat", ErrNotMadeHere, kind)
+	}
 	id := ident.New()
 	body, err := s.format.Encode(nil)
 	if err != nil {
 		return nil, fmt.Errorf("chat: create: %w", err)
 	}
 	meta := map[string]string{"uuid": id}
-	if title = strings.TrimSpace(title); title != "" {
-		meta["display_name"], meta[domain.MetaKeyNamedBy] = title, domain.MetaNamedByHand
-	}
 	ms, err := s.store.CreateTyped(domain.Chats, id, store.TypeChat, meta, body)
 	if err != nil {
 		return nil, fmt.Errorf("chat: create: %w", err)
@@ -84,7 +80,7 @@ func (s *ChatService) Create(title string) (*domain.Chat, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.events.ContainerUpdated(id, domain.ChangeMeta, true)
+	s.events.Created(chat)
 	return chat, nil
 }
 
@@ -190,32 +186,18 @@ func (s *ChatService) stored(uuid string) (store.MetaStorable, error) {
 // written is the chat's .meta as stored now, so what a .meta verb wrote after c
 // was loaded is kept, and c's own .meta gives only the version it was loaded at.
 // It returns the new chat; c is stale. store.ErrStaleStorable is surfaced.
-// Nothing is written when an exchange is refused by the format.
+// Nothing is written when an exchange is refused by the format. The write is
+// told inside it, as ContentWritten, and as MetaChanged too when the chat is
+// called something else after it.
 func (s *ChatService) Save(c *domain.Chat) (*domain.Chat, error) {
-	chat, saved, renamed, err := s.save(c)
-	if err != nil {
-		return nil, err
-	}
-	if saved {
-		s.events.ContainerUpdated(chat.UUID(), domain.ChangeState, false)
-	}
-	if renamed {
-		s.events.ContainerUpdated(chat.UUID(), domain.ChangeMeta, false)
-	}
-	return chat, nil
-}
-
-// save is Save without telling anyone: saved is the content written, renamed
-// the chat called something else after it.
-func (s *ChatService) save(c *domain.Chat) (chat *domain.Chat, saved, renamed bool, err error) {
 	body, err := s.format.Encode(c.Exchanges())
 	if err != nil {
-		return nil, false, false, fmt.Errorf("chat %s: save: %w", c.UUID(), err)
+		return nil, fmt.Errorf("chat %s: save: %w", c.UUID(), err)
 	}
 	s.writes.Lock()
 	defer s.writes.Unlock()
 	ms := c.Storable()
-	was, calledBefore := storedContainer{}.version(ms), ""
+	was, calledBefore := domain.NewDocumentMeta(ms.Meta(), ms.SetMeta).Version(), ""
 	if stored, err := s.stored(c.UUID()); err == nil {
 		if before, err := s.open(stored); err == nil {
 			calledBefore = before.Name()
@@ -227,16 +209,23 @@ func (s *ChatService) save(c *domain.Chat) (chat *domain.Chat, saved, renamed bo
 	ms.SetBody(body)
 	written, err := s.store.Save(ms)
 	if err != nil {
-		return nil, false, false, fmt.Errorf("chat %s: save: %w", c.UUID(), err)
+		return nil, fmt.Errorf("chat %s: save: %w", c.UUID(), err)
 	}
 	writtenMS, ok := written.(store.MetaStorable)
 	if !ok {
-		return nil, false, false, fmt.Errorf("chat %s: save: not MetaStorable", c.UUID())
+		return nil, fmt.Errorf("chat %s: save: not MetaStorable", c.UUID())
 	}
-	if chat, err = s.open(writtenMS); err != nil {
-		return nil, false, false, err
+	chat, err := s.open(writtenMS)
+	if err != nil {
+		return nil, err
 	}
-	return chat, chat.Version() != was, chat.Name() != calledBefore, nil
+	if chat.Version() != was {
+		s.events.ContentWritten(chat)
+	}
+	if chat.Name() != calledBefore {
+		s.events.MetaChanged(chat)
+	}
+	return chat, nil
 }
 
 // editMeta applies edit to the .meta of chat uuid as it is stored now and writes
@@ -245,7 +234,7 @@ func (s *ChatService) save(c *domain.Chat) (chat *domain.Chat, saved, renamed bo
 // from the stored .meta, so neither loses what the other wrote. edit must not
 // set the keys the store writes. Every .meta verb is built on it. It returns the
 // chat as stored after the write; a uuid naming no chat is domain.ErrNotChat. It
-// is told as updated.
+// is told as MetaChanged.
 func (s *ChatService) editMeta(uuid string, edit func(domain.DocumentMeta)) (*domain.Chat, error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()
@@ -264,7 +253,7 @@ func (s *ChatService) editMeta(uuid string, edit func(domain.DocumentMeta)) (*do
 	if err != nil {
 		return nil, err
 	}
-	s.events.ContainerUpdated(uuid, domain.ChangeMeta, false)
+	s.events.MetaChanged(chat)
 	return chat, nil
 }
 
@@ -283,9 +272,9 @@ func (s *ChatService) Describe(uuid string, d domain.NoteMetadata, answered int)
 // naming back: the chat is called by the opening words of its first question and
 // counts as never described, so it is described when next due. It returns the
 // chat as stored after the write.
-func (s *ChatService) Rename(uuid, name string) (*domain.Chat, error) {
+func (s *ChatService) Rename(uuid, name string) (domain.Container, error) {
 	name = strings.TrimSpace(name)
-	return s.editMeta(uuid, func(m domain.DocumentMeta) {
+	chat, err := s.editMeta(uuid, func(m domain.DocumentMeta) {
 		m.SetDisplayName(name)
 		all := m.All()
 		if name != "" {
@@ -295,14 +284,27 @@ func (s *ChatService) Rename(uuid, name string) (*domain.Chat, error) {
 		delete(all, domain.MetaKeyNamedBy)
 		delete(all, domain.MetaKeyDescribed)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return chat, nil
 }
 
-// Delete removes the chat's directory and every file in it.
-func (s *ChatService) Delete(c *domain.Chat) error {
-	if err := s.store.Delete(c.Storable()); err != nil {
+// Delete removes chat uuid's directory and every file in it. It runs apart from
+// every write, so a write that started first finishes before the chat goes and
+// one that starts after finds no chat. A uuid naming no chat is
+// domain.ErrNotChat.
+func (s *ChatService) Delete(uuid string) error {
+	s.writes.Lock()
+	ms, err := s.stored(uuid)
+	if err == nil {
+		err = s.store.Delete(ms)
+	}
+	s.writes.Unlock()
+	if err != nil {
 		return err
 	}
-	s.events.ContainerDeleted(c.UUID(), domain.ChatKind)
+	s.events.Deleted(uuid, domain.ChatKind)
 	return nil
 }
 
@@ -390,6 +392,15 @@ func (s *ChatService) Search(c domain.SearchCriteria) ([]domain.Candidate, error
 		out = append(out, candidate)
 	}
 	return out, nil
+}
+
+// OpenStored is open, as the ContainerService contract has it.
+func (s *ChatService) OpenStored(ms store.MetaStorable) (domain.Container, error) {
+	chat, err := s.open(ms)
+	if err != nil {
+		return nil, err
+	}
+	return chat, nil
 }
 
 // open reads the exchanges out of a type: chat storable's body and pairs the two.

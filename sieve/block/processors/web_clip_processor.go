@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 	"strings"
 	"time"
 )
@@ -69,7 +70,7 @@ func (p *WebClipBlockProcessor) InitAttrs(id string, overrides map[string]interf
 		"page":              "",
 		"title":             "",
 		"mode":              "fetch",
-		"status":            block.BlockStatusPending,
+		"status":            string(domain.BlockStatusPending),
 		"model":             "",
 		"createdAt":         time.Now().UTC().Format(time.RFC3339),
 		"completedAt":       "",
@@ -112,7 +113,7 @@ func (p *WebClipBlockProcessor) AllowSelfExtraction() bool {
 func (p *WebClipBlockProcessor) Transform(entries []block.ContentEntry, uuid, blockID string, action block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			return e.AsAttrsForNewBlock(p, uuid)
+			return e.AsAttrsForNewBlock(p)
 		}
 		l := e.Link()
 		if l.IsZero() {
@@ -205,7 +206,7 @@ func (p *WebClipBlockProcessor) DescribeJob(jctx block.JobContext) *block.Proces
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    p.webClipLabel(blk),
-		Work: func() (any, error) {
+		Job: services.NewJob(jctx.JobID, func() (any, error) {
 			if p.svc.AI == nil {
 				return nil, fmt.Errorf("webclip job failed: AI service is unavailable")
 			}
@@ -218,10 +219,10 @@ func (p *WebClipBlockProcessor) DescribeJob(jctx block.JobContext) *block.Proces
 				content: content,
 				page:    p.svc.Assets.PageAssetAddress(uuid, source),
 			}, nil
-		},
+		}),
 		Apply: func(result any, b *domain.SieveBlock) {
 			res := result.(webClipResult)
-			b.Attrs["status"] = block.BlockStatusComplete
+			b.Attrs["status"] = string(domain.BlockStatusComplete)
 			if res.title != "" {
 				b.Attrs["title"] = res.title // else keep the link's own text
 			}
@@ -254,7 +255,7 @@ func (p *WebClipBlockProcessor) NormalisedText(blk *domain.SieveBlock) []domain.
 	title, _ := blk.Attrs["title"].(string)
 	content, _ := blk.Attrs["content"].(string)
 	var segments []domain.TextSegment
-	if status, _ := blk.Attrs["status"].(string); status == block.BlockStatusComplete {
+	if status := blk.Status(); status == domain.BlockStatusComplete {
 		source, _ := blk.Attrs["source"].(string)
 		segments = append(segments, domain.TextSegment{Locator: WebClipSourceLocator, Text: source, Class: domain.TextClassKey})
 	}

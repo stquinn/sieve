@@ -2,7 +2,8 @@
 // What a host hands the lens of a chat: a list of exchanges that only grows.
 // Each exchange is an ai-block, read as any block is; its attrs carry the
 // `question` and the `answer` (each an ordered list of blocks), the `status` of
-// the job answering it, `createdAt`, and `error` once it failed. Nothing edits,
+// the job answering it, `createdAt`, and `error` once it failed. An exchange
+// whose job a person stopped is STOPPED, keeping what was written. Nothing edits,
 // reorders or removes an exchange.
 //
 // A question asked arrives as a new exchange at the end, PENDING, and its answer
@@ -16,20 +17,12 @@
  */
 
 /**
- * The read minimum, the chat's exchanges, and the verbs a chat has.
+ * The read minimum, the chat's exchanges, and the verbs a chat has. A question
+ * is asked on the host's editor (`AppendExchange`, naming the chat's uuid) as a
+ * new exchange after the last, which arrives as an `onChanged` naming it.
  *
  * - `getExchanges` is every exchange the chat holds, in the chat's order, as
  *   frozen copies: `getOrder()` read through `getBlock()`.
- * - `requestAsk` asks `question` as a new exchange after the last. Void: the
- *   exchange arrives as an `onChanged` naming it, and an empty question asks
- *   nothing.
- * - `requestRetry` runs the job of an exchange that has no answer again. Void:
- *   the exchange arrives again PENDING. The host declines, silently, an exchange
- *   that has an answer, one being answered, and an id the chat does not hold.
- * - `requestRetryHeld` runs again the job of `blockId`, a block of the answer of
- *   the exchange `exchangeId`. Void: the block arrives again PENDING inside the
- *   exchange. An exchange the chat does not hold is dropped, and the host
- *   declines, silently, a block the exchange does not hold.
  * - `nameNow` asks for the chat to be named now — its name, unless a person
  *   named it, and its summary, keywords and categories described again from its
  *   answered exchanges — and resolves once the host has accepted the request (one
@@ -44,9 +37,6 @@
  *
  * @typedef {import('./container-provider.js').ContainerProvider & {
  *   getExchanges: () => ReadonlyArray<Readonly<import('./container-provider.js').BlockData>>,
- *   requestAsk: (question: ReadonlyArray<ChatQuestionBlock>) => void,
- *   requestRetry: (exchangeId: string) => void,
- *   requestRetryHeld: (exchangeId: string, blockId: string) => void,
  *   nameNow: () => Promise<void>,
  *   rename: (name: string) => Promise<void>,
  * }} ChatContainerProvider

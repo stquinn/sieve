@@ -2,9 +2,9 @@
 // context-menu-mount-gating.test.js — the editor context menu is DERIVED FROM
 // THE MOUNT (#118 2e).
 //
-// Two rules, and only two. DATA verbs gate on PROVIDER SHAPE: a container with
-// no `detectExtractions` offers no Extract / Transform / Embed-in-Document, and
-// the gate is the one `typeof` already inside detectAndAppendExtractions. HOST
+// Two rules, and only two. DATA verbs gate on the LENS HOST: a lens whose host
+// carries no editor (a draft's) offers no Extract / Transform / Embed-in-Document,
+// and the gate is the one inside extractionItems. HOST
 // verbs gate on the lens's published capabilities: a verb that MAKES a block is
 // not offered where none can be made — which is what "no Ask inside an Ask"
 // means mechanically.
@@ -13,13 +13,15 @@
 // `{` picker cannot offer different things in the same mount.
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
-import { detectAndAppendExtractions } from '../src/static/lens/document-editor/surfaces/sieve-block-extension.js'
-import { BlockMacro, ActionMacro } from '../src/static/shell/trigger-providers.js'
+import { extractionItems } from '../src/static/lens/document-editor/surfaces/sieve-block-extension.js'
+import { ContextMenu } from '../src/static/renderers/context-menu.js'
+import { SieveIcons } from '../src/static/base/icons.js'
+import { BlockMacro } from '../src/static/shell/trigger-providers.js'
 import { LensCapability } from '../src/static/contract/lens-capabilities.js'
 
 vi.mock('../src/static/lens/document-editor/surfaces/sieve-block-extension.js', () => ({
   NodeViewRegistry: { extractContentEntryFromEditor: vi.fn(() => null) },
-  detectAndAppendExtractions: vi.fn(),
+  extractionItems: vi.fn(() => Promise.resolve([])),
   serializeNode: vi.fn(() => ''),
 }))
 vi.mock('../src/static/lens/document-editor/surfaces/prose-link.js', () => ({
@@ -53,7 +55,8 @@ beforeAll(async () => {
   const stubs = {}
   for (const name of STUBBED_VENDOR_MEMBERS) stubs[name] = makeProxy()
   Object.assign(globalThis.TipTap, stubs)
-  await import('../src/static/lens/document-editor/context-menu.js')
+  const { EditorContextMenu } = await import('../src/static/lens/document-editor/context-menu.js')
+  new EditorContextMenu(null, SieveIcons).register(new ContextMenu(document).attach())
 })
 
 afterAll(() => {
@@ -65,15 +68,10 @@ const NOTE_CAPS = Object.freeze({ markdown: true, mentions: true, commands: fals
 /** What a COMPOSER mount publishes: a draft mints no blocks. */
 const DRAFT_CAPS = Object.freeze({ markdown: true, mentions: true, commands: true, blocks: false })
 
-/** A catalog with one entry of each half of the #91 split. */
+/** A catalog offering one block kind. */
 function catalogOf() {
   return {
-    list: () => [
-      new BlockMacro({ kind: 'code', label: 'Code Block', description: 'source' }),
-      new ActionMacro({
-        label: 'Web Clip', name: 'web-clip', requires: LensCapability.BLOCKS, action: vi.fn(),
-      }),
-    ],
+    list: () => [new BlockMacro({ kind: 'code', label: 'Code Block', description: 'source' })],
   }
 }
 
@@ -115,7 +113,14 @@ function lensWith(caps, { catalog = catalogOf(), draftVerbs = false, marked = nu
     createBlock: vi.fn(),
     pasteText: vi.fn(),
     mentionTitleAt: () => marked,
+    ask: vi.fn(),
+    explain: vi.fn(),
+    insertWebClip: vi.fn(),
   }
+  lens.insertVerbs = Object.freeze([Object.freeze({
+    label: 'Web Clip', name: 'web-clip', description: 'a page', icon: '', requires: LensCapability.BLOCKS,
+    run: (/** @type {string|undefined} */ url) => lens.insertWebClip(url),
+  })])
   if (draftVerbs) {
     Object.assign(lens, { requestDetach: vi.fn(), requestClear: vi.fn() })
   }
@@ -131,7 +136,7 @@ function menuLabels(pane) {
     .map((b) => b.textContent)
 }
 
-beforeEach(() => { vi.mocked(detectAndAppendExtractions).mockClear() })
+beforeEach(() => { vi.mocked(extractionItems).mockClear() })
 afterEach(() => { document.getElementById('sieve-context-menu')?.remove() })
 
 describe('host verbs come from the mount', () => {
@@ -139,6 +144,17 @@ describe('host verbs come from the mount', () => {
     const labels = menuLabels(paneFor(lensWith(NOTE_CAPS)))
     expect(labels).toContain('Ask AI...')
     expect(labels).toContain('Explain')
+  })
+
+  it.each([
+    ['Ask AI...', 'ask'],
+    ['Explain', 'explain'],
+  ])('a NOTE mount\'s %s is the lens\'s own %s', (label, verb) => {
+    const lens = lensWith(NOTE_CAPS)
+    menuLabels(paneFor(lens))
+    const item = /** @type {HTMLElement} */ (Array.from(document.querySelectorAll('#sieve-context-menu .ctx-item')).find((b) => b.textContent === label))
+    item.click()
+    expect([lens.ask.mock.calls.length, lens.explain.mock.calls.length]).toEqual(verb === 'ask' ? [1, 0] : [0, 1])
   })
 
   it('a DRAFT mount offers NEITHER — there is no Ask inside an Ask', () => {
@@ -167,11 +183,20 @@ describe('host verbs come from the mount', () => {
   })
 })
 
-describe('insert entries read the host catalog, so the menu and the `{` picker agree', () => {
-  it('a NOTE mount offers what its catalog offers', () => {
+describe('insert entries read the host catalog and the lens\'s own verbs, so the menu and the `{` picker agree', () => {
+  it('a NOTE mount offers what its catalog offers, then its lens\'s own verbs', () => {
     const labels = menuLabels(paneFor(lensWith(NOTE_CAPS)))
     expect(labels).toContain('Insert Code Block')
     expect(labels).toContain('Insert Web Clip')
+  })
+
+  it('picking a lens verb runs that verb, the one its toolbar and slash menu run', () => {
+    const lens = lensWith(NOTE_CAPS)
+    menuLabels(paneFor(lens))
+    const insert = /** @type {HTMLElement} */ (Array.from(document.querySelectorAll('#sieve-context-menu .ctx-item'))
+      .find((b) => b.textContent === 'Insert Web Clip'))
+    insert.click()
+    expect(lens.insertWebClip).toHaveBeenCalledTimes(1)
   })
 
   it('a DRAFT mount keeps the flow entries and loses every minting one', () => {
@@ -192,10 +217,10 @@ describe('insert entries read the host catalog, so the menu and the `{` picker a
     expect(lens.createBlock).toHaveBeenCalledWith('code', {})
   })
 
-  it('a mount with NO catalog still offers its surface presets', () => {
+  it('a mount with NO catalog still offers its lens\'s verbs and its surface presets', () => {
     const labels = menuLabels(paneFor(lensWith(NOTE_CAPS, { catalog: null })))
     expect(labels.filter((l) => l.startsWith('Insert ')))
-      .toEqual(['Insert Table', 'Insert Quote', 'Insert Divider', 'Insert Fence', 'Insert Slide marker'])
+      .toEqual(['Insert Web Clip', 'Insert Table', 'Insert Quote', 'Insert Divider', 'Insert Fence', 'Insert Slide marker'])
     expect(labels).toContain('Paste')
   })
 })
@@ -258,13 +283,13 @@ describe('Clear Draft belongs to a mount that can be retired', () => {
   })
 })
 
-// The extraction path is gated ONCE, inside detectAndAppendExtractions, on the
-// presence of the provider's `detectExtractions`. The menu's part is only to
-// describe the source and ask; when there is nothing to describe it never asks.
-describe('data verbs gate on provider shape', () => {
+// The extraction path is gated ONCE, inside extractionItems, on the lens
+// host's editor. The menu's part is only to describe the source and ask; when
+// there is nothing to describe it never asks.
+describe('data verbs gate on the lens host', () => {
   it('the menu asks nothing of a caret with no convertible source under it', () => {
     menuLabels(paneFor(lensWith(NOTE_CAPS)))
-    expect(detectAndAppendExtractions).not.toHaveBeenCalled()
+    expect(extractionItems).not.toHaveBeenCalled()
   })
 })
 

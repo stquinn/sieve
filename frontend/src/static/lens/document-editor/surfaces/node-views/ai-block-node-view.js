@@ -7,12 +7,13 @@
 // question/answer into contentDOM as live PM nodes), the read-only-container
 // guard plugin, and chain-glow hover (gatherChain/applyChain).
 
-import { isJobStale } from '../../../../renderers/job-status.js'
 import { T } from '../tiptap-vendor.js'
 import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.js'
 import { REGION } from '../../../../renderers/block-renderer.js'
 import { setRefChain, clearRefChain } from '../ai-target-decoration.js'
 import { AiBlockRenderer } from '../../../../renderers/ai-block-renderer.js'
+import { SieveIcons } from '../../../../base/icons.js'
+import { INERT_LENS_HOST } from '../../../../contract/lens-host.js'
 
 ;(function () {
   'use strict'
@@ -94,7 +95,7 @@ import { AiBlockRenderer } from '../../../../renderers/ai-block-renderer.js'
       },
     },
 
-    getIcon: function(node) { return window.SieveIcons && window.SieveIcons.sparkle },
+    getIcon: function(node) { return SieveIcons.sparkle },
     getFriendlyName: function(node) { return node.attrs.type == 'EXPLAIN' ? 'Explain' : 'Ask AI' },
 
     // A whole block copied INSIDE Sieve rebuilds from the framework's
@@ -164,12 +165,10 @@ import { AiBlockRenderer } from '../../../../renderers/ai-block-renderer.js'
       var dom = renderer.render()
       var contentDOM = bodyContainer   // the claimed body container PM binds as its contentDOM
 
-      // Click-to-open on an attachment chip. Opening an address is a workspace
-      // verb, so the reach lives here rather than in the renderer. The uri is
-      // OPAQUE: no scheme test, no split, no pin rule — openAddress asks.
-      renderer.onOpenAttachment(function (uri) {
-        if (window.sieveWorkspace) window.sieveWorkspace.openAddress(uri)
-      })
+      // Click-to-open on an attachment chip: the lens host's tabs `open`. The
+      // uri is OPAQUE: no scheme test, no split, no pin rule.
+      var lensHost = (ctx && ctx.renderOptions && ctx.renderOptions.lensHost) || INERT_LENS_HOST
+      renderer.onOpenAttachment(function (uri) { lensHost.tabs.open(uri) })
 
       function applyChain(action) {
         var id = dom.getAttribute('data-id') || ''

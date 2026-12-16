@@ -8,22 +8,23 @@ import (
 	"sieve/sieve/domain"
 )
 
-// MetadataCommand re-evaluates the title, summary and tags of any container that has a namer. An
+// MetadataCommand re-evaluates the title, summary and tags of the container it is invoked in,
+// through namer, which names every kind of container it can and refuses the rest in words. An
 // invocation that names a part of a container, as a notebook's page, names the container.
 type MetadataCommand struct {
-	namers   map[domain.ContainerKind]domain.ContainerNamer
+	namer    domain.ContainerNamer
 	resolver domain.NodeResolver
 }
 
-func NewMetadataCommand(namers map[domain.ContainerKind]domain.ContainerNamer, resolver domain.NodeResolver) *MetadataCommand {
-	return &MetadataCommand{namers: namers, resolver: resolver}
+func NewMetadataCommand(namer domain.ContainerNamer, resolver domain.NodeResolver) *MetadataCommand {
+	return &MetadataCommand{namer: namer, resolver: resolver}
 }
 
-func (c *MetadataCommand) Name() string { return "metadata" }
+func (c *MetadataCommand) Name() Word { return WordMetadata }
 func (c *MetadataCommand) Description() string {
 	return "Re-evaluate the open note or chat's title, summary and tags"
 }
-func (c *MetadataCommand) Family() string     { return FamilyAI }
+func (c *MetadataCommand) Family() Family     { return FamilyAI }
 func (c *MetadataCommand) ResultKind() string { return "" }
 
 func (c *MetadataCommand) Build(_ string, ctx Context) (Job, error) {
@@ -46,8 +47,8 @@ func (c *MetadataCommand) Build(_ string, ctx Context) (Job, error) {
 		}
 		return Job{}, fmt.Errorf("/metadata: %w", err)
 	}
-	namer, ok := c.namers[domain.ContainerKind(desc.Kind)]
-	if !ok || namer == nil {
+	namer := c.namer
+	if namer == nil {
 		return Job{}, fmt.Errorf("/metadata: this has nothing to name")
 	}
 

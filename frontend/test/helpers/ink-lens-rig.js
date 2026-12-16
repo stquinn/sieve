@@ -5,7 +5,8 @@
 // says, the strokes, pages and live records they feed, the transcribes of what the
 // mounted SVG shows, the workspace toolbar a lens fills, and the images copied
 // from it. And the host's InkPagePort: over such a provider mounted in its tab
-// (inkPagesOver), or over a notebook's wire, which the test answers (NotebookWire).
+// (inkPagesOver), or over a notebook reached through the bound services, which
+// the test answers (NotebookWire).
 
 import { vi, expect } from 'vitest'
 import { getStroke } from 'perfect-freehand'
@@ -15,8 +16,8 @@ import { ImageClipboard } from '../../src/static/renderers/copy-image.js'
 import { WorkspaceToolbar } from '../../src/static/shell/workspace-toolbar.js'
 import { InkConnections } from '../../src/static/container/ink-connections.js'
 import { ContainerModelFeed } from '../../src/static/container/container-model-feed.js'
-import { DocumentFrame } from '../../src/static/generated/protocol.js'
-import { FakeSocket, serviceRig } from './service-rig.js'
+import { documentRig, content, fakeServices } from './service-rig.js'
+import { ChangeKind } from '../../src/static/generated/bindings/sieve/sieve/editor/models.js'
 
 export const UUID = '019a0000-0000-7000-8000-0000000000aa'
 export const RULED = Object.freeze({ id: 'ruled', params: { spacing: 0.05, margin: 0.12 } })
@@ -226,9 +227,6 @@ export class FakeInkProvider {
     })
   }
 
-  /** @param {string} blockId */
-  requestRetry(blockId) { this.calls.push('requestRetry ' + blockId) }
-
   /** @param {string} pageId */
   newDocumentFromTranscript(pageId) {
     this.calls.push('newDocumentFromTranscript ' + pageId)
@@ -354,30 +352,32 @@ export const originOf = (notebook, pageId) => `sieve://${notebook}/${pageId}`
 
 /**
  * The host's InkPagePort with `provider`'s notebook mounted in its tab, as the
- * workspace adopts it; it opens nothing of its own, and `opened` says if it did.
+ * workspace adopts it; it opens nothing of its own.
  * @param {any} provider
  */
 export const inkPagesOver = (provider) => {
-  const documents = { open: vi.fn(), close: vi.fn(), load: vi.fn(() => Promise.reject(new Error('nothing is opened in a mounted notebook'))) }
+  const documents = { load: vi.fn(() => Promise.reject(new Error('nothing is opened in a mounted notebook'))) }
   const feed = { open: vi.fn(), close: vi.fn() }
-  const port = new InkConnections(/** @type {any} */ (documents), /** @type {any} */ (feed), { resolve: vi.fn(() => Promise.resolve(null)) })
+  const port = new InkConnections(/** @type {any} */ (documents), /** @type {any} */ (feed), { resolve: vi.fn(() => Promise.resolve(null)) }, /** @type {any} */ (fakeServices()))
   port.adopt(provider)
-  return Object.assign(port, { opened: () => documents.open.mock.calls.length })
+  return port
 }
 
 /**
- * A notebook reached over its own document channel, on the real host stack
- * (transport, DocumentService, follower models) over FakeSockets, and the
- * host's InkPagePort over it: the test resolves each page's `origin` to the
- * notebook and answers its load and its pages as Go does.
+ * A notebook reached through the bound services, on the real host data plane
+ * (DocumentService and the follower models) over fakeServices, and the host's
+ * InkPagePort over it: the test resolves each page's `origin` to the notebook,
+ * and Go's answers to its load and its pages are what the notebook holds. What
+ * reaches its model and its ink events the test raises, as the workspace would
+ * hand them on.
  */
 export class NotebookWire {
   /** @type {string} */ uuid
   /** @type {FakeInkProvider} what the notebook holds: its .meta, its pages and their answers */ notebook
   /** @type {import('../../src/static/container/document-service.js').DocumentService} */ documents
-  /** @type {import('../../src/static/container/container-transport.js').ContainerTransport} */ transport
+  /** @type {ReturnType<typeof fakeServices>} */ services
   /** @type {ContainerModelFeed} */ feed
-  /** @type {Map<string, {found: boolean, uuid: string, blockId: string}>} what each address resolves to */ targets = new Map()
+  /** @type {Map<string, {uuid: string, blockId: string}>} what each address resolves to */ targets = new Map()
   /** @type {any} */ resolver
   /** @type {InkConnections} */ port
 
@@ -387,64 +387,59 @@ export class NotebookWire {
     this.notebook = new FakeInkProvider(noteAttrs(ids), uuid)
     for (const id of ids) {
       this.notebook.answers.set(id, { page: exportPage([pen('s-' + id)]), seq: 10 })
-      this.targets.set(originOf(uuid, id), { found: true, uuid, blockId: id })
+      this.targets.set(originOf(uuid, id), { uuid, blockId: id })
     }
-    const { service, documentService } = serviceRig({ uuid: '' })
-    this.transport = service
-    this.documents = documentService
-    this.feed = new ContainerModelFeed(documentService)
-    this.resolver = { resolve: vi.fn((/** @type {string} */ uri) => Promise.resolve().then(() => this.targets.get(uri) ?? { found: false, uuid: '', blockId: '' })) }
-    this.port = new InkConnections(documentService, this.feed, this.resolver)
+    const rig = documentRig({ uuid: '' })
+    this.services = rig.services
+    this.documents = rig.documentService
+    this.feed = rig.feed
+    this.services.editor.Load.mockImplementation((/** @type {string} */ asked) => Promise.resolve(content(asked, {
+      kind: 'digital-note', name: this.notebook.getName(), meta: /** @type {any} */ (this.notebook.getMeta()),
+      abilities: this.notebook.getAbilities(), blocks: this.notebook.getOrder().map((id) => /** @type {any} */ (this.notebook.getBlock(id))),
+    })))
+    this.services.notebooks.InkPage.mockImplementation((/** @type {string} */ _uuid, /** @type {string} */ pageId) => {
+      const answer = this.notebook.answers.get(pageId)
+      return answer
+        ? Promise.resolve({ pageId, seq: answer.seq, key: '', page: answer.page, after: [] })
+        : Promise.reject(new Error('no page ' + pageId))
+    })
+    this.resolver = { resolve: vi.fn((/** @type {string} */ uri) => Promise.resolve().then(() => this.targets.get(uri) ?? null)) }
+    this.port = new InkConnections(this.documents, this.feed, this.resolver, /** @type {any} */ (this.services))
   }
 
   /** @param {string} pageId @returns {string} */
   origin(pageId) { return originOf(this.uuid, pageId) }
 
-  /** @returns {FakeSocket[]} every socket dialled to the notebook */
-  get sockets() { return FakeSocket.instances.filter((s) => s.url.endsWith('/' + this.uuid)) }
+  /** @returns {number} how many times the notebook was loaded */
+  get loads() { return this.services.editor.Load.mock.calls.filter((c) => c[0] === this.uuid).length }
 
-  /** @returns {boolean} whether the notebook's channel is open */
-  get open() { return this.transport._hasChannel(this.uuid) }
+  /** @returns {boolean} whether a model of the notebook is open */
+  get open() { return this.feed.get(this.uuid) !== null }
 
-  /** Opens the notebook's socket and answers its load with what it holds, then its pages' asks. */
-  async connect() {
-    await settle()
-    const sock = this.#socket()
-    if (sock.readyState !== 1) sock.driveOpen()
-    for (const ask of sock.sentOfType(DocumentFrame.LOAD)) {
-      sock.driveMessage({
-        type: DocumentFrame.LOAD_CONTENT, opId: ask.opId, uuid: this.uuid, name: this.notebook.getName(), meta: this.notebook.getMeta(),
-        abilities: this.notebook.getAbilities(), blocks: this.notebook.getOrder().map((id) => this.notebook.getBlock(id)),
-      })
-    }
-    await this.answerPages()
+  /** Lets the notebook's load and its pages' asks be answered. */
+  async connect() { await NotebookWire.#drain() }
+
+  /** Lets every page asked for be answered. */
+  async answerPages() { await NotebookWire.#drain() }
+
+  /** Runs every promise job queued, and every one those queue. */
+  static async #drain() { for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0)) }
+
+  /** Raises one ink event of the notebook. @param {Record<string, any>} event */
+  ink(event) { this.services.events.emit('notebook:ink', { uuid: this.uuid, ...event }) }
+
+  /** A job changed the page `id`'s attrs by `patch`, told to the notebook's model.
+   *  @param {string} id @param {Record<string, any>} patch */
+  pageChanged(id, patch) {
+    const model = this.feed.get(this.uuid)
+    const block = model && model.getBlock(id)
+    if (!model || !block) return
+    model.applyBlockChanged({ uuid: this.uuid, block: { id, kind: block.kind, attrs: { ...block.attrs, ...patch } } })
   }
 
-  /** Answers every page asked for over the open socket and not yet answered, as Go does. */
-  async answerPages() {
-    await settle()
-    const sock = this.sockets.find((s) => !s.closed)
-    if (!sock) return
-    for (const ask of sock.sentOfType(DocumentFrame.INK_PAGE).slice(this.#answered)) {
-      const answer = this.notebook.answers.get(ask.pageId)
-      sock.driveMessage(answer
-        ? { type: DocumentFrame.INK_PAGE_CONTENT, opId: ask.opId, pageId: ask.pageId, seq: answer.seq, key: '', page: answer.page }
-        : { type: DocumentFrame.INK_PAGE_CONTENT, opId: ask.opId, pageId: ask.pageId, seq: 0, page: null, error: 'no page ' + ask.pageId })
-      this.#answered++
-    }
-    await settle()
-  }
-
-  /** @type {number} the page asks answered */ #answered = 0
-
-  /** Pushes an ink frame down the notebook's socket. @param {Record<string, any>} frame */
-  push(frame) { this.#socket().driveMessage(frame) }
-
-  /** @returns {FakeSocket} the notebook's socket in use */
-  #socket() {
-    const sockets = this.sockets.filter((s) => !s.closed)
-    expect(sockets).toHaveLength(1)
-    return sockets[0]
+  /** The page `id` left the notebook, as a call's change. @param {string} id */
+  pageRemoved(id) {
+    this.feed.get(this.uuid)?.applyChange({ kind: ChangeKind.ChangeRemoved, id })
   }
 }
 

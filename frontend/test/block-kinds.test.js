@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { registerBlockKind, getBlockKind, listBlockKinds, isNativeProseNodeName, getSieveIcon } from '../src/static/renderers/block-kinds.js'
+import { SieveIcons } from '../src/static/base/icons.js'
 
 // block-kinds is the shared block-kind registry that restores model-layer
 // symmetry: EVERY kind — prose included — is a registered block definition, so
@@ -56,7 +57,7 @@ describe('block-kinds registry', () => {
     expect(getSieveIcon('code')).toBe(icon)
   })
 
-  it('getSieveIcon is falsy-safe for an unknown kind', () => {
-    expect(getSieveIcon('does-not-exist')).toBeFalsy()
+  it('getSieveIcon gives an unknown kind the generic code icon', () => {
+    expect(getSieveIcon('does-not-exist')).toBe(SieveIcons.code)
   })
 })

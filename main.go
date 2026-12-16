@@ -2,16 +2,16 @@ package main
 
 import (
 	"embed"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path"
-	"strings"
 
 	"sieve/config"
 	"sieve/logger"
-	"sieve/requesthandlers"
 	"sieve/sieve"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -35,23 +35,15 @@ var icon []byte
 
 // localhostBridge is the handler on the loopback TCP listener. It fronts the
 // one assembled router with an allow-list, because that listener is reachable
-// by the contained AI CLI subprocess (#83) and must expose only what the app
-// genuinely cannot serve any other way:
-//
-//   - /mcp — the CLI's whole reason for being given the URL (app.go points the
-//     MCP base URL at this listener).
-//   - the two WebSocket wires. Wails serves the app through a custom URI scheme
-//     on Linux/WebKitGTK, which cannot carry a WebSocket upgrade, so both wires
-//     dial loopback instead (see index.html's __sieveDevServerPort).
-//
+// by the contained AI CLI subprocess (#83) and must expose only /mcp, the CLI's
+// whole reason for being given the URL (the MCP base URL is this listener).
 // Everything else — every view, every operation, every byte — is served only
 // through the Wails asset server, where the CLI cannot reach it.
 //
-// The wires are matched EXACTLY, not by a "/api/ws/" prefix: an unrouted path
-// under that prefix falls through chi's NotFound to handleIndex, which answers
-// 200 with the whole app shell — the store root, the session, the command
-// surface — on the one listener the contained CLI can reach. A third wire is
-// therefore a deliberate line here, which is the point.
+// /mcp is matched EXACTLY, not by a prefix: an unrouted path falls through
+// chi's NotFound to handleIndex, which answers 200 with the whole app shell —
+// the store root, the session, the command surface — on the one listener the
+// contained CLI can reach.
 type localhostBridge struct{ api http.Handler }
 
 func (b localhostBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -67,12 +59,7 @@ func (b localhostBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// The document wire's uuid is the only variable segment on the whole
-	// allow-list. A bare "/api/ws/document/" cannot reach the prefix test —
-	// path.Clean strips the trailing slash, so the normalisation gate above
-	// already refused it — which leaves the prefix matching a non-empty segment
-	// only, and chi never sees an empty {uuid}.
-	if clean == "/mcp" || clean == "/api/ws/workspace" || strings.HasPrefix(clean, "/api/ws/document/") {
+	if clean == "/mcp" {
 		b.api.ServeHTTP(w, r)
 		return
 	}
@@ -92,39 +79,28 @@ func main() {
 	}
 	recorder := config.Recorder{}
 	libSvc := services.NewLibraryService(recorder, recorder.ValidateStore)
-	storePath := libSvc.BestOnStartup(cliArg, os.Getenv("SIEVE_STORE"))
 
-	// The job tracker is built first because the broadcast needs it as a
-	// constructor argument (jobsFrame reads it from socket goroutines, so it is
-	// wired once here rather than exposed as a settable field). Its Notify is
-	// wired right after: a method value naming broadcast.PushJobs, taken now
-	// that broadcast exists.
-	jobTracker := services.NewJobTracker()
-	serviceProvider := &sieve.ServiceProvider{Jobs: jobTracker}
-	// The workspace push, held by everything with news: the app, the request
-	// handlers, the job tracker. It outlives every socket that joins it, and
-	// reads a container through the service provider, whose library is the one
-	// open when it reads.
-	broadcast := requesthandlers.NewWorkspaceBroadcast(jobTracker, serviceProvider)
-	jobTracker.Notify = broadcast.PushJobs
-	app := NewApp(storePath, themes, broadcast, serviceProvider, libSvc)
-	// Before the router is assembled: the WS upgrade gate is built with whatever
-	// the token is at Mount time, and the app shell is rendered with it. Without a
-	// token every upgrade — the app's own included — is refused, so a failure here
-	// is a dead UI rather than an open one, and it says so at startup.
-	if err := app.mintWSToken(); err != nil {
-		logger.Error("failed to mint the websocket token", "err", err)
-		os.Exit(1)
+	app := NewApp(libSvc)
+	// What every library's provider is built with from outside it: the run's job
+	// tracker, the App as the page's end of the events, and the drawer that asks
+	// the page. MCPOrigin is set once the loopback listener has bound, before any
+	// library opens.
+	wiring := &sieve.Wiring{
+		Jobs:   services.NewJobTracker(app),
+		Page:   app,
+		Drawer: notebook.NewPageDrawRequests(app),
+		Themes: themes,
 	}
-	api, err := newAPIHandler(app, broadcast, serviceProvider)
+	app.orch = sieve.NewLifecycleOrchestrator(libSvc, wiring, app.libraryOpened, app, cliArg, os.Getenv("SIEVE_STORE"))
+	api, err := newAPIHandler(app)
 	if err != nil {
 		logger.Error("failed to init API handler", "err", err)
 		os.Exit(1)
 	}
 
-	// Loopback listener carrying the two things the Wails asset server cannot:
-	// the MCP endpoint the contained CLI dials, and the WebSocket wires. See
-	// localhostBridge for why the surface is an allow-list.
+	// Loopback listener carrying the MCP endpoint the contained CLI dials, which
+	// the Wails asset server cannot. See localhostBridge for why the surface is
+	// an allow-list.
 	devPort := os.Getenv("SIEVE_DEV_PORT")
 	if devPort == "" {
 		devPort = "0"
@@ -133,8 +109,9 @@ func main() {
 	if err != nil {
 		logger.Warn("failed to start loopback listener", "err", err)
 	} else {
-		app.DevServerPort = ln.Addr().(*net.TCPAddr).Port
-		logger.Info("Loopback listener started", "addr", ln.Addr().String(), "port", app.DevServerPort)
+		port := ln.Addr().(*net.TCPAddr).Port
+		wiring.MCPOrigin = fmt.Sprintf("http://127.0.0.1:%d", port)
+		logger.Info("Loopback listener started", "addr", ln.Addr().String(), "port", port)
 		go func() {
 			if err := http.Serve(ln, localhostBridge{api: api}); err != nil && err != http.ErrServerClosed {
 				logger.Error("loopback listener error", "err", err)
@@ -146,7 +123,7 @@ func main() {
 		Name:        "Sieve",
 		Description: "Version " + version + "\n\n" + aboutMessage,
 		Icon:        icon,
-		Services:    []application.Service{application.NewService(app)},
+		Services:    app.orch.Bound().All(),
 		ShouldQuit:  app.quitRequested,
 		Assets: application.AssetOptions{
 			Handler: api,

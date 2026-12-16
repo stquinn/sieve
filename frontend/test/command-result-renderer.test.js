@@ -132,6 +132,16 @@ describe('CommandResultRenderer (bare-page DoD)', () => {
     expect(body?.textContent).toContain('expected 3 dot-separated parts')
   })
 
+  it('STOPPED keeps what was written, with a STOPPED badge in no error look', () => {
+    for (const [response, body] of [['half of it', 'half of it'], ['', 'Stopped.']]) {
+      const { dom } = mount({ id: 'c-3', cmd: 'jwt', status: 'STOPPED', response })
+      const badge = dom.querySelector('.command-result__badge')
+      expect(badge?.className).toBe('command-result__badge command-result__badge--stopped')
+      expect(badge?.textContent).toBe('STOPPED')
+      expect(dom.querySelector('.sieve-block__content')?.textContent).toContain(body)
+    }
+  })
+
   it('copyText() returns the raw primary value, not the surrounding markdown chrome', () => {
     const { renderer } = mount(UUID_ATTRS)
     expect(renderer.copyText()).toBe('123e4567-e89b-42d3-a456-426614174000')

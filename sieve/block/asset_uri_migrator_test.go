@@ -43,7 +43,7 @@ func TestAssetURIMigrator_RewritesToAbsoluteAddress(t *testing.T) {
 			in := []domain.SieveBlock{
 				{ID: "b-1", Kind: tc.kind, Attrs: map[string]interface{}{"id": "b-1", tc.attrKey: tc.input}},
 			}
-			out, changed := AssetURIMigrator{}.Migrate(in, testAssetDocUUID)
+			out, changed := NewAssetURIMigrator(NewRegistry()).Migrate(in, testAssetDocUUID)
 			if !changed {
 				t.Fatalf("expected changed = true for %s", tc.name)
 			}
@@ -66,7 +66,7 @@ func TestAssetURIMigrator_AlreadyMigrated_AllocatesNothing(t *testing.T) {
 		{ID: "wc-2", Kind: "web-clip", Attrs: map[string]interface{}{"id": "wc-2", "page": ""}},
 	}
 
-	out, changed := AssetURIMigrator{}.Migrate(in, testAssetDocUUID)
+	out, changed := NewAssetURIMigrator(NewRegistry()).Migrate(in, testAssetDocUUID)
 	if changed {
 		t.Fatal("changed = true for already-migrated blocks")
 	}
@@ -84,7 +84,7 @@ func TestAssetURIMigrator_IgnoresOtherKinds(t *testing.T) {
 		{ID: "pr-1", Kind: "prose", Attrs: map[string]interface{}{"content": "some text /ui/assets/whatever"}},
 		{ID: "co-1", Kind: "code", Attrs: map[string]interface{}{"source": "fmt.Println(/ui/assets/)"}},
 	}
-	out, changed := AssetURIMigrator{}.Migrate(in, testAssetDocUUID)
+	out, changed := NewAssetURIMigrator(NewRegistry()).Migrate(in, testAssetDocUUID)
 	if changed {
 		t.Fatal("changed = true for non-asset kinds")
 	}

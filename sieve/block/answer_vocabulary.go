@@ -82,7 +82,7 @@ func (a AnswerAttrs) StringsWith(required []string, optional ...string) (map[str
 
 // AnswerCards returns the card of every registered kind a model may write an
 // answer in, in registry order, each named by its content type.
-func (r Registry) AnswerCards() []domain.AnswerCard {
+func (r *Registry) AnswerCards() []domain.AnswerCard {
 	var out []domain.AnswerCard
 	for _, p := range r.Ordered() {
 		if kind, ok := p.(AnswerKind); ok {
@@ -103,7 +103,7 @@ func (r Registry) AnswerCards() []domain.AnswerCard {
 // PENDING block its kind declares no job for, is refused with the kind's card.
 // Content is built from only for an answer held in a container, and what its
 // acquisition stores there stays even when the element is then not written.
-func (r Registry) BuildAnswerElement(container, contentType string, attrs map[string]any) (domain.SieveBlock, error) {
+func (r *Registry) BuildAnswerElement(container, contentType string, attrs map[string]any) (domain.SieveBlock, error) {
 	kindName, isSieve := strings.CutPrefix(strings.TrimSpace(contentType), answerContentTypePrefix)
 	p := r.Get(kindName)
 	kind, offered := p.(AnswerKind)
@@ -125,7 +125,7 @@ func (r Registry) BuildAnswerElement(container, contentType string, attrs map[st
 		}
 	}
 	blk := domain.NewSieveBlock(kindName, id, p.InitAttrs(id, overrides))
-	if blk.Status() == BlockStatusPending && p.DescribeJob(JobContext{Ctx: context.Background(), Block: &blk}) == nil {
+	if blk.Status() == domain.BlockStatusPending && p.DescribeJob(JobContext{Ctx: context.Background(), Block: &blk}) == nil {
 		return domain.SieveBlock{}, fmt.Errorf("%s refused: this block would wait on work no job does; its card: %s",
 			card.ContentType, r.cardsJSON(card))
 	}
@@ -135,7 +135,7 @@ func (r Registry) BuildAnswerElement(container, contentType string, attrs map[st
 // acquire builds the overrides of block id from entries in document container
 // through p, as a paste of them builds its block, with the acquisition's own
 // error when p reports one.
-func (Registry) acquire(p BlockProcessor, entries []ContentEntry, container, id string) (map[string]any, error) {
+func (*Registry) acquire(p BlockProcessor, entries []ContentEntry, container, id string) (map[string]any, error) {
 	if container == "" {
 		return nil, fmt.Errorf("this answer is held in no document to keep its content")
 	}
@@ -150,12 +150,12 @@ func (Registry) acquire(p BlockProcessor, entries []ContentEntry, container, id 
 
 // Waits reports whether el, an element BuildAnswerElement built, lands waiting
 // on work its kind's job does.
-func (Registry) Waits(el domain.SieveBlock) bool {
-	return el.Status() == BlockStatusPending
+func (*Registry) Waits(el domain.SieveBlock) bool {
+	return el.Status() == domain.BlockStatusPending
 }
 
 // cardsJSON renders cards as the JSON a refusal carries.
-func (Registry) cardsJSON(cards ...domain.AnswerCard) string {
+func (*Registry) cardsJSON(cards ...domain.AnswerCard) string {
 	out, err := json.Marshal(cards)
 	if err != nil {
 		return "[]"

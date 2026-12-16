@@ -13,6 +13,7 @@ import (
 	"sieve/logger"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 )
 
 // mermaidFenceRe / plantumlFenceRe alias the shared patterns so this file reads
@@ -85,7 +86,7 @@ func (p *DiagramProcessor) AnswerSource(attrs block.AnswerAttrs) (block.AnswerSo
 func (p *DiagramProcessor) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
 	attrs := map[string]interface{}{
 		"id":                id,
-		"status":            block.BlockStatusComplete,
+		"status":            string(domain.BlockStatusComplete),
 		"source":            "",
 		"diagramType":       p.defaultDiagramType(),
 		"mode":              "render",
@@ -112,7 +113,7 @@ func (p *DiagramProcessor) InitAttrs(id string, overrides map[string]interface{}
 	// on creation. Mermaid (and empty-source plantuml) stay COMPLETE — mermaid
 	// renders client-side, empty plantuml has nothing to render yet.
 	if dt, _ := attrs["diagramType"].(string); dt == "plantuml" && strings.TrimSpace(source) != "" {
-		attrs["status"] = block.BlockStatusPending
+		attrs["status"] = string(domain.BlockStatusPending)
 	}
 	return attrs
 }
@@ -154,7 +155,7 @@ func (p *DiagramProcessor) IsSupportedContent(entries []block.ContentEntry) bloc
 func (p *DiagramProcessor) Transform(entries []block.ContentEntry, uuid string, _ string, action block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			return p.stripRenderState(e.AsAttrsForNewBlock(p, uuid))
+			return p.stripRenderState(e.AsAttrsForNewBlock(p))
 		}
 		if m := mermaidFenceRe.FindStringSubmatch(e.Content); m != nil {
 			return map[string]interface{}{"source": strings.TrimSpace(m[1]), "diagramType": "mermaid"}
@@ -198,11 +199,10 @@ func (p *DiagramProcessor) OnChange(blk *domain.SieveBlock) {
 	if !p.unrendered(*blk) {
 		return
 	}
-	switch blk.Status() {
-	case block.BlockStatusPending, block.BlockStatusDispatched:
+	if blk.Status().Running() {
 		return
 	}
-	blk.Attrs["status"] = block.BlockStatusPending
+	blk.Attrs["status"] = string(domain.BlockStatusPending)
 	blk.Attrs["createdAt"] = time.Now().UTC().Format(time.RFC3339)
 	blk.Attrs["error"] = ""
 }
@@ -224,13 +224,12 @@ func (p *DiagramProcessor) isRenderable(blk domain.SieveBlock) bool {
 }
 
 // OutOfDate reports whether blk's finished render is no longer what a render
-// would make of it now (unrendered). A block whose last render failed has no
-// finished render and is never out of date: it is rendered again when its source
+// would make of it now (unrendered). A block whose last render did not finish
+// (BlockStatus.Unfinished) has no finished render and is never out of date: it is rendered again when its source
 // is written (OnChange) or a person asks (retry), not each time its container is
 // brought up to date.
 func (p *DiagramProcessor) OutOfDate(blk domain.SieveBlock) bool {
-	switch blk.Status() {
-	case block.BlockStatusError, block.BlockStatusTimeout:
+	if blk.Status().Unfinished() {
 		return false
 	}
 	return p.unrendered(blk)
@@ -284,7 +283,7 @@ func (p *DiagramProcessor) DescribeJob(jctx block.JobContext) *block.ProcessorJo
 	return &block.ProcessorJob{
 		Category: block.CategoryDefault,
 		Label:    "Rendering diagram…",
-		Work: func() (any, error) {
+		Job: services.NewJob(jctx.JobID, func() (any, error) {
 			svg, err := p.svc.Plantuml.Render(effective)
 			if err != nil {
 				logger.Warn("diagram: plantuml render failed", "block", id, "err", err)
@@ -296,14 +295,14 @@ func (p *DiagramProcessor) DescribeJob(jctx block.JobContext) *block.ProcessorJo
 				return nil, err
 			}
 			return ref, nil
-		},
+		}),
 		// Apply runs only after Work succeeds, so the asset provably exists before
 		// COMPLETE reaches the frontend — the status attr is the synchronization,
 		// the renderer never polls. The framework writes the ERROR state on failure.
 		Apply: func(result any, b *domain.SieveBlock) {
 			b.Attrs["svgAsset"] = result.(string)
 			b.Attrs["renderedHash"] = hash
-			b.Attrs["status"] = block.BlockStatusComplete
+			b.Attrs["status"] = string(domain.BlockStatusComplete)
 		},
 	}
 }
@@ -324,14 +323,14 @@ func (p *DiagramProcessor) Drawn(blk *domain.SieveBlock, address string) {
 	source, _ := blk.Attrs["source"].(string)
 	blk.Attrs["svgAsset"] = address
 	blk.Attrs["renderedHash"] = p.renderHash(p.effectiveSource(source))
-	blk.Attrs["status"] = block.BlockStatusComplete
+	blk.Attrs["status"] = string(domain.BlockStatusComplete)
 	blk.Attrs["error"] = ""
 }
 
 // NotDrawn records on blk the error state the framework writes when DescribeJob's
 // render fails.
 func (p *DiagramProcessor) NotDrawn(blk *domain.SieveBlock, err error) {
-	blk.Attrs["status"] = block.BlockStatusError
+	blk.Attrs["status"] = string(domain.BlockStatusError)
 	blk.Attrs["error"] = err.Error()
 }
 

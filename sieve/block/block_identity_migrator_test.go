@@ -13,7 +13,7 @@ func TestMigrate_UpgradesLegacyIDs(t *testing.T) {
 		{ID: "pr-aaaa", Kind: KindProse, Attrs: map[string]interface{}{"id": "pr-aaaa", "content": "one"}},
 		{ID: "pr-bbbb", Kind: KindProse, Attrs: map[string]interface{}{"id": "pr-bbbb", "content": "two"}},
 	}
-	out, changed := BlockIdentityMigrator{}.Migrate(in)
+	out, changed := NewBlockIdentityMigrator(NewRegistry(), false).Migrate(in)
 	if !changed {
 		t.Fatal("changed = false for a legacy tree")
 	}
@@ -37,7 +37,7 @@ func TestMigrate_UpgradesLegacyIDs(t *testing.T) {
 }
 
 func TestMigrate_CreatesNoAliases(t *testing.T) {
-	out, _ := BlockIdentityMigrator{}.Migrate([]domain.SieveBlock{
+	out, _ := NewBlockIdentityMigrator(NewRegistry(), false).Migrate([]domain.SieveBlock{
 		{ID: "pr-aaaa", Kind: KindProse, Attrs: map[string]interface{}{"id": "pr-aaaa"}},
 	})
 	if len(out[0].Aliases) != 0 {
@@ -46,7 +46,7 @@ func TestMigrate_CreatesNoAliases(t *testing.T) {
 }
 
 func TestMigrate_PreservesExistingAliases(t *testing.T) {
-	out, _ := BlockIdentityMigrator{}.Migrate([]domain.SieveBlock{
+	out, _ := NewBlockIdentityMigrator(NewRegistry(), false).Migrate([]domain.SieveBlock{
 		{ID: "pr-aaaa", Kind: KindProse, Attrs: map[string]interface{}{"id": "pr-aaaa"},
 			Aliases: []string{"the-opening-para"}},
 	})
@@ -60,7 +60,7 @@ func TestMigrate_RewritesRefs(t *testing.T) {
 		{ID: "pr-aaaa", Kind: KindProse, Attrs: map[string]interface{}{"id": "pr-aaaa", "content": "target"}},
 		{ID: "ai-bbbb", Kind: "ai-block", Attrs: map[string]interface{}{"id": "ai-bbbb", "ref": "pr-aaaa"}},
 	}
-	out, _ := BlockIdentityMigrator{}.Migrate(in)
+	out, _ := NewBlockIdentityMigrator(NewRegistry(), false).Migrate(in)
 	if got := out[1].Ref(); got != out[0].ID {
 		t.Fatalf("ref = %q, want the target's new id %q", got, out[0].ID)
 	}
@@ -71,7 +71,7 @@ func TestMigrate_RewritesMultiRefsAndLeavesUnknownAlone(t *testing.T) {
 		{ID: "pr-aaaa", Kind: KindProse, Attrs: map[string]interface{}{"id": "pr-aaaa"}},
 		{ID: "ai-bbbb", Kind: "ai-block", Attrs: map[string]interface{}{"id": "ai-bbbb", "ref": "pr-aaaa, pr-gone"}},
 	}
-	out, _ := BlockIdentityMigrator{}.Migrate(in)
+	out, _ := NewBlockIdentityMigrator(NewRegistry(), false).Migrate(in)
 	want := out[0].ID + ",pr-gone"
 	if got := out[1].Ref(); got != want {
 		t.Fatalf("ref = %q, want %q (unresolved token preserved verbatim)", got, want)
@@ -83,8 +83,8 @@ func TestMigrate_IsIdempotent(t *testing.T) {
 		{ID: "pr-aaaa", Kind: KindProse, Attrs: map[string]interface{}{"id": "pr-aaaa"}},
 		{ID: "ai-bbbb", Kind: "ai-block", Attrs: map[string]interface{}{"id": "ai-bbbb", "ref": "pr-aaaa"}},
 	}
-	once, _ := BlockIdentityMigrator{}.Migrate(in)
-	twice, changed := BlockIdentityMigrator{}.Migrate(once)
+	once, _ := NewBlockIdentityMigrator(NewRegistry(), false).Migrate(in)
+	twice, changed := NewBlockIdentityMigrator(NewRegistry(), false).Migrate(once)
 	if changed {
 		t.Fatal("second pass reported changed = true")
 	}
@@ -104,7 +104,7 @@ func TestMigrate_LegacyDuplicateHandleBindsFirstWins(t *testing.T) {
 		{ID: "pr-dup", Kind: KindProse, Attrs: map[string]interface{}{"id": "pr-dup", "content": "second"}},
 		{ID: "ai-cccc", Kind: "ai-block", Attrs: map[string]interface{}{"id": "ai-cccc", "ref": "pr-dup"}},
 	}
-	out, _ := BlockIdentityMigrator{}.Migrate(in)
+	out, _ := NewBlockIdentityMigrator(NewRegistry(), false).Migrate(in)
 	if out[0].ID == out[1].ID {
 		t.Fatal("duplicate handles collapsed to one uuid")
 	}
@@ -123,7 +123,7 @@ func TestMigrate_RepairsDuplicateUUIDAndKeepsRefsWithFirstHolder(t *testing.T) {
 		{ID: dup, Kind: KindProse, Attrs: map[string]interface{}{"id": dup, "content": "second"}},
 		{ID: other, Kind: "ai-block", Attrs: map[string]interface{}{"id": other, "ref": dup}},
 	}
-	out, changed := BlockIdentityMigrator{}.Migrate(in)
+	out, changed := NewBlockIdentityMigrator(NewRegistry(), false).Migrate(in)
 	if !changed {
 		t.Fatal("duplicate uuid not repaired")
 	}
@@ -141,7 +141,7 @@ func TestMigrate_RepairsDuplicateUUIDAndKeepsRefsWithFirstHolder(t *testing.T) {
 func TestMigrate_CleanTreeIsUnchanged(t *testing.T) {
 	const a = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
 	const b = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a99"
-	out, changed := BlockIdentityMigrator{}.Migrate([]domain.SieveBlock{
+	out, changed := NewBlockIdentityMigrator(NewRegistry(), false).Migrate([]domain.SieveBlock{
 		{ID: a, Kind: KindProse, Attrs: map[string]interface{}{"id": a}},
 		{ID: b, Kind: "ai-block", Attrs: map[string]interface{}{"id": b, "ref": a}},
 	})
@@ -154,7 +154,7 @@ func TestMigrate_CleanTreeIsUnchanged(t *testing.T) {
 }
 
 func TestMigrate_EmptyAndNil(t *testing.T) {
-	m := BlockIdentityMigrator{}
+	m := NewBlockIdentityMigrator(NewRegistry(), false)
 	if out, changed := m.Migrate(nil); out != nil || changed {
 		t.Fatalf("nil input: got %v, %v", out, changed)
 	}
@@ -175,7 +175,7 @@ func TestMigrate_IdentifiesChildrenAcrossTheContainer(t *testing.T) {
 		other = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c02"
 		child = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c03"
 	)
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 	held := func(id, content string) map[string]interface{} {
 		return element(KindProse, map[string]interface{}{"id": id, "content": content})
 	}
@@ -196,28 +196,28 @@ func TestMigrate_IdentifiesChildrenAcrossTheContainer(t *testing.T) {
 		kept     []string // contents of the children whose id must not
 		topLevel []string // the top-level ids after
 	}{
-		{"a valid unique child is left alone", BlockIdentityMigrator{},
+		{"a valid unique child is left alone", NewBlockIdentityMigrator(reg, false),
 			[]domain.SieveBlock{prose(top), parent(other, held(child, "unique"))},
 			nil, []string{"unique"}, []string{top, other}},
-		{"a child duplicating a top-level block's id", BlockIdentityMigrator{},
+		{"a child duplicating a top-level block's id", NewBlockIdentityMigrator(reg, false),
 			[]domain.SieveBlock{parent(other, held(top, "dup")), prose(top)},
 			[]string{"dup"}, nil, []string{other, top}},
-		{"a child duplicating another child's id", BlockIdentityMigrator{},
+		{"a child duplicating another child's id", NewBlockIdentityMigrator(reg, false),
 			[]domain.SieveBlock{parent(top, held(child, "first")), parent(other, held(child, "second"))},
 			[]string{"second"}, []string{"first"}, []string{top, other}},
-		{"a child with a legacy handle", BlockIdentityMigrator{},
+		{"a child with a legacy handle", NewBlockIdentityMigrator(reg, false),
 			[]domain.SieveBlock{parent(top, held("pr-old", "legacy"), held(child, "unique"))},
 			[]string{"legacy"}, []string{"unique"}, []string{top}},
-		{"top-level ids kept: a child duplicating a page's", BlockIdentityMigrator{KeepTopLevel: true},
+		{"top-level ids kept: a child duplicating a page's", NewBlockIdentityMigrator(reg, true),
 			[]domain.SieveBlock{parent("page-1", held("page-2", "dup")), prose("page-2"), prose("page-2")},
 			[]string{"dup"}, nil, []string{"page-1", "page-2", "page-2"}},
-		{"top-level ids kept: a valid unique child", BlockIdentityMigrator{KeepTopLevel: true},
+		{"top-level ids kept: a valid unique child", NewBlockIdentityMigrator(reg, true),
 			[]domain.SieveBlock{parent("page-1", held(child, "unique"))},
 			nil, []string{"unique"}, []string{"page-1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := map[string]string{}
-			for b, holders := range GlobalRegistry().Walk(tc.in) {
+			for b, holders := range reg.Walk(tc.in) {
 				if len(holders) > 0 {
 					before[b.Content()] = b.ID
 				}
@@ -233,7 +233,7 @@ func TestMigrate_IdentifiesChildrenAcrossTheContainer(t *testing.T) {
 			}
 			seen := map[string]bool{}
 			after := map[string]domain.SieveBlock{}
-			for b, holders := range GlobalRegistry().Walk(out) {
+			for b, holders := range reg.Walk(out) {
 				if len(holders) == 0 {
 					continue
 				}
@@ -254,7 +254,7 @@ func TestMigrate_IdentifiesChildrenAcrossTheContainer(t *testing.T) {
 					t.Errorf("child %q moved from %q to %q", content, before[content], b.ID)
 				}
 			}
-			for b, holders := range GlobalRegistry().Walk(tc.in) {
+			for b, holders := range reg.Walk(tc.in) {
 				if len(holders) > 0 && b.ID != before[b.Content()] {
 					t.Errorf("Migrate wrote its input: child %q is now %q", b.Content(), b.ID)
 				}
@@ -265,14 +265,14 @@ func TestMigrate_IdentifiesChildrenAcrossTheContainer(t *testing.T) {
 
 // A `ref` attr naming a child's legacy handle follows the child to its uuid.
 func TestMigrate_RefToALegacyChildFollowsIt(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 	const top = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c01"
 	parent := parentBlock("fk-parent", element(KindProse, map[string]interface{}{"id": "pr-old", "content": "legacy"}))
 	parent.Reidentify(top)
 	referrer := domain.SieveBlock{ID: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c02", Kind: "code",
 		Attrs: map[string]interface{}{"id": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c02", "ref": "pr-old"}}
 
-	out, _ := BlockIdentityMigrator{}.Migrate([]domain.SieveBlock{parent, referrer})
+	out, _ := NewBlockIdentityMigrator(reg, false).Migrate([]domain.SieveBlock{parent, referrer})
 
 	renewed := out[0].Elements(QuestionAttr)[0].ID
 	if got := out[1].Ref(); got != renewed || !ident.Valid(renewed) {

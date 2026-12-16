@@ -3,8 +3,8 @@
 // SmartCardRenderer, which this file holds by composition. What lives here is
 // everything that speaks ProseMirror: schema data (nodeConfig/attrs/parseAttrs),
 // chrome-host click shielding, click-to-edit when there is no href (dispatches
-// `sieve:smart-card-edit`), and Mod+Click to open the URL, raised to the
-// editor's host as an open-url intent — all of which need the NodeView's closure.
+// `sieve:smart-card-edit`), and Mod+Click to open the URL through the lens
+// host's desktop — all of which need the NodeView's closure.
 //
 // The edit dialog itself is NOT here: the "URL + display title" popup is shared
 // with prose links and lives in ui/link-edit-dialog.js. What stays adapter-side
@@ -14,7 +14,9 @@
 import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.js'
 import { SmartCardRenderer } from '../../../../renderers/smart-card-renderer.js'
 import { openLinkEditor } from '../../../../ui/link-edit-dialog.js'
-import { SurfaceIntent } from '../../../abstract-surface.js'
+import { INERT_LENS_HOST } from '../../../../contract/lens-host.js'
+import { ModKey } from '../../../../renderers/mod-key.js'
+import { SieveIcons } from '../../../../base/icons.js'
 
 ;(function () {
   'use strict'
@@ -27,7 +29,7 @@ import { SurfaceIntent } from '../../../abstract-surface.js'
 
   var SmartCardNodeView = {
 
-    getIcon: function() { return window.SieveIcons && window.SieveIcons.smartFile },
+    getIcon: function() { return SieveIcons.smartFile },
     getFriendlyName: function(node) { return 'Card' },
 
     asContentEntry: function(node) {
@@ -37,11 +39,9 @@ import { SurfaceIntent } from '../../../abstract-surface.js'
 
     interactionPolicy: { caretStop: true },
 
-    // Asks the editor's host, reached through getEditor, to open href in the
-    // system's browser.
-    openURL: function (getEditor, href) {
-      var host = href && typeof getEditor === 'function' ? getEditor() : null
-      if (host && typeof host.onSurfaceEvent === 'function') host.onSurfaceEvent({ type: SurfaceIntent.OPEN_URL, uri: href })
+    // Asks the lens host's tabs to open href; none means the inert host.
+    openURL: function (lensHost, href) {
+      if (href) (lensHost || INERT_LENS_HOST).tabs.open(href)
     },
 
     // Pure display-only metadata card — no editable body. A true atom: the framework
@@ -106,7 +106,7 @@ import { SurfaceIntent } from '../../../abstract-surface.js'
           return
         }
 
-        if (window.isMod && window.isMod(e)) SmartCardNodeView.openURL(ctx && ctx.getEditor, node.attrs.href)
+        if (ModKey.held(e)) SmartCardNodeView.openURL(ctx && ctx.renderOptions && ctx.renderOptions.lensHost, node.attrs.href)
       })
 
       return {
@@ -131,7 +131,7 @@ import { SurfaceIntent } from '../../../abstract-surface.js'
 
     buildContextMenuItems: function (opts) {
       var node   = opts.node
-      var IC     = window.SieveIcons || {}
+      var IC     = SieveIcons
       var href   = node.attrs.href  || ''
       var title  = node.attrs.title || href
       var id     = node.attrs.id    || ''
@@ -141,7 +141,7 @@ import { SurfaceIntent } from '../../../abstract-surface.js'
         {
           icon: IC.externalLink,
           label: 'Open URL',
-          action: function () { SmartCardNodeView.openURL(opts.getEditor, href) },
+          action: function () { SmartCardNodeView.openURL(opts.lensHost, href) },
         },
 
         {

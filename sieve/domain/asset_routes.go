@@ -11,15 +11,30 @@ import (
 // than as an Address: /ui/assets/{uuid}/{key}, or the older /sieve/{uuid}/{key},
 // either with an origin in front (wails://wails/…, http://localhost:34115/…) or
 // without. These are spellings persisted content and rendered markup may carry.
-// The route the app serves today is built by sieve/protocol, whose tests hold it
-// to a spelling Parse reads.
+// It builds the route the app serves today (URL), and Parse reads every route
+// it builds.
 type AssetRoutes struct{}
+
+// AssetRoute is a route prefix the app serves files under.
+type AssetRoute string
+
+// AssetURLPrefix is the route prefix the app serves a container's assets under:
+// an asset is at AssetURLPrefix + {container} + "/" + {key}, routed by
+// requesthandlers/asset_handler.go.
+const AssetURLPrefix AssetRoute = "/ui/assets/"
 
 // The two route prefixes an asset route is spelled with.
 const (
-	servedAssetRoutePrefix = "/ui/assets/"
+	servedAssetRoutePrefix = string(AssetURLPrefix)
 	legacyAssetRoutePrefix = "/sieve/"
 )
+
+// URL is the served route of the asset addr names. addr must name a leaf; its
+// key is written as it is stored. Only a running app answers it, so nothing
+// persists one: a document names an asset by its Address.
+func (AssetRoutes) URL(addr Address) string {
+	return servedAssetRoutePrefix + addr.Container + "/" + addr.Leaf
+}
 
 // legacyAssetRoute matches the legacy route's whole shape (prefix, uuid
 // segment, slash), never the bare prefix: "/sieve/" alone occurs in Go import

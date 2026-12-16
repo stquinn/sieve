@@ -10,7 +10,9 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
+	"regexp"
 	"sieve/ident"
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
@@ -34,12 +36,11 @@ import (
 // Serialized by ShadowDocument.WithFlushLock. The assertion is the -race detector:
 // red under `go test -race` before the fix, clean after.
 func TestEditorService_ConcurrentFlush_NoRace(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Doc\n\n```code\nid: co-1\nsource: x = 1\nstatus: COMPLETE\n```"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -66,6 +67,7 @@ func TestEditorService_ConcurrentFlush_NoRace(t *testing.T) {
 // (toolbar, AI, paste, the lens's own observer), so these are the only five
 // statements a position can make.
 func TestHandleBlockOp_createResolvesTheAnchor(t *testing.T) {
+	reg := newTestRegistry()
 	// Real uuids (#75): the seeds are named after a load, and NewShadow upgrades
 	// any non-uuid handle it parses.
 	const (
@@ -85,12 +87,11 @@ func TestHandleBlockOp_createResolvesTheAnchor(t *testing.T) {
 		{"no anchor at all — appends", block.Anchor{}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetRegistry()
-			block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-			ds, st := newTestDocumentService(t)
-			es := newTestEditor(t, ds, st, 0)
+			reg.Register(processors.NewCodeBlockProcessor(block.BlockServices{}))
+			ds, st := newTestDocumentService(t, reg)
+			es := newTestEditor(t, reg, ds, st, 0)
 
-			doc, _ := ds.New()
+			doc := newBuffer(t, ds)
 			doc.SetBody([]byte("```code\nid: " + firstID + "\nsource: a\nstatus: COMPLETE\n```\n\n```code\nid: " + lastID + "\nsource: b\nstatus: COMPLETE\n```"))
 			doc, _ = ds.Save(doc)
 			uuid := doc.UUID()
@@ -102,21 +103,19 @@ func TestHandleBlockOp_createResolvesTheAnchor(t *testing.T) {
 			// ("directory not empty"). Matches the sibling CreateBlock/HandlePaste tests.
 			defer waitJobs(t, es, uuid)
 
-			echo := &idCaptureListener{}
-			es.SetLifecycleListener(echo)
-
-			if err := es.HandleBlockOp(uuid, block.BlockOp{
+			changes, err := es.ApplyOp(uuid, block.BlockOp{
 				Type:   "create-block",
 				Kind:   "code",
 				Attrs:  map[string]interface{}{"source": "new"},
 				Anchor: tc.anchor,
-			}); err != nil {
-				t.Fatalf("HandleBlockOp create: %v", err)
+			})
+			if err != nil || len(changes.Changes) != 1 {
+				t.Fatalf("HandleBlockOp create: %+v, %v", changes, err)
 			}
 
-			blocks, ok := es.FrontendBlocks(uuid)
-			if !ok || len(blocks) != 3 {
-				t.Fatalf("expected 3 blocks, got %d (ok=%v)", len(blocks), ok)
+			blocks := openBlocks(t, es, uuid)
+			if len(blocks) != 3 {
+				t.Fatalf("expected 3 blocks, got %d", len(blocks))
 			}
 			var order []string
 			for _, b := range blocks {
@@ -136,26 +135,23 @@ func TestHandleBlockOp_createResolvesTheAnchor(t *testing.T) {
 			if kept[0] != firstID || kept[1] != lastID {
 				t.Fatalf("the blocks already here moved: %v", order)
 			}
-			// The client places the server's node at the index the render-back names,
-			// so it must be where the block actually is — an append included.
-			if echo.id != created || echo.index != tc.want {
-				t.Fatalf("render-back said (%s, %d), block landed at (%s, %d)", echo.id, echo.index, created, tc.want)
+			// The client places the server's node at the index the change names, so it
+			// must be where the block actually is — an append included.
+			if got := changes.Changes[0]; got.Block.ID != created || got.Index != tc.want {
+				t.Fatalf("the change said (%s, %d), block landed at (%s, %d)", got.Block.ID, got.Index, created, tc.want)
 			}
 		})
 	}
 }
 
 func TestEditorService_FlushWritesToDisk(t *testing.T) {
-	block.RegisterProcessor(&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "ai-block"}})
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Second)
+	reg := newTestRegistry(&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "ai-block"}})
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, time.Second)
 
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Hello\n\n```ai-block\nid: ab-1234\nresponse: original\nstatus: COMPLETE\n```"))
-	doc, err = ds.Save(doc)
+	doc, err := ds.Save(doc)
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -165,7 +161,7 @@ func TestEditorService_FlushWritesToDisk(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	es.UpdateMarkdown(uuid, "# Hello\n\n```ai-block\nid: ab-1234\nresponse: original\nstatus: COMPLETE\n```")
-	es.UpdateBlock(uuid, domain.SieveBlock{
+	es.shadowFor(uuid).MergeBlock(domain.SieveBlock{
 		Kind: "ai-block",
 		ID:   "ab-1234",
 		Attrs: map[string]interface{}{
@@ -189,19 +185,18 @@ func TestEditorService_FlushWritesToDisk(t *testing.T) {
 }
 
 func TestEditorService_EnterMarkdownEmbedsBlocks(t *testing.T) {
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor("code") })
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Second)
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, time.Second)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Doc\n\n```code\nid: cb-0001\nsource: old\nstatus: COMPLETE\n```"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
 
 	_ = es.Open(uuid)
 	es.UpdateMarkdown(uuid, "# Doc\n\n```code\nid: cb-0001\nsource: old\nstatus: COMPLETE\n```")
-	es.UpdateBlock(uuid, domain.SieveBlock{
+	es.shadowFor(uuid).MergeBlock(domain.SieveBlock{
 		Kind: "code",
 		ID:   "cb-0001",
 		Attrs: map[string]interface{}{
@@ -228,10 +223,11 @@ func TestEditorService_EnterMarkdownEmbedsBlocks(t *testing.T) {
 }
 
 func TestEditorService_CloseFlushesAndRemovesShadow(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Second)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, time.Second)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Hello\n\nSome prose."))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -242,7 +238,7 @@ func TestEditorService_CloseFlushesAndRemovesShadow(t *testing.T) {
 	es.Close(uuid)
 
 	// Shadow must be gone after Close.
-	stillOpen := es.sessionFor(uuid) != nil
+	stillOpen := es.instanceFor(uuid) != nil
 	if stillOpen {
 		t.Error("expected shadow to be removed after Close")
 	}
@@ -257,22 +253,134 @@ func TestEditorService_CloseFlushesAndRemovesShadow(t *testing.T) {
 	}
 }
 
-func TestEditorService_FlushAllWritesAllShadows(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Second)
+// Each write a container's service publishes is heard by whoever subscribes after the editor once
+// the instance holding the container open has taken the write in: a notebook's instance adopts the
+// notebook as stored before its content or its .meta is heard. Each write is published once, as
+// its service made it.
+func TestEditorService_EachWriteIsHeardOnceTheOpenContainerHasIt(t *testing.T) {
+	type rig struct {
+		es       *editorService
+		notebook string
+		notes    *fakeNotebooks
+	}
+	buffer := func(t *testing.T, r rig) string { return newBuffer(t, r.es.documents).UUID() }
+	ideas := func(t *testing.T, r rig) string { return r.notebook }
+	opened := func(made func(*testing.T, rig) string) func(*testing.T, rig) string {
+		return func(t *testing.T, r rig) string {
+			t.Helper()
+			uuid := made(t, r)
+			if err := r.es.Open(uuid); err != nil {
+				t.Fatal(err)
+			}
+			return uuid
+		}
+	}
+	diskWrite := func(t *testing.T, r rig, uuid string) {
+		t.Helper()
+		doc, err := r.es.documents.LoadByUUID(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.es.documents.StoreChanged(store.Change{UUID: uuid, Part: store.ChangedContent}, doc)
+	}
+	pageAdded := func(t *testing.T, r rig, uuid string) {
+		t.Helper()
+		editNotebook(t, r.notes, uuid, func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+			return append(pages, notebookPage(ident.New(), nil))
+		})
+	}
+	pagesHeld := func(r rig) func(uuid string) string {
+		return func(uuid string) string {
+			held, err := r.es.Blocks(uuid)
+			if err != nil {
+				return err.Error()
+			}
+			return fmt.Sprint(len(held), " pages")
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		made  func(*testing.T, rig) string
+		write func(*testing.T, rig, string)
+		peek  func(rig) func(uuid string) string
+		want  []string
+	}{
+		{"a buffer made", nil, func(t *testing.T, r rig, _ string) { newBuffer(t, r.es.documents) }, nil, []string{"meta created"}},
+		{"a buffer renamed", buffer, func(t *testing.T, r rig, uuid string) {
+			if _, err := r.es.documents.Rename(uuid, "Plans"); err != nil {
+				t.Fatal(err)
+			}
+		}, nil, []string{"meta"}},
+		{"a buffer filed", buffer, func(t *testing.T, r rig, uuid string) {
+			if _, err := r.es.documents.File(uuid); err != nil {
+				t.Fatal(err)
+			}
+		}, nil, []string{"location"}},
+		{"a buffer deleted", buffer, func(t *testing.T, r rig, uuid string) {
+			if err := r.es.documents.Delete(uuid); err != nil {
+				t.Fatal(err)
+			}
+		}, nil, []string{"deleted buffer"}},
+		{"a chat made", nil, func(t *testing.T, r rig, _ string) {
+			if _, err := r.es.forChat.chats.New(domain.ChatKind); err != nil {
+				t.Fatal(err)
+			}
+		}, nil, []string{"meta created"}},
+		{"a closed document written on disk", buffer, diskWrite, nil, []string{"content"}},
+		{"an open document written on disk", opened(buffer), diskWrite, nil, []string{"content"}},
+		{"a closed notebook's pages written", ideas, pageAdded, nil, []string{"content"}},
+		{"an open notebook's pages written", opened(ideas), pageAdded, pagesHeld, []string{"content 3 pages"}},
+		{"an open notebook's facts written", opened(ideas), func(t *testing.T, r rig, uuid string) {
+			if _, err := r.notes.Update(uuid, func(nb *domain.Notebook) { nb.SetSyncedSeq(2) }); err != nil {
+				t.Fatal(err)
+			}
+		}, func(r rig) func(uuid string) string {
+			return func(uuid string) string {
+				return fmt.Sprint("seq=", domain.NotebookMeta(openNotebook(r.es, uuid).Meta()).SyncedSeq())
+			}
+		}, []string{"meta seq=2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			es, notes, uuid, _ := newNotebookEditor(t)
+			r := rig{es: es, notebook: uuid, notes: notes}
+			made := ""
+			if tc.made != nil {
+				made = tc.made(t, r)
+			}
+			told := newHeardContainers()
+			if tc.peek != nil {
+				told.peek = tc.peek(r)
+			}
+			es.events.Subscribe(told)
+			tc.write(t, r, made)
+			if got := told.lines(); !slices.Equal(got, tc.want) {
+				t.Errorf("told %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// As a domain.Lifecycle the editor starts nothing, and Stop writes every open document's shadow
+// before it returns, with its autosave not yet due.
+func TestEditorService_StopWritesEveryOpenShadow(t *testing.T) {
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, time.Hour)
+	if err := es.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
 
 	var uuids []string
-	for i, body := range []string{"doc one body", "doc two body"} {
-		doc, _ := ds.New()
+	for _, body := range []string{"doc one body", "doc two body"} {
+		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("original"))
 		doc, _ = ds.Save(doc)
 		uuids = append(uuids, doc.UUID())
 		_ = es.Open(doc.UUID())
 		es.UpdateMarkdown(doc.UUID(), body)
-		_ = i
 	}
 
-	es.FlushAll()
+	es.Stop()
 
 	for i, uuid := range uuids {
 		reloaded, err := ds.LoadByUUID(uuid)
@@ -280,27 +388,23 @@ func TestEditorService_FlushAllWritesAllShadows(t *testing.T) {
 			t.Fatalf("doc %d LoadByUUID: %v", i, err)
 		}
 		if strings.Contains(string(reloaded.Body()), "original") {
-			t.Errorf("doc %d: expected FlushAll to overwrite original, got:\n%s", i, reloaded.Body())
+			t.Errorf("doc %d: expected Stop to overwrite original, got:\n%s", i, reloaded.Body())
 		}
 	}
 }
 
 func TestEditorService_UpdateMarkdown_NoShadowIsNoop(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Second)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, time.Second)
 	// No Open — shadow doesn't exist; should not panic.
 	es.UpdateMarkdown("nonexistent-uuid", "some content")
 }
 
-func TestEditorService_UpdateBlock_NoShadowIsNoop(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Second)
-	es.UpdateBlock("nonexistent-uuid", domain.SieveBlock{Kind: "ai-block", ID: "ab-0001", Attrs: map[string]interface{}{"id": "ab-0001"}})
-}
-
 func TestEditorService_EnterMarkdown_NoShadowReturnsEmpty(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Second)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, time.Second)
 	result, _ := es.EnterMarkdown("nonexistent-uuid")
 	if result != "" {
 		t.Errorf("expected empty string for missing shadow, got %q", result)
@@ -308,141 +412,27 @@ func TestEditorService_EnterMarkdown_NoShadowReturnsEmpty(t *testing.T) {
 }
 
 func TestEditorService_EnterWysiwyg_NoShadowIsNoop(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Second)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, time.Second)
 	es.EnterWysiwyg("nonexistent-uuid") // must not panic
 }
 
-// savedFact is one container told as saved: its saved state changed.
-type savedFact struct {
-	uuid string
-}
-
-// recordingSaves is the services.ContainerEvents a test registers on a
-// container's service and on the editor: it hands each save (domain.ChangeState)
-// to whoever is waiting, keeps every container heard changed in its .meta or its
-// location in order, and keeps, for each container heard edited
-// (domain.ChangeContent), what owesSave answered of it each time. Its channel is
-// buffered and a save past what it holds is dropped, because a save fires from
-// the debounce timer's own goroutine and must never block on a reader. It is
-// also a ChatAnsweredListener. nameOf, when set, is what a container is called
-// as stored when it is heard of; owesSave, when set, is asked whether a
-// container heard edited owes a save, and false is kept when it is not set.
-type recordingSaves struct {
-	facts    chan savedFact
-	nameOf   func(uuid string) string
-	owesSave func(uuid string) bool
-	mu       sync.Mutex
-	named    []string
-	edited   map[string][]bool
-	answered []string
-}
-
-func newRecordingSaves() *recordingSaves {
-	return &recordingSaves{facts: make(chan savedFact, 32), edited: map[string][]bool{}}
-}
-
-// askingEditor is r, asking es whether each container it hears edited owes a
-// save.
-func (r *recordingSaves) askingEditor(es *EditorService) *recordingSaves {
-	r.owesSave = es.OwesSave
-	return r
-}
-
-// namingChats is r, calling each container it hears of what chats has it called.
-func (r *recordingSaves) namingChats(chats *services.ChatService) *recordingSaves {
-	r.nameOf = func(uuid string) string {
-		chat, err := chats.Load(uuid)
-		if err != nil {
-			return ""
-		}
-		return chat.Name()
-	}
-	return r
-}
-
-// ContainerUpdated hands on a save, counts an edit, and records any other
-// change as "uuid name".
-func (r *recordingSaves) ContainerUpdated(uuid string, change domain.ContainerChange, _ bool) {
-	switch change {
-	case domain.ChangeState:
-		select {
-		case r.facts <- savedFact{uuid: uuid}:
-		default:
-		}
-		return
-	case domain.ChangeContent:
-		owed := r.owesSave != nil && r.owesSave(uuid)
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.edited[uuid] = append(r.edited[uuid], owed)
-		return
-	}
-	line := uuid
-	if r.nameOf != nil {
-		line += " " + r.nameOf(uuid)
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.named = append(r.named, line)
-}
-
-// edits is what owesSave answered of uuid each time it has been heard edited,
-// in order.
-func (r *recordingSaves) edits(uuid string) []bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Clone(r.edited[uuid])
-}
-
-func (r *recordingSaves) ContainerDeleted(string, domain.ContainerKind) {}
-
-func (r *recordingSaves) ChatAnswered(uuid string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.answered = append(r.answered, uuid)
-}
-
-// answers is what ChatAnswered has heard so far, in order.
-func (r *recordingSaves) answers() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]string(nil), r.answered...)
-}
-
-// namings is every container heard updated so far, as "uuid name" in order.
-func (r *recordingSaves) namings() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]string(nil), r.named...)
-}
-
-// await returns the next announcement, or fails the test.
-func (r *recordingSaves) await(t *testing.T, within time.Duration) savedFact {
-	t.Helper()
-	select {
-	case fact := <-r.facts:
-		return fact
-	case <-time.After(within):
-		t.Fatalf("no save announced within %s", within)
-		return savedFact{}
-	}
-}
-
 func TestEditorService_AnnouncesTheSaveAfterDebounce(t *testing.T) {
+	reg := newTestRegistry()
 	synctest.Test(t, func(t *testing.T) {
-		ds, st := newTestDocumentService(t)
-		es := newTestEditor(t, ds, st, block.DefaultAutosaveDebounce)
+		ds, st := newTestDocumentService(t, reg)
+		es := newTestEditor(t, reg, ds, st, block.DefaultAutosaveDebounce)
 
-		doc, _ := ds.New()
+		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("original"))
 		doc, _ = ds.Save(doc)
 		uuid := doc.UUID()
 		// Opening writes the document as the shadow serialises it: what is heard
 		// from here is what follows the open.
 		_ = es.Open(uuid)
-		saves := newRecordingSaves()
-		ds.SetEvents(saves)
+		saves := newHeardContainers()
+		es.events.Subscribe(saves)
 
 		es.UpdateMarkdown(uuid, "updated content")
 
@@ -463,19 +453,20 @@ func TestEditorService_AnnouncesTheSaveAfterDebounce(t *testing.T) {
 // for content that is not there. The data-loss guard (empty content over a
 // non-empty document) is the refusal that is easiest to provoke.
 func TestEditorService_ARefusedSaveAnnouncesNothing(t *testing.T) {
+	reg := newTestRegistry()
 	synctest.Test(t, func(t *testing.T) {
-		ds, st := newTestDocumentService(t)
-		es := newTestEditor(t, ds, st, time.Hour)
+		ds, st := newTestDocumentService(t, reg)
+		es := newTestEditor(t, reg, ds, st, time.Hour)
 
-		doc, _ := ds.New()
+		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("content worth keeping"))
 		doc, _ = ds.Save(doc)
 		uuid := doc.UUID()
 		// Opening writes the document as the shadow serialises it: what is heard
 		// from here is what follows the open.
 		_ = es.Open(uuid)
-		saves := newRecordingSaves()
-		ds.SetEvents(saves)
+		saves := newHeardContainers()
+		es.events.Subscribe(saves)
 
 		es.UpdateMarkdown(uuid, "   ")
 		if err := es.Flush(uuid); err != nil {
@@ -494,43 +485,70 @@ func TestEditorService_ARefusedSaveAnnouncesNothing(t *testing.T) {
 	})
 }
 
-// Version restore writes the good document straight to disk (ReplaceWithVersion),
-// behind the open shadow's back. Without a from-disk reload, the stale shadow (a)
-// is served by /api/editor/load and (b) overwrites the restored file on the next
-// flush — corrupting it. Refresh must replace the shadow with the on-disk
-// content (codec-parsed, so marker ids survive), so neither happens.
-func TestEditorService_Refresh_replacesStaleShadowAndPreservesIDs(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Hour)
+// Restore makes a version of a document its content again and serves it as Load does. The
+// instance open on it adopts what was restored, through the codec so marker ids survive, and its
+// unsaved edits do not overwrite the restore on its next flush; restoring a document no tab
+// holds leaves no instance behind. A version its history does not hold, and a container that is no
+// document, are refused.
+func TestEditorService_RestoreServesTheRestoredVersion(t *testing.T) {
+	for _, held := range []bool{true, false} {
+		t.Run(fmt.Sprintf("held %t", held), func(t *testing.T) {
+			reg := newTestRegistry()
+			ds, st := newTestDocumentService(t, reg)
+			es := newTestEditor(t, reg, ds, st, time.Hour)
+			t.Cleanup(es.Stop)
 
-	doc, _ := ds.New()
-	doc.SetBody([]byte("<!--s:co-1-->\nalpha\n<!--/s:co-1-->"))
-	doc, _ = ds.Save(doc)
-	uuid := doc.UUID()
-	_ = es.Open(uuid)
+			doc := newBuffer(t, ds)
+			doc.SetBody([]byte("<!--s:co-1-->\nalpha\n<!--/s:co-1-->"))
+			doc, _ = ds.Save(doc)
+			uuid := doc.UUID()
+			doc.SetBody([]byte("<!--s:co-1-->\nbeta\n<!--/s:co-1-->"))
+			doc, _ = ds.Save(doc)
+			alpha := -1
+			for _, ref := range doc.Versions() {
+				if v, err := ds.RetrieveVersion(doc, ref); err == nil && strings.Contains(string(v.Body), "alpha") {
+					alpha, _ = strconv.Atoi(ref.ID)
+				}
+			}
+			if alpha < 0 {
+				t.Fatalf("no version holds alpha in %+v", doc.Versions())
+			}
+			if held {
+				if err := es.Open(uuid); err != nil {
+					t.Fatal(err)
+				}
+				_ = es.UpdateMarkdown(uuid, "<!--s:co-1-->\nMANGLED\n<!--/s:co-1-->")
+			}
 
-	// The live shadow diverges (an edit not yet on disk).
-	es.UpdateMarkdown(uuid, "<!--s:co-1-->\nMANGLED\n<!--/s:co-1-->")
+			content, err := es.Restore(uuid, alpha)
+			if err != nil {
+				t.Fatalf("Restore: %v", err)
+			}
+			if len(content.Blocks) != 1 || content.Blocks[0].ID != "co-1" || !strings.Contains(content.Body, "alpha") {
+				t.Fatalf("Restore served blocks %+v, body %q; want co-1 holding alpha", content.Blocks, content.Body)
+			}
+			if content.Container == nil || content.Container.Version() <= doc.Version() {
+				t.Errorf("Restore served the container %+v, want it stored after the restore", content.Container)
+			}
+			_ = es.Flush(uuid)
+			if stored, _ := ds.LoadByUUID(uuid); !strings.Contains(string(stored.Body()), "alpha") {
+				t.Errorf("the restore was overwritten: %q", stored.Body())
+			}
+			if open := es.instanceFor(uuid) != nil; open != held || es.held(uuid) != held {
+				t.Errorf("after Restore: an instance open %t, held %t; want both %t", open, es.held(uuid), held)
+			}
 
-	// A restore writes the good version B straight to disk, around the shadow.
-	doc, _ = ds.LoadByUUID(uuid)
-	doc.SetBody([]byte("<!--s:co-1-->\nrestored\n<!--/s:co-1-->"))
-	_, _ = ds.Save(doc)
-
-	if err := es.Refresh(uuid); err != nil {
-		t.Fatalf("Refresh: %v", err)
-	}
-
-	// Shadow now reflects the restored disk — marker id co-1 preserved.
-	blocks, ok := es.FrontendBlocks(uuid)
-	if !ok || len(blocks) != 1 || blocks[0].ID != "co-1" {
-		t.Fatalf("reload must yield restored block id co-1; got ok=%v %#v", ok, blocks)
-	}
-	// And a flush must NOT clobber the restored disk with the stale shadow.
-	_ = es.Flush(uuid)
-	reloaded, _ := ds.LoadByUUID(uuid)
-	if !strings.Contains(string(reloaded.Body()), "restored") {
-		t.Fatalf("stale shadow overwrote the restore; disk=%q", reloaded.Body())
+			if _, err := es.Restore(uuid, alpha+99); err == nil {
+				t.Error("Restore of a version never written succeeded")
+			}
+			if stored, _ := ds.LoadByUUID(uuid); !strings.Contains(string(stored.Body()), "alpha") {
+				t.Errorf("a refused restore wrote %q", stored.Body())
+			}
+			chat := newChat(t, es.forChat.chats)
+			if _, err := es.Restore(chat.UUID(), 1); !errors.Is(err, ErrNotDocument) {
+				t.Errorf("Restore of a chat = %v, want ErrNotDocument", err)
+			}
+		})
 	}
 }
 
@@ -539,20 +557,21 @@ func TestEditorService_Refresh_replacesStaleShadowAndPreservesIDs(t *testing.T) 
 // only after a debounce flush. The announcement is a property of the save
 // (flushShadow), not of the debounce timer.
 func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
+	reg := newTestRegistry()
 	synctest.Test(t, func(t *testing.T) {
-		ds, st := newTestDocumentService(t)
+		ds, st := newTestDocumentService(t, reg)
 		// A long debounce so ONLY the direct Flush can fire the announcement here.
-		es := newTestEditor(t, ds, st, time.Hour)
+		es := newTestEditor(t, reg, ds, st, time.Hour)
 
-		doc, _ := ds.New()
+		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("original"))
 		doc, _ = ds.Save(doc)
 		uuid := doc.UUID()
 		// Opening writes the document as the shadow serialises it: what is heard
 		// from here is what follows the open.
 		_ = es.Open(uuid)
-		saves := newRecordingSaves()
-		ds.SetEvents(saves)
+		saves := newHeardContainers()
+		es.events.Subscribe(saves)
 
 		es.UpdateMarkdown(uuid, "updated content")
 
@@ -567,36 +586,39 @@ func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
 	})
 }
 
-// A document owes a save exactly while it holds content the store does not,
-// and says so each time that changes: when an edit makes it so, however many
-// edits follow, when edits are taken back, and when a save lands. It has said
-// so by the time the edit returns, and whoever hears it, asking the editor
-// whether a save is owed, is answered with the edit in it. A save that is not
-// written leaves it owing, and a flush of a document that owes nothing tells
-// nobody.
-func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
+// A document is dirty exactly while it holds content the store does not, and
+// says so (DocumentSaveState) each time that changes: when an edit makes it so,
+// however many edits follow, when edits are taken back, and when a save lands.
+// It has said so by the time the edit returns, and what it says is the shadow
+// with the edit in it. A save that is not written leaves it dirty, a flush of
+// a clean document tells nobody, and TellDirty tells a dirty document once
+// more.
+func TestEditorService_ADocumentSaysWhenItIsDirty(t *testing.T) {
+	reg := newTestRegistry()
 	// stored stands in an edit for the document's body as the store holds it.
 	const stored = "\x00stored"
 	for _, tc := range []struct {
 		name  string
 		edits []string
-		// wantEdited is whether the edits leave a save owed, and wantTold what
-		// the editor answered of whether a save is owed each time the document
-		// said that changed.
-		wantEdited bool
-		wantTold   []bool
-		wantOwing  bool
-		wantSaved  bool
+		// wantDirty is whether the edits leave the document dirty, and wantTold
+		// what it said each time that changed.
+		wantDirty bool
+		wantTold  []bool
+		// wantFlushed is what the flush leaves it, and wantFlushTold what the
+		// flush told.
+		wantFlushed   bool
+		wantFlushTold []bool
+		wantSaved     bool
 	}{
-		{"edits that are written", []string{"first", "second"}, true, []bool{true}, false, true},
-		{"an edit taken back", []string{"first", stored}, false, []bool{true, false}, false, false},
-		{"an edit whose save is refused", []string{"   "}, true, []bool{true}, true, false},
-		{"no edit at all", nil, false, nil, false, false},
+		{"edits that are written", []string{"first", "second"}, true, []bool{true}, false, []bool{false}, true},
+		{"an edit taken back", []string{"first", stored}, false, []bool{true, false}, false, nil, false},
+		{"an edit whose save is refused", []string{"   "}, true, []bool{true}, true, []bool{true}, false},
+		{"no edit at all", nil, false, nil, false, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ds, st := newTestDocumentService(t)
-			es := newTestEditor(t, ds, st, time.Hour)
-			doc, _ := ds.New()
+			ds, st := newTestDocumentService(t, reg)
+			es := newTestEditor(t, reg, ds, st, time.Hour)
+			doc := newBuffer(t, ds)
 			doc.SetBody([]byte("original"))
 			doc, _ = ds.Save(doc)
 			uuid := doc.UUID()
@@ -604,11 +626,10 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 			// ids with it: what follows starts from what the store then holds.
 			_ = es.Open(uuid)
 			doc, _ = ds.LoadByUUID(uuid)
-			saves := newRecordingSaves().askingEditor(es)
-			ds.SetEvents(saves)
-			es.SetContainerEvents(saves)
-			if es.OwesSave(uuid) {
-				t.Fatal("a document just opened owes a save")
+			saves := newHeardContainers()
+			es.events.Subscribe(saves)
+			if es.shadowFor(uuid).Dirty() {
+				t.Fatal("a document just opened is dirty")
 			}
 
 			for _, edit := range tc.edits {
@@ -617,21 +638,27 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 				}
 				es.UpdateMarkdown(uuid, edit)
 			}
-			if got := es.OwesSave(uuid); got != tc.wantEdited {
-				t.Errorf("after its edits the document owes a save: %v, want %v", got, tc.wantEdited)
+			if got := es.shadowFor(uuid).Dirty(); got != tc.wantDirty {
+				t.Errorf("after its edits the document is dirty: %v, want %v", got, tc.wantDirty)
 			}
-			if got := slices.Contains(es.Owing(), uuid); got != tc.wantEdited {
-				t.Errorf("the document is among those owing: %v, want %v", got, tc.wantEdited)
+			told := saves.dirtied(uuid)
+			es.TellDirty()
+			if got := saves.dirtied(uuid)[len(told):]; slices.Equal(got, []bool{true}) != tc.wantDirty || len(got) > 1 {
+				t.Errorf("TellDirty told the document dirty %v, want it told so: %v", got, tc.wantDirty)
 			}
-			if got := saves.edits(uuid); !slices.Equal(got, tc.wantTold) {
-				t.Errorf("when the edits returned, whoever heard the document change was answered %v, want %v", got, tc.wantTold)
+			if got := told; !slices.Equal(got, tc.wantTold) {
+				t.Errorf("when the edits returned, the document had said it was dirty %v, want %v", got, tc.wantTold)
 			}
 
+			before := len(saves.dirtied(uuid))
 			if err := es.Flush(uuid); err != nil {
 				t.Fatalf("Flush: %v", err)
 			}
-			if got := es.OwesSave(uuid); got != tc.wantOwing {
-				t.Errorf("after the flush the document owes a save: %v, want %v", got, tc.wantOwing)
+			if got := es.shadowFor(uuid).Dirty(); got != tc.wantFlushed {
+				t.Errorf("after the flush the document is dirty: %v, want %v", got, tc.wantFlushed)
+			}
+			if got := saves.dirtied(uuid)[before:]; !slices.Equal(got, tc.wantFlushTold) {
+				t.Errorf("the flush told the document dirty %v, want %v", got, tc.wantFlushTold)
 			}
 			// The hash the store stamped is of the very bytes it holds: the ones
 			// the shadow handed it, which is what the shadow's own hash is of.
@@ -652,12 +679,11 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 }
 
 func TestEditorService_EnterWysiwygReparsesBlocks(t *testing.T) {
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor("code") })
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Second)
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, time.Second)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Doc\n\n```code\nid: cb-0001\nsource: original\nstatus: COMPLETE\n```"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -670,7 +696,7 @@ func TestEditorService_EnterWysiwygReparsesBlocks(t *testing.T) {
 
 	es.EnterWysiwyg(uuid)
 
-	es.UpdateBlock(uuid, domain.SieveBlock{
+	es.shadowFor(uuid).MergeBlock(domain.SieveBlock{
 		Kind: "code",
 		ID:   "cb-0001",
 		Attrs: map[string]interface{}{
@@ -687,27 +713,26 @@ func TestEditorService_EnterWysiwygReparsesBlocks(t *testing.T) {
 		t.Errorf("expected hand-edited source to be preserved, got:\n%s", body)
 	}
 	if !strings.Contains(body, "language: go") {
-		t.Errorf("expected UpdateBlock to have applied language, got:\n%s", body)
+		t.Errorf("expected the merge to have applied language, got:\n%s", body)
 	}
 }
 
 func TestEditorService_CreateBlock_code(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Hello"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
 	_ = es.Open(uuid)
 	defer waitJobs(t, es, uuid)
 
-	id, rawYaml, err := es.CreateBlock(uuid, "code", nil, -1)
+	id, rawYaml, err := created(es, uuid, "code", nil)
 	if err != nil {
-		t.Fatalf("CreateBlock: %v", err)
+		t.Fatalf("creating a block: %v", err)
 	}
 	if len(id) < 5 {
 		t.Errorf("expected valid id, got %q", id)
@@ -737,24 +762,23 @@ func TestEditorService_CreateBlock_code(t *testing.T) {
 }
 
 func TestEditorService_CreateBlock_withOverrides(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Hello"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
 	_ = es.Open(uuid)
 	defer waitJobs(t, es, uuid)
 
-	id, rawYaml, err := es.CreateBlock(doc.UUID(), "code", map[string]interface{}{
+	id, rawYaml, err := created(es, doc.UUID(), "code", map[string]interface{}{
 		"source": "print('hello')",
 		"hint":   "python",
-	}, -1)
+	})
 	if err != nil {
-		t.Fatalf("CreateBlock: %v", err)
+		t.Fatalf("creating a block: %v", err)
 	}
 	if !strings.Contains(rawYaml, "print") {
 		t.Errorf("expected source in rawYaml, got:\n%s", rawYaml)
@@ -763,19 +787,18 @@ func TestEditorService_CreateBlock_withOverrides(t *testing.T) {
 }
 
 func TestEditorService_HandlePaste_delegatesToCreateBlock(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Hello"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
 	_ = es.Open(uuid)
 	defer waitJobs(t, es, uuid)
 
-	res := es.HandlePaste(uuid, []block.ContentEntry{{MIMEType: "text/plain", Content: "```python\nprint('hello')\n```"}}, -1)
+	res := es.Paste(uuid, block.Anchor{}, []block.ContentEntry{{MIMEType: "text/plain", Content: "```python\nprint('hello')\n```"}}).Result
 	if !res.IsBlock() {
 		t.Fatalf("expected a block outcome, got %q", res.Outcome)
 	}
@@ -785,8 +808,9 @@ func TestEditorService_HandlePaste_delegatesToCreateBlock(t *testing.T) {
 	if len(res.ID) < 5 {
 		t.Errorf("expected valid id, got %q", res.ID)
 	}
-	// rawYaml must contain the complete initial state, not just paste-extracted values
-	if !strings.Contains(res.RawYaml, "status: PENDING") {
+	// rawYaml must contain the block's whole state as it stands, its job's status
+	// included, not just paste-extracted values
+	if !strings.Contains(res.RawYaml, "status: ") {
 		t.Errorf("expected complete state in rawYaml, got:\n%s", res.RawYaml)
 	}
 	if !strings.Contains(res.RawYaml, "print") {
@@ -800,12 +824,11 @@ func TestEditorService_HandlePaste_delegatesToCreateBlock(t *testing.T) {
 // (#160): the answer's prose must come back as prose and its code as code, rather
 // than the whole selection reading as one code block.
 func TestEditorService_HandlePasteSlice_oneBlockPerItemInOrder(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(""))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -814,16 +837,22 @@ func TestEditorService_HandlePasteSlice_oneBlockPerItemInOrder(t *testing.T) {
 	}
 	defer waitJobs(t, es, uuid)
 
-	created, err := es.HandlePasteSlice(uuid, [][]block.ContentEntry{
+	changes, err := es.PasteSlice(uuid, atFront, [][]block.ContentEntry{
 		{{MIMEType: "sieve/prose", Content: `{"content":"the pool was exhausted"}`}},
 		{{MIMEType: "sieve/code", Content: `{"source":"db.SetMaxOpenConns(4)","language":"go"}`}},
-	}, 0)
+	})
 	if err != nil {
-		t.Fatalf("HandlePasteSlice: %v", err)
+		t.Fatalf("PasteSlice: %v", err)
 	}
-	if len(created) != 2 {
-		t.Fatalf("expected one block per item, got %d: %+v", len(created), created)
+	if len(changes.Changes) != 2 {
+		t.Fatalf("expected one block per item, got %d: %+v", len(changes.Changes), changes)
 	}
+	for i, c := range changes.Changes {
+		if c.Kind != ChangeInserted || c.Index != i {
+			t.Errorf("change %d = %s at %d, want inserted at %d", i, c.Kind, c.Index, i)
+		}
+	}
+	created := []block.FrontendBlock{*changes.Changes[0].Block, *changes.Changes[1].Block}
 	if created[0].Kind != "prose" || created[1].Kind != "code" {
 		t.Errorf("expected [prose code] in the copied order, got [%s %s]", created[0].Kind, created[1].Kind)
 	}
@@ -863,6 +892,7 @@ func realClipboard(kind, container, plain, uriList string, attrs map[string]inte
 // is the same kind under a new id, built from its own view however far behind
 // the text and link views that view rides. Each row is one kind's real clipboard.
 func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
+	reg := newTestRegistry()
 	var pngBuf bytes.Buffer
 	_ = png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 4, 3)))
 	const (
@@ -889,7 +919,7 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 			attrs: func(string) map[string]interface{} {
 				return map[string]interface{}{"id": "code-src-1", "status": "COMPLETE", "source": codeSrc, "language": "rust", "detectionMethod": "manual"}
 			},
-			check: keeps(map[string]interface{}{"source": codeSrc, "language": "rust", "detectionMethod": "manual", "status": block.BlockStatusComplete})},
+			check: keeps(map[string]interface{}{"source": codeSrc, "language": "rust", "detectionMethod": "manual", "status": string(domain.BlockStatusComplete)})},
 		{name: "C1-diagram", kind: "diagram", origID: "diag-src-1", plain: "graph TD\n    A[start] --> B{ok?}",
 			attrs: func(src string) map[string]interface{} {
 				return map[string]interface{}{"id": "diag-src-1", "status": "COMPLETE", "source": "graph TD\n    A[start] --> B{ok?}",
@@ -913,14 +943,14 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 				return map[string]interface{}{"id": "img-src-1", "status": "COMPLETE", "src": "sieve://" + src + "/holiday.png",
 					"title": "Holiday", "alt": "holiday.png", "summary": "A beach", "width": "4", "height": "3"}
 			},
-			check: keeps(map[string]interface{}{"title": "Holiday", "alt": "holiday.png", "summary": "A beach", "status": block.BlockStatusComplete})},
+			check: keeps(map[string]interface{}{"title": "Holiday", "alt": "holiday.png", "summary": "A beach", "status": string(domain.BlockStatusComplete)})},
 		{name: "C1-smart-card", kind: "smart-card", origID: "card-src-1", uriList: "https://example.com/a",
 			attrs: func(string) map[string]interface{} {
 				return map[string]interface{}{"id": "card-src-1", "status": "COMPLETE", "href": "https://example.com/a",
 					"title": "Example", "description": "An example", "siteName": "example.com"}
 			},
 			// A copy re-fetches its preview, which the stub answers with no description.
-			check: keeps(map[string]interface{}{"href": "https://example.com/a", "title": "Example", "status": block.BlockStatusComplete})},
+			check: keeps(map[string]interface{}{"href": "https://example.com/a", "title": "Example", "status": string(domain.BlockStatusComplete)})},
 		{name: "C1-reference", kind: "reference", origID: "ref-src-1", plain: "sieve://SRCDOC/plan.txt",
 			attrs: func(src string) map[string]interface{} {
 				return map[string]interface{}{"id": "ref-src-1", "status": "COMPLETE", "uri": "sieve://" + src + "/plan.txt",
@@ -937,7 +967,7 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 				return map[string]interface{}{"id": "clip-src-1", "status": "COMPLETE", "source": "https://example.com/article",
 					"title": "Article", "mode": "fetch", "content": "Clipped body text."}
 			},
-			check: keeps(map[string]interface{}{"source": "https://example.com/article", "title": "Article", "content": "Clipped body text.", "status": block.BlockStatusComplete})},
+			check: keeps(map[string]interface{}{"source": "https://example.com/article", "title": "Article", "content": "Clipped body text.", "status": string(domain.BlockStatusComplete)})},
 		{name: "C1-ai-block/C12", kind: "ai-block", origID: "ai-src-1",
 			plain: "The pool was exhausted.\n\n```go\ndb.SetMaxOpenConns(4)\n```\n\nRaise the ceiling.",
 			attrs: func(string) map[string]interface{} {
@@ -953,7 +983,7 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 					}}
 			},
 			check: func(t *testing.T, got map[string]interface{}, b domain.SieveBlock) {
-				if got["status"] != block.BlockStatusComplete {
+				if got["status"] != string(domain.BlockStatusComplete) {
 					t.Errorf("the pasted answer must stay answered, status = %v", got["status"])
 				}
 				var kinds []string
@@ -973,19 +1003,18 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 	for _, target := range []string{"same-doc", "other-doc"} {
 		for _, tc := range rows {
 			t.Run(target+"/"+tc.name, func(t *testing.T) {
-				es, src := newDropEditor(t)
+				es, src := newDropEditor(t, reg)
 				svc := es.services
 				svc.LinkPreview = fakeLinkPreview{title: "Example Domain"}
 				svc.State = pasteState{}
-				es.SetServices(svc)
-				resetRegistry()
+				es.services = svc
 				for _, p := range []block.BlockProcessor{
 					processors.NewDiagramProcessor(svc), processors.NewSmartImageProcessor(svc),
-					processors.NewSmartCardProcessor(svc), processors.NewReferenceProcessor(svc),
+					processors.NewSmartCardProcessor(svc), processors.NewReferenceProcessor(svc, block.NewRegistry()),
 					processors.NewWebClipBlockProcessor(svc), processors.NewLogProcessor(svc),
-					processors.NewCodeBlockProcessor(svc), processors.NewAIBlockProcessor(svc),
+					processors.NewCodeBlockProcessor(svc), processors.NewAIBlockProcessor(svc, reg),
 				} {
-					block.RegisterProcessor(p)
+					reg.Register(p)
 				}
 				for key, body := range map[string][]byte{
 					"holiday.png": pngBuf.Bytes(), "plan.txt": []byte("Quarterly plan\nsecond line\n"),
@@ -997,7 +1026,7 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 				}
 				into := src
 				if target == "other-doc" {
-					doc, _ := es.documents.New()
+					doc := newBuffer(t, es.documents)
 					doc, _ = es.documents.Save(doc)
 					if err := es.Open(doc.UUID()); err != nil {
 						t.Fatalf("Open: %v", err)
@@ -1007,7 +1036,7 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 				}
 
 				plain := strings.ReplaceAll(tc.plain, "SRCDOC", src)
-				res := es.HandlePaste(into, realClipboard(tc.kind, src, plain, tc.uriList, tc.attrs(src)), 0)
+				res := es.Paste(into, atFront, realClipboard(tc.kind, src, plain, tc.uriList, tc.attrs(src))).Result
 				if !res.IsBlock() || res.Kind != tc.kind {
 					t.Fatalf("result = %+v, want a %s block", res, tc.kind)
 				}
@@ -1048,15 +1077,15 @@ func (drawnPlantuml) Render(string) ([]byte, error) {
 // element of one. The source is untouched, and the new document opens, takes an edit and saves
 // like any other.
 func TestEditorService_NewDocument_HoldsACopyOfTheBlocks(t *testing.T) {
+	reg := newTestRegistry()
 	var pngBuf bytes.Buffer
 	_ = png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 4, 3)))
-	es, src := newDropEditor(t)
+	es, src := newDropEditor(t, reg)
 	svc := es.services
 	svc.State, svc.Plantuml = pasteState{}, drawnPlantuml{}
-	es.SetServices(svc)
-	resetRegistry()
-	for _, p := range []block.BlockProcessor{processors.NewDiagramProcessor(svc), processors.NewSmartImageProcessor(svc), processors.NewAIBlockProcessor(svc)} {
-		block.RegisterProcessor(p)
+	es.services = svc
+	for _, p := range []block.BlockProcessor{processors.NewDiagramProcessor(svc), processors.NewSmartImageProcessor(svc), processors.NewAIBlockProcessor(svc, reg)} {
+		reg.Register(p)
 	}
 	for key, body := range map[string][]byte{"holiday.png": pngBuf.Bytes(), "drawn.svg": []byte("<svg/>")} {
 		if _, err := svc.Assets.Save(src, key, body); err != nil {
@@ -1118,7 +1147,7 @@ func TestEditorService_NewDocument_HoldsACopyOfTheBlocks(t *testing.T) {
 		t.Errorf("content: %q, %q", got[0].Content(), got[1].StringAttr("source"))
 	}
 	own := "sieve://" + uuid + "/"
-	if svg := got[2].StringAttr("svgAsset"); !strings.HasPrefix(svg, own) || got[2].StringAttr("status") != block.BlockStatusComplete {
+	if svg := got[2].StringAttr("svgAsset"); !strings.HasPrefix(svg, own) || got[2].Status() != domain.BlockStatusComplete {
 		t.Errorf("the PlantUML copy is %v", got[2].Attrs)
 	}
 	if img := got[3].StringAttr("src"); !strings.HasPrefix(img, own) {
@@ -1137,7 +1166,7 @@ func TestEditorService_NewDocument_HoldsACopyOfTheBlocks(t *testing.T) {
 		if img := answer[1].StringAttr("src"); !strings.HasPrefix(img, own) {
 			t.Errorf("the image element's copy names %q", img)
 		}
-		if svg := answer[2].StringAttr("svgAsset"); !strings.HasPrefix(svg, own) || answer[2].Status() != block.BlockStatusComplete {
+		if svg := answer[2].StringAttr("svgAsset"); !strings.HasPrefix(svg, own) || answer[2].Status() != domain.BlockStatusComplete {
 			t.Errorf("the PlantUML element's copy is %v", answer[2].Attrs)
 		}
 	}
@@ -1148,7 +1177,7 @@ func TestEditorService_NewDocument_HoldsACopyOfTheBlocks(t *testing.T) {
 	if err := es.Open(uuid); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := es.CreateBlock(uuid, "prose", map[string]interface{}{"content": "Typed afterwards."}, block.AppendIndex); err != nil {
+	if _, _, err := created(es, uuid, "prose", map[string]interface{}{"content": "Typed afterwards."}); err != nil {
 		t.Fatal(err)
 	}
 	if err := es.Flush(uuid); err != nil {
@@ -1160,17 +1189,16 @@ func TestEditorService_NewDocument_HoldsACopyOfTheBlocks(t *testing.T) {
 }
 
 func TestEditorService_HandlePaste_noMatch(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Hello"))
 	doc, _ = ds.Save(doc)
 	_ = es.Open(doc.UUID())
 
-	res := es.HandlePaste(doc.UUID(), []block.ContentEntry{{MIMEType: "text/plain", Content: "just plain text"}}, -1)
+	res := es.Paste(doc.UUID(), block.Anchor{}, []block.ContentEntry{{MIMEType: "text/plain", Content: "just plain text"}}).Result
 	if res.Outcome != block.OutcomeNothing {
 		t.Fatalf("plain text must produce the nothing outcome, got %q (%+v)", res.Outcome, res)
 	}
@@ -1179,13 +1207,14 @@ func TestEditorService_HandlePaste_noMatch(t *testing.T) {
 // A matched kind whose Transform declines makes no block: the outcome is nothing
 // (the frontend replays the clipboard) and the document gains no block.
 func TestEditorService_HandlePaste_declinedTransformMakesNoBlock(t *testing.T) {
-	es, uuid := newDropEditor(t)
-	block.RegisterProcessor(processors.NewSmartImageProcessor(es.services))
+	reg := newTestRegistry()
+	es, uuid := newDropEditor(t, reg)
+	reg.Register(processors.NewSmartImageProcessor(es.services))
 	before := len(es.shadowFor(uuid).SnapshotBlocks())
 
-	res := es.HandlePaste(uuid, []block.ContentEntry{
+	res := es.Paste(uuid, block.Anchor{}, []block.ContentEntry{
 		{MIMEType: "sieve/smart-image", Content: `{"src":"/missing-asset.png"}`},
-	}, -1)
+	}).Result
 	if res.Outcome != block.OutcomeNothing {
 		t.Fatalf("a declined transform must produce the nothing outcome, got %q (%+v)", res.Outcome, res)
 	}
@@ -1202,6 +1231,7 @@ func TestEditorService_HandlePaste_declinedTransformMakesNoBlock(t *testing.T) {
 // face read from the bytes, and the same address pasted builds no block. Either
 // way a block lands after the anchor block.
 func TestEditorService_placementSharesWherePasteCopies(t *testing.T) {
+	reg := newTestRegistry()
 	var encoded bytes.Buffer
 	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 4, 3))); err != nil {
 		t.Fatalf("encode png: %v", err)
@@ -1247,20 +1277,20 @@ func TestEditorService_placementSharesWherePasteCopies(t *testing.T) {
 		{"pasted file address builds nothing", file, false, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			es, uuid := newDropEditor(t)
-			block.RegisterProcessor(processors.NewSmartImageProcessor(es.services))
+			es, uuid := newDropEditor(t, reg)
+			reg.Register(processors.NewSmartImageProcessor(es.services))
 			if _, err := es.services.Assets.Save(uuid, tc.asset.key, tc.asset.body); err != nil {
 				t.Fatalf("seed asset: %v", err)
 			}
 			src := "sieve://" + uuid + "/" + tc.asset.key
-			if kind, _, _, ok := block.FirstPasteMatch([]block.ContentEntry{{MIMEType: "text/uri-list", Content: src}}, block.ActionPlace); !ok || kind != tc.asset.kind {
+			if kind, _, _, ok := reg.FirstPasteMatch([]block.ContentEntry{{MIMEType: "text/uri-list", Content: src}}, block.ActionPlace); !ok || kind != tc.asset.kind {
 				t.Errorf("an unused asset's address matched %q (%v), want %s", kind, ok, tc.asset.kind)
 			}
-			first, _, err := es.CreateBlock(uuid, "prose", map[string]interface{}{"content": "first"}, block.AppendIndex)
+			first, _, err := created(es, uuid, "prose", map[string]interface{}{"content": "first"})
 			if err != nil {
 				t.Fatalf("seed prose: %v", err)
 			}
-			if _, _, err := es.CreateBlock(uuid, "prose", map[string]interface{}{"content": "last"}, block.AppendIndex); err != nil {
+			if _, _, err := created(es, uuid, "prose", map[string]interface{}{"content": "last"}); err != nil {
 				t.Fatalf("seed prose: %v", err)
 			}
 			entries := []block.ContentEntry{{MIMEType: "text/uri-list", Content: src}}
@@ -1272,13 +1302,13 @@ func TestEditorService_placementSharesWherePasteCopies(t *testing.T) {
 				payload, _ := json.Marshal(view)
 				entries = []block.ContentEntry{{MIMEType: "sieve/" + tc.asset.kind, Content: string(payload), Context: map[string]interface{}{"container": uuid}}}
 			}
-			index := es.ResolveAnchor(uuid, block.Anchor{AfterBlockID: first})
+			after := block.Anchor{AfterBlockID: first}
 
 			var res block.PasteResult
 			if tc.place {
-				res = es.HandlePlacement(uuid, entries, index)
+				res = es.Place(uuid, after, entries).Result
 			} else {
-				res = es.HandlePaste(uuid, entries, index)
+				res = es.Paste(uuid, after, entries).Result
 			}
 			_, copyErr := es.services.Assets.ServeAssetData(uuid, tc.asset.copyKey)
 			if copied, want := copyErr == nil, tc.wantKey == tc.asset.copyKey; copied != want {
@@ -1307,7 +1337,7 @@ func TestEditorService_placementSharesWherePasteCopies(t *testing.T) {
 			if want := "sieve://" + uuid + "/" + tc.wantKey; placed[tc.asset.attr] != want {
 				t.Errorf("%s = %v, want %s", tc.asset.attr, placed[tc.asset.attr], want)
 			}
-			if got := tc.asset.describe(placed); placed["status"] != block.BlockStatusComplete || got != tc.asset.summary {
+			if got := tc.asset.describe(placed); placed["status"] != string(domain.BlockStatusComplete) || got != tc.asset.summary {
 				t.Errorf("status = %v, description = %v; want COMPLETE carrying %q", placed["status"], got, tc.asset.summary)
 			}
 		})
@@ -1317,16 +1347,16 @@ func TestEditorService_placementSharesWherePasteCopies(t *testing.T) {
 // A pasted URL claims no kind since #67 — it becomes ordinary content, composed in
 // Go with the title the preview port supplied. The frontend inserts it at the caret.
 func TestEditorService_HandlePaste_urlBecomesContent(t *testing.T) {
-	resetRegistry()
+	reg := newTestRegistry()
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	es.SetServices(block.BlockServices{LinkPreview: fakeLinkPreview{title: "Example Domain"}})
-	doc, _ := ds.New()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
+	es.services = block.BlockServices{LinkPreview: fakeLinkPreview{title: "Example Domain"}}
+	doc := newBuffer(t, ds)
 	doc, _ = ds.Save(doc)
 	_ = es.Open(doc.UUID())
 
-	res := es.HandlePaste(doc.UUID(), []block.ContentEntry{{MIMEType: "text/plain", Content: "https://example.com"}}, -1)
+	res := es.Paste(doc.UUID(), block.Anchor{}, []block.ContentEntry{{MIMEType: "text/plain", Content: "https://example.com"}}).Result
 	if res.Outcome != block.OutcomeContent {
 		t.Fatalf("a pasted URL must produce content, got %q (%+v)", res.Outcome, res)
 	}
@@ -1347,158 +1377,66 @@ func (f fakeLinkPreview) FetchFull(string) domain.LinkPreviewResult {
 	return domain.LinkPreviewResult{}
 }
 
-type mockLifecycleListener struct {
-	onCreated  func(uuid, kind, blockID, markdown string)
-	onUpdated  func(uuid, blockID string, attrs map[string]interface{})
-	onReplaced func(uuid, oldID, newKind, newID string, attrs map[string]interface{}, markdown string)
-	onRemoved  func(uuid, blockID string)
-	onOrder    func(uuid string, order []string)
-	// onCreatedAt hears a created block with the index it was placed at.
-	onCreatedAt func(uuid, blockID string, index int)
-}
-
-func (l *mockLifecycleListener) OnBlockReplaced(uuid, oldID, newKind, newID string, attrs map[string]interface{}, markdown string) {
-	if l.onReplaced != nil {
-		l.onReplaced(uuid, oldID, newKind, newID, attrs, markdown)
-	}
-}
-
-func (l *mockLifecycleListener) OnBlockRemoved(uuid, blockID string) {
-	if l.onRemoved != nil {
-		l.onRemoved(uuid, blockID)
-	}
-}
-
-func (l *mockLifecycleListener) OnOrderChanged(uuid string, order []string) {
-	if l.onOrder != nil {
-		l.onOrder(uuid, order)
-	}
-}
-
-func (l *mockLifecycleListener) OnBlockCreated(uuid, kind, blockID string, attrs map[string]interface{}, markdown string, index int) {
-	if l.onCreated != nil {
-		l.onCreated(uuid, kind, blockID, markdown)
-	}
-	if l.onCreatedAt != nil {
-		l.onCreatedAt(uuid, blockID, index)
-	}
-}
-
-func (l *mockLifecycleListener) OnBlockUpdated(uuid, blockID string, attrs map[string]interface{}) {
-	if l.onUpdated != nil {
-		l.onUpdated(uuid, blockID, attrs)
-	}
-}
-
-type idCaptureListener struct {
-	id    string
-	index int
-}
-
-func (l *idCaptureListener) OnBlockCreated(uuid, kind, blockID string, attrs map[string]interface{}, markdown string, index int) {
-	l.id = blockID
-	l.index = index
-}
-func (l *idCaptureListener) OnBlockUpdated(uuid, blockID string, attrs map[string]interface{}) {}
-func (l *idCaptureListener) OnBlockReplaced(uuid, oldID, newKind, newID string, attrs map[string]interface{}, markdown string) {
-}
-func (l *idCaptureListener) OnBlockRemoved(uuid, blockID string)        {}
-func (l *idCaptureListener) OnOrderChanged(uuid string, order []string) {}
-
 // A create-block that names no id is minted a durable one by Go, which is the
 // sole authority over ids. There is no transient handle to correlate: a lens
 // that wants to find its own newborn states the UUIDv7 it minted (ident.New is
 // unique without coordination), and one that states nothing gets Go's.
 func TestHandleBlockOp_proseCreateMintsDurableID(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewProseProcessor(block.BlockServices{}))
+	reg := newTestRegistry()
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Hour)
-	doc, _ := ds.New()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, time.Hour)
+	doc, _ := ds.New(domain.KindBuffer)
 	_ = es.Open(doc.UUID())
 
-	capListener := &idCaptureListener{}
-	es.SetLifecycleListener(capListener)
-
-	err := es.HandleBlockOp(doc.UUID(), block.BlockOp{
+	id, err := idOf(es.ApplyOp(doc.UUID(), block.BlockOp{
 		Type: "create-block", Kind: "prose", BlockID: "",
 		Attrs: map[string]interface{}{"content": "hello"},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("HandleBlockOp: %v", err)
 	}
-	if capListener.id == "" || strings.HasPrefix(capListener.id, "tok-") {
-		t.Fatalf("expected a backend-minted durable id, got %q", capListener.id)
-	}
-	if !ident.Valid(capListener.id) {
-		t.Fatalf("expected a UUID from ident.New, got %q", capListener.id)
+	if !ident.Valid(id) {
+		t.Fatalf("expected a backend-minted UUID from ident.New, got %q", id)
 	}
 }
 
-func TestHandleBlockOp_updateNotifySendsMergedSnapshotUnderLock(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		resetRegistry()
-		block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+func TestHandleBlockOp_updateReturnsTheMergedSnapshot(t *testing.T) {
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, time.Hour)
 
-		ds, st := newTestDocumentService(t)
-		// Use a large debounce so the AfterFunc never fires during the test body.
-		// The assertion comes from the synchronous OnChange notify; Close's explicit
-		// flushShadow("close") persists the doc before TempDir cleanup runs.
-		es := newTestEditor(t, ds, st, time.Hour)
+	// An already-COMPLETE code block, so the update under test is the ONLY mutation
+	// and dispatches no job.
+	doc := newBuffer(t, ds)
+	doc.SetBody([]byte("```code\nid: co-1\nsource: x\nlanguage: go\nstatus: COMPLETE\n```"))
+	doc, _ = ds.Save(doc)
+	uuid := doc.UUID()
+	if err := es.Open(uuid); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer es.Close(uuid)
 
-		const goMarker = "package main"
-		type notifyEvent struct{ id, source string }
-		notifies := make(chan notifyEvent, 8)
-		es.SetLifecycleListener(&mockLifecycleListener{
-			onUpdated: func(_, blockID string, attrs map[string]interface{}) {
-				if src, _ := attrs["source"].(string); strings.Contains(src, goMarker) {
-					select {
-					case notifies <- notifyEvent{blockID, src}:
-					default:
-					}
-				}
-			},
-		})
-
-		// Seed an already-COMPLETE code block so the update under test is the ONLY
-		// mutation — no create-job, hence no background flusher. (The old test created a
-		// PENDING block, whose async job flushed concurrently with the test's own flush:
-		// that exposed a genuine — but PRE-EXISTING and separate — concurrent-flushShadow
-		// race, and made this test flaky. A unit test of the update path must not depend
-		// on an incidental job; isolating it is the fix.)
-		doc, _ := ds.New()
-		doc.SetBody([]byte("```code\nid: co-1\nsource: x\nlanguage: go\nstatus: COMPLETE\n```"))
-		doc, _ = ds.Save(doc)
-		uuid := doc.UUID()
-		if err := es.Open(uuid); err != nil {
-			t.Fatalf("Open: %v", err)
-		}
-		defer es.Close(uuid)
-
-		// Update the source through the SINGLE mutation path (block-op update-block). The
-		// notify must carry the merged snapshot captured under the shadow lock — the new
-		// source — proving notify never reads a torn/partial block state.
-		goSource := "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"hello\") }"
-		if err := es.HandleBlockOp(uuid, block.BlockOp{
-			Type: "update-block", BlockID: "co-1", Kind: "code",
-			Attrs: map[string]interface{}{"source": goSource},
-		}); err != nil {
-			t.Fatalf("HandleBlockOp update: %v", err)
-		}
-
-		select {
-		case ev := <-notifies:
-			if ev.id != "co-1" {
-				t.Errorf("notify block id = %q, want co-1", ev.id)
-			}
-			if !strings.Contains(ev.source, goMarker) {
-				t.Errorf("notify did not carry the merged source: %q", ev.source)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("update did not notify within 2s")
-		}
+	// The change returned carries the merged snapshot taken under the shadow lock —
+	// the new source beside the language it kept — and its serialized form.
+	goSource := "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"hello\") }"
+	changes, err := es.ApplyOp(uuid, block.BlockOp{
+		Type: "update-block", BlockID: "co-1", Kind: "code",
+		Attrs: map[string]interface{}{"source": goSource},
 	})
+	if err != nil {
+		t.Fatalf("HandleBlockOp update: %v", err)
+	}
+	if len(changes.Changes) != 1 || changes.Changes[0].Block.ID != "co-1" {
+		t.Fatalf("update returned %+v, want co-1 updated", changes)
+	}
+	got := changes.Changes[0]
+	if got.Block.Attrs["source"] != goSource || got.Block.Attrs["language"] != "go" {
+		t.Errorf("the change did not carry the merged block: %v", got.Block.Attrs)
+	}
+	if !strings.Contains(got.Markdown, "package main") {
+		t.Errorf("the change's markdown is not the block serialized: %q", got.Markdown)
+	}
 }
 
 type testRunJobProcessor struct {
@@ -1510,7 +1448,7 @@ type testRunJobProcessor struct {
 func (p *testRunJobProcessor) Kind() string          { return p.FencedDeserializer.Kind }
 func (p *testRunJobProcessor) Mode() block.BlockMode { return block.BlockModeBlock }
 func (p *testRunJobProcessor) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
-	attrs := map[string]interface{}{"id": id, "status": block.BlockStatusPending}
+	attrs := map[string]interface{}{"id": id, "status": string(domain.BlockStatusPending)}
 	for k, v := range overrides {
 		attrs[k] = v
 	}
@@ -1537,11 +1475,11 @@ func (p *testRunJobProcessor) DescribeJob(jctx block.JobContext) *block.Processo
 }
 
 func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
-	resetRegistry()
+	reg := newTestRegistry()
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Test"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -1552,7 +1490,7 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 		"source":   "original source",
 		"language": "python",
 		"hint":     "some-hint",
-		"status":   block.BlockStatusDispatched,
+		"status":   string(domain.BlockStatusDispatched),
 		"cache":    map[string]interface{}{"title": "old title"},
 	}
 
@@ -1563,31 +1501,31 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 		FencedDeserializer: block.FencedDeserializer{Kind: "mock-kind"},
 		describe: func(jctx block.JobContext) *block.ProcessorJob {
 			return &block.ProcessorJob{
-				Work: func() (any, error) {
+				Job: services.NewJob(jctx.JobID, func() (any, error) {
 					// Simulate a concurrent user edit to "source" while the job runs.
 					shadow := es.shadowFor(uuid)
 					shadow.MergeBlock(domain.SieveBlock{ID: blockID, Attrs: map[string]interface{}{"source": "concurrent user edit"}})
 					return nil, nil
-				},
+				}),
 				Apply: func(_ any, blk *domain.SieveBlock) {
 					blk.Attrs["language"] = "go"         // modified
 					blk.Attrs["added_key"] = "new value" // added
-					blk.Attrs["status"] = block.BlockStatusComplete
+					blk.Attrs["status"] = string(domain.BlockStatusComplete)
 					delete(blk.Attrs, "hint")                                          // deleted
 					blk.Attrs["cache"].(map[string]interface{})["title"] = "new title" // modified in place
 				},
 			}
 		},
 	}
-	block.RegisterProcessor(proc)
+	reg.Register(proc)
 
-	blockID, _, err := es.CreateBlock(uuid, "mock-kind", initialAttrs, -1)
+	blockID, _, err := created(es, uuid, "mock-kind", initialAttrs)
 	if err != nil {
-		t.Fatalf("CreateBlock failed: %v", err)
+		t.Fatalf("creating a block failed: %v", err)
 	}
 
 	// Call RunJob
-	es.RunJob(context.Background(), uuid, blockID)
+	es.RunJob(context.Background(), uuid, blockID, nil)
 
 	// Check final attributes in shadow
 	shadow := es.shadowFor(uuid)
@@ -1606,7 +1544,7 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 	if blk.Attrs["added_key"] != "new value" {
 		t.Errorf("expected added_key to be 'new value', got %v", blk.Attrs["added_key"])
 	}
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("expected status to be COMPLETE, got %v", blk.Attrs["status"])
 	}
 
@@ -1632,38 +1570,38 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 // with its error and keeps the blocks that landed. An exchange that is not
 // being answered is refused.
 func TestEditorService_AppendToAnswer_WritesWhileTheJobRuns(t *testing.T) {
+	reg := newTestRegistry()
 	for _, tc := range []struct {
 		name       string
 		ends       error
-		wantStatus string
+		wantStatus domain.BlockStatus
 	}{
-		{"the job settles", nil, block.BlockStatusComplete},
-		{"the job fails", errors.New("cli exited with status 1"), block.BlockStatusError},
-		{"the job times out", errors.New("cli timeout after 60 seconds"), block.BlockStatusTimeout},
+		{"the job settles", nil, domain.BlockStatusComplete},
+		{"the job fails", errors.New("cli exited with status 1"), domain.BlockStatusError},
+		{"the job times out", errors.New("cli timeout after 60 seconds"), domain.BlockStatusTimeout},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetRegistry()
-			ds, st := newTestDocumentService(t)
-			es := newTestEditor(t, ds, st, 0)
-			doc, _ := ds.New()
+			ds, st := newTestDocumentService(t, reg)
+			es := newTestEditor(t, reg, ds, st, 0)
+			doc := newBuffer(t, ds)
 			doc.SetBody([]byte("# Test"))
 			doc, _ = ds.Save(doc)
 			uuid := doc.UUID()
 			_ = es.Open(uuid)
 
 			var drawn []int
-			es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, _ string, attrs map[string]interface{}) {
-				drawn = append(drawn, len(domain.DecodeElements(attrs[block.AnswerAttr])))
-			}})
+			hearJobs(es, uuid, domain.Hears[BlockChanged](func(e BlockChanged) {
+				drawn = append(drawn, len(domain.DecodeElements(e.Block.Attrs[block.AnswerAttr])))
+			}))
 			el := func(text string) domain.SieveBlock {
 				return domain.NewSieveBlock(block.KindProse, ident.New(), map[string]interface{}{"content": text})
 			}
 			var blockID, savedMidRun string
-			block.RegisterProcessor(&testRunJobProcessor{
+			reg.Register(&testRunJobProcessor{
 				FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"},
 				describe: func(jctx block.JobContext) *block.ProcessorJob {
 					return &block.ProcessorJob{
-						Work: func() (any, error) {
+						Job: services.NewJob(jctx.JobID, func() (any, error) {
 							ex := domain.Exchange{Container: uuid, Block: blockID}
 							for i, text := range []string{"first block", "second block"} {
 								if err := es.AppendToAnswer(ex, el(text), i == 0); err != nil {
@@ -1673,26 +1611,26 @@ func TestEditorService_AppendToAnswer_WritesWhileTheJobRuns(t *testing.T) {
 							d, _ := ds.LoadByUUID(uuid)
 							savedMidRun = string(d.Body())
 							return nil, tc.ends
-						},
-						Apply: func(_ any, b *domain.SieveBlock) { b.Attrs["status"] = block.BlockStatusComplete },
+						}),
+						Apply: func(_ any, b *domain.SieveBlock) { b.Attrs["status"] = string(domain.BlockStatusComplete) },
 					}
 				},
 			})
-			blockID, _, err := es.CreateBlock(uuid, "mock-ask", map[string]interface{}{
-				"status": block.BlockStatusDispatched, block.AnswerAttr: domain.Elements{el("an earlier run's answer")},
-			}, -1)
+			blockID, _, err := created(es, uuid, "mock-ask", map[string]interface{}{
+				"status": string(domain.BlockStatusDispatched), block.AnswerAttr: domain.Elements{el("an earlier run's answer")},
+			})
 			if err != nil {
-				t.Fatalf("CreateBlock: %v", err)
+				t.Fatalf("creating a block: %v", err)
 			}
 
-			es.RunJob(context.Background(), uuid, blockID)
+			es.RunJob(context.Background(), uuid, blockID, nil)
 
 			blk, _ := es.shadowFor(uuid).SnapshotBlock(blockID)
 			var got []string
 			for _, a := range blk.Elements(block.AnswerAttr) {
 				got = append(got, a.Content())
 			}
-			if strings.Join(got, "|") != "first block|second block" || blk.Attrs["status"] != tc.wantStatus {
+			if strings.Join(got, "|") != "first block|second block" || blk.Status() != tc.wantStatus {
 				t.Errorf("answer = %q (status %v), want the two written blocks, status %s", got, blk.Attrs["status"], tc.wantStatus)
 			}
 			if tc.ends != nil && blk.Attrs["error"] != tc.ends.Error() {
@@ -1740,26 +1678,26 @@ type datedKind struct {
 }
 
 // registerDatedKind registers a datedKind under kind "dated", its edition "one".
-func registerDatedKind() *datedKind {
+func registerDatedKind(reg *block.Registry) *datedKind {
 	k := &datedKind{edition: "one"}
 	k.testRunJobProcessor = &testRunJobProcessor{
 		FencedDeserializer: block.FencedDeserializer{Kind: "dated"},
 		describe: func(block.JobContext) *block.ProcessorJob {
 			return &block.ProcessorJob{
 				Label: "Making…",
-				Work: func() (any, error) {
+				Job: services.NewJob("job", func() (any, error) {
 					k.mu.Lock()
 					defer k.mu.Unlock()
 					k.runs++
 					return k.edition, nil
-				},
+				}),
 				Apply: func(made any, b *domain.SieveBlock) {
-					b.Attrs["madeFor"], b.Attrs["status"] = made, block.BlockStatusComplete
+					b.Attrs["madeFor"], b.Attrs["status"] = made, string(domain.BlockStatusComplete)
 				},
 			}
 		},
 	}
-	block.RegisterProcessor(k)
+	reg.Register(k)
 	return k
 }
 
@@ -1793,21 +1731,24 @@ func (describedImage) DescribeJob(block.JobContext) *block.ProcessorJob {
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    "Describing image…",
-		Work: func() (any, error) {
+		Job: services.NewJob("job", func() (any, error) {
 			return domain.ImageDesc{Summary: "A bar chart of pool use.", Alt: "bar chart"}, nil
-		},
+		}),
 		Apply: func(result any, b *domain.SieveBlock) {
 			desc := result.(domain.ImageDesc)
-			b.Attrs["summary"], b.Attrs["alt"], b.Attrs["status"] = desc.Summary, desc.Alt, block.BlockStatusComplete
+			b.Attrs["summary"], b.Attrs["alt"], b.Attrs["status"] = desc.Summary, desc.Alt, string(domain.BlockStatusComplete)
 		},
 	}
 }
 
 // cannedCLI is a CLI runner answering every run with its text.
-type cannedCLI string
+type cannedCLI struct {
+	ai.CLIRunner
+	text string
+}
 
 func (c cannedCLI) Run(_ ai.Run, _ ai.ResponseNote) (string, error) {
-	return string(c), nil
+	return c.text, nil
 }
 
 // drawnSVG is a PlantUML renderer drawing every source as one empty SVG.
@@ -1823,7 +1764,7 @@ type answerHost struct {
 	name string
 	// open stores the container with its exchange, opens it, and answers both
 	// uuids.
-	open func(t *testing.T, es *EditorService, ds *services.DocumentService, chats *services.ChatService) (uuid, host string)
+	open func(t *testing.T, es *editorService, ds *services.DocumentService, chats *services.ChatService) (uuid, host string)
 	// stored is what the store holds for the container: its content file, and
 	// the keys of the files it keeps.
 	stored func(t *testing.T, ds *services.DocumentService, chats *services.ChatService, uuid string) (string, []string)
@@ -1835,17 +1776,18 @@ type answerHost struct {
 var answerHosts = []answerHost{
 	{
 		name: "in a note",
-		open: func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService) (string, string) {
-			doc, _ := ds.New()
+		open: func(t *testing.T, es *editorService, ds *services.DocumentService, _ *services.ChatService) (string, string) {
+			doc := newBuffer(t, ds)
+			var err error
 			doc.SetBody([]byte("# Test"))
 			doc, _ = ds.Save(doc)
 			if err := es.Open(doc.UUID()); err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			block.RegisterProcessor(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
-			host, _, err := es.CreateBlock(doc.UUID(), "mock-ask", map[string]interface{}{"status": block.BlockStatusDispatched}, -1)
+			es.registry.Register(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
+			host, _, err := created(es, doc.UUID(), "mock-ask", map[string]interface{}{"status": string(domain.BlockStatusDispatched)})
 			if err != nil {
-				t.Fatalf("CreateBlock: %v", err)
+				t.Fatalf("creating a block: %v", err)
 			}
 			return doc.UUID(), host
 		},
@@ -1860,15 +1802,13 @@ var answerHosts = []answerHost{
 	},
 	{
 		name: "in a chat",
-		open: func(t *testing.T, es *EditorService, _ *services.DocumentService, chats *services.ChatService) (string, string) {
-			block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
+		open: func(t *testing.T, es *editorService, _ *services.DocumentService, chats *services.ChatService) (string, string) {
+			es.registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, es.registry))
 			exchange := answeredExchange("Draw it.", "")
 			exchange.SetElements(block.AnswerAttr, nil)
-			exchange.Attrs["status"] = block.BlockStatusError
-			c, err := chats.Create("")
-			if err != nil {
-				t.Fatalf("Create: %v", err)
-			}
+			exchange.Attrs["status"] = string(domain.BlockStatusError)
+			c := newChat(t, chats)
+			var err error
 			c.SetExchanges([]domain.SieveBlock{exchange})
 			if c, err = chats.Save(c); err != nil {
 				t.Fatalf("Save: %v", err)
@@ -1879,7 +1819,7 @@ var answerHosts = []answerHost{
 			// Being answered: a DISPATCHED exchange on disk has no run behind it
 			// when the chat opens, and opening resets it.
 			_, jobs, _ := es.jobsOf(c.UUID())
-			jobs.PatchBlock(domain.SieveBlock{ID: exchange.ID, Attrs: map[string]interface{}{"status": block.BlockStatusDispatched}})
+			jobs.PatchBlock(domain.SieveBlock{ID: exchange.ID, Attrs: map[string]interface{}{"status": string(domain.BlockStatusDispatched)}})
 			return c.UUID(), exchange.ID
 		},
 		stored: func(t *testing.T, _ *services.DocumentService, chats *services.ChatService, uuid string) (string, []string) {
@@ -1911,6 +1851,7 @@ func ownedKeys(owned []store.Storable) []string {
 // Each kind an answer offers waiting on a job has a row, its job's backend
 // stubbed.
 func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.T) {
+	reg := newTestRegistry()
 	for _, tc := range []struct {
 		name     string
 		register func(t *testing.T, ds *services.DocumentService, fs *filestore.FileStore)
@@ -1922,24 +1863,24 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 		{
 			name: "a kind of the test's own",
 			register: func(*testing.T, *services.DocumentService, *filestore.FileStore) {
-				block.RegisterProcessor(&testRunJobProcessor{
+				reg.Register(&testRunJobProcessor{
 					FencedDeserializer: block.FencedDeserializer{Kind: "tally"},
 					describe: func(jctx block.JobContext) *block.ProcessorJob {
 						lines := strings.Count(jctx.Block.StringAttr("source"), "\n") + 1
 						return &block.ProcessorJob{
 							Category: block.CategoryDefault,
 							Label:    "Counting…",
-							Work:     func() (any, error) { return lines, nil },
+							Job:      services.NewJob(jctx.JobID, func() (any, error) { return lines, nil }),
 							Apply: func(n any, b *domain.SieveBlock) {
 								b.Attrs["lines"] = fmt.Sprint(n)
-								b.Attrs["status"] = block.BlockStatusComplete
+								b.Attrs["status"] = string(domain.BlockStatusComplete)
 							},
 						}
 					},
 				})
 			},
 			element: func(*testing.T, string) domain.SieveBlock {
-				return domain.NewSieveBlock("tally", ident.New(), map[string]interface{}{"status": block.BlockStatusPending, "source": "a\nb\nc"})
+				return domain.NewSieveBlock("tally", ident.New(), map[string]interface{}{"status": string(domain.BlockStatusPending), "source": "a\nb\nc"})
 			},
 			landed: map[string]string{"lines": "3"},
 			saved:  `lines: "3"`,
@@ -1947,7 +1888,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 		{
 			name: "a web clip, its AI run stubbed",
 			register: func(t *testing.T, ds *services.DocumentService, fs *filestore.FileStore) {
-				state, err := services.NewStateService(fs, "", nil)
+				state, err := services.NewStateService(fs, "", nil, nil)
 				if err != nil {
 					t.Fatalf("NewStateService: %v", err)
 				}
@@ -1956,11 +1897,11 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 					t.Fatalf("NewPromptService: %v", err)
 				}
 				aiSvc := ai.NewAIService(state, prompts, ds, nil, t.TempDir())
-				aiSvc.SetRunner(cannedCLI("# Go 1.22 is released\n\nLoop variables are per-iteration."))
-				block.RegisterProcessor(processors.NewWebClipBlockProcessor(block.BlockServices{AI: aiSvc, Documents: ds, Assets: services.NewAssetService(fs, ""), State: state}))
+				aiSvc.SetRunner(cannedCLI{text: "# Go 1.22 is released\n\nLoop variables are per-iteration."})
+				reg.Register(processors.NewWebClipBlockProcessor(block.BlockServices{AI: aiSvc, Documents: ds, Assets: services.NewAssetService(fs, ""), State: state}))
 			},
 			element: func(t *testing.T, uuid string) domain.SieveBlock {
-				el, err := block.GlobalRegistry().BuildAnswerElement(uuid, "sieve/web-clip", map[string]any{"source": "https://go.dev/blog/go1.22"})
+				el, err := reg.BuildAnswerElement(uuid, "sieve/web-clip", map[string]any{"source": "https://go.dev/blog/go1.22"})
 				if err != nil {
 					t.Fatalf("build: %v", err)
 				}
@@ -1974,14 +1915,14 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 			name: "an image, downloaded from a stand-in for the web and its describe job stubbed",
 			register: func(t *testing.T, ds *services.DocumentService, fs *filestore.FileStore) {
 				svc := block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, "")}
-				block.RegisterProcessor(describedImage{processors.NewSmartImageProcessor(svc)})
+				reg.Register(describedImage{processors.NewSmartImageProcessor(svc)})
 			},
 			element: func(t *testing.T, uuid string) domain.SieveBlock {
 				var chart bytes.Buffer
 				_ = png.Encode(&chart, image.NewRGBA(image.Rect(0, 0, 4, 3)))
 				web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(chart.Bytes()) }))
 				t.Cleanup(web.Close)
-				el, err := block.GlobalRegistry().BuildAnswerElement(uuid, "sieve/smart-image", map[string]any{"url": web.URL + "/chart.png"})
+				el, err := reg.BuildAnswerElement(uuid, "sieve/smart-image", map[string]any{"url": web.URL + "/chart.png"})
 				if err != nil {
 					t.Fatalf("build: %v", err)
 				}
@@ -1994,10 +1935,10 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 		{
 			name: "a PlantUML diagram, drawn by a stand-in for PlantUML",
 			register: func(t *testing.T, _ *services.DocumentService, fs *filestore.FileStore) {
-				block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{Assets: services.NewAssetService(fs, ""), Plantuml: drawnSVG{}}))
+				reg.Register(processors.NewDiagramProcessor(block.BlockServices{Assets: services.NewAssetService(fs, ""), Plantuml: drawnSVG{}}))
 			},
 			element: func(t *testing.T, uuid string) domain.SieveBlock {
-				el, err := block.GlobalRegistry().BuildAnswerElement(uuid, "sieve/diagram", map[string]any{"source": "A -> B", "diagramType": "plantuml"})
+				el, err := reg.BuildAnswerElement(uuid, "sieve/diagram", map[string]any{"source": "A -> B", "diagramType": "plantuml"})
 				if err != nil {
 					t.Fatalf("build: %v", err)
 				}
@@ -2010,25 +1951,23 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 	} {
 		for _, holder := range answerHosts {
 			t.Run(tc.name+" "+holder.name, func(t *testing.T) {
-				resetRegistry()
-				t.Cleanup(resetRegistry)
-				chats, notebooks, ds, fs := newTestChats(t)
-				es := newTestEditorOver(fs, ds, chats, notebooks, 0)
-				t.Cleanup(es.CloseAll)
+				chats, notebooks, ds, fs := newTestChats(t, reg)
+				es := newTestEditorOver(fs, reg, ds, chats, notebooks, 0)
+				t.Cleanup(es.Stop)
 				uuid, host := holder.open(t, es, ds, chats)
 
 				var told, toldRunning []string
 				var toldMu sync.Mutex
-				es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
+				hearJobs(es, uuid, domain.Hears[BlockChanged](func(changed BlockChanged) {
 					toldMu.Lock()
 					defer toldMu.Unlock()
-					told = append(told, id)
-					for _, e := range (&domain.SieveBlock{Attrs: attrs}).Elements(block.AnswerAttr) {
-						if e.Status() == block.BlockStatusDispatched {
+					told = append(told, changed.Block.ID)
+					for _, e := range (&domain.SieveBlock{Attrs: changed.Block.Attrs}).Elements(block.AnswerAttr) {
+						if e.Status() == domain.BlockStatusDispatched {
 							toldRunning = append(toldRunning, e.ID)
 						}
 					}
-				}})
+				}))
 				tc.register(t, ds, fs)
 				el := tc.element(t, uuid)
 				if err := es.AppendToAnswer(domain.Exchange{Container: uuid, Block: host}, el, true); err != nil {
@@ -2046,7 +1985,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 						answer = b.Elements(block.AnswerAttr)
 					}
 				}
-				if len(answer) != 1 || answer[0].ID != el.ID || answer[0].Status() != block.BlockStatusComplete {
+				if len(answer) != 1 || answer[0].ID != el.ID || answer[0].Status() != domain.BlockStatusComplete {
 					t.Fatalf("answer = %+v, want the one element, settled by its job", answer)
 				}
 				for k, want := range tc.landed {
@@ -2083,7 +2022,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 					t.Fatalf("jobsOf: %v", err)
 				}
 				jobs.PatchBlock(domain.SieveBlock{ID: host, Attrs: map[string]interface{}{"createdAt": ""}})
-				jobs.PatchBlock(domain.SieveBlock{ID: el.ID, Attrs: map[string]interface{}{"status": block.BlockStatusDispatched, "createdAt": ""}})
+				jobs.PatchBlock(domain.SieveBlock{ID: el.ID, Attrs: map[string]interface{}{"status": string(domain.BlockStatusDispatched), "createdAt": ""}})
 				if due := jobs.UpdateJobs(time.Minute, nil); fmt.Sprint(due) != fmt.Sprint([]string{host, el.ID}) {
 					t.Errorf("due = %v, want the stale host and its stale element", due)
 				}
@@ -2109,37 +2048,38 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 // is made, in a note and in a chat alike, without the container being opened
 // again: its job runs and its result lands in the child.
 func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) {
+	reg := newTestRegistry()
 	childID := ident.New()
 	pending := func() domain.SieveBlock {
-		return domain.NewSieveBlock("tally", childID, map[string]interface{}{"status": block.BlockStatusPending, "source": "a\nb"})
+		return domain.NewSieveBlock("tally", childID, map[string]interface{}{"status": string(domain.BlockStatusPending), "source": "a\nb"})
 	}
 	for _, tc := range []struct {
 		name   string
-		create func(t *testing.T, es *EditorService, ds *services.DocumentService, chats *services.ChatService) (string, string)
+		create func(t *testing.T, es *editorService, ds *services.DocumentService, chats *services.ChatService) (string, string)
 	}{
-		{"in a note", func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService) (string, string) {
-			doc, _ := ds.New()
+		{"in a note", func(t *testing.T, es *editorService, ds *services.DocumentService, _ *services.ChatService) (string, string) {
+			doc := newBuffer(t, ds)
 			doc, _ = ds.Save(doc)
 			if err := es.Open(doc.UUID()); err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			block.RegisterProcessor(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
-			host, _, err := es.CreateBlock(doc.UUID(), "mock-ask", map[string]interface{}{
-				"status": block.BlockStatusComplete, block.AnswerAttr: domain.Elements{pending()}}, block.AppendIndex)
+			es.registry.Register(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
+			host, _, err := created(es, doc.UUID(), "mock-ask", map[string]interface{}{
+				"status": string(domain.BlockStatusComplete), block.AnswerAttr: domain.Elements{pending()}})
 			if err != nil {
-				t.Fatalf("CreateBlock: %v", err)
+				t.Fatalf("creating a block: %v", err)
 			}
 			return doc.UUID(), host
 		}},
-		{"in a chat", func(t *testing.T, es *EditorService, ds *services.DocumentService, chats *services.ChatService) (string, string) {
-			c, err := chats.Create("")
+		{"in a chat", func(t *testing.T, es *editorService, ds *services.DocumentService, chats *services.ChatService) (string, string) {
+			c, err := chats.New(domain.ChatKind)
 			if err != nil {
 				t.Fatalf("Create: %v", err)
 			}
 			if err := es.Open(c.UUID()); err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			exchange, err := es.AppendExchange(c.UUID(), []domain.SieveBlock{prose("Count these."), pending()})
+			exchange, err := idOf(es.AppendExchange(c.UUID(), []domain.SieveBlock{prose("Count these."), pending()}))
 			if err != nil {
 				t.Fatalf("AppendExchange: %v", err)
 			}
@@ -2147,18 +2087,18 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			chats, notebooks, ds, fs := newTestChats(t)
-			es := newTestEditorOver(fs, ds, chats, notebooks, 0)
-			t.Cleanup(es.CloseAll)
-			answeredBy(t, fs, ds, func(domain.Exchange, string) (string, error) { return "Counted.", nil })
-			block.RegisterProcessor(&testRunJobProcessor{
+			chats, notebooks, ds, fs := newTestChats(t, reg)
+			es := newTestEditorOver(fs, reg, ds, chats, notebooks, 0)
+			t.Cleanup(es.Stop)
+			answeredBy(t, reg, fs, ds, func(domain.Exchange, string) (string, error) { return "Counted.", nil })
+			reg.Register(&testRunJobProcessor{
 				FencedDeserializer: block.FencedDeserializer{Kind: "tally"},
 				describe: func(jctx block.JobContext) *block.ProcessorJob {
 					lines := strings.Count(jctx.Block.StringAttr("source"), "\n") + 1
 					return &block.ProcessorJob{Category: block.CategoryDefault, Label: "Counting…",
-						Work: func() (any, error) { return lines, nil },
+						Job: services.NewJob(jctx.JobID, func() (any, error) { return lines, nil }),
 						Apply: func(n any, b *domain.SieveBlock) {
-							b.Attrs["lines"], b.Attrs["status"] = fmt.Sprint(n), block.BlockStatusComplete
+							b.Attrs["lines"], b.Attrs["status"] = fmt.Sprint(n), string(domain.BlockStatusComplete)
 						}}
 				},
 			})
@@ -2170,11 +2110,11 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 			if err != nil {
 				t.Fatalf("Blocks: %v", err)
 			}
-			child, holders := block.GlobalRegistry().Find(blocks, childID)
+			child, holders := reg.Find(blocks, childID)
 			if child == nil || len(holders) != 1 || holders[0].ID != parent {
 				t.Fatalf("the child %s is not held by %s: %v, %v", childID, parent, child, holders)
 			}
-			if child.Status() != block.BlockStatusComplete || child.StringAttr("lines") != "2" {
+			if child.Status() != domain.BlockStatusComplete || child.StringAttr("lines") != "2" {
 				t.Errorf("the child is %v, want its job run at its parent's making", child.Attrs)
 			}
 		})
@@ -2182,18 +2122,18 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 }
 
 func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
-	resetRegistry()
+	reg := newTestRegistry()
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Test"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
 	_ = es.Open(uuid)
 
 	initialAttrs := map[string]interface{}{
-		"status": block.BlockStatusDispatched,
+		"status": string(domain.BlockStatusDispatched),
 		// A realistic recent createdAt: a freshly-created block is not "stuck", so
 		// updateJobs on the mid-job reopen must not re-dispatch it. (Now
 		// that created blocks persist through Close, this keeps the test focused on
@@ -2207,28 +2147,28 @@ func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 		FencedDeserializer: block.FencedDeserializer{Kind: "mock-kind2"},
 		describe: func(jctx block.JobContext) *block.ProcessorJob {
 			return &block.ProcessorJob{
-				Work: func() (any, error) {
+				Job: services.NewJob(jctx.JobID, func() (any, error) {
 					// Simulate the user navigating away (Close) and back (Open) while the job runs
 					es.Close(uuid)
 					if errOpen := es.Open(uuid); errOpen != nil {
 						t.Logf("Open error: %v", errOpen)
 					}
 					return nil, nil
-				},
+				}),
 				Apply: func(_ any, blk *domain.SieveBlock) {
-					blk.Attrs["status"] = block.BlockStatusComplete
+					blk.Attrs["status"] = string(domain.BlockStatusComplete)
 				},
 			}
 		},
 	}
-	block.RegisterProcessor(proc)
+	reg.Register(proc)
 
-	blockID, _, err := es.CreateBlock(uuid, "mock-kind2", initialAttrs, -1)
+	blockID, _, err := created(es, uuid, "mock-kind2", initialAttrs)
 	if err != nil {
-		t.Fatalf("CreateBlock failed: %v", err)
+		t.Fatalf("creating a block failed: %v", err)
 	}
 
-	es.RunJob(context.Background(), uuid, blockID)
+	es.RunJob(context.Background(), uuid, blockID, nil)
 
 	// Ensure the NEW shadow has the COMPLETE state
 	shadow := es.shadowFor(uuid)
@@ -2244,7 +2184,7 @@ func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 		t.Fatal("expected block to exist in new shadow")
 	}
 
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("expected status to be applied to the NEW shadow, got %v", blk.Attrs["status"])
 	}
 }
@@ -2256,7 +2196,7 @@ func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 // block left PENDING/DISPATCHED — i.e. while applyJobUpdate's flushShadow Save was
 // still in flight — so the Save raced t.TempDir's RemoveAll (the T-A flake). uuid
 // is retained for call-site clarity; the drain is service-wide.
-func waitJobs(t *testing.T, es *EditorService, _ string) {
+func waitJobs(t *testing.T, es *editorService, _ string) {
 	t.Helper()
 	es.WaitForJobs()
 }
@@ -2265,54 +2205,6 @@ func waitJobs(t *testing.T, es *EditorService, _ string) {
 // ReplaceText is driven here by marks the READ lane produced: an anchor is the
 // block kind's own, so a test that wrote one by hand would be asserting against
 // a locator no processor ever minted.
-
-// renderBackRecorder captures the attrs of every render-back a mutation fires,
-// whichever lane it takes — an attrs merge or a replace-by-id — so a test can
-// assert WHAT the client was told rather than only what the shadow now holds.
-// It also counts the replacements separately, because which lane a mutation
-// renders back on is itself the contract for a Go-side text rewrite.
-type renderBackRecorder struct {
-	mu       sync.Mutex
-	got      []map[string]interface{}
-	replaced []string
-}
-
-func (r *renderBackRecorder) listener() *mockLifecycleListener {
-	return &mockLifecycleListener{
-		onUpdated: func(_, _ string, attrs map[string]interface{}) {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			r.got = append(r.got, attrs)
-		},
-		onReplaced: func(_, oldID, _, newID string, attrs map[string]interface{}, _ string) {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			r.got = append(r.got, attrs)
-			r.replaced = append(r.replaced, oldID+"→"+newID)
-		},
-	}
-}
-
-func (r *renderBackRecorder) count() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.got)
-}
-
-func (r *renderBackRecorder) replacements() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]string(nil), r.replaced...)
-}
-
-func (r *renderBackRecorder) last() map[string]interface{} {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.got) == 0 {
-		return nil
-	}
-	return r.got[len(r.got)-1]
-}
 
 // editFor is the mark handed straight back as the edit that acts on it: the
 // anchor travels unread, which is the whole point of the tuple.
@@ -2360,12 +2252,9 @@ func TestEditorService_ReplaceTextRewritesTheBlockAndClearsTheMark(t *testing.T)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resetRegistry()
-			engine, _, es, uuids := openInspectedDocs(t, testSpell, 0, proseRegion(proseA, "a helllo here"))
+			engine, _, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0, proseRegion(proseA, "a helllo here"))
 			uuid := uuids[0]
 			clock, notifier := staged(engine)
-			updates := &renderBackRecorder{}
-			es.SetLifecycleListener(updates.listener())
 
 			engine.CheckAndPush(uuid)
 			if ran := clock.fire(); ran != 1 {
@@ -2380,22 +2269,23 @@ func TestEditorService_ReplaceTextRewritesTheBlockAndClearsTheMark(t *testing.T)
 				t.Fatalf("mark suggestions = %v, want hello offered first", mark.Suggestions)
 			}
 
-			if err := es.ReplaceText(uuid, tc.edit(mark)); err != nil {
-				t.Fatalf("ReplaceText: %v", err)
+			replaced, err := es.ReplaceText(uuid, tc.edit(mark))
+			if err != nil || replaced.Refused != "" || len(replaced.Changes) != 1 {
+				t.Fatalf("ReplaceText = %+v, %v; want one change", replaced, err)
 			}
+			changed := replaced.Changes[0]
 
 			blk, found := es.shadowFor(uuid).SnapshotBlock(proseA)
 			if !found || blk.Content() != "a hello here" {
 				t.Errorf("content = %q (found=%v), want %q", blk.Content(), found, "a hello here")
 			}
-			if updates.count() != 1 {
-				t.Fatalf("%d render-backs fired, want exactly 1 — the edited block is echoed like any other Go-side mutation", updates.count())
+			// A text rewrite is placed by id, never merged as attrs: the block corrected
+			// is returned as replacing itself.
+			if changed.Kind != ChangeReplaced || changed.Replaces != proseA || changed.Block.ID != proseA {
+				t.Errorf("returned %s of %s replacing %q, want %s replacing itself", changed.Kind, changed.Block.ID, changed.Replaces, proseA)
 			}
-			if content, _ := updates.last()["content"].(string); content != "a hello here" {
-				t.Errorf("render-back carried content %q, want the authoritative %q", content, "a hello here")
-			}
-			if want := []string{proseA + "→" + proseA}; !reflect.DeepEqual(updates.replacements(), want) {
-				t.Errorf("replacements = %v, want %v — a text rewrite is placed by id, never merged as attrs", updates.replacements(), want)
+			if content, _ := changed.Block.Attrs["content"].(string); content != "a hello here" {
+				t.Errorf("the change carried content %q, want the authoritative %q", content, "a hello here")
 			}
 
 			if ran := clock.fire(); ran != 1 {
@@ -2413,12 +2303,13 @@ func TestEditorService_ReplaceTextRewritesTheBlockAndClearsTheMark(t *testing.T)
 }
 
 // What a replace refuses, and what it leaves behind when it does. Every case
-// asserts the block is UNCHANGED and no render-back fired: a write that cannot
+// asserts the block is UNCHANGED and no change is returned: a write that cannot
 // be placed must not half-happen, and must not tell the client anything moved.
 //
 // The two refusals are separated as strictly here as at the processor: STALE
-// says the text moved on and invites a re-read, MALFORMED says no text could
-// ever make this request resolve. Each case takes the real mark and breaks one
+// says the text moved on and invites a re-read, and is answered as
+// domain.RefusalStale with no error; MALFORMED says no text could ever make this
+// request resolve, and is an error. Each case takes the real mark and breaks one
 // thing about it, so what is being refused is exactly the one difference.
 func TestEditorService_ReplaceTextRefusals(t *testing.T) {
 	const content = "a helllo here"
@@ -2482,19 +2373,13 @@ func TestEditorService_ReplaceTextRefusals(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resetRegistry()
-			_, inspector, es, uuids := openInspectedDocs(t, testSpell, 0, proseRegion(proseA, content))
+			_, inspector, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0, proseRegion(proseA, content))
 			uuid := uuids[0]
 			mark := theMarkOn(t, es, inspector, uuid, proseA)
-			updates := &renderBackRecorder{}
-			es.SetLifecycleListener(updates.listener())
 
-			err := es.ReplaceText(uuid, tc.edit(mark))
-			if err == nil {
-				t.Fatal("the replace was accepted")
-			}
-			if errors.Is(err, block.ErrTextStale) != tc.wantStale {
-				t.Errorf("err = %v, stale=%v; want stale=%v", err, errors.Is(err, block.ErrTextStale), tc.wantStale)
+			replaced, err := es.ReplaceText(uuid, tc.edit(mark))
+			if tc.wantStale != (replaced.Refused == domain.RefusalStale) || tc.wantStale == (err != nil) {
+				t.Errorf("ReplaceText = %+v, %v; want refused as stale with no error exactly when stale (%v), else an error", replaced, err, tc.wantStale)
 			}
 			if errors.Is(err, block.ErrTextMalformed) != tc.wantMalformed {
 				t.Errorf("err = %v, malformed=%v; want malformed=%v", err, errors.Is(err, block.ErrTextMalformed), tc.wantMalformed)
@@ -2502,26 +2387,25 @@ func TestEditorService_ReplaceTextRefusals(t *testing.T) {
 			if blk, found := es.shadowFor(uuid).SnapshotBlock(proseA); !found || blk.Content() != content {
 				t.Errorf("content = %q (found=%v), want it untouched: %q", blk.Content(), found, content)
 			}
-			if updates.count() != 0 {
-				t.Errorf("%d render-backs fired for a refused replace, want none", updates.count())
+			if len(replaced.Changes) != 0 {
+				t.Errorf("a refused replace returned %+v", replaced.Changes)
 			}
 		})
 	}
 }
 
-// A closed document has nothing to write to. ReplaceText runs off the WS read
-// loop, so it can arrive after the channel that sent it went away.
+// A closed document has nothing to write to, and a replace can arrive after the
+// tab that asked for it closed.
 func TestEditorService_ReplaceTextRefusesAClosedDocument(t *testing.T) {
-	resetRegistry()
-	_, _, es, uuids := openInspectedDocs(t, testSpell, 0, proseRegion(proseA, "a helllo here"))
+	_, _, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0, proseRegion(proseA, "a helllo here"))
 	es.Close(uuids[0])
 
-	err := es.ReplaceText(uuids[0], domain.TextEdit{BlockID: proseA, Locator: "content", Quote: "helllo", Grain: domain.GrainWord, Replacement: "hello"})
+	replaced, err := es.ReplaceText(uuids[0], domain.TextEdit{BlockID: proseA, Locator: "content", Quote: "helllo", Grain: domain.GrainWord, Replacement: "hello"})
 	if err == nil {
 		t.Fatal("a replace against a closed document was accepted")
 	}
-	if errors.Is(err, block.ErrTextStale) {
-		t.Error("a closed document reported as stale; staleness is about text that moved on")
+	if replaced.Refused != "" {
+		t.Error("a closed document refused as stale; staleness is about text that moved on")
 	}
 }
 
@@ -2530,13 +2414,12 @@ func TestEditorService_ReplaceTextRefusesAClosedDocument(t *testing.T) {
 // disk on the debounce the merge reset.
 func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		resetRegistry()
-		_, inspector, es, uuids := openInspectedDocs(t, testSpell, block.DefaultAutosaveDebounce, proseRegion(proseA, "a helllo here"))
+		_, inspector, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, block.DefaultAutosaveDebounce, proseRegion(proseA, "a helllo here"))
 		uuid := uuids[0]
-		saves := newRecordingSaves()
-		es.documents.SetEvents(saves)
+		saves := newHeardContainers()
+		es.events.Subscribe(saves)
 
-		if err := es.ReplaceText(uuid, editFor(theMarkOn(t, es, inspector, uuid, proseA), "hello")); err != nil {
+		if _, err := es.ReplaceText(uuid, editFor(theMarkOn(t, es, inspector, uuid, proseA), "hello")); err != nil {
 			t.Fatalf("ReplaceText: %v", err)
 		}
 
@@ -2551,30 +2434,113 @@ func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
 	})
 }
 
-// Without a notebook service a notebook does not open, and leaves no session
+// Without a notebook service a notebook does not open, and leaves no instance
 // behind; with nothing to say which container a uuid names, it opens as no
 // container, and its blocks are refused as no container's.
 func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
-	notebooks, ds, st := newTestNotebooks(t)
-	nb, err := notebooks.Create(func(string) map[string]string { return nil })
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	reg := newTestRegistry()
+	chats, notebooks, ds, st := newTestChats(t, reg)
+	nb := notebooks.add(t, func(string) map[string]string { return nil })
 
-	unwritable := newTestEditor(t, ds, st, 0)
-	unwritable.SetNotebooks(nil)
-	if err := unwritable.Open(nb.UUID()); err == nil {
+	unwritable := NewEditorService(EditorWiring{Events: storeEvents.of(st), Documents: ds, Registry: reg, Chats: chats,
+		Containers: services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks})}).(*editorService)
+	if err := unwritable.Open(nb); err == nil {
 		t.Fatal("a notebook opened without its service")
 	}
-	if unwritable.sessionFor(nb.UUID()) != nil {
-		t.Error("a session was left behind for the notebook")
+	if unwritable.instanceFor(nb) != nil {
+		t.Error("an instance was left behind for the notebook")
 	}
 
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-	if err := es.Open(nb.UUID()); !errors.Is(err, domain.ErrNotContainer) {
+	es := NewEditorService(EditorWiring{Events: storeEvents.of(st), Documents: ds, Registry: reg}).(*editorService)
+	if err := es.Open(nb); !errors.Is(err, domain.ErrNotContainer) {
 		t.Fatalf("Open = %v, want ErrNotContainer", err)
 	}
-	if _, err := es.Blocks(nb.UUID()); !errors.Is(err, domain.ErrNotContainer) {
+	if _, err := es.Blocks(nb); !errors.Is(err, domain.ErrNotContainer) {
 		t.Errorf("Blocks = %v, want ErrNotContainer", err)
+	}
+}
+
+// A job claimed now is given up for lost once the longest CLI run its settings
+// allow, a per-prompt timeout included, and the grace after it have passed.
+func TestEditorService_AJobsDeadlineIsTheLongestCLIRunAndTheGrace(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prompts map[string]int
+		want    time.Duration
+	}{
+		{"the default timeout", nil, 60*time.Second + jobDeadlineGrace},
+		{"a longer prompt", map[string]int{"note-meta": 120}, 120*time.Second + jobDeadlineGrace},
+		{"a shorter prompt", map[string]int{"note-meta": 10}, 60*time.Second + jobDeadlineGrace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reg := newTestRegistry()
+				ds, fs := newTestDocumentService(t, reg)
+				state, err := services.NewStateService(fs, "", nil, nil)
+				if err != nil {
+					t.Fatalf("NewStateService: %v", err)
+				}
+				if _, err := state.UpdateSettings(func(s *domain.Settings) { s.CLITimeoutLong, s.PromptTimeouts = 60, tc.prompts }); err != nil {
+					t.Fatalf("UpdateSettings: %v", err)
+				}
+				es := newTestEditorOver(fs, reg, ds, nil, newFakeNotebooks(t, fs), 0, func(w *EditorWiring) { w.Services.State = state })
+				if got := es.jobDeadline().Sub(time.Now()); got != tc.want {
+					t.Errorf("deadline in %v, want %v", got, tc.want)
+				}
+			})
+		})
+	}
+}
+
+// The page queues an ordered verb's call on its first argument, so every
+// ordered verb takes the container's uuid first; and every verb the page may
+// call is declared in exactly one of the two groups, so none is served by
+// accident of omission. Ordered answers the ordered group, read off it.
+func TestPageEditor_EveryVerbIsOrderedOrImmediate(t *testing.T) {
+	ordered := reflect.TypeFor[OrderedVerbs]()
+	immediate := reflect.TypeFor[ImmediateVerbs]()
+	page := reflect.TypeFor[PageEditor]()
+
+	for i := range ordered.NumMethod() {
+		verb := ordered.Method(i)
+		if verb.Type.NumIn() == 0 || verb.Type.In(0).Kind() != reflect.String {
+			t.Errorf("ordered verb %s does not take the container's uuid (a string) first", verb.Name)
+		}
+	}
+	for i := range page.NumMethod() {
+		name := page.Method(i).Name
+		_, inOrdered := ordered.MethodByName(name)
+		_, inImmediate := immediate.MethodByName(name)
+		if inOrdered == inImmediate {
+			t.Errorf("verb %s is in ordered=%v and immediate=%v; it must be in exactly one", name, inOrdered, inImmediate)
+		}
+	}
+
+	es := &editorService{}
+	var want []string
+	for i := range ordered.NumMethod() {
+		want = append(want, ordered.Method(i).Name)
+	}
+	if got := es.Ordered(); !slices.Equal(got, want) || len(got) == 0 {
+		t.Errorf("Ordered() = %v, want %v", got, want)
+	}
+
+	// The page's tests answer Ordered from a list of their own: it is these verbs.
+	const rig = "../../frontend/test/helpers/service-rig.js"
+	src, err := os.ReadFile(rig)
+	if err != nil {
+		t.Fatalf("read %s: %v", rig, err)
+	}
+	list := regexp.MustCompile(`ORDERED_VERBS = Object\.freeze\(\[([^\]]*)\]\)`).FindSubmatch(src)
+	if list == nil {
+		t.Fatalf("%s declares no ORDERED_VERBS list", rig)
+	}
+	var faked []string
+	for _, name := range regexp.MustCompile(`'(\w+)'`).FindAllSubmatch(list[1], -1) {
+		faked = append(faked, string(name[1]))
+	}
+	slices.Sort(faked)
+	if !slices.Equal(faked, want) {
+		t.Errorf("%s ORDERED_VERBS = %v, want the ordered verbs %v", rig, faked, want)
 	}
 }

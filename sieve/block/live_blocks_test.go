@@ -3,7 +3,6 @@ package block
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +14,7 @@ import (
 // parent kind.
 
 func TestLiveBlocks_mergeBlockCreatesEntry(t *testing.T) {
-	live := &LiveBlocks{}
+	live := &LiveBlocks{registry: NewRegistry()}
 
 	live.MergeBlock(domain.SieveBlock{
 		Kind:  "code",
@@ -37,7 +36,7 @@ func TestLiveBlocks_mergeBlockMergesAttrs(t *testing.T) {
 		{ID: "cb-0001", Kind: "code", Attrs: map[string]interface{}{
 			"id": "cb-0001", "source": "old", "language": "unknown",
 		}},
-	}}
+	}, registry: NewRegistry()}
 
 	live.MergeBlock(domain.SieveBlock{
 		Kind:  "code",
@@ -52,7 +51,7 @@ func TestLiveBlocks_mergeBlockMergesAttrs(t *testing.T) {
 	if blk.Attrs["language"] != "python" {
 		t.Errorf("expected language=python, got %v", blk.Attrs["language"])
 	}
-	if !strings.Contains(blk.StringAttr("status"), "COMPLETE") {
+	if blk.Status() != domain.BlockStatusComplete {
 		t.Errorf("expected status merged, got %v", blk.Attrs["status"])
 	}
 }
@@ -79,7 +78,7 @@ func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 		{"PatchBlock on a block that is gone", func(l *LiveBlocks) {
 			l.PatchBlock(domain.SieveBlock{ID: "gone", Attrs: map[string]interface{}{"k": "v"}})
 		}, 0},
-		{"TryDispatch", func(l *LiveBlocks) { l.TryDispatch("pending") }, 0},
+		{"TryDispatch", func(l *LiveBlocks) { l.TryDispatch("pending", "job", time.Now()) }, 0},
 		{"AppendElement", func(l *LiveBlocks) {
 			if _, err := l.AppendElement("dispatched", AnswerAttr, domain.SieveBlock{ID: "el", Kind: KindProse}, false); err != nil {
 				t.Fatalf("AppendElement: %v", err)
@@ -97,11 +96,11 @@ func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 			live := &LiveBlocks{
 				Blocks: []domain.SieveBlock{
 					{ID: "plain", Kind: "code", Attrs: map[string]interface{}{"k": "v"}},
-					{ID: "pending", Kind: "code", Attrs: map[string]interface{}{"status": BlockStatusPending}},
-					{ID: "dispatched", Kind: "code", Attrs: map[string]interface{}{"status": BlockStatusDispatched}},
+					{ID: "pending", Kind: "code", Attrs: map[string]interface{}{"status": string(domain.BlockStatusPending)}},
+					{ID: "dispatched", Kind: "code", Attrs: map[string]interface{}{"status": string(domain.BlockStatusDispatched)}},
 				},
-				changed: func() { fired++ },
-			}
+				changed:  func() { fired++ },
+				registry: NewRegistry()}
 			tc.op(live)
 			if fired != tc.want {
 				t.Errorf("hook fired %d times, want %d", fired, tc.want)
@@ -115,7 +114,7 @@ func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 // another kind is refused and leaves the block as it is. The attrs it drops are
 // dropped with it or not at all, a result that only drops included.
 func TestLiveBlocks_PatchBlockLandsOnlyOnTheKindItWasMadeFor(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 	for _, tc := range []struct {
 		name  string
 		patch domain.SieveBlock
@@ -133,11 +132,11 @@ func TestLiveBlocks_PatchBlockLandsOnlyOnTheKindItWasMadeFor(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			live := &LiveBlocks{Blocks: []domain.SieveBlock{
-				{ID: "plain", Kind: "code", Attrs: map[string]interface{}{"status": BlockStatusDispatched, "hint": "a hint"}},
-				parentBlock("fk-parent", element("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusDispatched, "hint": "a hint"})),
-			}}
+				{ID: "plain", Kind: "code", Attrs: map[string]interface{}{"status": string(domain.BlockStatusDispatched), "hint": "a hint"}},
+				parentBlock("fk-parent", element("fk-child", map[string]interface{}{"id": "child-1", "status": string(domain.BlockStatusDispatched), "hint": "a hint"})),
+			}, registry: reg}
 			if !tc.drops {
-				tc.patch.Attrs = map[string]interface{}{"status": BlockStatusComplete, "summary": "a result"}
+				tc.patch.Attrs = map[string]interface{}{"status": string(domain.BlockStatusComplete), "summary": "a result"}
 			}
 			if landed := live.PatchBlock(tc.patch, "hint"); landed != tc.lands {
 				t.Errorf("PatchBlock = %v, want %v", landed, tc.lands)
@@ -155,13 +154,13 @@ func TestLiveBlocks_PatchBlockLandsOnlyOnTheKindItWasMadeFor(t *testing.T) {
 // the block before its children, under the lock: a job patching a child
 // meanwhile races nothing.
 func TestLiveBlocks_PendingHeld(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 	fresh := func() *LiveBlocks {
 		parent := parentBlock("fk-parent",
-			element("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusPending}),
-			element("fk-child", map[string]interface{}{"id": "child-2", "status": BlockStatusComplete}))
-		parent.Attrs["status"] = BlockStatusPending
-		return &LiveBlocks{Blocks: []domain.SieveBlock{parent, {ID: "plain", Kind: "code", Attrs: map[string]interface{}{}}}}
+			element("fk-child", map[string]interface{}{"id": "child-1", "status": string(domain.BlockStatusPending)}),
+			element("fk-child", map[string]interface{}{"id": "child-2", "status": string(domain.BlockStatusComplete)}))
+		parent.Attrs["status"] = string(domain.BlockStatusPending)
+		return &LiveBlocks{Blocks: []domain.SieveBlock{parent, {ID: "plain", Kind: "code", Attrs: map[string]interface{}{}}}, registry: reg}
 	}
 	for _, tc := range []struct {
 		id   string
@@ -195,8 +194,40 @@ func TestLiveBlocks_PendingHeld(t *testing.T) {
 	})
 }
 
+// A claim makes the block DISPATCHED and stamps it with the deadline it was
+// given; a block that is not PENDING is not claimed and keeps what it had.
+func TestLiveBlocks_TryDispatchStampsTheDeadline(t *testing.T) {
+	deadline := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		status domain.BlockStatus
+		want   bool
+	}{
+		{domain.BlockStatusPending, true},
+		{domain.BlockStatusDispatched, false},
+		{domain.BlockStatusComplete, false},
+	} {
+		t.Run(string(tc.status), func(t *testing.T) {
+			live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: map[string]interface{}{"status": string(tc.status)}}}, registry: NewRegistry()}
+			claimed, ok := live.TryDispatch("b", "job", deadline)
+			if ok != tc.want {
+				t.Fatalf("TryDispatch claimed = %v, want %v", ok, tc.want)
+			}
+			stamp, _ := live.Blocks[0].Attrs[JobDeadlineAttr].(string)
+			if !tc.want {
+				if stamp != "" {
+					t.Errorf("an unclaimed block was stamped %q", stamp)
+				}
+				return
+			}
+			if claimed.Status() != domain.BlockStatusDispatched || stamp != "2026-12-16T10:00:00Z" || claimed.StringAttr(JobDeadlineAttr) != stamp {
+				t.Errorf("claimed %v with deadline %q, want DISPATCHED stamped 2026-12-16T10:00:00Z", claimed.Attrs, stamp)
+			}
+		})
+	}
+}
+
 func TestLiveBlocks_nilHookIsANoOp(t *testing.T) {
-	live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: map[string]interface{}{}}}}
+	live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: map[string]interface{}{}}}, registry: NewRegistry()}
 	if !live.PatchBlock(domain.SieveBlock{ID: "b", Attrs: map[string]interface{}{"k": "v"}}) {
 		t.Fatal("PatchBlock did not land on a held block")
 	}
@@ -207,7 +238,7 @@ func TestLiveBlocks_nilHookIsANoOp(t *testing.T) {
 // through the list, under its lock, while the parent's snapshot is read outside
 // it, reaches neither the snapshot nor the race detector.
 func TestLiveBlocks_SnapshotSharesNothingWithTheLiveList(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 	for _, tc := range []struct {
 		name string
 		take func(l *LiveBlocks) (domain.SieveBlock, bool)
@@ -218,7 +249,7 @@ func TestLiveBlocks_SnapshotSharesNothingWithTheLiveList(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			live := &LiveBlocks{Blocks: []domain.SieveBlock{parentBlock("fk-parent",
-				element("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusDispatched}))}}
+				element("fk-child", map[string]interface{}{"id": "child-1", "status": string(domain.BlockStatusDispatched)}))}, registry: reg}
 			snap, ok := tc.take(live)
 			if !ok {
 				t.Fatal("no snapshot")
@@ -262,8 +293,8 @@ func TestLiveBlocks_UpdateJobsMeasuresStuckFromDispatch(t *testing.T) {
 		{"neither", map[string]interface{}{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.attrs["status"] = BlockStatusDispatched
-			live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: tc.attrs}}}
+			tc.attrs["status"] = string(domain.BlockStatusDispatched)
+			live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: tc.attrs}}, registry: NewRegistry()}
 			if due := live.UpdateJobs(time.Hour, nil); (len(due) == 1) != tc.stuck {
 				t.Errorf("UpdateJobs = %v, want stuck %v", due, tc.stuck)
 			}
@@ -278,11 +309,10 @@ func TestLiveBlocks_UpdateJobsMeasuresStuckFromDispatch(t *testing.T) {
 // one left PENDING with no run. An up-to-date block and one whose run is live
 // are left as they are.
 func TestLiveBlocks_UpdateJobs(t *testing.T) {
-	registerParentKind(t, "fk-parent")
-	registerDatedKind(t)
+	reg := newTestRegistry(newFakeParentProc("fk-parent"), datedProc())
 	const stamp = "2020-01-01T00:00:00Z"
-	dated := func(id, status, madeFor string) map[string]interface{} {
-		return map[string]interface{}{"id": id, "status": status, fakeDatedAttr: madeFor, "createdAt": stamp, "error": "it failed"}
+	dated := func(id string, status domain.BlockStatus, madeFor string) map[string]interface{} {
+		return map[string]interface{}{"id": id, "status": string(status), JobAttr: "job-" + id, fakeDatedAttr: madeFor, "createdAt": stamp, "error": "it failed"}
 	}
 	top := func(attrs map[string]interface{}) domain.SieveBlock {
 		return domain.SieveBlock{ID: attrs["id"].(string), Kind: fakeDatedKind, Attrs: attrs}
@@ -295,22 +325,22 @@ func TestLiveBlocks_UpdateJobs(t *testing.T) {
 		block   domain.SieveBlock
 		running bool
 		id      string
-		status  string
+		status  domain.BlockStatus
 		armed   bool // stamped anew, its error cleared
 	}{
-		{"an out-of-date block that failed", top(dated("b", BlockStatusError, "then")), false, "b", BlockStatusPending, true},
-		{"an out-of-date block", top(dated("b", BlockStatusComplete, "then")), false, "b", BlockStatusPending, true},
-		{"an up-to-date block", top(dated("b", BlockStatusComplete, fakeDatedNow)), false, "b", BlockStatusComplete, false},
-		{"an out-of-date child", held(fakeDatedKind, dated("child-1", BlockStatusComplete, "then")), false, "child-1", BlockStatusPending, true},
-		{"an up-to-date child", held(fakeDatedKind, dated("child-1", BlockStatusComplete, fakeDatedNow)), false, "child-1", BlockStatusComplete, false},
-		{"an out-of-date block already PENDING", top(dated("b", BlockStatusPending, "then")), false, "b", BlockStatusPending, false},
-		{"an out-of-date block whose run is live", top(dated("b", BlockStatusDispatched, "then")), true, "b", BlockStatusDispatched, false},
-		{"a child left PENDING", held("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusPending, "createdAt": stamp}), false, "child-1", BlockStatusPending, false},
-		{"a stuck child", held("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusDispatched, "createdAt": stamp}), false, "child-1", BlockStatusPending, false},
+		{"an out-of-date block that failed", top(dated("b", domain.BlockStatusError, "then")), false, "b", domain.BlockStatusPending, true},
+		{"an out-of-date block", top(dated("b", domain.BlockStatusComplete, "then")), false, "b", domain.BlockStatusPending, true},
+		{"an up-to-date block", top(dated("b", domain.BlockStatusComplete, fakeDatedNow)), false, "b", domain.BlockStatusComplete, false},
+		{"an out-of-date child", held(fakeDatedKind, dated("child-1", domain.BlockStatusComplete, "then")), false, "child-1", domain.BlockStatusPending, true},
+		{"an up-to-date child", held(fakeDatedKind, dated("child-1", domain.BlockStatusComplete, fakeDatedNow)), false, "child-1", domain.BlockStatusComplete, false},
+		{"an out-of-date block already PENDING", top(dated("b", domain.BlockStatusPending, "then")), false, "b", domain.BlockStatusPending, false},
+		{"an out-of-date block whose run is live", top(dated("b", domain.BlockStatusDispatched, "then")), true, "b", domain.BlockStatusDispatched, false},
+		{"a child left PENDING", held("fk-child", map[string]interface{}{"id": "child-1", "status": string(domain.BlockStatusPending), "createdAt": stamp}), false, "child-1", domain.BlockStatusPending, false},
+		{"a stuck child", held("fk-child", map[string]interface{}{"id": "child-1", "status": string(domain.BlockStatusDispatched), "createdAt": stamp}), false, "child-1", domain.BlockStatusPending, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			live := &LiveBlocks{Blocks: []domain.SieveBlock{tc.block}}
-			running := func(id string) bool { return tc.running && id == tc.id }
+			live := &LiveBlocks{Blocks: []domain.SieveBlock{tc.block}, registry: reg}
+			running := func(job string) bool { return tc.running && job == "job-"+tc.id }
 			due := live.UpdateJobs(time.Hour, running)
 
 			blk := live.findBlock(tc.id)
@@ -318,7 +348,7 @@ func TestLiveBlocks_UpdateJobs(t *testing.T) {
 				t.Errorf("status = %s, want %s", blk.Status(), tc.status)
 			}
 			var want []string
-			if tc.status == BlockStatusPending {
+			if tc.status == domain.BlockStatusPending {
 				want = []string{tc.id}
 			}
 			if !slices.Equal(due, want) {

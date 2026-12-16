@@ -2,17 +2,15 @@
 // ink-connections.test.js — the host's InkPagePort: one connection per notebook,
 // shared by every page shown of it, closed when the last lets go, and for a
 // notebook mounted in a tab that tab's own, which no release closes. Driven on
-// the real host stack over FakeSockets (NotebookWire), a mounted notebook by a
-// real MountBinding.
+// the real host data plane over fakeServices (NotebookWire), a mounted notebook
+// by a real MountBinding.
 
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { InkConnections } from '../src/static/container/ink-connections.js'
 import { InkProviderAdapter } from '../src/static/container/ink-provider-adapter.js'
 import { MountBinding } from '../src/static/shell/mount-binding.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
-import { InkFeed } from '../src/static/contract/ink-container-provider.js'
-import { DocumentFrame } from '../src/static/generated/protocol.js'
-import { FakeSocket } from './helpers/service-rig.js'
+import { InkChange } from '../src/static/generated/bindings/sieve/sieve/notebook/models.js'
 import { NotebookWire, pen, settle } from './helpers/ink-lens-rig.js'
 
 /** A link's holder that keeps what it hears of the feed, and counts the times it is told the notebook changed. */
@@ -34,17 +32,14 @@ const settled = async (promise) => {
  *  @param {NotebookWire} wire */
 const mountIn = async (wire) => {
   const mount = new MountBinding(wire.uuid, wire.documents, wire.feed, InkConnections.NOTEBOOK_KIND,
-    { lens: /** @type {any} */ (null), provider: InkProviderAdapter, channel: true, document: false })
-  mount.openChannel({ onMessage: () => {} })
-  const loaded = mount.load()
-  await wire.connect()
-  await loaded
+    { lens: /** @type {any} */ (null), provider: InkProviderAdapter, container: true, document: false }, /** @type {any} */ (wire.services))
+  await mount.load()
   wire.port.adopt(mount.provider)
   return mount
 }
 
-/** A stroke added to the page `pageId`, as Go pushes it. @param {string} pageId @param {number} seq */
-const stroke = (pageId, seq) => ({ type: DocumentFrame.INK_STROKE_ADDED, pageId, seq, stroke: pen('n' + seq) })
+/** A stroke added to the page `pageId`, as Go raises it. @param {string} pageId @param {number} seq */
+const stroke = (pageId, seq) => ({ change: InkChange.InkStrokeAdded, pageId, seq, stroke: pen('n' + seq) })
 
 /** Where a link's notebook is reached: over a connection opened here, or over the tab it is mounted in. */
 const NOTEBOOKS = /** @type {const} */ ([
@@ -53,13 +48,12 @@ const NOTEBOOKS = /** @type {const} */ ([
 ])
 
 describe('InkConnections', () => {
-  beforeEach(() => FakeSocket.reset())
-
   it('demands the DocumentService, the follower models and an address resolver', () => {
     const wire = new NotebookWire(['p1'])
-    expect(() => new InkConnections(/** @type {any} */ ({}), wire.feed, wire.resolver)).toThrow(ContractViolation)
-    expect(() => new InkConnections(wire.documents, /** @type {any} */ ({}), wire.resolver)).toThrow(ContractViolation)
-    expect(() => new InkConnections(wire.documents, wire.feed, /** @type {any} */ ({}))).toThrow(ContractViolation)
+    const services = /** @type {any} */ (wire.services)
+    expect(() => new InkConnections(/** @type {any} */ ({}), wire.feed, wire.resolver, services)).toThrow(ContractViolation)
+    expect(() => new InkConnections(wire.documents, /** @type {any} */ ({}), wire.resolver, services)).toThrow(ContractViolation)
+    expect(() => new InkConnections(wire.documents, wire.feed, /** @type {any} */ ({}), services)).toThrow(ContractViolation)
   })
 
   it('answers two pages of one notebook over one connection, each holder hearing its feed, and closes it when the last lets go', async () => {
@@ -68,16 +62,16 @@ describe('InkConnections', () => {
     const [one, two] = [wire.port.page(wire.origin('p1'), a), wire.port.page(wire.origin('p2'), b)]
     expect([one.pageId, two.pageId]).toEqual([null, null])
     await wire.connect()
-    expect([one.pageId, two.pageId, wire.sockets.length]).toEqual(['p1', 'p2', 1])
-    wire.push(stroke('p1', 11))
-    expect([a.heard.map((e) => e.type), b.heard.map((e) => e.type)]).toEqual([[InkFeed.STROKE_ADDED], [InkFeed.STROKE_ADDED]])
+    expect([one.pageId, two.pageId, wire.loads]).toEqual(['p1', 'p2', 1])
+    wire.ink(stroke('p1', 11))
+    expect([a.heard.map((e) => e.change), b.heard.map((e) => e.change)]).toEqual([[InkChange.InkStrokeAdded], [InkChange.InkStrokeAdded]])
     one.release()
-    expect([wire.open, wire.sockets[0].closed]).toEqual([true, false])
+    expect(wire.open).toBe(true)
     two.release()
-    expect([wire.open, wire.sockets[0].closed, wire.feed.get(wire.uuid)]).toEqual([false, true, null])
+    expect([wire.open, wire.feed.get(wire.uuid)]).toEqual([false, null])
     wire.port.page(wire.origin('p1'), listener())
     await settle()
-    expect(wire.sockets.filter((s) => !s.closed)).toHaveLength(1)
+    expect([wire.open, wire.loads]).toEqual([true, 2])
   })
 
   it.each(NOTEBOOKS)('gives a link to a page of a notebook %s its facts, name and pages, and tells a holder that read them each time they change', async (_name, mounted) => {
@@ -92,13 +86,13 @@ describe('InkConnections', () => {
     expect([link.facts, ...now()]).toEqual([wire.notebook.getMeta(), 'Ideas', ['p1', 'p2'], 0])
     const model = /** @type {any} */ (wire.feed.get(wire.uuid))
     const seen = []
-    wire.push({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'p2', attrs: { name: 'Kitchen' } })
+    wire.pageChanged('p2', { name: 'Kitchen' })
     seen.push(now())
-    wire.push({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'p2', attrs: { status: 'DISPATCHED' } })
+    wire.pageChanged('p2', { status: 'DISPATCHED' })
     seen.push(now())
     model.applyContainerUpdate({ uuid: wire.uuid, kind: InkConnections.NOTEBOOK_KIND, name: 'Kitchen notes', meta: wire.notebook.getMeta() })
     seen.push(now())
-    wire.push({ type: DocumentFrame.REMOVE_BLOCK, id: 'p1' })
+    wire.pageRemoved('p1')
     seen.push(now())
     expect(seen).toEqual([
       ['Ideas', ['p1', 'p2:Kitchen'], 1],
@@ -113,7 +107,7 @@ describe('InkConnections', () => {
     if (mount) mount.close()
   })
 
-  it.each(NOTEBOOKS)('gives a link to a page of a notebook %s the page\'s attrs, follows its transcript, its job\'s status and error, and asks the notebook to transcribe it', async (_name, mounted) => {
+  it.each(NOTEBOOKS)('gives a link to a page of a notebook %s the page\'s attrs, follows its transcript, its job\'s status and error, until it is released', async (_name, mounted) => {
     const wire = new NotebookWire(['p1', 'p2'])
     const mount = mounted ? await mountIn(wire) : null
     const reader = listener()
@@ -131,10 +125,10 @@ describe('InkConnections', () => {
       { status: 'COMPLETE', error: '', transcript: [{ kind: 'prose', attrs: { id: 't1', content: 'Buy milk' } }], transcript_key: 'k1' },
       { status: 'PENDING' },
     ]) {
-      wire.push({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'p2', attrs })
+      wire.pageChanged('p2', attrs)
       seen.push(now())
     }
-    wire.push({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'p1', attrs: { status: 'DISPATCHED' } })
+    wire.pageChanged('p1', { status: 'DISPATCHED' })
     seen.push(now())
     expect(seen).toEqual([
       ['DISPATCHED', '', 0, 1],
@@ -143,12 +137,8 @@ describe('InkConnections', () => {
       ['PENDING', '', 1, 4],
       ['PENDING', '', 1, 4],
     ])
-    const sock = wire.sockets[0]
-    link.transcribe()
-    expect(sock.sentOfType(DocumentFrame.RETRY_BLOCK_JOB).map((f) => [f.uuid, f.id])).toEqual([[wire.uuid, 'p2']])
     link.release()
-    link.transcribe()
-    expect([sock.sentOfType(DocumentFrame.RETRY_BLOCK_JOB).length, link.attrs, link.notebook, link.canTranscribe()]).toEqual([1, null, null, false])
+    expect([link.attrs, link.notebook, link.canTranscribe()]).toEqual([null, null, false])
     if (mount) mount.close()
   })
 
@@ -157,12 +147,12 @@ describe('InkConnections', () => {
     const mount = await mountIn(wire)
     const heard = listener()
     const link = wire.port.page(wire.origin('p1'), heard)
-    expect([link.pageId, wire.resolver.resolve.mock.calls.length, wire.sockets.length]).toEqual(['p1', 0, 1])
-    wire.push(stroke('p1', 11))
+    expect([link.pageId, wire.resolver.resolve.mock.calls.length, wire.loads]).toEqual(['p1', 0, 1])
+    wire.ink(stroke('p1', 11))
     expect(heard.heard).toHaveLength(1)
-    await expect(Promise.all([link.loadPage('p1'), wire.answerPages()])).resolves.toMatchObject([{ seq: 10 }, undefined])
+    await expect(link.loadPage('p1')).resolves.toMatchObject({ seq: 10 })
     link.release()
-    expect([wire.open, wire.sockets[0].closed]).toEqual([true, false])
+    expect(wire.open).toBe(true)
     mount.close()
   })
 
@@ -176,7 +166,7 @@ describe('InkConnections', () => {
     expect(await settled(link.lost)).toBe(true)
     link.release()
     await settle()
-    expect([wire.open, wire.sockets.length, wire.feed.get(wire.uuid), heard.heard]).toEqual([false, 1, null, []])
+    expect([wire.open, wire.loads, wire.feed.get(wire.uuid), heard.heard]).toEqual([false, 1, null, []])
     await expect(link.loadPage('p1')).rejects.toThrow()
   })
 
@@ -185,11 +175,10 @@ describe('InkConnections', () => {
     const link = wire.port.page(wire.origin('p1'), listener())
     await wire.connect()
     const mount = new MountBinding(wire.uuid, wire.documents, wire.feed, InkConnections.NOTEBOOK_KIND,
-      { lens: /** @type {any} */ (null), provider: InkProviderAdapter, channel: true, document: false })
-    mount.openChannel({ onMessage: () => {} })
+      { lens: /** @type {any} */ (null), provider: InkProviderAdapter, container: true, document: false }, /** @type {any} */ (wire.services))
     wire.port.adopt(mount.provider)
     link.release()
-    expect([wire.open, wire.sockets.filter((s) => !s.closed).length]).toEqual([true, 1])
+    expect(wire.open).toBe(true)
   })
 
   it.each([
@@ -200,8 +189,8 @@ describe('InkConnections', () => {
     arrange(wire)
     const link = wire.port.page(wire.origin('p1'), listener())
     if (dialled) await wire.connect()
-    expect([await settled(link.lost), link.pageId, wire.open, wire.sockets.length]).toEqual([true, null, false, dialled])
-    await expect(link.noteSyncing()).rejects.toThrow()
+    expect([await settled(link.lost), link.pageId, wire.open, wire.loads]).toEqual([true, null, false, dialled])
+    await expect(link.noteSyncing()).resolves.toBe(false)
   })
 
   it('loses a page whose notebook is deleted while it is followed, and closes the connection', async () => {

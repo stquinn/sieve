@@ -1,6 +1,6 @@
 // @ts-check
 // command-badges.js — status-bar badge lifecycle for correlated command jobs:
-// one badge per correlationId (pending → holding → dismissed), and the badge IS
+// one badge per dispatch (pending → holding → dismissed), and the badge IS
 // the re-summon affordance.
 //
 // The pending state is KIND-AGNOSTIC: `block` starts as null and the popup shows
@@ -12,6 +12,8 @@ import { SieveBlock } from '../contract/sieve-block.js'
 import { CommandPopup } from './command-popup.js'
 import { rendererStyles } from '../renderers/renderer-style-registry.js'
 import { commandBadgesStyles } from './command-badges.styles.js'
+import { Status } from '../generated/bindings/sieve/sieve/command/models.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /**
  * @typedef {object} BadgeEntry
@@ -33,18 +35,21 @@ export class CommandBadges {
   static styles = commandBadgesStyles
 
   /** @type {HTMLElement|null} */ #slot
-  /** @type {Map<string, BadgeEntry>} */ #entries = new Map()
   /** @type {AddToDocument|null} */ #addToDocument
+  /** @type {import('../contract/lens-host.js').LensHost|undefined} */ #lensHost
 
   /**
    * @param {HTMLElement|null} [slot] the .status-bar__command-badges element
    * @param {AddToDocument} [addToDocument] places a copy of an answer block in a
    *   document; absent, a popup's blocks offer no Add to Document
+   * @param {import('../contract/lens-host.js').LensHost} [lensHost] where what a
+   *   popup's block asks to open goes
    */
-  constructor(slot, addToDocument) {
+  constructor(slot, addToDocument, lensHost) {
     rendererStyles.register(CommandBadges)
     this.#slot = slot || (typeof document !== 'undefined' ? document.querySelector('.status-bar__command-badges') : null)
     this.#addToDocument = addToDocument || null
+    this.#lensHost = lensHost
   }
 
   /**
@@ -71,7 +76,6 @@ export class CommandBadges {
       popup: /** @type {CommandPopup|null} */ (null),
       block: /** @type {SieveBlock|null} */ (null),
     }
-    this.#entries.set(handle.correlationId, entry)
     el.addEventListener('click', () => this.#toggle(entry))
     if (typeof handle.onResult === 'function') {
       handle.onResult((r) => this.#onResult(entry, r))
@@ -80,17 +84,17 @@ export class CommandBadges {
 
   /** @param {BadgeEntry} entry @param {import('./command-service.js').CommandResult} r */
   #onResult(entry, r) {
-    if (r.status === 'COMPLETE' && !r.block && !entry.block) {
+    if (r.status === Status.StatusComplete && !r.block && !entry.block) {
       this.#remove(entry)
       return
     }
     if (r.block) {
       entry.block = new SieveBlock(r.block.kind, r.block.attrs)
-    } else if (r.status === 'ERROR') {
+    } else if (r.status === Status.StatusError) {
       if (entry.block) {
         // Merge the error into a FRESH block of the SAME kind (never a
         // hardcoded 'ai-block'); the block keeps its identity.
-        entry.block = new SieveBlock(entry.block.kind, Object.assign({}, entry.block.payload, { status: 'ERROR', error: r.error || '' }))
+        entry.block = new SieveBlock(entry.block.kind, Object.assign({}, entry.block.payload, { status: BlockStatus.BlockStatusError, error: r.error || '' }))
       } else {
         // No block ever arrived — do NOT fabricate an ai-block. Carry the error
         // on the meta so the popup renders a generic, kind-less error view.
@@ -98,9 +102,9 @@ export class CommandBadges {
       }
     }
 
-    if (r.status === 'COMPLETE' || r.status === 'ERROR') {
+    if (r.status === Status.StatusComplete || r.status === Status.StatusError) {
       entry.state = 'holding'
-      entry.el.className = 'command-badge command-badge--holding' + (r.status === 'ERROR' ? ' command-badge--error' : '')
+      entry.el.className = 'command-badge command-badge--holding' + (r.status === Status.StatusError ? ' command-badge--error' : '')
       this.#summon(entry)
     } else if (entry.popup && entry.popup.visible) {
       entry.popup.update(entry.block, entry.meta)
@@ -125,6 +129,7 @@ export class CommandBadges {
         anchor: entry.el,
         onDelete: () => this.#delete(entry),
         onAddToDocument: place && docUuid ? (element, holderId) => place(docUuid, element, holderId) : undefined,
+        lensHost: this.#lensHost,
       })
     }
     entry.popup.show(entry.block, entry.meta)
@@ -144,6 +149,5 @@ export class CommandBadges {
       entry.popup.destroy()
     }
     entry.el.remove()
-    this.#entries.delete(entry.handle.correlationId)
   }
 }

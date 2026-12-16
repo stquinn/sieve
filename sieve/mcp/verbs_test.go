@@ -31,7 +31,7 @@ import (
 // temp library, seeded with a few filed notes across folders.
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
-	s, ds := newTestServerWithDocs(t)
+	s, ds := newTestServerWithDocs(t, newTestRegistry())
 	seedNote(t, ds, "Go Concurrency", "programming", "go-concurrency",
 		[]string{"go", "concurrency"}, "goroutines and channels",
 		"# Go Concurrency\n\nUse channels for coordination.")
@@ -46,10 +46,22 @@ func newTestServer(t *testing.T) *Server {
 
 // newTestServerWithDocs is newTestServerWithStore for the tests that never
 // reach past the document service.
-func newTestServerWithDocs(t *testing.T) (*Server, *services.DocumentService) {
+func newTestServerWithDocs(t *testing.T, registry *block.Registry) (*Server, *services.DocumentService) {
 	t.Helper()
-	s, ds, _ := newTestServerWithStore(t)
+	s, ds, _ := newTestServerWithStore(t, registry)
 	return s, ds
+}
+
+// newTestRegistry is a registry of the prose kind, then extra in order: the
+// production baseline, without which the codec has nothing to accept a region
+// with and every body fails to parse.
+func newTestRegistry(extra ...block.BlockProcessor) *block.Registry {
+	r := block.NewRegistry()
+	r.Register(processors.NewProseProcessor(r))
+	for _, p := range extra {
+		r.Register(p)
+	}
+	return r
 }
 
 // newTestServerWithStore builds an EMPTY library and wires the server exactly as
@@ -57,27 +69,22 @@ func newTestServerWithDocs(t *testing.T) (*Server, *services.DocumentService) {
 // chats sources — so the address verb is exercised through the resolver it actually ships
 // with, refusals and all, rather than a fake that could agree with itself. The
 // store comes back for the tests that seed what only it can create: an asset.
-func newTestServerWithStore(t *testing.T) (*Server, *services.DocumentService, *filestore.FileStore) {
+// Every block is read through registry.
+func newTestServerWithStore(t *testing.T, registry *block.Registry) (*Server, *services.DocumentService, *filestore.FileStore) {
 	t.Helper()
 	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry), nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	// Resolving a leaf parses the container's body, so the terminal prose
-	// flavour has to be registered here as it is in production — without it the
-	// codec has nothing to accept a region with and every body fails to parse.
-	block.ResetRegistry()
-	block.RegisterProcessor(&processors.ProseProcessor{})
-	t.Cleanup(block.ResetRegistry)
-	chats, err := services.NewChatService(fs, block.NewChatCodec(block.GlobalRegistry()))
+	chats, err := services.NewChatService(fs, block.NewChatCodec(registry), nil)
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	router := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats))
+	router := editor.NewRouter(editor.NewNotesSource(ds, registry), editor.NewChatSource(chats, registry))
 	s := NewServer(ds, services.NewAssetService(fs, ""), router, router, services.NewLinkPreviewService())
 	s.scratch = scratchSpace{root: t.TempDir()}
 	return s, ds, fs
@@ -87,10 +94,8 @@ func newTestServerWithStore(t *testing.T) (*Server, *services.DocumentService, *
 // files it into folder.
 func seedNote(t *testing.T, ds *services.DocumentService, title, folder, filename string, tags []string, summary, body string) string {
 	t.Helper()
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	doc := newBuffer(t, ds)
+	var err error
 	doc.SetBody([]byte(body))
 	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save buffer: %v", err)
@@ -109,7 +114,7 @@ func seedNote(t *testing.T, ds *services.DocumentService, title, folder, filenam
 // search finds filed notes and buffers by name, summary, tags and content, best
 // first, in its folder and under its limit.
 func TestSearch_FindsByEveryFieldBestFirstInAFolderUnderALimit(t *testing.T) {
-	s, ds := newTestServerWithDocs(t)
+	s, ds := newTestServerWithDocs(t, newTestRegistry())
 	seedNote(t, ds, "Go Concurrency", "programming", "go-concurrency",
 		[]string{"go", "concurrency"}, "goroutines and channels",
 		"# Go Concurrency\n\nUse channels for coordination.")
@@ -119,10 +124,7 @@ func TestSearch_FindsByEveryFieldBestFirstInAFolderUnderALimit(t *testing.T) {
 	seedNote(t, ds, "Grocery List", "", "grocery-list",
 		[]string{"personal"}, "weekly shop",
 		"# Grocery List\n\nmilk, eggs")
-	buf, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	buf := newBuffer(t, ds)
 	buf.SetBody([]byte("unfiled thoughts about coordination"))
 	if _, err := ds.Save(buf); err != nil {
 		t.Fatalf("Save buffer: %v", err)
@@ -167,13 +169,10 @@ func TestSearch_FindsByEveryFieldBestFirstInAFolderUnderALimit(t *testing.T) {
 // A hit is metadata the model can act on: its address, the kind, and
 // the note's own folder, tags, summary and modified time.
 func TestSearch_AHitIsTheTargetsMetadata(t *testing.T) {
-	s, ds := newTestServerWithDocs(t)
+	s, ds := newTestServerWithDocs(t, newTestRegistry())
 	uuid := seedNote(t, ds, "Go Concurrency", "programming", "go-concurrency",
 		[]string{"go", "concurrency"}, "goroutines and channels", "# Go")
-	buf, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	buf := newBuffer(t, ds)
 	if _, err := ds.Rename(buf.UUID(), "Go scratch"); err != nil {
 		t.Fatalf("Rename buffer: %v", err)
 	}
@@ -207,11 +206,12 @@ func TestSearch_AHitIsTheTargetsMetadata(t *testing.T) {
 // holds the query and the text around it, and that block reads alone through
 // get_by_uri. The cap keeps the best hits, not the newest.
 func TestSearch_AContentHitSaysWhereAndTheCapKeepsTheBest(t *testing.T) {
-	s, ds := newTestServerWithDocs(t)
+	reg := newTestRegistry()
+	s, ds := newTestServerWithDocs(t, reg)
 	named := seedNote(t, ds, "Plum", "orchard", "plum", nil, "", "# Plum")
 	seedNote(t, ds, "Fruit trees", "orchard", "fruit-trees", []string{"plum"}, "", "Orchard notes.")
 	prose := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "Cut the damson back in winter."})
-	body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{prose})
+	body, err := block.NewDocumentCodec(reg).Serialize([]domain.SieveBlock{prose})
 	if err != nil {
 		t.Fatalf("Serialize: %v", err)
 	}
@@ -351,6 +351,7 @@ func TestListFacets_FoldersAndTags(t *testing.T) {
 // fetch_page keeps a fetched page in the folder of the container the run works
 // on, a note or a chat alike, and a second fetch of the same URL reuses it.
 func TestFetchPage_WritesHTMLAssetAndReusesOnSecondCall(t *testing.T) {
+	reg := newTestRegistry()
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -376,10 +377,7 @@ func TestFetchPage_WritesHTMLAssetAndReusesOnSecondCall(t *testing.T) {
 		create func(t *testing.T, ds *services.DocumentService, st *filestore.FileStore) (string, func() store.MetaStorable)
 	}{
 		{"a note", func(t *testing.T, ds *services.DocumentService, _ *filestore.FileStore) (string, func() store.MetaStorable) {
-			buf, err := ds.New()
-			if err != nil {
-				t.Fatalf("New buffer: %v", err)
-			}
+			buf := newBuffer(t, ds)
 			buf.SetBody([]byte("Initial notes.\n"))
 			doc, err := ds.Save(buf)
 			if err != nil {
@@ -394,11 +392,11 @@ func TestFetchPage_WritesHTMLAssetAndReusesOnSecondCall(t *testing.T) {
 			}
 		}},
 		{"a chat", func(t *testing.T, _ *services.DocumentService, st *filestore.FileStore) (string, func() store.MetaStorable) {
-			chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
+			chats, err := services.NewChatService(st, block.NewChatCodec(reg), nil)
 			if err != nil {
 				t.Fatalf("NewChatService: %v", err)
 			}
-			c, err := chats.Create("")
+			c, err := chats.New(domain.ChatKind)
 			if err != nil {
 				t.Fatalf("Create chat: %v", err)
 			}
@@ -413,7 +411,7 @@ func TestFetchPage_WritesHTMLAssetAndReusesOnSecondCall(t *testing.T) {
 	} {
 		t.Run(owner.name, func(t *testing.T) {
 			hits.Store(0)
-			s, ds, st := newTestServerWithStore(t)
+			s, ds, st := newTestServerWithStore(t, reg)
 			uuid, stored := owner.create(t, ds, st)
 
 			ctx := WithDocument(context.Background(), uuid)
@@ -533,15 +531,12 @@ func TestFetchPage_RefusesOn403TimeoutNonHTMLAndEmpty(t *testing.T) {
 			srv := httptest.NewServer(tt.handler)
 			defer srv.Close()
 
-			s, ds := newTestServerWithDocs(t)
+			s, ds := newTestServerWithDocs(t, newTestRegistry())
 			if s.fetchTimeout != pageFetchTimeout {
 				t.Fatalf("fetchTimeout = %s, want pageFetchTimeout %s", s.fetchTimeout, pageFetchTimeout)
 			}
 			s.fetchTimeout = tt.timeout
-			buf, err := ds.New()
-			if err != nil {
-				t.Fatalf("New buffer: %v", err)
-			}
+			buf := newBuffer(t, ds)
 			doc, err := ds.Save(buf)
 			if err != nil {
 				t.Fatalf("Save buffer: %v", err)
@@ -604,20 +599,20 @@ func (w *stubAnswerWriter) AppendToAnswer(ex domain.Exchange, el domain.SieveBlo
 // holdings are the real holdings of each holder an answer can live in, as their
 // writers declare them.
 var holdings = map[domain.AnswerHolder]domain.AnswerHolding{
-	domain.HeldInContainer: (&editor.EditorService{}).AnswerHolding(),
+	domain.HeldInContainer: editor.NewEditorService(editor.EditorWiring{}).AnswerHolding(),
 	domain.HeldByCommand:   command.NewRegistry().AnswerHolding(),
 }
 
-// newAnswerServer is a server with answers opened over the real registry (prose
-// and code registered) and a stub writer for ex's holder alone, holding as that
+// newAnswerServer is a server with answers opened over reg, with code
+// registered in it, and a stub writer for ex's holder alone, holding as that
 // holder's real writer does, and a token bound to ex for a run that may answer
 // as writes says.
-func newAnswerServer(t *testing.T, ex domain.Exchange, writes bool) (*Server, *stubAnswerWriter, string) {
+func newAnswerServer(t *testing.T, reg *block.Registry, ex domain.Exchange, writes bool) (*Server, *stubAnswerWriter, string) {
 	t.Helper()
-	s, _ := newTestServerWithDocs(t)
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	s, _ := newTestServerWithDocs(t, reg)
+	reg.Register(processors.NewCodeBlockProcessor(block.BlockServices{}))
 	w := &stubAnswerWriter{holding: holdings[ex.Holder]}
-	s.OpenAnswers(block.GlobalRegistry(), map[domain.AnswerHolder]AnswerWriter{ex.Holder: w})
+	s.OpenAnswers(reg, map[domain.AnswerHolder]AnswerWriter{ex.Holder: w})
 	s.SetBaseURL("http://127.0.0.1:34115")
 	_, token, _, _ := s.EndpointFor(ex, writes)
 	return s, w, token
@@ -660,7 +655,7 @@ func TestAddToAnswer_AppendsToTheTokensExchange(t *testing.T) {
 			calls: []AddToAnswerInput{prose}, wantErr: []string{"add_to_answer", "writes nothing into a document"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, w, token := newAnswerServer(t, tc.bound, !tc.data)
+			s, w, token := newAnswerServer(t, newTestRegistry(), tc.bound, !tc.data)
 			w.refuse = tc.refuse
 			g, _ := s.grantOf(token)
 			ctx := g.bind(context.Background())
@@ -714,11 +709,11 @@ func TestAddToAnswer_AppendsToTheTokensExchange(t *testing.T) {
 // newOwningDocument stores a new document in st and answers its uuid.
 func newOwningDocument(t *testing.T, st *filestore.FileStore) string {
 	t.Helper()
-	docs, err := services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
+	docs, err := services.NewDocumentService(st, block.NewDocumentCodec(newTestRegistry()), nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	doc, err := docs.New()
+	doc, err := docs.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("New document: %v", err)
 	}
@@ -728,11 +723,11 @@ func newOwningDocument(t *testing.T, st *filestore.FileStore) string {
 // newOwningChat stores a new chat in st and answers its uuid.
 func newOwningChat(t *testing.T, st *filestore.FileStore) string {
 	t.Helper()
-	chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
+	chats, err := services.NewChatService(st, block.NewChatCodec(newTestRegistry()), nil)
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	c, err := chats.Create("")
+	c, err := chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatalf("Create chat: %v", err)
 	}
@@ -783,12 +778,9 @@ func TestAnswerHolders_DecideWhatARunMayWrite(t *testing.T) {
 			if holder.owner != nil {
 				ex.Container = holder.owner(t, images)
 			}
-			s, w, token := newAnswerServer(t, ex, true)
-			block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-			block.RegisterProcessor(processors.NewLogProcessor(block.BlockServices{}))
-			block.RegisterProcessor(processors.NewSmartCardProcessor(block.BlockServices{}))
-			block.RegisterProcessor(processors.NewWebClipBlockProcessor(block.BlockServices{}))
-			block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{Assets: services.NewAssetService(images, "")}))
+			reg := newTestRegistry(processors.NewDiagramProcessor(block.BlockServices{}), processors.NewLogProcessor(block.BlockServices{}), processors.NewSmartCardProcessor(block.BlockServices{}), processors.NewWebClipBlockProcessor(block.BlockServices{}))
+			s, w, token := newAnswerServer(t, reg, ex, true)
+			reg.Register(processors.NewSmartImageProcessor(block.BlockServices{Assets: services.NewAssetService(images, "")}))
 			var chart bytes.Buffer
 			_ = png.Encode(&chart, image.NewRGBA(image.Rect(0, 0, 4, 3)))
 			web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(chart.Bytes()) }))
@@ -889,7 +881,7 @@ func TestAddAsset_MintsAScratchFileIntoTheContainer(t *testing.T) {
 		}, wantErr: "not a regular file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, _, st := newTestServerWithStore(t)
+			s, _, st := newTestServerWithStore(t, newTestRegistry())
 			container := newOwningDocument(t, st)
 			if tc.taken != "" {
 				if _, err := s.assets.Mint(container, tc.taken, []byte("held")); err != nil {
@@ -949,7 +941,7 @@ func TestAddAsset_MintsAScratchFileIntoTheContainer(t *testing.T) {
 // A run with no scratch directory — one that names no container — has nothing
 // to add files from.
 func TestAddAsset_RefusedWithoutAScratchDirectory(t *testing.T) {
-	s, _, _ := newTestServerWithStore(t)
+	s, _, _ := newTestServerWithStore(t, newTestRegistry())
 	s.SetBaseURL("http://127.0.0.1:34115")
 	_, token, _, scratch := s.EndpointFor(domain.Exchange{}, true)
 	if scratch != "" {
@@ -959,4 +951,14 @@ func TestAddAsset_RefusedWithoutAScratchDirectory(t *testing.T) {
 	if _, _, err := s.addAsset(g.bind(context.Background()), nil, AddAssetInput{Path: "/tmp/x.svg"}); err == nil || !strings.Contains(err.Error(), "no scratch directory") {
 		t.Errorf("err = %v, want a refusal for having no scratch directory", err)
 	}
+}
+
+// newBuffer is a new, empty buffer made through ds.
+func newBuffer(t testing.TB, ds *services.DocumentService) domain.Document {
+	t.Helper()
+	made, err := ds.New(domain.KindBuffer)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return made.(domain.Document)
 }

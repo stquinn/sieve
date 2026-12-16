@@ -4,9 +4,10 @@
 //
 //   constructor(block, provider?, handleBuild?, options?)
 //       - block        : the typed SieveBlock, never a raw attr map
-//       - provider     : the outbound effect boundary — a BlockContainerProvider.
-//                        A renderer speaks facade verbs and never a transport.
-//                        Omitted for SCRATCH instances, which are inert.
+//       - provider     : the container the block is drawn from — a
+//                        BlockContainerProvider, read for its uuid and
+//                        abilities. Omitted for SCRATCH instances, which are
+//                        inert.
 //       - handleBuild  : nullable region-build interceptor (HANDLE IT OR I WILL),
 //                        the one channel a lens uses to take over a region:
 //                        handleBuild(renderer, region, container, block) → bool.
@@ -14,7 +15,7 @@
 //                        records the claim, skips the hook, and update() skips
 //                        the region permanently.
 //       - options      : { readOnly, drawnBlocks, container, inkPages,
-//                        blockRetry } — see below. A renderer handed a DrawnBlocks (drawn-blocks.js)
+//                        runsJob, lensHost } — see below. A renderer handed a DrawnBlocks (drawn-blocks.js)
 //                        adds itself under its block's id when it renders and
 //                        removes itself in destroy(); an override of destroy()
 //                        calls super.destroy(). `container` is the uuid of the
@@ -23,9 +24,18 @@
 //                        `inkPages` is the host's InkPagePort, through which a
 //                        notebook's page is drawn from its address; a renderer
 //                        that draws child blocks hands it on to theirs.
-//                        `blockRetry` is the BlockRetryPort a child block is
-//                        handed by the view composing it: the one outbound
-//                        verb of a block drawn without a provider.
+//                        `runsJob` says a block drawn read-only is a live block
+//                        of its container whose job may be run again (an
+//                        element of an answer), set by the view composing it.
+//                        `lensHost` is the LensHost of the lens drawing the
+//                        block (contract/lens-host.js): its desktop, which
+//                        opens an address, its editor, through which the
+//                        block's attrs are written (_pushAttrs) and its job
+//                        run again or stopped (job), and its
+//                        look, whose change says to draw again what was drawn
+//                        from it. A renderer handed
+//                        none has the inert one; a renderer that draws child
+//                        blocks hands it on.
 //
 //   READ-ONLY is a FRAMEWORK CONCEPT, not a lens's private arrangement. A block
 //   is drawn read-only when it is a RECORD of something rather than a live thing
@@ -41,11 +51,11 @@
 //   affordance normally persists its state holds it locally instead, because a
 //   record has no block of its own to write to.
 //
-//   The base does the general half: every outbound verb (_pushAttrs,
-//   _pushContent, retry) is inert, except that retry reaches a `blockRetry` port
-//   when one was handed. A kind does the visible half by consulting
+//   The base does the general half: every outbound verb (_pushAttrs, retry) is
+//   inert, except that retry runs the job of a block
+//   handed `runsJob`. A kind does the visible half by consulting
 //   `this.readOnly` where it builds an affordance that edits or mutates, and
-//   `this.canRetry` where it builds a Retry of its own.
+//   `this.canRetry` and `this.canStop` where it builds a Retry or a Stop.
 //
 //   render()  — base TEMPLATE (subclasses NEVER override): the shell, then per
 //               region [consult handler → else invoke the build hook] in canonical
@@ -60,8 +70,8 @@
 //   subclass, self-invoked by its own chrome or called by a consumer that
 //   constructed the concrete type. Never instanceof-sniffed.
 //
-//   _pushAttrs/_pushContent — the ONLY places semantic verbs become schema, so
-//   each attr name appears in exactly one class: the kind's renderer.
+//   _pushAttrs — the ONLY place semantic verbs become schema, so each attr name
+//   appears in exactly one class: the kind's renderer.
 //
 // A renderer NEVER imports ProseMirror, never receives an editor/view reference,
 // never touches window.* app buses, and its public API names no PM concept.
@@ -70,6 +80,9 @@ import { rendererStyles } from './renderer-style-registry.js'
 import { renderSanctionedMarkdown } from './sanctioned-markdown.js'
 import { applyHighlighting } from './highlighting.js'
 import { SieveBlock, ContractViolation } from '../contract/sieve-block.js'
+import { INERT_LENS_HOST, EditorCall } from '../contract/lens-host.js'
+import { OpType } from '../generated/bindings/sieve/sieve/block/models.js'
+import { BlockJob } from './block-job.js'
 import { expandBlock } from '../ui/media-lightbox.js'
 
 export { ContractViolation }
@@ -81,7 +94,8 @@ export const REGION = Object.freeze({ HEADER: 'header', TITLE: 'title', BODY: 'b
  * What a host says of how a block is drawn (see the head of this file).
  * @typedef {{readOnly?: boolean, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null, container?: string,
  *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null,
- *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null}} RenderOptions
+ *   runsJob?: boolean,
+ *   lensHost?: import('../contract/lens-host.js').LensHost|null}} RenderOptions
  */
 
 export class BlockRenderer {
@@ -121,7 +135,8 @@ export class BlockRenderer {
   /** @type {import('./drawn-blocks.js').DrawnBlocks|null} */ #drawnBlocks = null
   /** @type {string} */ #container = ''
   /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */ #inkPages = null
-  /** @type {import('../contract/container-provider.js').BlockRetryPort|null} */ #blockRetry = null
+  /** @type {boolean} */ #runsJob = false
+  /** @type {import('../contract/lens-host.js').LensHost} */ #lensHost = INERT_LENS_HOST
   /** @type {Set<string>} */ #external = new Set()
   /** @type {HTMLElement|null} */ #root = null
   /** @type {HTMLElement|null} */ #header = null
@@ -153,7 +168,8 @@ export class BlockRenderer {
     this.#drawnBlocks = (options && options.drawnBlocks) || null
     this.#container = String((options && options.container) || '')
     this.#inkPages = (options && options.inkPages) || null
-    this.#blockRetry = (options && options.blockRetry) || null
+    this.#runsJob = !!(options && options.runsJob)
+    this.#lensHost = (options && options.lensHost) || INERT_LENS_HOST
   }
 
   get block() { return this.#block }
@@ -166,10 +182,23 @@ export class BlockRenderer {
   get readOnly() { return this.#readOnly }
 
   /**
-   * Can retry() reach anything: a writable provider, or a BlockRetryPort?
-   * @returns {boolean}
+   * The block's job, run through the host's editor (BlockJob); null when the
+   * host carries none or the block is drawn from no container.
+   * @returns {BlockJob|null}
    */
-  get canRetry() { return (!!this.#provider && !this.#readOnly) || !!this.#blockRetry }
+  get job() { return BlockJob.of(this.#lensHost.editor, this._container, this.id) }
+
+  /**
+   * May a person run the block's job again: it has a job, and the block is
+   * drawn to work on, or handed `runsJob`? @returns {boolean}
+   */
+  get canRetry() { return (!this.#readOnly || this.#runsJob) && this.job !== null }
+
+  /**
+   * May a person stop the block's job: it has a job, and the block is drawn to
+   * work on? @returns {boolean}
+   */
+  get canStop() { return !this.#readOnly && this.job !== null }
 
   /** Whether this renderer's kind draws its own Retry (`drawsOwnRetry`). @returns {boolean} */
   get drawsOwnRetry() { return /** @type {typeof BlockRenderer} */ (this.constructor).drawsOwnRetry }
@@ -181,6 +210,9 @@ export class BlockRenderer {
    *  notebook's page or child blocks; null when it was handed none.
    *  @returns {import('../contract/ink-container-provider.js').InkPagePort|null} */
   get _inkPages() { return this.#inkPages }
+  /** The LensHost this renderer was handed, the inert one when it was handed
+   *  none. @returns {import('../contract/lens-host.js').LensHost} */
+  get _lensHost() { return this.#lensHost }
   get id() { return this.#block.id }
   /** The block root element (available after render()). */
   get root() { return this.#root }
@@ -326,14 +358,12 @@ export class BlockRenderer {
    * lens that body is PM's; truth returns via update(block).
    * @param {string} text
    */
-  setContent(text) { this._pushContent(text) }
+  setContent(text) { this._pushAttrs({ content: text }) }
 
   /** Re-run the block's backend job. Kind-blind — Go knows what retry means.
-   *  Through a writable provider, else through the `blockRetry` port; with
-   *  neither it is inert. */
+   *  Inert unless canRetry. */
   retry() {
-    if (this.#provider && !this.#readOnly) this.#provider.requestRetry(this.id)
-    else if (this.#blockRetry) this.#blockRetry.retry(this.id)
+    if (this.canRetry) /** @type {BlockJob} */ (this.job).retry()
   }
 
   /**
@@ -372,22 +402,19 @@ export class BlockRenderer {
   }
 
   /**
-   * The ONLY place a kind's semantic verbs become wire schema. Scratch instances
-   * have no provider and are inert: they author, never effect. So is a read-only
-   * one, which is drawing a record of something rather than working on it.
+   * The ONLY place a kind's semantic verbs become wire schema: the patch is
+   * merged into the block's attrs by an update op on the host's editor, naming
+   * the provider's container. Scratch instances have no provider and are inert:
+   * they author, never effect. So is a read-only one, which is drawing a record
+   * of something rather than working on it, and one whose host edits nothing.
    * @protected @param {Record<string, any>} patch
    */
   _pushAttrs(patch) {
-    if (this.#provider && !this.#readOnly) this.#provider.requestSetBlock(this.id, patch)
-  }
-
-  /**
-   * Hand the block's own text over. Which attr a kind keeps its text in is the
-   * host's to resolve, so nothing here names one.
-   * @protected @param {string} text
-   */
-  _pushContent(text) {
-    if (this.#provider && !this.#readOnly) this.#provider.flush(this.id, text)
+    const editor = this.#lensHost.editor
+    if (!this.#provider || this.#readOnly || !editor || typeof editor.ApplyOp !== 'function') return
+    EditorCall.settle(editor.ApplyOp(this.#provider.getUuid(), /** @type {any} */ ({
+      type: OpType.OpUpdateBlock, blockId: this.id, kind: this.#block.kind, attrs: patch,
+    })), 'update of ' + this.id)
   }
 
   /**

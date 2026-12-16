@@ -122,7 +122,7 @@ func TestTextSegment_TheTwoGrainsCountDifferentThings(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			segment := TextSegment{Text: tc.text}
-			assertRun := func(grain string, run WordRun, found bool, want int) {
+			assertRun := func(grain TextGrain, run WordRun, found bool, want int) {
 				t.Helper()
 				if want < 0 {
 					if found {
@@ -278,8 +278,8 @@ func TestTextSegment_ResolveDispatchesOnGrain(t *testing.T) {
 		}
 	})
 
-	for _, grain := range []string{"", "sentence"} {
-		t.Run("grain "+grain+" is an error, not a not-found", func(t *testing.T) {
+	for _, grain := range []TextGrain{"", "sentence"} {
+		t.Run("grain "+string(grain)+" is an error, not a not-found", func(t *testing.T) {
 			segment := TextSegment{Text: text}
 			run, found, err := segment.Resolve(grain, "the", 0)
 			if err == nil {

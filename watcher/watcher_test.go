@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -13,11 +14,11 @@ import (
 func TestNotesWatcher_ABurstIsOneCallWithItsPaths(t *testing.T) {
 	root := t.TempDir()
 	calls := make(chan []string, 4)
-	w, err := New(root, func(paths []string) { calls <- paths })
-	if err != nil {
+	w := New(root, func(paths []string) { calls <- paths })
+	if err := w.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(w.Close)
+	t.Cleanup(w.Stop)
 
 	a, b := filepath.Join(root, "a.md"), filepath.Join(root, "b.md")
 	for _, path := range []string{a, b, a} {
@@ -42,6 +43,22 @@ func TestNotesWatcher_ABurstIsOneCallWithItsPaths(t *testing.T) {
 	if got := await(t, calls); !slices.Contains(got, inside) {
 		t.Errorf("paths = %q, want the file in the new directory", got)
 	}
+}
+
+// A change not yet told when the watcher stops is never told.
+func TestNotesWatcher_StopDropsWhatIsNotYetTold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var told [][]string
+		w := New(t.TempDir(), func(paths []string) { told = append(told, paths) })
+		w.schedule("a.md")
+		w.Stop()
+		w.schedule("b.md")
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if len(told) != 0 {
+			t.Errorf("told %q after Stop", told)
+		}
+	})
 }
 
 // await is the next call's paths, or fails the test.

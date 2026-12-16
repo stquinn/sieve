@@ -4,7 +4,7 @@
 // contract/container-provider.js's and contract/container-feed-listener.js's.
 
 import { ContractViolation } from '../contract/sieve-block.js'
-import { Ability } from '../generated/protocol.js'
+import { AbilityWord } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {import('../contract/container-feed-listener.js').ContainerFeedListener} ContainerFeedListener */
 /** @typedef {import('../contract/container-feed-listener.js').ContainerFeedEvent} ContainerFeedEvent */
@@ -32,7 +32,7 @@ export class ProviderAdapter {
   getAbilities() { return this.#model.getAbilities() }
 
   /** @returns {boolean} whether the container's abilities say `transcribe` */
-  canTranscribe() { return this.getAbilities()[Ability.TRANSCRIBE] === true }
+  canTranscribe() { return this.getAbilities()[AbilityWord.AbilityTranscribe] === true }
 
   /** @returns {string} */
   getName() { return this.#model.getName() }
@@ -45,6 +45,12 @@ export class ProviderAdapter {
 
   /** @param {string} id @returns {Readonly<import('./container-model.js').BlockNode>|null} */
   getBlock(id) { return this.#model.getBlock(id) }
+
+  /** The container's whole order implied by a statement about some of its
+   *  children (ContainerModel.mergeOrder): a read, which a view makes before it
+   *  states an order to the editor.
+   *  @param {ReadonlyArray<string>} order @returns {{held: boolean, order: string[]|null}} */
+  mergeOrder(order) { return this.#model.mergeOrder(order) }
 
   /** @param {import('./container-model.js').ContainerUpdateListener} listener */
   subscribe(listener) { this.#model.subscribe(listener) }
@@ -83,6 +89,16 @@ export class ProviderAdapter {
    * @returns {(() => void)|null} what stops it; null for a container with no feed
    */
   _startFeed(deliver) { return null }
+
+  /**
+   * Delivers `event` to this container's feed listeners now, as its feed's
+   * source would. Nothing hears it while nobody listens.
+   * @protected
+   * @param {Record<string, any>} event
+   */
+  _feed(event) {
+    if (this.#feedListeners.size) this.#deliver(event)
+  }
 
   /**
    * A frozen copy of a value of plain data, frozen all the way down.

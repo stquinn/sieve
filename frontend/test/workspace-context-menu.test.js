@@ -13,12 +13,17 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
+
 // The Workspace pulls its children at module-eval; SieveTab and the lens table drag in the editor →
 // TipTap chain, which the bare test vendor bag cannot build. None of them
 // participates in the resolution — the lenses are handed in directly.
 vi.mock('../src/static/shell/tab.js', () => ({
   SieveTab: class {
     constructor(uuid) { this.uuid = uuid; this.editor = null; this.mount = null }
+    attachMount(mount) { this.mount = mount }
+    detachMount() { this.mount = null }
+    attachEditor(editor) { this.editor = editor }
+    detachEditor() { this.editor = null }
     // Activating a tab points the host's selection stream at it.
     onSelectionUpdate() { return () => {} }
     onHeldEdits() { return () => {} }
@@ -26,19 +31,19 @@ vi.mock('../src/static/shell/tab.js', () => ({
   },
 }))
 vi.mock('../src/static/lens/document-editor/note-editor.js', () => ({ NoteEditor: class {} }))
-vi.mock('../src/static/lens/prompt/prompt-editor.js', () => ({ PromptEditor: class {} }))
+vi.mock('../src/static/lens/document-editor/context-menu.js', () => ({ EditorContextMenu: class { register() { return this } } }))
 vi.mock('../src/static/shell/ask-panel.js', () => ({
   AskPanel: class { constructor() { this.composer = { editor: null } } pinFor() {} },
 }))
-vi.mock('../src/static/shell/insert-dialogs.js', () => ({ InsertDialogs: class {} }))
 vi.mock('../src/static/shell/find-dialog.js', () => ({ FindDialog: class {} }))
 vi.mock('../src/static/shell/status-bar.js', () => ({ StatusBar: class {} }))
 vi.mock('../src/static/shell/sidebar-view.js', () => ({
-  SidebarView: class { attach() { return this } },
+  SidebarView: class { attach() { return this } setActive() {} },
 }))
 vi.mock('../src/static/shell/command-badges.js', () => ({ CommandBadges: class {} }))
 
 import { SieveWorkspace } from '../src/static/shell/workspace.js'
+import { fakeServices } from './helpers/service-rig.js'
 
 /** A lens as the resolution reads one: mounted, in an element, over a pane. */
 function lensIn(el, name) {
@@ -73,7 +78,7 @@ beforeEach(() => {
   outside = mountEl('sidebar')
   raised = []
   document.addEventListener('sieve:contextmenu', record)
-  ws = new SieveWorkspace()
+  ws = new SieveWorkspace(/** @type {any} */ (fakeServices()))
   ws.bootChrome()
   ws.bootEditorLifecycle()
 })
@@ -95,7 +100,7 @@ function rightClick(el) {
 /** The tab's document lens, mounted. */
 function mountNote() {
   const lens = lensIn(noteMount, 'note')
-  ws.openTab('u-1').editor = lens
+  ws.activateDocument('u-1', {}, 'note').attachEditor(lens)
   return lens
 }
 

@@ -6,7 +6,8 @@
 // it is framework-owned chrome, shared by any kind that declares one.
 //
 // `.ai-block__badge--error` intentionally carries no rule. The class is applied
-// for non-COMPLETE statuses, but no distinct visual has ever been designed.
+// for an unsettled status other than STOPPED, but no distinct visual has ever
+// been designed.
 
 export const aiBlockStyles = /* css */ `
   .hide-ai-blocks .ai-block {
@@ -242,8 +243,18 @@ export const aiBlockStyles = /* css */ `
      of its answer, so it is set apart from the last answer block. While no block
      has landed (.ai-block--awaiting) the body is empty and hidden, and the status
      sits directly under the question's rule, where the first block will. */
-  .ai-block__status {
+  .ai-block__progress {
+    display: flex;
+    align-items: center;
+    gap: 0.75em;
+  }
+
+  .ai-block__status,
+  .ai-block__stop {
     margin-top: 1.25rem;
+  }
+
+  .ai-block__status {
     font-style: italic;
     color: var(--theme-accentPurple);
     user-select: none;
@@ -271,11 +282,20 @@ export const aiBlockStyles = /* css */ `
     }
   }
 
+  .ai-block__stop {
+    display: flex;
+  }
+
+  .ai-block__stop[hidden] {
+    display: none;
+  }
+
   .ai-block--awaiting > .sieve-block__content {
     display: none;
   }
 
-  .ai-block--awaiting .ai-block__status {
+  .ai-block--awaiting .ai-block__status,
+  .ai-block--awaiting .ai-block__stop {
     margin-top: 0;
   }
 

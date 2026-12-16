@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -56,7 +57,9 @@ func storedDocument(t *testing.T, st *filestore.FileStore, cat store.Category, c
 // Every container answers the contract from what it holds: its kind, what it
 // is called and about, its .meta, its blocks in order, the files kept beside it
 // and its version. Every container's .meta is a copy, so what is set on it
-// reaches nothing: it is written by the container's service alone. A document reads its blocks out of its body on every call, and a body
+// reaches nothing: it is written by the container's service alone. Every
+// container is written as JSON as its ContainerReport: its uuid, kind, name and
+// whole .meta, and none of its blocks. A document reads its blocks out of its body on every call, and a body
 // that will not parse holds none.
 func TestContainer_Contract(t *testing.T) {
 	st := containerTestStore(t)
@@ -121,6 +124,23 @@ func TestContainer_Contract(t *testing.T) {
 			meta.SetDisplayName("Renamed")
 			if c.Name() == "Renamed" || c.Meta().DisplayName() == "Renamed" {
 				t.Error("a name set on its .meta reached it")
+			}
+			written, err := json.Marshal(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var read map[string]any
+			if err := json.Unmarshal(written, &read); err != nil {
+				t.Fatal(err)
+			}
+			readMeta, _ := read["meta"].(map[string]any)
+			wantMeta := c.Meta().All()
+			matches := len(readMeta) == len(wantMeta)
+			for k, v := range wantMeta {
+				matches = matches && readMeta[k] == v
+			}
+			if len(read) != 4 || read["uuid"] != c.UUID() || read["kind"] != string(tc.kind) || read["name"] != tc.called || !matches {
+				t.Errorf("written as %s; want its uuid, kind, name and whole .meta alone", written)
 			}
 		})
 	}

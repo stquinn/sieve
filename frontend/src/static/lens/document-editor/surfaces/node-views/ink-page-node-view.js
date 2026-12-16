@@ -4,14 +4,14 @@
 // belongs to InkPageRenderer, which this file holds by composition. What lives
 // here is what speaks ProseMirror: the schema data, the interaction policy and
 // its Mod+Enter, the context menu's own items and its Transcribe item, the
-// renderer each node shows, and the answer to the renderer's open, which is
-// raised to the editor's host as an open-container intent naming the page's
-// address. A page is an atom: its transcript is read, never edited, here.
+// renderer each node shows, and the answer to the renderer's open, which hands
+// the page's address to the lens host's desktop. A page is an atom: its transcript is read, never edited, here.
 
 import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.js'
 import { InkPageRenderer } from '../../../../renderers/ink-page-renderer.js'
 import { LiveRenderers } from './live-renderers.js'
-import { SurfaceIntent } from '../../../abstract-surface.js'
+import { INERT_LENS_HOST } from '../../../../contract/lens-host.js'
+import { SieveIcons } from '../../../../base/icons.js'
 
 /** One page's NodeView: the renderer drawing it, given each node it becomes. */
 class InkPageView {
@@ -35,12 +35,8 @@ class InkPageView {
     const options = Object.assign({}, ctx && ctx.renderOptions, { container: (editor && editor.uuid) || '' })
     this.#renderer = new InkPageRenderer(this.#blockFor(node), (ctx && ctx.provider) || null, undefined, options)
     this.#renderer.render()
-    if (ctx && typeof ctx.getEditor === 'function') {
-      this.#renderer.onOpen((target) => {
-        const host = ctx.getEditor()
-        if (host && typeof host.onSurfaceEvent === 'function') host.onSurfaceEvent({ type: SurfaceIntent.OPEN_CONTAINER, uri: target.uri })
-      })
-    }
+    const lensHost = (ctx && ctx.renderOptions && ctx.renderOptions.lensHost) || INERT_LENS_HOST
+    this.#renderer.onOpen((target) => { lensHost.tabs.open(target.uri) })
     live.track(this.#id, this.#renderer)
   }
 
@@ -166,7 +162,7 @@ class InkPageNodeView {
 
   getFriendlyName() { return InkPageRenderer.Words.PAGE }
 
-  getIcon() { return /** @type {any} */ (window).SieveIcons && /** @type {any} */ (window).SieveIcons.image }
+  getIcon() { return SieveIcons.image }
 
   /** @param {any} node */
   buildAiCtx(node) { return { contextLabel: String(node.attrs.name || '').trim() || InkPageRenderer.Words.PAGE } }
@@ -219,7 +215,7 @@ class InkPageNodeView {
    *  @param {{node: any, editorPane: any}} ctx */
   buildContextMenuItems(ctx) {
     const node = ctx.node
-    const IC = /** @type {any} */ (window).SieveIcons || {}
+    const IC = SieveIcons
     const W = InkPageNodeView.Words, M = InkPageRenderer.MODE
     const r = this.#live.find(node.attrs.id, ctx.editorPane && ctx.editorPane.view && ctx.editorPane.view.dom)
     /** @type {any[]} */

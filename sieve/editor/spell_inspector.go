@@ -32,12 +32,12 @@ func NewSpellInspector(spell *services.SpellService, engine *InspectionEngine) *
 }
 
 // Feature implements Inspector.
-func (s *SpellInspector) Feature() string { return domain.FeatureSpellCheck }
+func (s *SpellInspector) Feature() domain.Feature { return domain.FeatureSpellCheck }
 
 // Abilities implements Inspector: a misspelling is marked to be corrected, so
 // spelling is offered only where the text can be written.
 func (s *SpellInspector) Abilities() []domain.Ability {
-	return []domain.Ability{{Name: domain.FeatureSpellCheck, NeedsWritable: true}}
+	return []domain.Ability{{Name: domain.AbilitySpellCheck, NeedsWritable: true}}
 }
 
 // Delivery implements Inspector: each block's misspellings are its own.

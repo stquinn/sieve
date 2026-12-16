@@ -1,19 +1,25 @@
 package block
 
-import "sieve/sieve/domain"
+import (
+	"sieve/sieve/domain"
+	"sieve/sieve/services"
+)
 
 // ProcessorJob is the block-level descriptor a processor returns (by pointer)
 // from DescribeJob. The framework owns the lifecycle; a processor writes no
 // tracking/finish code. A DescribeJob that returns nil means "no async work" —
 // a *ProcessorJob is ONLY ever returned for real async work, so a returned job
-// always has a non-empty Label and a non-nil Work (the framework asserts the
+// always has a non-empty Label and a non-nil Job (the framework asserts the
 // Label on submit). "No async work" blocks settle to COMPLETE at creation
 // (InitAttrs), never through a job.
 type ProcessorJob struct {
-	Category string                                   // producer-owned category, e.g. CategoryAI
-	Label    string                                   // status-bar label — MUST be non-empty for a returned job
-	Work     func() (any, error)                      // the blocking backend call (e.g. an AI CLI)
-	Apply    func(result any, blk *domain.SieveBlock) // mutate blk.Attrs from Work's result
+	Category string // producer-owned category, e.g. CategoryAI
+	Label    string // status-bar label — MUST be non-empty for a returned job
+	// Job is the blocking backend work, made with the id JobContext.JobID: one
+	// that runs the AI CLI is the AI base job (ai.NewJob), and can
+	// be stopped; any other is a services.NewJob, and cannot.
+	Job   services.Job
+	Apply func(result any, blk *domain.SieveBlock) // mutate blk.Attrs from Job's result
 	// Settled, when set, runs once the block's settled state — what Apply
 	// changed, or the framework's error — has been written to the block's
 	// container: the place for work that must follow the write, such as

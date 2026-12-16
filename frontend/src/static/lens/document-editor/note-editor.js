@@ -2,11 +2,10 @@
 // NoteEditor's whole definition: the lens that DEMANDS a block-capable container and
 // edits it through the mode-swappable surfaces. Its constructor signature is its
 // capability declaration — hand it a container that only speaks whole-content and
-// the block verbs are simply absent, which is why a prompt gets a different type
-// rather than a flag.
+// the block verbs are simply absent.
 
 import { ProseMirrorEditor } from './prosemirror-editor.js'
-import { EditorMode } from './editor-mode.js'
+import { EditorMode } from '../../generated/bindings/sieve/sieve/domain/models.js'
 import { blockIndexAt, docPosForBlockIndex } from './surfaces/block-position.js'
 import { Ident } from '../../ident/ident.js'
 import { buildAiContext, applyTargetHighlight } from '../extensions.js'
@@ -18,6 +17,11 @@ import { getSieveIcon } from '../../renderers/block-kinds.js'
 // still read by the remaining classic-script consumers.
 import { WysiwygSurface } from './surfaces/wysiwyg-surface.js'
 import { MarkdownSurface } from './surfaces/markdown-surface.js'
+import { SieveIcons } from '../../base/icons.js'
+import { LensCapability } from '../../contract/lens-capabilities.js'
+import { EditorCall } from '../../contract/lens-host.js'
+import { InsertDialogs } from './insert-dialogs.js'
+import { Action } from '../../generated/bindings/sieve/sieve/block/models.js'
 
 /**
  * @typedef {object} NoteEditorOptions
@@ -29,15 +33,18 @@ import { MarkdownSurface } from './surfaces/markdown-surface.js'
 const LIFT_ECHO_TIMEOUT_MS = 5000
 
 /** Both surfaces, the block one first. */
-const NOTE_MODES = Object.freeze([EditorMode.WYSIWYG, EditorMode.MARKDOWN])
+const NOTE_MODES = Object.freeze([EditorMode.ModeWysiwyg, EditorMode.ModeMarkdown])
 
 /** How the mode toggle is drawn in each mode: what pressing it shows. */
 const MODE_TOGGLE = Object.freeze({
-  [EditorMode.WYSIWYG]: Object.freeze({ icon: 'markdown', title: 'View Markdown Source' }),
-  [EditorMode.MARKDOWN]: Object.freeze({ icon: 'eye', title: 'Return to WYSIWYG' }),
+  [EditorMode.ModeWysiwyg]: Object.freeze({ icon: 'markdown', title: 'View Markdown Source' }),
+  [EditorMode.ModeMarkdown]: Object.freeze({ icon: 'eye', title: 'Return to WYSIWYG' }),
 })
 
 export class NoteEditor extends ProseMirrorEditor {
+  /** @type {InsertDialogs} the dialogs that ask for a URL to insert at the caret */
+  #dialogs = new InsertDialogs(this)
+
   /**
    * @param {string}           uuid
    * @param {NoteEditorOptions} [options]
@@ -52,6 +59,7 @@ export class NoteEditor extends ProseMirrorEditor {
   /** @override — the table toolbar goes with the editor whose caret opened it. */
   destroy() {
     this.#showTableToolbar(false)
+    this.#dialogs.destroy()
     super.destroy()
   }
 
@@ -61,14 +69,13 @@ export class NoteEditor extends ProseMirrorEditor {
    * @returns {ButtonGroup[]}
    */
   _toolbarGroups() {
-    const ws = () => /** @type {any} */ (window).sieveWorkspace
-    // Spelling is a WORKSPACE-wide setting, not this document's: the button
-    // reads and writes the one the host holds, and repaints itself the moment it
-    // is pressed rather than waiting for the editor's next event.
+    const provider = /** @type {import('../../contract/container-provider.js').BlockContainerProvider} */ (this.provider)
+    // Spelling is checked in every document or none; the button repaints the
+    // moment it is pressed rather than waiting for the editor's next event.
     const spellButton = new ToolbarButton({
       id: 'tb-spellcheck-btn', iconHtml: NoteEditor.#icon('spellcheck'), title: 'Spell check',
-      active: () => { const w = ws(); return !!(w && w.spell && w.spell.enabled) },
-      onClick: () => { const w = ws(); w && w.spell && w.spell.toggle(); spellButton.refresh() },
+      active: () => provider.isSpellChecked(),
+      onClick: () => { provider.requestSpellCheck(!provider.isSpellChecked()); spellButton.refresh() },
     })
     const modeGroup = new ButtonGroup([/** @type {ToolbarButton} */ (this.modeToggle()), spellButton])
 
@@ -83,50 +90,124 @@ export class NoteEditor extends ProseMirrorEditor {
       }),
       new ToolbarButton({
         id: 'tb-clip-btn', iconHtml: getSieveIcon('web-clip') || '', title: 'Insert web clip',
-        onClick: () => { const w = ws(); w && w.openWebClipDialog() },
+        onClick: () => this.insertWebClip(),
       }),
       new ToolbarButton({
         id: 'tb-attach-btn', iconHtml: NoteEditor.#icon('paperclip'), title: 'Attach a file',
-        onClick: () => { const w = ws(); w && w.beginFileAttach() },
+        onClick: () => { this.attachFile() },
       }),
     ])
 
     const aiGroup = new ButtonGroup([
       new ToolbarButton({
         id: 'tb-explain-btn', iconHtml: NoteEditor.#icon('explain'), title: 'Explain',
-        onClick: () => { const w = ws(); w && w.askPanel && w.askPanel.explainActive() },
+        onClick: () => { this.explain() },
       }),
       new ToolbarButton({
         id: 'tb-ask-btn', iconHtml: NoteEditor.#icon('ask'), title: 'Ask',
-        onClick: () => { const w = ws(); w && w.askPanel && w.askPanel.open() },
+        onClick: () => this.ask(),
       }),
     ], { className: 'tb-ai-query' })
 
     const helpGroup = new ButtonGroup([
       new ToolbarButton({
         id: 'tb-help-btn', iconHtml: NoteEditor.#icon('help'), title: 'Help',
-        onClick: () => {
-          const htmx = /** @type {any} */ (window).htmx
-          if (!htmx) return
-          htmx.ajax('GET', '/ui/views/help', { target: '#help-dialog-content', swap: 'innerHTML' })
-            .then(() => { const dlg = /** @type {any} */ (document.getElementById('help-dialog')); dlg && dlg.showModal() })
-        },
+        onClick: () => this.lensHost.help.show(),
       }),
     ], { className: 'tb-help' })
 
     return [modeGroup, insertGroup, aiGroup, helpGroup]
   }
 
+  /**
+   * @override — a web clip and an attached file, each through this lens's own
+   * verb at its caret.
+   * @returns {ReadonlyArray<import('./prosemirror-editor.js').InsertVerb>}
+   */
+  get insertVerbs() {
+    return Object.freeze([
+      Object.freeze({
+        label: 'Web Clip', name: 'web-clip', description: 'Capture a page from a URL',
+        icon: getSieveIcon('web-clip') || '', requires: LensCapability.BLOCKS,
+        run: () => this.insertWebClip(),
+      }),
+      Object.freeze({
+        label: 'Attach File', name: 'image', description: 'A file — the paste pipeline decides its block',
+        icon: NoteEditor.#icon('paperclip'), requires: LensCapability.BLOCKS,
+        run: () => { this.attachFile() },
+      }),
+    ])
+  }
+
+  /**
+   * Asks for a URL, and puts what the person chooses of its page at the caret:
+   * a link, a card, or a web clip of the page summarised or fetched whole.
+   * Nothing is asked of a lens that cannot make blocks.
+   * @param {string} [url] what the dialog's URL starts as
+   */
+  insertWebClip(url) {
+    if (this.canEditBlocks) this.#dialogs.openWebClip(url)
+  }
+
+  /**
+   * Asks for a URL, and puts a card of its page at the caret. Nothing is asked
+   * of a lens that cannot make blocks.
+   * @param {string} [url] what the dialog's URL starts as
+   */
+  insertLinkCard(url) {
+    if (this.canEditBlocks) this.#dialogs.openUrlCard(url)
+  }
+
+  /**
+   * Asks the host for a file and pastes it after the block the caret is in;
+   * which block it becomes is the container's paste to decide. The anchor is
+   * read before the host is asked, since its picker takes the caret away, and
+   * a picker that is cancelled, or whose file Go refuses (the person is told
+   * why), leaves the document as it was. Settles once the
+   * paste is answered, or at once when the lens cannot make blocks or nothing
+   * was picked.
+   * @returns {Promise<void>}
+   */
+  attachFile() {
+    if (!this.canEditBlocks) return Promise.resolve()
+    const afterBlockId = /** @type {string|null} */ (this.captureImageInsert())
+    return this.lensHost.desktop.PickFile()
+      .then(
+        (file) => file || null,
+        (err) => {
+          console.warn('[note-editor] no file was picked', err)
+          if (typeof window !== 'undefined') window.alert(String((err && err.message) || err))
+          return null
+        })
+      .then((file) => file ? this.paste({ kind: 'smart', entries: [file] }, afterBlockId) : null)
+      .then(() => {}, (err) => { console.error('[note-editor] attach failed', err) })
+  }
+
+  /**
+   * Explains what is at the caret: an Explain answer is put after it. Markdown
+   * mode has no caret target, so nothing is explained there.
+   * @returns {Promise<void>}
+   */
+  explain() {
+    return this.askAi({ type: 'explain', context: this.getSelectionContext() })
+  }
+
+  /** Opens the host's Ask panel over this document: a question written there is
+   *  asked of what this lens's selection names (askAi). */
+  ask() {
+    this.lensHost.ask.open()
+  }
+
   /** @override @protected @param {string} mode
    *  @returns {import('../abstract-editor.js').ModeToggleFace} */
   _modeToggleFace(mode) {
-    const face = mode === EditorMode.MARKDOWN ? MODE_TOGGLE[EditorMode.MARKDOWN] : MODE_TOGGLE[EditorMode.WYSIWYG]
+    const face = mode === EditorMode.ModeMarkdown ? MODE_TOGGLE[EditorMode.ModeMarkdown] : MODE_TOGGLE[EditorMode.ModeWysiwyg]
     return Object.freeze({ iconHtml: NoteEditor.#icon(face.icon), title: face.title })
   }
 
   /** A toolbar insert (code/diagram): the editor derives the caret index. @param {string} kind */
   #insertBlock(kind) {
-    if (this.mode === EditorMode.MARKDOWN) return
+    if (this.mode === EditorMode.ModeMarkdown) return
     this.createBlock(kind, {})
   }
 
@@ -153,27 +234,26 @@ export class NoteEditor extends ProseMirrorEditor {
 
   /** @param {string} key @returns {string} the SieveIcons SVG for a key, or '' */
   static #icon(key) {
-    const icons = /** @type {any} */ (window).SieveIcons
-    return (icons && icons[key]) || ''
+    return SieveIcons[key] || ''
   }
 
   /**
    * NoteEditor's repertoire: BOTH surfaces, mode-mapped. Each surface receives THIS
    * editor as its single constructor arg and calls its public API directly.
    * @protected
-   * @param {import('./editor-mode.js').EditorModeValue} mode
+   * @param {import('../../generated/bindings/sieve/sieve/domain/models.js').EditorMode} mode
    * @returns {import('../abstract-surface.js').AbstractSurface}
    */
   _createSurface(mode) {
-    if (mode === EditorMode.MARKDOWN) return new MarkdownSurface(this)
+    if (mode === EditorMode.ModeMarkdown) return new MarkdownSurface(this)
     return new WysiwygSurface(this)
   }
 
-  /** @protected @returns {ReadonlyArray<import('./editor-mode.js').EditorModeValue>} */
+  /** @protected @returns {ReadonlyArray<import('../../generated/bindings/sieve/sieve/domain/models.js').EditorMode>} */
   get _modes() { return NOTE_MODES }
 
-  /** @protected @returns {import('./editor-mode.js').EditorModeValue} */
-  get _defaultMode() { return EditorMode.WYSIWYG }
+  /** @protected @returns {import('../../generated/bindings/sieve/sieve/domain/models.js').EditorMode} */
+  get _defaultMode() { return EditorMode.ModeWysiwyg }
 
   /**
    * Requests a block extraction/transform: stamps the caller context onto the
@@ -205,9 +285,9 @@ export class NoteEditor extends ProseMirrorEditor {
     /** @type {Promise<boolean>} */
     let held = Promise.resolve(true)
     if (sourceRange) {
-      wireOp = 'extract'
+      wireOp = Action.ActionExtract
       this.#consumeSourceRange(sourceRange)
-    } else if (operation === 'transform' && sourcePos != null) {
+    } else if (operation === Action.ActionTransform && sourcePos != null) {
       const lifted = this.#liftToBlock(sourcePos, sourceNode)
       if (lifted) {
         blockId = lifted
@@ -220,7 +300,9 @@ export class NoteEditor extends ProseMirrorEditor {
         console.warn('[note-editor] lifted block never reached the container; transform not sent', blockId)
         return
       }
-      if (this.canEditBlocks) this.provider.requestTransform(blockId, targetKind, wireOp, resolved)
+      const editor = this.lensHost.editor
+      if (!this.canEditBlocks || typeof editor?.Extract !== 'function') return
+      EditorCall.settle(editor.Extract(this.provider.getUuid(), targetKind, resolved || [], /** @type {any} */ (wireOp), blockId), 'transform of ' + blockId)
     })
   }
 
@@ -228,7 +310,7 @@ export class NoteEditor extends ProseMirrorEditor {
    * Resolves true once the container holds block `id`, false after
    * LIFT_ECHO_TIMEOUT_MS without it. A block this lens created reaches the
    * container only with Go's echo of its create, a round trip after the flush,
-   * and every verb naming it before then is dropped.
+   * and Go refuses a call naming it before then.
    * @param {string} id
    * @returns {Promise<boolean>}
    */
@@ -273,7 +355,7 @@ export class NoteEditor extends ProseMirrorEditor {
     return this.extract({
       blockId: anchorId,
       targetKind: element.kind,
-      operation: 'extract',
+      operation: Action.ActionExtract,
       entries: [{
         mimeType: 'sieve/' + element.kind,
         content: JSON.stringify(element.attrs || {}),
@@ -318,8 +400,8 @@ export class NoteEditor extends ProseMirrorEditor {
    * The holder is replaced, in place, by up to three top-level nodes: the part
    * before the node (keeping the holder's id), the node (a new id), and the part
    * after (a new id). An empty part is dropped. It is ONE tracked prose edit,
-   * never addToHistory:false, flushed so Go applies it before the transform that
-   * follows on the same socket.
+   * never addToHistory:false, flushed so Go applies it before the transform the
+   * host makes after it on the container's calls.
    * @param {number} pos the position just before the node
    * @param {object} [sourceNode] the node the caller saw there
    * @returns {string}
@@ -379,7 +461,7 @@ export class NoteEditor extends ProseMirrorEditor {
    */
   askAi({ type, question, context, attachments }) {
     // EXPLAIN needs an inline target; markdown mode has none → nothing to explain.
-    if (type === 'explain' && this.mode === EditorMode.MARKDOWN) return Promise.resolve()
+    if (type === 'explain' && this.mode === EditorMode.ModeMarkdown) return Promise.resolve()
     const ctx = context || this.getSelectionContext()
     const aiCtx = buildAiContext(ctx)
     const blockType = type === 'explain' ? 'EXPLAIN' : 'ASK'
@@ -392,7 +474,7 @@ export class NoteEditor extends ProseMirrorEditor {
     if (ed) {
       // Protocol-significant: the == mark tells Go which words the answer is
       // about. Only a ranged wysiwyg selection marks.
-      if (target && target.kind === 'selection' && this.mode !== EditorMode.MARKDOWN && target.range) {
+      if (target && target.kind === 'selection' && this.mode !== EditorMode.ModeMarkdown && target.range) {
         applyTargetHighlight(ed, target.range)
       }
       ed.commands.focus()

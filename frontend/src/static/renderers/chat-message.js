@@ -10,10 +10,13 @@
 // PendingSlot in its place, then under its last block: "waiting…" while the
 // question is queued behind another being answered (PENDING), then counting
 // from when its run began (dispatchedAt, else when it was asked) as its host
-// tells it the time (`showElapsed`); once its job failed or timed out it says
-// so there and offers Retry. A block of the answer whose own job failed offers
-// Retry under it when the message was handed a BlockRetryPort for the answer;
-// a block of a question never does. The answer of a FOLDED exchange, one answered
+// tells it the time (`showElapsed`), with Stop (StopControl) beside it while
+// its job runs (StopControl.offered); once its job failed, timed out or was
+// stopped it says so there and offers Retry, a stopped answer keeping the blocks
+// written before the stop. A block of the answer whose own job failed offers
+// Retry under it; a block of a question never does. Stop and each Retry act on
+// the exchange's job, or the block's, through the LensHost's editor
+// (BlockJob), and with no editor none is offered. The answer of a FOLDED exchange, one answered
 // together with a later question under that question's answer, draws nothing:
 // the question's bubble is all of that exchange on screen.
 //
@@ -26,13 +29,14 @@
 // whatever the message is doing. A question draws its blocks and the quotes it
 // was asked with in the order they were written.
 //
-// It reports every intent through the callback it was handed, or the port, and
-// does nothing else about it: no clipboard, no navigation, no provider. Quote reports the
+// It reports every other intent through the callback it was handed, and does
+// nothing else about it: no clipboard, no navigation, no provider. Quote reports the
 // text selected inside the message when the selection lies within it, else the
-// message's opening, on every press. Open is reported from an attachment chip
-// and from any block whose renderer offers an open intent, with the address it
-// was handed and, from a block, the text it seeks there. Nothing here edits,
-// removes or reorders an exchange or a block of one.
+// message's opening, on every press. What an attachment chip, or any block whose
+// renderer offers an open intent, asks to open goes to the desktop of the
+// LensHost it was handed, with the address it was handed and, from a block, the
+// text it seeks there. Nothing here edits, removes or reorders an exchange or a
+// block of one.
 
 import { rendererStyles } from './renderer-style-registry.js'
 import { chatMessageStyles } from './chat-message.styles.js'
@@ -43,7 +47,12 @@ import { ReferenceRenderer } from './reference-renderer.js'
 import { AiBlockRenderer } from './ai-block-renderer.js'
 import { PendingSlot } from './pending-slot.js'
 import { ThreadTime } from './thread-time.js'
+import { StopControl } from './stop-control.js'
+import { RetryControl } from './retry-control.js'
+import { BlockJob } from './block-job.js'
 import { ContractViolation } from '../contract/sieve-block.js'
+import { INERT_LENS_HOST } from '../contract/lens-host.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {import('./question-list.js').QuestionElement} QuestionElement */
 /** @typedef {'question'|'answer'} MessageSide */
@@ -61,15 +70,6 @@ import { ContractViolation } from '../contract/sieve-block.js'
  *   put this on the clipboard, as markdown and as the blocks it is the markdown
  *   of: the whole message from the message's Copy, one block from that block's
  * @property {(quote: MessageQuote) => void} quote   quote this message
- * @property {(exchangeId: string) => void} [retry]   run this exchange's job
- *   again; required of an answer, which offers it only once its status is ERROR
- *   or TIMEOUT
- * @property {(uri: string, seek?: string) => void} [open]   open this address,
- *   handed over as the chip or block that asked held it, with the text the block
- *   seeks there when it names one (BlockRecordView); without it a chip is a
- *   label and no block opens
- * @property {(uri: string) => void} [openFile]   open the file a block names at
- *   this address; without it no file opens
  */
 
 /**
@@ -90,6 +90,9 @@ export class ChatMessage {
   /** The class a message is drawn under while the pointer is over it or the focus inside it. */
   static ACTIVE_CLASS = 'chat-message--active'
 
+  /** The class of an answer's Retry, what the thread's stylesheet finds it by. */
+  static RETRY_CLASS = 'chat-message__retry'
+
   /** The class the latest answer is drawn under. */
   static LATEST_CLASS = 'chat-message--latest'
 
@@ -109,18 +112,7 @@ export class ChatMessage {
   static OPENING_CHARS = 200
 
   /** The statuses of an exchange whose answer is still being written. */
-  static #ANSWERING = Object.freeze(['PENDING', 'DISPATCHED'])
-
-  /** The statuses of an exchange whose job ended without finishing the answer. */
-  static #FAILED = Object.freeze(['ERROR', 'TIMEOUT'])
-
-  static #COMPLETE = 'COMPLETE'
-
-  /** The status of an exchange queued behind another being answered. */
-  static #QUEUED = 'PENDING'
-
-  /** The status of an exchange answered under a later one's answer. */
-  static #FOLDED = 'FOLDED'
+  static #ANSWERING = Object.freeze([BlockStatus.BlockStatusPending, BlockStatus.BlockStatusDispatched])
 
   /** The actions' icons, on base/icons.js's 24-unit stroke grid. */
   static #ICONS = Object.freeze({
@@ -130,6 +122,8 @@ export class ChatMessage {
 
   /** @type {MessageSide} */ #side
   /** @type {MessageIntents} */ #intents
+  /** @type {Readonly<import('../contract/lens-host.js').TabsService>} where a chip's address opens */ #tabs
+  /** @type {Readonly<import('../contract/lens-host.js').EditorService>|null} what runs and stops the exchange's job */ #editor
   /** @type {string} */ #container
   /** @type {HTMLElement} */ #root
   /** @type {HTMLElement} */ #body
@@ -161,25 +155,20 @@ export class ChatMessage {
    * @param {MessageIntents} intents
    * @param {{drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null,
    *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null,
-   *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null}} [options]
+   *   lensHost?: import('../contract/lens-host.js').LensHost|null}} [options]
    *   `drawnBlocks` is where each of the message's blocks is, under its own id,
-   *   while it is drawn; `inkPages` is handed to each block's renderer;
-   *   `blockRetry`, bound to the exchange, is handed to each block of an
-   *   answer, and a question ignores it
+   *   while it is drawn; `inkPages` and `lensHost` are handed to each block's renderer;
+   *   `lensHost`'s tabs open what a chip or a block asks to open, and its
+   *   editor runs and stops the exchange's job and an answer block's; without
+   *   it nothing opens and no job is offered
    */
   constructor(side, container, intents, options = {}) {
     if (side !== ChatMessage.Side.QUESTION && side !== ChatMessage.Side.ANSWER) {
       throw new ContractViolation('ChatMessage: side must be question or answer')
     }
-    const required = side === ChatMessage.Side.ANSWER ? ['copy', 'quote', 'retry'] : ['copy', 'quote']
-    for (const name of required) {
+    for (const name of ['copy', 'quote']) {
       if (!intents || typeof (/** @type {any} */ (intents))[name] !== 'function') {
         throw new ContractViolation('ChatMessage: intents.' + name + ' must be a function')
-      }
-    }
-    for (const name of ['open', 'openFile']) {
-      if ((/** @type {any} */ (intents))[name] !== undefined && typeof (/** @type {any} */ (intents))[name] !== 'function') {
-        throw new ContractViolation('ChatMessage: intents.' + name + ', when given, must be a function')
       }
     }
     rendererStyles.register(ChatMessage)
@@ -188,8 +177,10 @@ export class ChatMessage {
     this.#intents = intents
     const drawnBlocks = options.drawnBlocks || null
     const inkPages = options.inkPages || null
-    const blockRetry = side === ChatMessage.Side.ANSWER ? (options.blockRetry || null) : null
-    this.#view = new QuestionListView(this.#container, { open: intents.open, openFile: intents.openFile, drawnBlocks, inkPages, blockRetry })
+    const lensHost = options.lensHost || INERT_LENS_HOST
+    this.#tabs = lensHost.tabs
+    this.#editor = lensHost.editor
+    this.#view = new QuestionListView(this.#container, { drawnBlocks, inkPages, runsJob: side === ChatMessage.Side.ANSWER, lensHost })
 
     const root = document.createElement('article')
     root.className = ChatMessage.ROOT_CLASS + ' ' + ChatMessage.ROOT_CLASS + '--' + side
@@ -199,7 +190,7 @@ export class ChatMessage {
 
     this.#body = ChatMessage.#part('div', 'body')
     if (side === ChatMessage.Side.QUESTION) {
-      this.#mediaView = new QuestionListView(this.#container, { open: intents.open, openFile: intents.openFile, drawnBlocks, inkPages })
+      this.#mediaView = new QuestionListView(this.#container, { drawnBlocks, inkPages, lensHost })
       this.#media = ChatMessage.#part('div', 'media')
       this.#bubble = ChatMessage.#part('div', 'bubble')
       this.#attachments = ChatMessage.#part('div', 'attachments')
@@ -255,16 +246,16 @@ export class ChatMessage {
       this.#drawn = null
       this.#root.setAttribute('data-id', exchange.id)
     }
-    const status = String(attrs.status || 'PENDING')
+    const status = String(attrs.status || BlockStatus.BlockStatusPending)
     this.#askedAt = ThreadTime.parse(attrs.createdAt)
     this.#runSince = ThreadTime.parse(attrs.dispatchedAt) || this.#askedAt
     if (this.#side === ChatMessage.Side.QUESTION) {
       this.#setAt(this.#askedAt)
       this.#drawQuestion(attrs.question)
     } else {
-      this.#setAt(status === ChatMessage.#COMPLETE ? ThreadTime.parse(attrs.completedAt) : null)
+      this.#setAt(status === BlockStatus.BlockStatusComplete ? ThreadTime.parse(attrs.completedAt) : null)
       this.#drawAnswer(attrs.answer)
-      this.#drawStatus(status, String(attrs.error || '').trim())
+      this.#drawStatus(status, String(attrs.error || '').trim(), StopControl.offered(attrs))
     }
     this.#syncMeta()
   }
@@ -367,31 +358,48 @@ export class ChatMessage {
     })
   }
 
-  /** The row under the answer: the pending slot while it is being written, the
-   *  failure and Retry once its job ended unfinished, nothing once answered. A
-   *  folded exchange's answer is not drawn at all.
-   *  @param {string} status @param {string} error */
-  #drawStatus(status, error) {
+  /** The row under the answer: the pending slot while it is being written, and
+   *  Stop beside it while `running`; what ended it and Retry once its job ended
+   *  unfinished; nothing once answered. Neither control is drawn while the
+   *  exchange has no job (BlockJob.of). A folded exchange's answer is not drawn
+   *  at all.
+   *  @param {string} status @param {string} error @param {boolean} running */
+  #drawStatus(status, error, running) {
+    const job = BlockJob.of(this.#editor, this.#container, this.#exchangeId)
     const row = /** @type {HTMLElement} */ (this.#status)
     row.innerHTML = ''
-    this.#root.hidden = status === ChatMessage.#FOLDED
+    this.#root.hidden = status === BlockStatus.BlockStatusFolded
     const answering = ChatMessage.#ANSWERING.includes(status)
     this.#answering = answering
     this.#root.setAttribute('aria-busy', answering ? 'true' : 'false')
     if (answering) {
       if (!this.#pending) this.#pending = new PendingSlot()
-      this.#pending.wait(status === ChatMessage.#QUEUED)
-      row.appendChild(this.#pending.element)
-    } else if (ChatMessage.#FAILED.includes(status)) {
+      this.#pending.wait(status === BlockStatus.BlockStatusPending)
+      const answering = ChatMessage.#part('div', 'answering')
+      answering.appendChild(this.#pending.element)
+      if (running && job) answering.appendChild(new StopControl(job).element)
+      row.appendChild(answering)
+    } else if (RetryControl.unfinished(status)) {
       const failure = ChatMessage.#part('div', 'failure')
       const text = ChatMessage.#part('span', 'failure-text')
-      text.textContent = status === 'TIMEOUT' ? 'The answer timed out.' : (error || 'The answer failed.')
-      const retry = this.#button('retry', 'Ask again', () => { if (this.#intents.retry) this.#intents.retry(this.#exchangeId) })
-      retry.textContent = 'Retry'
-      failure.append(text, retry)
+      text.textContent = ChatMessage.#endOf(status, error)
+      failure.appendChild(text)
+      if (job) {
+        const retry = RetryControl.button('Retry', 'Ask again', () => job.retry())
+        retry.classList.add(ChatMessage.RETRY_CLASS)
+        failure.appendChild(retry)
+      }
       row.appendChild(failure)
     }
     row.hidden = row.childElementCount === 0
+  }
+
+  /** What the row under an unfinished answer says of how it ended.
+   *  @param {string} status @param {string} error @returns {string} */
+  static #endOf(status, error) {
+    if (status === BlockStatus.BlockStatusStopped) return 'Stopped.'
+    if (status === BlockStatus.BlockStatusTimeout) return 'The answer timed out.'
+    return error || 'The answer failed.'
   }
 
   /** Shows the actions only while there is something to copy or quote, and the
@@ -474,8 +482,7 @@ export class ChatMessage {
     const attrs = element.attrs || {}
     const uri = String(attrs.uri || '').trim()
     const chip = new ReferenceChip({ uri: uri, label: ReferenceRenderer.labelFor(attrs), tooltip: uri })
-    const open = this.#intents.open
-    if (open) chip.onActivate((address) => open(address))
+    chip.onActivate((address) => this.#tabs.open(address))
     return chip.element
   }
 

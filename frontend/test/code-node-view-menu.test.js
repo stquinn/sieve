@@ -1,6 +1,6 @@
 // @ts-check
 // The 'code' kind's context-menu declaration: the Language flyout, whose accept
-// COMMITS THROUGH THE WALL — one requestSetBlock carrying both the picked
+// COMMITS THROUGH THE WALL — one attrs update carrying both the picked
 // language and the `manual` detection method, so the server's detection
 // pipeline never second-guesses a human's pick.
 //
@@ -39,19 +39,16 @@ function nodeOf(attrs) {
   return { type: { name: 'sieve-code' }, attrs: Object.assign({ id: 'co-1', kind: 'code' }, attrs) }
 }
 
-/** @returns {{provider: any, patches: any[]}} a block-capable provider double */
-function providerDouble() {
+/** @returns {{updateAttributes: (patch: any) => void, patches: any[]}} the attrs update of a block a mount can write, recording each patch */
+function updateDouble() {
   /** @type {any[]} */ const patches = []
-  return {
-    patches,
-    provider: { requestSetBlock: (/** @type {string} */ id, /** @type {any} */ patch) => { patches.push([id, patch]) } },
-  }
+  return { patches, updateAttributes: (/** @type {any} */ patch) => { patches.push(patch) } }
 }
 
 describe('CodeNodeView.buildContextMenuItems — the Language flyout', () => {
   it('offers Language with the registry languages under it, Plain first', () => {
-    const { provider } = providerDouble()
-    const items = adapter.buildContextMenuItems({ node: nodeOf({ language: 'go' }), provider })
+    const { updateAttributes } = updateDouble()
+    const items = adapter.buildContextMenuItems({ node: nodeOf({ language: 'go' }), updateAttributes })
     const language = items.find((/** @type {any} */ i) => i.label === 'Language')
     expect(language).toBeTruthy()
     expect(Array.isArray(language.children)).toBe(true)
@@ -62,30 +59,30 @@ describe('CodeNodeView.buildContextMenuItems — the Language flyout', () => {
   })
 
   it('checkmarks the current language and only it', () => {
-    const { provider } = providerDouble()
-    const items = adapter.buildContextMenuItems({ node: nodeOf({ language: 'go' }), provider })
+    const { updateAttributes } = updateDouble()
+    const items = adapter.buildContextMenuItems({ node: nodeOf({ language: 'go' }), updateAttributes })
     const children = items.find((/** @type {any} */ i) => i.label === 'Language').children
     const active = children.filter((/** @type {any} */ c) => c.cls === 'ctx-item--active')
     expect(active.map((/** @type {any} */ c) => c.label)).toEqual(['go'])
   })
 
   it('accepting commits BOTH attrs in one patch: the pick, and detectionMethod manual', () => {
-    const { provider, patches } = providerDouble()
-    const items = adapter.buildContextMenuItems({ node: nodeOf({ language: '' }), provider })
+    const { updateAttributes, patches } = updateDouble()
+    const items = adapter.buildContextMenuItems({ node: nodeOf({ language: '' }), updateAttributes })
     const children = items.find((/** @type {any} */ i) => i.label === 'Language').children
     children.find((/** @type {any} */ c) => c.label === 'go').action()
-    expect(patches).toEqual([['co-1', { language: 'go', detectionMethod: 'manual' }]])
+    expect(patches).toEqual([{ language: 'go', detectionMethod: 'manual' }])
   })
 
   it('Plain commits an EMPTY language, still stamped manual', () => {
-    const { provider, patches } = providerDouble()
-    const items = adapter.buildContextMenuItems({ node: nodeOf({ language: 'go' }), provider })
+    const { updateAttributes, patches } = updateDouble()
+    const items = adapter.buildContextMenuItems({ node: nodeOf({ language: 'go' }), updateAttributes })
     items.find((/** @type {any} */ i) => i.label === 'Language').children[0].action()
-    expect(patches).toEqual([['co-1', { language: '', detectionMethod: 'manual' }]])
+    expect(patches).toEqual([{ language: '', detectionMethod: 'manual' }])
   })
 
-  it('offers no Language entry to a mount whose provider cannot set a block', () => {
-    const items = adapter.buildContextMenuItems({ node: nodeOf({ language: 'go' }), provider: {} })
+  it('offers no Language entry to a mount that cannot write the block', () => {
+    const items = adapter.buildContextMenuItems({ node: nodeOf({ language: 'go' }), updateAttributes: null })
     expect(items.find((/** @type {any} */ i) => i.label === 'Language')).toBeUndefined()
     // The header is still this kind's own.
     expect(items[0]).toEqual({ type: 'header', label: 'go block' })
@@ -106,47 +103,47 @@ describe('CodeNodeView.buildContextMenuItems — the Copy source entry', () => {
 
   afterEach(() => { vi.unstubAllGlobals() })
 
-  /** @param {any} node @param {any} provider */
-  function copyEntry(node, provider) {
-    return adapter.buildContextMenuItems({ node, provider })
+  /** @param {any} node @param {any} updateAttributes */
+  function copyEntry(node, updateAttributes) {
+    return adapter.buildContextMenuItems({ node, updateAttributes })
       .find((/** @type {any} */ i) => i.label === 'Copy source')
   }
 
   it('copies the LIVE PM text, not the debounced source attr', () => {
     const written = captureClipboard()
-    const { provider } = providerDouble()
+    const { updateAttributes } = updateDouble()
     const node = nodeOf({ source: 'stale' })
     node.textContent = 'fresh = 1\n'
-    copyEntry(node, provider).action()
+    copyEntry(node, updateAttributes).action()
     expect(written).toEqual(['fresh = 1\n'])
   })
 
   it('falls back to the source attr for a node holding no PM text', () => {
     const written = captureClipboard()
-    const { provider } = providerDouble()
-    copyEntry(nodeOf({ source: 'from the attr' }), provider).action()
+    const { updateAttributes } = updateDouble()
+    copyEntry(nodeOf({ source: 'from the attr' }), updateAttributes).action()
     expect(written).toEqual(['from the attr'])
   })
 
   it('copies the inner text alone — no fence, no language line', () => {
     const written = captureClipboard()
-    const { provider } = providerDouble()
+    const { updateAttributes } = updateDouble()
     const node = nodeOf({ language: 'go', source: 'package main' })
-    copyEntry(node, provider).action()
+    copyEntry(node, updateAttributes).action()
     expect(written).toEqual(['package main'])
   })
 
   // It mutates nothing, so the readOnly/unwritable gate that removes Language and
   // Format must not remove this.
-  it('survives a mount whose provider cannot set a block', () => {
-    const labels = adapter.buildContextMenuItems({ node: nodeOf({ language: 'go', source: 'x' }), provider: {} })
+  it('survives a mount that cannot write the block', () => {
+    const labels = adapter.buildContextMenuItems({ node: nodeOf({ language: 'go', source: 'x' }), updateAttributes: null })
       .map((/** @type {any} */ i) => i.label)
     expect(labels).toEqual(['go block', 'Copy source'])
   })
 
   it('is not offered by a block with no source at all', () => {
-    const { provider } = providerDouble()
-    expect(copyEntry(nodeOf({ source: '' }), provider)).toBeUndefined()
+    const { updateAttributes } = updateDouble()
+    expect(copyEntry(nodeOf({ source: '' }), updateAttributes)).toBeUndefined()
   })
 })
 
@@ -160,42 +157,42 @@ describe('CodeNodeView.buildContextMenuItems — the Format entry', () => {
     return { codeFormattingService: { supports: (/** @type {string} */ l) => languages.includes(l) } }
   }
 
-  /** @param {object} arg @param {string} arg.language @param {any} arg.provider @param {any} arg.lens */
-  function menu({ language, provider, lens }) {
+  /** @param {object} arg @param {string} arg.language @param {any} arg.updateAttributes @param {any} arg.lens */
+  function menu({ language, updateAttributes, lens }) {
     return adapter.buildContextMenuItems({
       node: nodeOf({ language, source: 'x = 1' }),
       editorPane: { state: null },
       getPos: () => 1,
-      provider,
+      updateAttributes,
       getEditor: () => lens,
     })
   }
 
   it('stands after Language for a supported language on an editable block', () => {
-    const { provider } = providerDouble()
-    const labels = menu({ language: 'json', provider, lens: lensWith(['json']) })
+    const { updateAttributes } = updateDouble()
+    const labels = menu({ language: 'json', updateAttributes, lens: lensWith(['json']) })
       .map((/** @type {any} */ i) => i.label)
     expect(labels).toEqual(['json block', 'Language', 'Format', 'Copy source'])
   })
 
   it('is absent for a language the service does not format', () => {
-    const { provider } = providerDouble()
-    const labels = menu({ language: 'go', provider, lens: lensWith(['json']) })
+    const { updateAttributes } = updateDouble()
+    const labels = menu({ language: 'go', updateAttributes, lens: lensWith(['json']) })
       .map((/** @type {any} */ i) => i.label)
     expect(labels).not.toContain('Format')
   })
 
-  it('is absent to a mount whose provider cannot set a block', () => {
-    const labels = menu({ language: 'json', provider: {}, lens: lensWith(['json']) })
+  it('is absent to a mount that cannot write the block', () => {
+    const labels = menu({ language: 'json', updateAttributes: null, lens: lensWith(['json']) })
       .map((/** @type {any} */ i) => i.label)
     expect(labels).toEqual(['json block', 'Copy source'])
   })
 
   it('is absent in a mount with no formatting service, and in a bare pane', () => {
-    const { provider } = providerDouble()
-    expect(menu({ language: 'json', provider, lens: {} })
+    const { updateAttributes } = updateDouble()
+    expect(menu({ language: 'json', updateAttributes, lens: {} })
       .map((/** @type {any} */ i) => i.label)).not.toContain('Format')
-    expect(menu({ language: 'json', provider, lens: null })
+    expect(menu({ language: 'json', updateAttributes, lens: null })
       .map((/** @type {any} */ i) => i.label)).not.toContain('Format')
   })
 })
@@ -212,15 +209,15 @@ describe('CodeNodeView — title attribute and labels', () => {
 
   it('prefers title for the context-menu header and buildAiCtx, falling back to <lang> block / Code block when untitled', () => {
     const titled = nodeOf({ language: 'go', title: 'main.go', source: 'x' })
-    expect(adapter.buildContextMenuItems({ node: titled, provider: {} })[0]).toEqual({ type: 'header', label: 'main.go' })
+    expect(adapter.buildContextMenuItems({ node: titled, updateAttributes: null })[0]).toEqual({ type: 'header', label: 'main.go' })
     expect(adapter.buildAiCtx(titled)).toEqual({ contextLabel: 'main.go' })
 
     const untitledLang = nodeOf({ language: 'go', title: '   ', source: 'x' })
-    expect(adapter.buildContextMenuItems({ node: untitledLang, provider: {} })[0]).toEqual({ type: 'header', label: 'go block' })
+    expect(adapter.buildContextMenuItems({ node: untitledLang, updateAttributes: null })[0]).toEqual({ type: 'header', label: 'go block' })
     expect(adapter.buildAiCtx(untitledLang)).toEqual({ contextLabel: 'go block' })
 
     const untitledPlain = nodeOf({ language: 'unknown', title: '', source: 'x' })
-    expect(adapter.buildContextMenuItems({ node: untitledPlain, provider: {} })[0]).toEqual({ type: 'header', label: 'Code block' })
+    expect(adapter.buildContextMenuItems({ node: untitledPlain, updateAttributes: null })[0]).toEqual({ type: 'header', label: 'Code block' })
     expect(adapter.buildAiCtx(untitledPlain)).toEqual({ contextLabel: 'Code block' })
   })
 })

@@ -1,6 +1,8 @@
 package command
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -112,5 +114,57 @@ func TestBlocks_MarkdownDropsEmptyBlocks(t *testing.T) {
 	}.Markdown()
 	if got != "kept" {
 		t.Fatalf("markdown = %q, want just the block that had text", got)
+	}
+}
+
+// An invocation as the page sends it is the Context its command is given: the
+// surface's context decoded, the composer's attachments, and the body's blocks
+// that name a kind, in order and with the ids they were written with.
+func TestInvocation_InvokedIsTheContextItsCommandIsGiven(t *testing.T) {
+	cases := []struct {
+		name     string
+		raw      string
+		wantDoc  string
+		wantURIs []string
+		wantBody []string
+	}{
+		{
+			name:     "everything the page sends",
+			raw:      `{"family":"ai","cmd":"btw","text":"why?","context":{"docUuid":"doc-1"},"attachments":[{"uri":"sieve://9f2b","title":"Auth Design"}],"body":[{"kind":"prose","attrs":{"id":"el-1","content":"the rest of it"}}]}`,
+			wantDoc:  "doc-1",
+			wantURIs: []string{"sieve://9f2b"},
+			wantBody: []string{"prose el-1"},
+		},
+		{
+			name:     "a block naming no kind is dropped",
+			raw:      `{"cmd":"btw","text":"","body":[{"kind":"prose","attrs":{"id":"el-1"}},{"attrs":{"content":"unnamed"}},{"kind":"code","attrs":{"id":"el-3"}}]}`,
+			wantBody: []string{"prose el-1", "code el-3"},
+		},
+		{
+			name: "a verb alone",
+			raw:  `{"cmd":"now","text":""}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var inv Invocation
+			if err := json.Unmarshal([]byte(tc.raw), &inv); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			ctx := inv.Invoked()
+			if ctx.DocUUID != tc.wantDoc {
+				t.Errorf("docUuid = %q, want %q", ctx.DocUUID, tc.wantDoc)
+			}
+			var uris, body []string
+			for _, a := range ctx.Attachments {
+				uris = append(uris, a.URI)
+			}
+			for _, b := range ctx.Body {
+				body = append(body, b.Kind+" "+b.Attrs["id"].(string))
+			}
+			if !slices.Equal(uris, tc.wantURIs) || !slices.Equal(body, tc.wantBody) {
+				t.Errorf("attachments %v and body %v, want %v and %v", uris, body, tc.wantURIs, tc.wantBody)
+			}
+		})
 	}
 }

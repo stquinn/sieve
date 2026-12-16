@@ -8,25 +8,8 @@
 // page's address alone, wherever the page is shown (InkPagePort).
 
 /**
- * One sampled pen point, in page units.
- * @typedef {object} InkPagePoint
- * @property {number} x
- * @property {number} y
- * @property {number} pressure   0..1
- * @property {number} tMillis    ms since the stroke's first point
- * @property {number} tiltX      degrees
- * @property {number} tiltY      degrees
- * @property {number} size       always 0
- */
-
-/**
  * One committed stroke, as a page holds it.
- * @typedef {object} InkPageStroke
- * @property {string} id
- * @property {'pen'|'pencil'} tool
- * @property {1|2|3} widthClass
- * @property {number} startMillis   ms since the note's created
- * @property {ReadonlyArray<Readonly<InkPagePoint>>} points
+ * @typedef {import('../generated/bindings/sieve/sieve/notebook/models.js').InkExportStroke} InkPageStroke
  */
 
 /**
@@ -34,13 +17,7 @@
  * drawn with, and the note's properties; the page's id and properties; and the
  * page's strokes in the order they were added. A properties object maps each key
  * to its values, `{}` when there are none.
- * @typedef {object} InkPage
- * @property {Readonly<{id: string, created: string, title: string, pageAspect: number,
- *   template: Readonly<{id: string, params: Readonly<Record<string, number>>}>|null,
- *   device: Readonly<{id: string, name: string, model: string}>,
- *   properties: Readonly<Record<string, ReadonlyArray<string>>>}>} note
- * @property {Readonly<{id: string, properties: Readonly<Record<string, ReadonlyArray<string>>>}>} page
- * @property {ReadonlyArray<Readonly<InkPageStroke>>} strokes
+ * @typedef {import('../generated/bindings/sieve/sieve/notebook/models.js').InkPageExport} InkPage
  */
 
 /**
@@ -70,23 +47,11 @@ export class InkNoteSyncing extends Error {
   }
 }
 
-/** The `type` of each event an ink container's feed delivers. */
-export const InkFeed = Object.freeze({
-  STROKE_ADDED: 'stroke-added',
-  STROKE_REMOVED: 'stroke-removed',
-  LIVE: 'live',
-  LIVE_PAGE: 'live-page',
-  LOG_RESTARTED: 'log-restarted',
-})
-
 /**
- * A stroke now present on a page.
- * @typedef {Readonly<{type: 'stroke-added', pageId: string, seq: number, stroke: Readonly<InkPageStroke>}>} InkStrokeAdded
- */
-
-/**
- * A stroke gone from a page.
- * @typedef {Readonly<{type: 'stroke-removed', pageId: string, seq: number, strokeId: string}>} InkStrokeRemoved
+ * One event of an ink container's feed: what changed is its `change`, an
+ * `InkChange` word, and the fields beside it are those that change names. A
+ * `live-page` that is not `live` names no page and no view.
+ * @typedef {import('../generated/bindings/sieve/sieve/notebook/models.js').InkEvent} InkFeedEvent
  */
 
 /**
@@ -104,57 +69,14 @@ export const InkFeed = Object.freeze({
  * stroke's id, and the committed stroke arrives later as a stroke-added. A point
  * whose begin the lens did not hear is drawn from the next begin.
  *
- * @typedef {Readonly<{record: 'begin'|'point'|'end'|'remove'|'view', stroke: number,
- *   tool: 'pen'|'pencil'|null, widthClass: number, x: number, y: number,
- *   pressure: number, tMillis: number, tiltX: number, tiltY: number}>} InkLiveRecord
+ * @typedef {import('../generated/bindings/sieve/sieve/notebook/models.js').InkLiveRecord} InkLiveRecord
  */
 
 /**
- * Live records, in the order the tablet sent them.
- * @typedef {Readonly<{type: 'live', records: ReadonlyArray<InkLiveRecord>}>} InkLive
- */
-
-/**
- * Which page of this note the tablet shows as being written, and the uuid of
- * the Live view mirroring it; `live` false and `pageId` and `view` null when
- * none is any more. Live records arrive only while one is.
- * @typedef {Readonly<{type: 'live-page', live: boolean, pageId: string|null, view: string|null}>} InkLivePage
- */
-
-/**
- * The note's log started again from its first record: every page answer and
- * seq held is void, and a page is asked for again to be drawn as it now stands.
- * @typedef {Readonly<{type: 'log-restarted'}>} InkLogRestarted
- */
-
-/** @typedef {InkStrokeAdded|InkStrokeRemoved|InkLive|InkLivePage|InkLogRestarted} InkFeedEvent */
-
-/** What came of asking the tablet the note came from to open it. */
-export const InkOpening = Object.freeze({
-  /** the tablet shows the note, live */
-  OPENED: 'opened',
-  /** no tablet is connected */
-  NO_TABLET: 'no-tablet',
-  /** a tablet is connected that the note did not come from */
-  OTHER_TABLET: 'other-tablet',
-  /** the tablet refused, for a reason */
-  REFUSED: 'refused',
-  /** the tablet did not answer in time */
-  NO_ANSWER: 'no-answer',
-})
-
-/** The reasons the tablet gives for refusing; it may give another. */
-export const InkRefusal = Object.freeze({
-  /** SieveInk is not the app in front on the tablet */
-  NOT_FOREGROUND: 'not-foreground',
-  /** the note is not in a folder the tablet shares with this Sieve */
-  NOT_OFFERED: 'not-offered',
-})
-
-/**
- * What came of asking the tablet to open the note: one of InkOpening, and the
- * tablet's reason ('' unless refused).
- * @typedef {Readonly<{outcome: string, reason: string}>} InkOpeningResult
+ * What came of asking the tablet the note came from to open it: its outcome,
+ * the tablet's reason when it refused, and the outcome said in words a person
+ * is shown (`message`).
+ * @typedef {import('../generated/bindings/sieve/sieve/notebook/models.js').Opening} InkOpeningResult
  */
 
 /**
@@ -169,7 +91,8 @@ export const InkRefusal = Object.freeze({
  *   may answer with the drawing that renderer kept of the page in place of the
  *   page; without one it answers the page.
  * - `noteSyncing` resolves true while the note has no published log, which a
- *   lens whose note lists no page asks; it REJECTS when the host cannot answer.
+ *   lens whose note lists no page asks; it resolves false when the host has no
+ *   note to ask or no answer, and never rejects.
  * - `keepDrawing` hands over the drawing made of a page from the answer whose
  *   key is `key`, for a later `loadPage` to answer with while the note stands as
  *   it did. Nothing answers it, and a drawing of a note that has moved on is
@@ -184,11 +107,6 @@ export const InkRefusal = Object.freeze({
  * - `canTranscribe` and `canDescribe` say whether the host can transcribe a
  *   page and name the note, which it can while an AI is configured; each is
  *   fixed while the container is open.
- * - `requestRetry` runs the job of a page the note holds again, which is its
- *   transcript; the outcome arrives as the page's attrs changing. A page it does
- *   not hold is dropped, and while no AI is configured the host refuses it.
- * - `requestRetryHeld` is refused, always: a notebook runs only a page's job,
- *   never the job of a block a page holds.
  * - `newDocumentFromTranscript` makes an ordinary new document holding a copy of
  *   the page's transcript, linked to nothing, and resolves its uuid; it REJECTS when
  *   the page has no transcript, and when the host cannot answer. Nothing of the
@@ -209,8 +127,6 @@ export const InkRefusal = Object.freeze({
  *   openOnTablet: (pageId: string) => Promise<InkOpeningResult>,
  *   canTranscribe: () => boolean,
  *   canDescribe: () => boolean,
- *   requestRetry: (blockId: string) => void,
- *   requestRetryHeld: (holderId: string, blockId: string) => void,
  *   newDocumentFromTranscript: (pageId: string) => Promise<string>,
  *   refreshDescription: () => Promise<void>,
  * }} InkContainerProvider
@@ -246,9 +162,6 @@ export const InkRefusal = Object.freeze({
  * - `canTranscribe` says whether the page's notebook can transcribe it
  *   (InkContainerProvider.canTranscribe); false until `ready` and once the link
  *   ended.
- * - `transcribe` asks the page's notebook to run the page's job again, which
- *   is its transcript (InkContainerProvider.requestRetry); the outcome arrives
- *   as `attrs` changing. Before `ready` and once the link ended it is dropped.
  * - `ready` resolves once the host knows the page and the holder hears its
  *   notebook's feed; it is already resolved, and `pageId` already set, when the
  *   host knew the page at once. It never rejects.
@@ -271,7 +184,6 @@ export const InkRefusal = Object.freeze({
  *   readonly ready: Promise<void>,
  *   readonly lost: Promise<void>,
  *   canTranscribe: () => boolean,
- *   transcribe: () => void,
  *   release: () => void,
  * }} InkPageLink
  */

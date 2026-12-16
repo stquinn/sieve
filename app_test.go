@@ -3,7 +3,13 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -11,37 +17,54 @@ import (
 	"testing/synctest"
 	"time"
 
+	"sieve/sieve"
+	"sieve/sieve/domain"
+	"sieve/sieve/editor"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
+	"sieve/store/filestore"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// A native dialog can't run headless, so the one unit-testable contract of the
-// verbs that open one is their guard: before the App is attached to the Wails
-// application they error rather than call into a nil application. ExportAsset
-// opens its dialog only for an asset it has found, so it is asked for one the
-// store holds.
-func TestDialogVerbs_RequireAttachedApp(t *testing.T) {
+// The desktop's dialogs, browser and clipboard can't run headless, so the one
+// unit-testable contract of the verbs that use them is their guard: before the
+// App is attached to the Wails application they error rather than call into a
+// nil application. ExportAsset opens its dialog only for an asset it has found,
+// so it is asked for one the store holds.
+func TestDesktopVerbs_RequireAttachedApp(t *testing.T) {
 	const held = "sieve://0198c1a0-0001-7000-8000-000000000001/report.pdf"
 	verbs := []struct {
 		name string
 		call func(*App) error
 	}{
-		{"PickDirectory", func(a *App) error { _, err := a.PickDirectory(); return err }},
-		{"SelectVault", func(a *App) error { _, err := a.SelectVault(); return err }},
-		{"CreateVault", func(a *App) error { _, err := a.CreateVault(); return err }},
+		{"ChooseDirectory", func(a *App) error { _, err := a.ChooseDirectory("Pick"); return err }},
+		{"PickFile", func(a *App) error { _, err := a.PickFile(); return err }},
+		{"OpenURL", func(a *App) error { return a.OpenURL("https://example.com") }},
+		{"CopyText", func(a *App) error { return a.CopyText("text") }},
 		{"ExportAsset", func(a *App) error { return a.ExportAsset(held) }},
 	}
 	for _, v := range verbs {
 		t.Run(v.name, func(t *testing.T) {
-			app := &App{Assets: services.NewAssetService(anyAsset{}, "")}
+			app := &App{orch: stubOrchestrator{current: &sieve.ServiceProvider{Assets: services.NewAssetService(anyAsset{}, "")}}}
 			if err := v.call(app); !errors.Is(err, errNotAttached) {
 				t.Errorf("%s on an unattached App = %v, want errNotAttached", v.name, err)
 			}
 		})
 	}
 }
+
+// stubOrchestrator is a LifecycleOrchestrator whose current provider is current and whose Start
+// failed with startErr; anything but Current and StartError panics.
+type stubOrchestrator struct {
+	sieve.LifecycleOrchestrator
+	current  *sieve.ServiceProvider
+	startErr error
+}
+
+func (o stubOrchestrator) Current() *sieve.ServiceProvider { return o.current }
+func (o stubOrchestrator) StartError() error               { return o.startErr }
 
 // anyAsset is a store that holds every asset asked of it, and nothing else.
 type anyAsset struct{ store.Store }
@@ -56,9 +79,9 @@ type heldAsset struct{ store.AssetStorable }
 
 func (heldAsset) Category() store.Category { return store.Category{} }
 
-// OpenAsset, RevealAsset and ExportAsset hand a file to the desktop or save dialog
-// only once it has found it as an asset; every address that cannot name one is
-// refused before anything is run.
+// RevealAsset and ExportAsset hand a file to the file manager or save dialog
+// only once they have found it as an asset; every address that cannot name one
+// is refused before anything is run.
 func TestOpenAsset_RefusesWhatIsNotAnAsset(t *testing.T) {
 	const container = "0198c1a0-0001-7000-8000-000000000001"
 	cases := []struct{ name, address, want string }{
@@ -71,20 +94,136 @@ func TestOpenAsset_RefusesWhatIsNotAnAsset(t *testing.T) {
 		name string
 		call func(*App, string) error
 	}{
-		{"OpenAsset", (*App).OpenAsset},
 		{"RevealAsset", (*App).RevealAsset},
 		{"ExportAsset", (*App).ExportAsset},
 	}
 	for _, tc := range cases {
 		for _, v := range verbs {
 			t.Run(v.name+"/"+tc.name, func(t *testing.T) {
-				app := &App{}
+				app := &App{orch: stubOrchestrator{}}
 				if err := v.call(app, tc.address); err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Errorf("%s(%q) = %v, want an error carrying %q", v.name, tc.address, err, tc.want)
 				}
 			})
 		}
 	}
+}
+
+// Open decides from the address alone what opening it is: a web page goes to
+// the browser, an asset's file to the desktop, and any other sieve:// address to
+// its container's tab, answered with the leaf to reveal there. The browser and
+// the desktop's handler can't run headless, so those two are told apart by the
+// error each reaches first: the browser's guard on an unattached App, and the
+// file manager's failure to find the (absent) file of an asset whose name is not
+// viewable.
+func TestOpen_DecidesWhatAnAddressOpens(t *testing.T) {
+	const container = "0198c1a0-0001-7000-8000-000000000001"
+	const block = "0198c1a0-0002-7000-8000-000000000002"
+	cases := []struct {
+		name       string
+		address    string
+		noStore    bool
+		resolveErr error
+		wantErr    string
+		wantTab    string
+		wantLeaf   string
+	}{
+		{name: "a web page", address: "https://example.com/a", wantErr: errNotAttached.Error()},
+		{name: "a container", address: "sieve://" + container, wantTab: container},
+		{name: "a block", address: "sieve://" + container + "/" + block, wantTab: container, wantLeaf: block},
+		{name: "an alias", address: "sieve://" + container + "/intro", wantTab: container, wantLeaf: "intro"},
+		{name: "an asset", address: "sieve://" + container + "/install.sh", wantErr: "install.sh"},
+		{name: "nothing it resolves to", address: "sieve://" + container + "/gone", resolveErr: domain.ErrNodeNotFound, wantErr: "resolves to nothing"},
+		{name: "not an address", address: "install.sh", wantErr: "malformed address"},
+		{name: "another scheme", address: "file:///etc/passwd", wantErr: "malformed address"},
+		{name: "no store open", address: "sieve://" + container, noStore: true, wantErr: "no store is open"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := &openingWorkspace{resolveErr: tc.resolveErr}
+			current := &sieve.ServiceProvider{
+				Assets:    services.NewAssetService(oneAsset{key: "install.sh"}, ""),
+				Workspace: ws,
+			}
+			if tc.noStore {
+				current = nil
+			}
+			app := &App{orch: stubOrchestrator{current: current}}
+			opened, err := app.Open(tc.address)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Open(%q) = %v, want an error carrying %q", tc.address, err, tc.wantErr)
+				}
+				if len(ws.opened) != 0 {
+					t.Errorf("Open(%q) opened tabs %v, want none", tc.address, ws.opened)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Open(%q) = %v", tc.address, err)
+			}
+			if opened.Tab != tc.wantTab || opened.Leaf != tc.wantLeaf {
+				t.Errorf("Open(%q) = %+v, want the tab of %s revealing %q", tc.address, opened, tc.wantTab, tc.wantLeaf)
+			}
+			if !slices.Equal(ws.opened, []string{tc.wantTab}) {
+				t.Errorf("Open(%q) opened tabs %v, want [%s]", tc.address, ws.opened, tc.wantTab)
+			}
+		})
+	}
+}
+
+// openingWorkspace is a WorkspaceService that resolves an address to its
+// container and leaf, or refuses it with resolveErr, and records each tab OpenTab
+// opens.
+type openingWorkspace struct {
+	editor.WorkspaceService
+	resolveErr error
+	opened     []string
+}
+
+func (e *openingWorkspace) Resolve(uri string) (domain.OpenTarget, error) {
+	if e.resolveErr != nil {
+		return domain.OpenTarget{}, e.resolveErr
+	}
+	addr, err := domain.ParseAddress(uri)
+	if err != nil {
+		return domain.OpenTarget{}, err
+	}
+	return domain.OpenTarget{URI: uri, UUID: addr.Container, BlockID: addr.Leaf}, nil
+}
+
+func (e *openingWorkspace) OpenTab(id string) (editor.PageSession, error) {
+	e.opened = append(e.opened, id)
+	return editor.PageSession{Tabs: []editor.PageTab{{ID: id}}, Active: id}, nil
+}
+
+// oneAsset is a store holding every container and, in each, the one asset key,
+// whose file is nowhere on disk.
+type oneAsset struct {
+	store.Store
+	key string
+}
+
+func (oneAsset) LoadByUUID(string) (store.Storable, error) { return heldAsset{}, nil }
+func (oneAsset) Load(store.Category, string) (store.Storable, error) {
+	return nil, errors.New("not held")
+}
+func (s oneAsset) LoadAsset(_ store.Category, _ string, key string) (store.AssetStorable, error) {
+	if key != s.key {
+		return nil, errors.New("not held")
+	}
+	return absentAsset{key: key}, nil
+}
+
+// absentAsset is an asset named key whose file is not on disk.
+type absentAsset struct {
+	store.AssetStorable
+	key string
+}
+
+func (a absentAsset) Key() string { return a.key }
+func (a absentAsset) ExternalRef() string {
+	return filepath.Join(os.TempDir(), "sieve-absent-asset", a.key)
 }
 
 // While Quit is writing what the editors hold, every other request to close the
@@ -142,6 +281,31 @@ func TestQuit_RefusesEveryCloseUntilTheFlushHasFinished(t *testing.T) {
 			t.Errorf("the process was ended %d times after exitGrace, want once", kills.Load())
 		}
 	})
+}
+
+// panelsToggled is a StateService that records each panel toggled; anything but TogglePanel
+// panics.
+type panelsToggled struct {
+	services.StateService
+	toggled []domain.Panel
+}
+
+func (s *panelsToggled) TogglePanel(panel domain.Panel) error {
+	s.toggled = append(s.toggled, panel)
+	return nil
+}
+
+// A menu item that acts on the library does nothing before one is open, and acts on the one open
+// once there is: a panel toggle is asked of the open library's session.
+func TestMenu_ActsOnlyOnTheOpenLibrary(t *testing.T) {
+	toggleMeta := func(a *App) { a.togglePanel(domain.PanelMeta)(nil) }
+	toggleMeta(&App{orch: stubOrchestrator{}})
+
+	state := &panelsToggled{}
+	toggleMeta(&App{orch: stubOrchestrator{current: &sieve.ServiceProvider{State: state}}})
+	if !slices.Equal(state.toggled, []domain.Panel{domain.PanelMeta}) {
+		t.Errorf("the open library's session was asked to toggle %v, want the meta panel", state.toggled)
+	}
 }
 
 // tier is where the keyboard-shortcut taxonomy puts a chord. See
@@ -389,4 +553,199 @@ func TestBuildMenu_NewChatSitsUnderNewNote(t *testing.T) {
 		}
 	}
 	t.Fatal("no File › New Note in the menu")
+}
+
+// After a library switch, asked of the bound library as the page asks it, every holder of the open
+// library reaches the new one: the orchestrator's current provider, the bound editor, the route
+// table, the events the page is told of a container and the library's disk, and the jobs snapshot
+// the page is told once it listens. The old provider refuses what would reach its library.
+func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
+	dir := t.TempDir()
+	alpha, beta := filepath.Join(dir, "alpha-library"), filepath.Join(dir, "beta-library")
+	libraries := services.NewLibraryService(noRecents{}, nil)
+	app := NewApp(libraries)
+	told := hearEvents(t, app)
+	wiring := &sieve.Wiring{Jobs: services.NewJobTracker(app), Page: app, Themes: themes}
+	app.orch = sieve.NewLifecycleOrchestrator(libraries, wiring, app.libraryOpened, app, alpha, "")
+	api, err := newAPIHandler(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.orch.Start(); err != nil {
+		t.Fatal(err)
+	}
+	app.markStarted()
+	t.Cleanup(app.orch.Close)
+	old := app.orch.Current()
+
+	seeded, err := libraries.Open(beta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := services.NewStateService(seeded.Store(), beta, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.UpdateSession(func(session *domain.Session) {
+		session.Tabs = []domain.Tab{{ID: "beta-tab", Kind: "buffer"}}
+		session.ActiveIdx = 0
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seeded.Close()
+
+	if err := app.orch.Bound().Library.OpenLibrary(beta); err != nil {
+		t.Fatalf("OpenLibrary: %v", err)
+	}
+	current := app.orch.Current()
+	if current == old || current.Library.Ref != beta {
+		t.Fatalf("the current library is %+v, want %s", current.Library, beta)
+	}
+
+	if _, err := app.orch.Bound().Workspace.Activate("beta-tab"); err != nil {
+		t.Fatalf("the bound workspace's Activate: %v", err)
+	}
+	if got := current.Editor.ActiveContainer(); got != "beta-tab" {
+		t.Errorf("the bound workspace stated the active tab %q to the new library's editor, want beta-tab", got)
+	}
+	rec := httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/views/library/current", nil))
+	if !strings.Contains(rec.Body.String(), "Beta Library") || api.mountedFor != current {
+		t.Errorf("the route table answers %q over %p, want the new library's chip over %p", rec.Body.String(), api.mountedFor, current)
+	}
+
+	app.Listening()
+	told.hears(t, "the jobs snapshot", func(e *application.CustomEvent) bool { return e.Name == string(services.EventJobsChanged) })
+
+	made, err := app.orch.Bound().Workspace.NewContainer(domain.KindBuffer)
+	if err != nil {
+		t.Fatalf("the bound workspace: %v", err)
+	}
+	if _, err := current.Containers.Load(made.UUID()); err != nil {
+		t.Errorf("what the bound workspace made is not in the new library: %v", err)
+	}
+	told.hears(t, "the new library's container", func(e *application.CustomEvent) bool {
+		u, ok := e.Data.(editor.ContainerUpdated)
+		return e.Name == string(editor.EventContainerUpdated) && ok && u.UUID == made.UUID()
+	})
+
+	folder := filepath.Join(beta, "store", "a-folder")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, ".meta"), []byte(`{"type":"folder"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	told.hears(t, "the new library's folder made on disk", func(e *application.CustomEvent) bool {
+		return e.Name == string(domain.EventInvalidate) && e.Data == domain.Invalidation{Topic: domain.TopicFolders}
+	})
+
+	if _, err := old.Documents.New(domain.KindBuffer); !errors.Is(err, filestore.ErrClosed) {
+		t.Errorf("the old provider's documents: %v, want filestore.ErrClosed", err)
+	}
+	if _, err := old.State.UpdateSession(func(session *domain.Session) { session.SidebarWidth++ }); !errors.Is(err, filestore.ErrClosed) {
+		t.Errorf("the old provider's session: %v, want filestore.ErrClosed", err)
+	}
+}
+
+// toldEvents is every event of the page an App told, in the order told.
+type toldEvents chan *application.CustomEvent
+
+// Emit hears the event name carrying data, as the Wails application's event
+// manager is told it; it never cancels one.
+func (told toldEvents) Emit(name string, data ...any) bool {
+	e := &application.CustomEvent{Name: name}
+	if len(data) == 1 {
+		e.Data = data[0]
+	}
+	select {
+	case told <- e:
+	default:
+	}
+	return false
+}
+
+// hearEvents hears every event app tells the page from now on.
+func hearEvents(t *testing.T, app *App) toldEvents {
+	t.Helper()
+	told := make(toldEvents, 256)
+	app.page.Store(&pageEvents{emitter: told})
+	return told
+}
+
+// hears waits for an event want accepts, passing over any other, and fails the
+// test, naming what, when none comes within five seconds.
+func (told toldEvents) hears(t *testing.T, what string, want func(*application.CustomEvent) bool) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case e := <-told:
+			if want(e) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("the page was never told %s", what)
+		}
+	}
+}
+
+// An event published to the App is told to the page under the name it names itself by, carrying
+// itself, which the page's InvalidationService re-publishes; the page listening before a library
+// is open is told nothing.
+func TestApp_TellsThePageWhatItHears(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		hear  func(a *App)
+		wants []toldEvent
+	}{
+		{"a topic gone stale", func(a *App) { a.Publish(domain.Invalidation{Topic: domain.TopicInk}) },
+			[]toldEvent{{string(domain.EventInvalidate), domain.Invalidation{Topic: domain.TopicInk}}}},
+		{"a container gone", func(a *App) { a.Publish(editor.ContainerDeleted{UUID: "c1", Kind: domain.KindNote}) },
+			[]toldEvent{{string(editor.EventContainerDeleted), editor.ContainerDeleted{UUID: "c1", Kind: domain.KindNote}}}},
+		{"the jobs", func(a *App) { a.Publish(services.JobsSnapshot{}) },
+			[]toldEvent{{string(services.EventJobsChanged), services.JobsSnapshot{}}}},
+		{"the page listening before a library is open", func(a *App) { a.Listening() }, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			app := NewApp(nil)
+			app.orch = stubOrchestrator{}
+			told := hearEvents(t, app)
+			c.hear(app)
+			if got := told.drain(); !reflect.DeepEqual(got, c.wants) {
+				t.Errorf("told %+v, want %+v", got, c.wants)
+			}
+		})
+	}
+}
+
+// A page is asked to draw only once the window that holds it exists.
+func TestApp_PageDrawRequested_RefusesBeforeTheWindowOpens(t *testing.T) {
+	app := NewApp(nil)
+	told := hearEvents(t, app)
+	if err := app.PageDrawRequested(notebook.PageDrawRequest{Request: "r1"}); !errors.Is(err, notebook.ErrNoDrawer) {
+		t.Errorf("PageDrawRequested: %v, want notebook.ErrNoDrawer", err)
+	}
+	if got := told.drain(); got != nil {
+		t.Errorf("told %+v before a window opened", got)
+	}
+}
+
+// toldEvent is one event an App told: its name and its data.
+type toldEvent struct {
+	name string
+	data any
+}
+
+// drain is every event told and not yet heard, in the order told; nil for none.
+func (told toldEvents) drain() []toldEvent {
+	var out []toldEvent
+	for {
+		select {
+		case e := <-told:
+			out = append(out, toldEvent{e.Name, e.Data})
+		default:
+			return out
+		}
+	}
 }

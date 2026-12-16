@@ -34,6 +34,9 @@ import (
 type MCPEndpoint interface {
 	EndpointFor(ex domain.Exchange, writes bool) (url, token string, verbs []string, scratchDir string)
 	EndRun(token string) (written int)
+	// EndJob ends at once, as EndRun does, every run issued for an exchange
+	// naming job (domain.Exchange.Job).
+	EndJob(job string)
 }
 
 // Answer is what an answering run produced — an Ask, an Explain or a popup
@@ -48,7 +51,7 @@ type Answer struct {
 // AIService owns all AI evaluation and filing operations. It resolves prompt
 // templates, settings, and folder lists internally so callers need no boilerplate.
 type AIService struct {
-	state     *services.StateService
+	state     services.StateService
 	prompts   *PromptService
 	documents *services.DocumentService
 	nodes     domain.NodeResolver // dereferences an address: an image's src to its file, a container to its root
@@ -57,14 +60,14 @@ type AIService struct {
 	mcp       MCPEndpoint // internal Sieve MCP endpoint; nil until wired
 }
 
-func NewAIService(state *services.StateService, prompts *PromptService, documents *services.DocumentService, nodes domain.NodeResolver, storePath string) *AIService {
+func NewAIService(state services.StateService, prompts *PromptService, documents *services.DocumentService, nodes domain.NodeResolver, storePath string) *AIService {
 	return &AIService{
 		state:     state,
 		prompts:   prompts,
 		documents: documents,
 		nodes:     nodes,
 		storePath: storePath,
-		runner:    execCLIRunner{},
+		runner:    &execCLIRunner{},
 	}
 }
 
@@ -76,6 +79,21 @@ func (s *AIService) SetMCPEndpoint(e MCPEndpoint) { s.mcp = e }
 
 // SetRunner overrides the CLI execution seam.
 func (s *AIService) SetRunner(r CLIRunner) { s.runner = r }
+
+// StopRun stops the runs of the calls made for exchanges naming job
+// (domain.Exchange.Job): the MCP token of a call under way is ended at once,
+// and its CLI process is ended, so the call fails with services.ErrJobStopped,
+// as every call for job does until ForgetRun. A job with no CLI process running
+// is ErrNoSuchRun, and is held stopped all the same.
+func (s *AIService) StopRun(job string) error {
+	if s.mcp != nil {
+		s.mcp.EndJob(job)
+	}
+	return s.runner.Stop(job)
+}
+
+// ForgetRun lets go of job, stopped or not, once it has ended (StopRun).
+func (s *AIService) ForgetRun(job string) { s.runner.Forget(job) }
 
 // profileFor returns the containment floor for a CLI call scoped to ex, the
 // bearer token it carries ("" when no MCP is reachable) and the run's scratch
@@ -138,7 +156,8 @@ func (s *AIService) withScratch(p domain.ContainmentProfile, scratchDir string) 
 // is issued for the run alone and ended once the CLI has exited, however it
 // exited, and the response log is told when the final message was discarded
 // for a written answer. The Answer says whether the model wrote ex's answer
-// through the MCP.
+// through the MCP. A run for an exchange naming a job can be stopped by it
+// (StopRun).
 func (s *AIService) run(settings domain.Settings, name string, data TaskData, cwd string, ex domain.Exchange) (Answer, error) {
 	task, err := s.prompts.Task(name)
 	if err != nil {
@@ -153,6 +172,7 @@ func (s *AIService) run(settings domain.Settings, name string, data TaskData, cw
 		Profile:    profile,
 		Cwd:        cwd,
 		LibraryDir: s.storePath,
+		Job:        ex.Job,
 	}
 	run.Prompt = s.prompts.Prompt(task, data, ex.Container, scratchDir, run.carriesSieveTools())
 	text, err := s.runner.Run(run, held.responseNote)
@@ -244,14 +264,14 @@ func (s *AIService) EvaluateAndFileDoc(id string, fileAfter bool, allowDiscard b
 
 	if s.isHTMLBodyEmpty(string(body)) {
 		if fileAfter && allowDiscard && userIntent != "keep" {
-			return FilingOutcome{Discarded: true}, s.documents.Delete(doc)
+			return FilingOutcome{Discarded: true}, s.documents.Delete(doc.UUID())
 		}
 		return FilingOutcome{Discarded: false}, nil
 	}
 
 	if userIntent == "trash" {
 		if allowDiscard {
-			return FilingOutcome{Discarded: true}, s.documents.Delete(doc)
+			return FilingOutcome{Discarded: true}, s.documents.Delete(doc.UUID())
 		}
 	}
 
@@ -268,7 +288,7 @@ func (s *AIService) EvaluateAndFileDoc(id string, fileAfter bool, allowDiscard b
 		if fileAfter && !rec.Keep && userIntent != "keep" {
 			if allowDiscard {
 				logger.Info("filing: discarded: AI verdict", "uuid", id)
-				return FilingOutcome{Discarded: true}, s.documents.Delete(doc)
+				return FilingOutcome{Discarded: true}, s.documents.Delete(doc.UUID())
 			}
 			logger.Info("filing: kept as buffer: AI verdict discard", "uuid", id)
 			return FilingOutcome{Rejected: true, Document: doc}, nil

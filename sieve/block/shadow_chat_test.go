@@ -1,8 +1,10 @@
 package block
 
 import (
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"sieve/sieve/domain"
 )
@@ -22,7 +24,7 @@ func TestShadowChat_AppendExchange(t *testing.T) {
 		{"an exchange the chat holds", first, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			chat := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c1", []domain.SieveBlock{first})
+			chat := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c1", []domain.SieveBlock{first}, NewRegistry())
 			err := chat.AppendExchange(tc.appends)
 			if (err != nil) != tc.refused {
 				t.Fatalf("AppendExchange: %v, want refused %v", err, tc.refused)
@@ -45,7 +47,7 @@ func TestShadowChat_AppendExchange(t *testing.T) {
 func TestShadowChat_SnapshotForJobIsAChatView(t *testing.T) {
 	const uuid = "0198c1a0-0001-7000-8000-0000000000c2"
 	exchanges := []domain.SieveBlock{chatExchange("one", "1"), chatExchange("two", "2"), chatExchange("three", "")}
-	chat := NewShadowChat(uuid, exchanges)
+	chat := NewShadowChat(uuid, exchanges, NewRegistry())
 
 	if _, _, ok := chat.SnapshotForJob("not-held"); ok {
 		t.Error("a block the chat does not hold was snapshotted")
@@ -54,7 +56,7 @@ func TestShadowChat_SnapshotForJobIsAChatView(t *testing.T) {
 	if !ok || snap.ID != exchanges[2].ID {
 		t.Fatalf("SnapshotForJob = %+v, %v", snap, ok)
 	}
-	chat.PatchBlock(domain.SieveBlock{ID: exchanges[0].ID, Attrs: map[string]interface{}{"status": BlockStatusError}})
+	chat.PatchBlock(domain.SieveBlock{ID: exchanges[0].ID, Attrs: map[string]interface{}{"status": string(domain.BlockStatusError)}})
 
 	for _, tc := range []struct {
 		id      string
@@ -80,7 +82,7 @@ func TestShadowChat_SnapshotForJobIsAChatView(t *testing.T) {
 	if _, ok := view.Block(""); ok {
 		t.Error("an empty id was found")
 	}
-	if b, _ := view.Block(exchanges[0].ID); b.Status() != BlockStatusComplete {
+	if b, _ := view.Block(exchanges[0].ID); b.Status() != domain.BlockStatusComplete {
 		t.Errorf("the view saw a change made after it was taken: status %s", b.Status())
 	}
 	if ctx := view.WholeContext(nil); !ctx.IsEmpty() {
@@ -92,9 +94,9 @@ func TestShadowChat_SnapshotForJobIsAChatView(t *testing.T) {
 }
 
 // queuedExchange is an exchange asked and not yet answered, in status.
-func queuedExchange(question, status string) domain.SieveBlock {
+func queuedExchange(question string, status domain.BlockStatus) domain.SieveBlock {
 	b := chatExchange(question, "")
-	b.Attrs["status"] = status
+	b.Attrs["status"] = string(status)
 	return b
 }
 
@@ -108,35 +110,35 @@ func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
 	const uuid = "0198c1a0-0001-7000-8000-0000000000c3"
 	for _, tc := range []struct {
 		name     string
-		statuses []string    // per exchange, in order
-		before   map[int]int // exchange FOLDED into exchange, before the claim
+		statuses []domain.BlockStatus // per exchange, in order
+		before   map[int]int          // exchange FOLDED into exchange, before the claim
 		claim    int
-		want     int      // the exchange claimed, -1 for refused
-		folded   []int    // exchanges FOLDED under want
-		after    []string // statuses once claimed
+		want     int                  // the exchange claimed, -1 for refused
+		folded   []int                // exchanges FOLDED under want
+		after    []domain.BlockStatus // statuses once claimed
 	}{
-		{"the first exchange claims alone", []string{BlockStatusPending}, nil, 0, 0, nil,
-			[]string{BlockStatusDispatched}},
-		{"a second is refused while the first runs", []string{BlockStatusDispatched, BlockStatusPending}, nil, 1, -1, nil,
-			[]string{BlockStatusDispatched, BlockStatusPending}},
+		{"the first exchange claims alone", []domain.BlockStatus{domain.BlockStatusPending}, nil, 0, 0, nil,
+			[]domain.BlockStatus{domain.BlockStatusDispatched}},
+		{"a second is refused while the first runs", []domain.BlockStatus{domain.BlockStatusDispatched, domain.BlockStatusPending}, nil, 1, -1, nil,
+			[]domain.BlockStatus{domain.BlockStatusDispatched, domain.BlockStatusPending}},
 		{"two queued claim as one after an answer",
-			[]string{BlockStatusComplete, BlockStatusPending, BlockStatusPending}, nil, 1, 2, []int{1},
-			[]string{BlockStatusComplete, BlockStatusFolded, BlockStatusDispatched}},
+			[]domain.BlockStatus{domain.BlockStatusComplete, domain.BlockStatusPending, domain.BlockStatusPending}, nil, 1, 2, []int{1},
+			[]domain.BlockStatus{domain.BlockStatusComplete, domain.BlockStatusFolded, domain.BlockStatusDispatched}},
 		{"two queued claim as one after an error",
-			[]string{BlockStatusError, BlockStatusPending, BlockStatusPending}, nil, 1, 2, []int{1},
-			[]string{BlockStatusError, BlockStatusFolded, BlockStatusDispatched}},
+			[]domain.BlockStatus{domain.BlockStatusError, domain.BlockStatusPending, domain.BlockStatusPending}, nil, 1, 2, []int{1},
+			[]domain.BlockStatus{domain.BlockStatusError, domain.BlockStatusFolded, domain.BlockStatusDispatched}},
 		{"a later queued exchange waits for the earliest",
-			[]string{BlockStatusComplete, BlockStatusPending, BlockStatusPending}, nil, 2, -1, nil,
-			[]string{BlockStatusComplete, BlockStatusPending, BlockStatusPending}},
+			[]domain.BlockStatus{domain.BlockStatusComplete, domain.BlockStatusPending, domain.BlockStatusPending}, nil, 2, -1, nil,
+			[]domain.BlockStatus{domain.BlockStatusComplete, domain.BlockStatusPending, domain.BlockStatusPending}},
 		{"a retried exchange does not reach past an answered turn",
-			[]string{BlockStatusPending, BlockStatusComplete, BlockStatusPending}, nil, 0, 0, nil,
-			[]string{BlockStatusDispatched, BlockStatusComplete, BlockStatusPending}},
+			[]domain.BlockStatus{domain.BlockStatusPending, domain.BlockStatusComplete, domain.BlockStatusPending}, nil, 0, 0, nil,
+			[]domain.BlockStatus{domain.BlockStatusDispatched, domain.BlockStatusComplete, domain.BlockStatusPending}},
 		{"a batch reset by a restart folds into the next with its folded question",
-			[]string{BlockStatusComplete, BlockStatusFolded, BlockStatusPending, BlockStatusPending}, map[int]int{1: 2}, 2, 3, []int{1, 2},
-			[]string{BlockStatusComplete, BlockStatusFolded, BlockStatusFolded, BlockStatusDispatched}},
+			[]domain.BlockStatus{domain.BlockStatusComplete, domain.BlockStatusFolded, domain.BlockStatusPending, domain.BlockStatusPending}, map[int]int{1: 2}, 2, 3, []int{1, 2},
+			[]domain.BlockStatus{domain.BlockStatusComplete, domain.BlockStatusFolded, domain.BlockStatusFolded, domain.BlockStatusDispatched}},
 		{"a retried batch folds into a retried exchange after it with its folded question",
-			[]string{BlockStatusFolded, BlockStatusPending, BlockStatusPending, BlockStatusComplete}, map[int]int{0: 1}, 1, 2, []int{0, 1},
-			[]string{BlockStatusFolded, BlockStatusFolded, BlockStatusDispatched, BlockStatusComplete}},
+			[]domain.BlockStatus{domain.BlockStatusFolded, domain.BlockStatusPending, domain.BlockStatusPending, domain.BlockStatusComplete}, map[int]int{0: 1}, 1, 2, []int{0, 1},
+			[]domain.BlockStatus{domain.BlockStatusFolded, domain.BlockStatusFolded, domain.BlockStatusDispatched, domain.BlockStatusComplete}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var exchanges []domain.SieveBlock
@@ -146,8 +148,8 @@ func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
 			for i, into := range tc.before {
 				exchanges[i].Attrs[AnsweredByAttr] = domain.NewLeafAddress(uuid, exchanges[into].ID).String()
 			}
-			chat := NewShadowChat(uuid, exchanges)
-			got, ok := chat.TryDispatch(exchanges[tc.claim].ID)
+			chat := NewShadowChat(uuid, exchanges, NewRegistry())
+			got, ok := chat.TryDispatch(exchanges[tc.claim].ID, "job", time.Now())
 			if ok != (tc.want >= 0) {
 				t.Fatalf("TryDispatch claimed %v, want %v", ok, tc.want >= 0)
 			}
@@ -178,12 +180,11 @@ func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
 	}
 
 	t.Run("an answer element is claimed while its exchange runs", func(t *testing.T) {
-		registerParentKind(t, KindAIBlock)
-		running := queuedExchange("draw it", BlockStatusDispatched)
-		el := domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": "x", "status": BlockStatusPending})
+		running := queuedExchange("draw it", domain.BlockStatusDispatched)
+		el := domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": "x", "status": string(domain.BlockStatusPending)})
 		running.SetElements(AnswerAttr, domain.Elements{el})
-		chat := NewShadowChat(uuid, []domain.SieveBlock{running})
-		if _, ok := chat.TryDispatch(el.ID); !ok {
+		chat := NewShadowChat(uuid, []domain.SieveBlock{running}, newTestRegistry(newFakeParentProc(KindAIBlock)))
+		if _, ok := chat.TryDispatch(el.ID, "job", time.Now()); !ok {
 			t.Error("an answer element was refused")
 		}
 	})
@@ -191,15 +192,46 @@ func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
 
 // The next run is the earliest exchange waiting, and there is none while one runs.
 func TestShadowChat_NextQueued(t *testing.T) {
-	waiting := queuedExchange("two", BlockStatusPending)
+	waiting := queuedExchange("two", domain.BlockStatusPending)
 	chat := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c4",
-		[]domain.SieveBlock{queuedExchange("one", BlockStatusDispatched), waiting, queuedExchange("three", BlockStatusPending)})
+		[]domain.SieveBlock{queuedExchange("one", domain.BlockStatusDispatched), waiting, queuedExchange("three", domain.BlockStatusPending)}, NewRegistry())
 	if id, ok := chat.NextQueued(); ok {
 		t.Errorf("NextQueued = %s while an exchange runs", id)
 	}
-	chat.PatchBlock(domain.SieveBlock{ID: chat.BlockIDs()[0], Attrs: map[string]interface{}{"status": BlockStatusComplete}})
+	chat.PatchBlock(domain.SieveBlock{ID: chat.BlockIDs()[0], Attrs: map[string]interface{}{"status": string(domain.BlockStatusComplete)}})
 	if id, ok := chat.NextQueued(); !ok || id != waiting.ID {
 		t.Errorf("NextQueued = %s, %v; want %s", id, ok, waiting.ID)
+	}
+}
+
+// The last exchange of a chat is run again when its job failed, timed out, was stopped or never ran;
+// answered, being answered or answered with a later question it is refused. An exchange with a later
+// question after it is refused whatever its status, as not the last.
+func TestShadowChat_AdmitRetry(t *testing.T) {
+	for _, tc := range []struct {
+		status   domain.BlockStatus
+		admitted bool
+	}{
+		{domain.BlockStatusError, true},
+		{domain.BlockStatusTimeout, true},
+		{domain.BlockStatusStopped, true},
+		{domain.BlockStatusPending, true},
+		{domain.BlockStatusComplete, false},
+		{domain.BlockStatusDispatched, false},
+		{domain.BlockStatusFolded, false},
+	} {
+		t.Run(string(tc.status), func(t *testing.T) {
+			exchange := queuedExchange("Which is longest?", tc.status)
+			last := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c6", []domain.SieveBlock{exchange}, NewRegistry())
+			if err := last.AdmitRetry(exchange.ID); (err == nil) != tc.admitted {
+				t.Errorf("as the last exchange: AdmitRetry = %v, want admitted %v", err, tc.admitted)
+			}
+			later := chatExchange("And which is shortest?", "The Liffey.")
+			earlier := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c7", []domain.SieveBlock{exchange, later}, NewRegistry())
+			if err := earlier.AdmitRetry(exchange.ID); !errors.Is(err, ErrNotLastExchange) {
+				t.Errorf("with a later question: AdmitRetry = %v, want ErrNotLastExchange", err)
+			}
+		})
 	}
 }
 
@@ -209,13 +241,13 @@ func TestShadowChat_NextQueued(t *testing.T) {
 func TestShadowChat_SettledBatch(t *testing.T) {
 	const uuid = "0198c1a0-0001-7000-8000-0000000000c5"
 	first := chatExchange("Name three rivers.", "Shannon, Liffey, Boyne.")
-	folded := queuedExchange("Which is longest?", BlockStatusPending)
-	last := queuedExchange("And which is shortest?", BlockStatusPending)
-	chat := NewShadowChat(uuid, []domain.SieveBlock{first, folded, last})
-	if _, ok := chat.TryDispatch(folded.ID); !ok {
+	folded := queuedExchange("Which is longest?", domain.BlockStatusPending)
+	last := queuedExchange("And which is shortest?", domain.BlockStatusPending)
+	chat := NewShadowChat(uuid, []domain.SieveBlock{first, folded, last}, NewRegistry())
+	if _, ok := chat.TryDispatch(folded.ID, "job", time.Now()); !ok {
 		t.Fatal("the queued batch was not claimed")
 	}
-	chat.PatchBlock(domain.SieveBlock{ID: last.ID, Attrs: map[string]interface{}{"status": BlockStatusComplete}})
+	chat.PatchBlock(domain.SieveBlock{ID: last.ID, Attrs: map[string]interface{}{"status": string(domain.BlockStatusComplete)}})
 
 	if err := chat.AdmitRetry(folded.ID); err == nil {
 		t.Error("a folded exchange was admitted for retry")

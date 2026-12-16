@@ -8,15 +8,14 @@ import (
 )
 
 func TestHandles_Bijection(t *testing.T) {
-	block.RegisterProcessor(NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor("code") })
+	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	md := "<!--s:pr-aaaa-->\nFirst paragraph.\n<!--/s:pr-aaaa-->\n\n" +
 		"<!--s:pr-bbbb-->\nSecond paragraph.\n<!--/s:pr-bbbb-->\n\n" +
 		"```code\nid: co-1\nsource: x = 1\n```\n\n" +
 		"<!--s:pr-cccc-->\nTail.\n<!--/s:pr-cccc-->"
 
-	doc, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md)
+	doc, err := block.NewDocumentCodec(reg).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -36,7 +35,7 @@ func TestHandles_Bijection(t *testing.T) {
 		t.Fatalf("block 3: %+v", doc[3])
 	}
 
-	out, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(doc)
+	out, err := block.NewDocumentCodec(reg).Serialize(doc)
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
 	}
@@ -52,7 +51,7 @@ func TestHandles_MergedHandleSetPersists(t *testing.T) {
 	doc := []domain.SieveBlock{
 		{ID: "pr-aaaa", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "Merged block."}, Aliases: []string{"pr-bbbb", "pr-cccc"}},
 	}
-	md, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(doc)
+	md, err := block.NewDocumentCodec(newTestRegistry()).Serialize(doc)
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
 	}
@@ -61,7 +60,7 @@ func TestHandles_MergedHandleSetPersists(t *testing.T) {
 		t.Fatalf("handle-set marker:\n got: %q\nwant: %q", md, want)
 	}
 
-	got, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md)
+	got, err := block.NewDocumentCodec(newTestRegistry()).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -79,7 +78,7 @@ func TestHandles_IsolatedEditKeepsHandle(t *testing.T) {
 		"<!--s:pr-bbbb-->\nUntouched.\n<!--/s:pr-bbbb-->"
 	// Edit the first prose block's content through the PUBLIC block op (update-block
 	// carries prose content in attrs.content, like every kind) — no poking internals.
-	shadow := block.NewShadow("u", md, block.NewDocumentCodec(block.GlobalRegistry()), 0, nil)
+	shadow := block.NewShadow("u", md, block.NewDocumentCodec(newTestRegistry()), 0, nil)
 	// Legacy short handles are upgraded to UUIDs on load (#75), so read the ids
 	// back instead of naming them. The property under test is unchanged: an
 	// isolated edit keeps its OWN handle and leaves its sibling's alone.

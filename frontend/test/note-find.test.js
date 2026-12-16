@@ -19,18 +19,17 @@ import './helpers/live-sieve-nodes.js'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { TextSelection, NodeSelection } from '@tiptap/pm/state'
 import { FakeHighlights } from './helpers/fake-highlights.js'
-import { FIND_FEATURE } from '../src/static/contract/container-update-listener.js'
+import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
 import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 import { NativeProseMarks } from '../src/static/lens/document-editor/surfaces/native-prose-marks.js'
 import { getStroke } from 'perfect-freehand'
-import { DocumentFrame } from '../src/static/generated/protocol.js'
-import { FakeSocket } from './helpers/service-rig.js'
+import { InkChange } from '../src/static/generated/bindings/sieve/sieve/notebook/models.js'
 import { Frames, NotebookWire, begin, drag, expectWindow, layOut, layer, pen, points, shownWindow, strokeEls, wheel } from './helpers/ink-lens-rig.js'
 import { InkPageRenderer } from '../src/static/renderers/ink-page-renderer.js'
 import { documentAssetUrl } from '../src/static/renderers/asset-urls.js'
 import { ClipboardSlice } from '../src/static/lens/document-editor/clipboard-slice.js'
-import { SurfaceIntent } from '../src/static/lens/abstract-surface.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 const { mark } = FakeHighlights
 
@@ -112,16 +111,16 @@ let blocks = BLOCKS
 /** @type {ReadonlyArray<string>} the container's order now */
 let order = ORDER
 
-const pushed = vi.fn() // every attr a renderer asked the host to set
-const retried = vi.fn() // every block whose job a renderer asked the host to run again
+const pushed = vi.fn() // every block update sent through the host's editor, as (blockId, attrs)
 const raised = vi.fn() // every event the surface raised to its host
-/** every ask of which kinds a block could become; answers none unless a test says otherwise */
+/** @type {FakeLensHost} the lens host its renderers are handed */ let lensHost
+/** every ask of which kinds a block could become, as the lens host's editor is asked it; answers none unless a test says otherwise */
 const offered = vi.fn((/** @type {string} */ _kind, /** @type {any[]} */ _entries) => Promise.resolve(/** @type {any[]} */ ([])))
 
 const provider = Object.freeze({
   getUuid: () => 'doc-1', getKind: () => 'note',
   getOrder: () => order, getBlock: (/** @type {string} */ id) => blocks[id] || null,
-  subscribe() {}, unsubscribe() {}, requestSetBlock: pushed, requestRetry: retried, flush() {}, detectExtractions: offered,
+  subscribe() {}, unsubscribe() {},
 })
 
 /** @type {any} */ let surface = null
@@ -132,8 +131,13 @@ beforeEach(() => {
   blocks = BLOCKS
   order = ORDER
   pushed.mockClear()
-  retried.mockClear()
   raised.mockClear()
+  lensHost = new FakeLensHost()
+  lensHost.editor.ApplyOp.mockImplementation((/** @type {string} */ _uuid, /** @type {any} */ op) => {
+    if (op.type === 'update-block') pushed(op.blockId, op.attrs)
+    return Promise.resolve()
+  })
+  lensHost.editor.DetectExtractions.mockImplementation((/** @type {string} */ _uuid, /** @type {string} */ kind, /** @type {any[]} */ entries) => offered(kind, entries))
   offered.mockClear()
   fake = new FakeHighlights().install()
   scrolled = vi.fn()
@@ -155,8 +159,8 @@ afterEach(async () => {
  *  @param {any} [inkPages] */
 async function mounted(inkPages = null) {
   const host = {
-    uuid: 'doc-1', provider: provider, placeholder: '', inkPages,
-    claimKey: () => false, onSurfaceEvent: raised, flushSave() {}, consumeInsertAnchor() {},
+    uuid: 'doc-1', provider: provider, placeholder: '', inkPages, lensHost,
+    claimKey: () => false, onSurfaceEvent: raised, flushSave() {}, consumeInsertAnchor() {}, ask() {}, explain() {},
     getCapabilities: () => ({ markdown: true, mentions: false, commands: false, blocks: true }),
   }
   surface = new WysiwygSurface(/** @type {any} */ (host))
@@ -184,13 +188,13 @@ const codeHolding = (text) => Array.from(document.querySelectorAll('code')).find
 describe('find in a note', () => {
   it('draws each match with what drew its block, the question and the answer included', async () => {
     const { s } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     expect(fake.find().all.sort()).toEqual([...DRAWN].sort())
   })
 
   it('draws an answer element projected as several nodes as one reading, joined as its text is', async () => {
     const { s, ed } = await mounted()
-    s.setMarkResult(FIND_FEATURE, { count: 2, blocks: [{ blockId: 'a1', marks: [mark('part\nsecond', 0, 'prose'), mark('answer', 1, 'prose')] }] })
+    s.setMarkResult(Feature.FeatureFind, { count: 2, blocks: [{ blockId: 'a1', marks: [mark('part\nsecond', 0, 'prose'), mark('answer', 1, 'prose')] }] })
     const ranges = Array.from(/** @type {Set<Range>} */ (fake.registry.get('sieve-find')))
     const first = ed.view.nodeDOM(textStart(ed, 'first answer') - 1)
     const second = ed.view.nodeDOM(textStart(ed, 'second answer') - 1)
@@ -203,7 +207,7 @@ describe('find in a note', () => {
 
   it('lands a new search on its first match, shown as current and not brought into view', async () => {
     const { s } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     expect(s.findPosition()).toEqual({ current: 1, total: RESULT.count })
     expect(fake.find().current).toEqual(['paragraph'])
     expect(scrolled).not.toHaveBeenCalled()
@@ -211,7 +215,7 @@ describe('find in a note', () => {
 
   it('steps through the matches in the result\'s order, one current at a time, revealing each', async () => {
     const { s } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     /** @type {Array<[string|undefined, string[]]>} */ const seen = []
     for (let i = 0; i < DRAWN.length; i++) {
       s.findStep(1)
@@ -240,17 +244,17 @@ describe('find in a note', () => {
     bar.focus()
     const open = () => !!document.querySelector(shown)
     const only = { count: 1, blocks: RESULT.blocks.filter((b) => b.blockId === id).map((b) => ({ blockId: id, marks: b.marks.slice(-1) })) }
-    s.setMarkResult(FIND_FEATURE, only)
+    s.setMarkResult(Feature.FeatureFind, only)
     expect(open()).toBe(false)
     s.showFindMark()
     await settle()
     expect(open()).toBe(true)
-    s.setMarkResult(FIND_FEATURE, { count: 2, blocks: [...only.blocks, ...RESULT.blocks.slice(-1)] })
+    s.setMarkResult(Feature.FeatureFind, { count: 2, blocks: [...only.blocks, ...RESULT.blocks.slice(-1)] })
     s.findStep(1)
     expect([s.currentFindMark()?.blockId, open()]).toEqual(['b2', false])
     s.findStep(1)
     expect(open()).toBe(true)
-    s.setMarkResult(FIND_FEATURE, { count: 0, blocks: [] })
+    s.setMarkResult(Feature.FeatureFind, { count: 0, blocks: [] })
     expect(open()).toBe(false)
     expect([document.activeElement, pushed.mock.calls]).toEqual([bar, []])
   })
@@ -260,21 +264,21 @@ describe('find in a note', () => {
     ['rewritten by Replace closes when find moves on', false],
   ])('a diagram script opened for a match and %s', async (_name, typed) => {
     const { s, ed } = await mounted()
-    s.setMarkResult(FIND_FEATURE, { count: 1, blocks: RESULT.blocks.filter((b) => b.blockId === 'd1') })
+    s.setMarkResult(Feature.FeatureFind, { count: 1, blocks: RESULT.blocks.filter((b) => b.blockId === 'd1') })
     s.showFindMark()
     vi.spyOn(ed.view, 'hasFocus').mockReturnValue(typed)
     const at = textStart(ed, 'scriptword')
     ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, at + 3)).insertText('x'))
     await settle()
     expect(pushed.mock.calls.filter(([, patch]) => 'mode' in patch)).toEqual(typed ? [['d1', { mode: 'edit' }]] : [])
-    s.setMarkResult(FIND_FEATURE, { count: 0, blocks: [] })
+    s.setMarkResult(Feature.FeatureFind, { count: 0, blocks: [] })
     expect(!!document.querySelector(SCRIPT_SHOWN)).toBe(typed)
   })
 
   it('takes every match down with an empty result', async () => {
     const { s } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
-    s.setMarkResult(FIND_FEATURE, { count: 0, blocks: [] })
+    s.setMarkResult(Feature.FeatureFind, RESULT)
+    s.setMarkResult(Feature.FeatureFind, { count: 0, blocks: [] })
     expect(fake.find()).toEqual({ all: [], current: [] })
     expect(s.findStep(1)).toEqual({ current: 0, total: 0 })
     expect(s.currentFindMark()).toBeNull()
@@ -285,7 +289,7 @@ describe('find in a note', () => {
     ['a code block', 'let codeword', 'c1', 'codeword', 'code'],
   ])('draws the marks of %s again over what typing in it changed, without bringing them into view', async (_name, text, blockId, quote, cls) => {
     const { s, ed } = await mounted()
-    s.setMarkResult(FIND_FEATURE, { count: 1, blocks: [{ blockId, marks: [mark(quote, 0, cls)] }] })
+    s.setMarkResult(Feature.FeatureFind, { count: 1, blocks: [{ blockId, marks: [mark(quote, 0, cls)] }] })
     const at = textStart(ed, text)
     ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, at)).insertText('typed '))
     expect(fake.find()).toEqual({ all: [quote], current: [quote] })
@@ -294,7 +298,7 @@ describe('find in a note', () => {
 
   it('shows the match the reader stands on without stepping', async () => {
     const { s } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     expect(scrolled).not.toHaveBeenCalled()
     s.showFindMark()
     expect(scrolled).toHaveBeenCalledTimes(1)
@@ -303,7 +307,7 @@ describe('find in a note', () => {
 
   it('draws an answer projected again with the marks its elements held, the current one still current', async () => {
     const { s } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     for (let i = 0; i < 5; i++) s.findStep(1)
     const x1 = BLOCKS.x1
     blocks = Object.assign({}, BLOCKS, { x1: held('x1', 'ai-block', Object.assign({}, x1.attrs, {
@@ -318,7 +322,7 @@ describe('find in a note', () => {
 
   it('draws a block whose node view was built again with the marks it held, without a new result', async () => {
     const { s, ed } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     s.findStep(1)
     s.findStep(1)
     const drawnBefore = codeHolding('codeword')
@@ -339,15 +343,15 @@ describe('find in a note', () => {
     await settle()
     expect([added.mock.calls.length, redrawn.mock.calls.length, redraw.mock.calls.length]).toEqual([0, 0, 0])
     expect(NATIVE.map((id) => drawn.of(id))).toEqual(NATIVE.map(() => null))
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     expect(NATIVE.map((id) => drawn.of(id) instanceof NativeProseMarks)).toEqual(NATIVE.map(() => true))
-    s.setMarkResult(FIND_FEATURE, { count: 0, blocks: [] })
+    s.setMarkResult(Feature.FeatureFind, { count: 0, blocks: [] })
     expect(NATIVE.map((id) => drawn.of(id))).toEqual(NATIVE.map(() => null))
   })
 
   it('with marks held, draws again only the paragraph an edit changed', async () => {
     const { s, ed } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     const redraw = vi.spyOn(NativeProseMarks.prototype, 'redraw')
     const told = vi.spyOn(ed.drawnBlocks, 'redrawn')
     ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, textStart(ed, 'the paragraph below'))).insertText('typed '))
@@ -358,7 +362,7 @@ describe('find in a note', () => {
   })
   it('stops drawing a prose block that leaves the document', async () => {
     const { s, ed } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     const first = ed.state.doc.firstChild
     ed.view.dispatch(ed.state.tr.delete(0, first.nodeSize))
     expect(fake.find().all).not.toContain('paragraph')
@@ -367,7 +371,7 @@ describe('find in a note', () => {
 
   it('draws find with no decoration: per-block frames for find draw nothing', async () => {
     const { s } = await mounted()
-    s.setTextMarks(FIND_FEATURE, 'b1', [mark('paragraph', 0, 'prose')])
+    s.setTextMarks(Feature.FeatureFind, 'b1', [mark('paragraph', 0, 'prose')])
     expect(fake.find()).toEqual({ all: [], current: [] })
     expect(document.querySelector('[class*="find"]')).toBeNull()
   })
@@ -436,13 +440,12 @@ describe('a page in a note', () => {
     /** @type {Frames} */ let frames
     beforeEach(() => {
       Object.assign(/** @type {any} */ (globalThis).TipTap, { getStroke })
-      FakeSocket.reset()
       frames = new Frames()
       frames.install()
     })
 
     /**
-     * The note mounted with its page a whiteboard of a notebook reached through a wire of its own,
+     * The note mounted with its page a whiteboard of a notebook reached through the bound services,
      * holding `view`, its ink drawn and laid out.
      * @param {Record<string, any>|undefined} view
      */
@@ -570,18 +573,17 @@ describe('a page in a note', () => {
       .toEqual([documentAssetUrl('doc-1', image), null, mode])
     const target = at(page)
     expect(target).not.toBeNull()
-    const win = /** @type {any} */ (window)
     /** @type {any[]} */ let shown = []
-    const listen = (/** @type {any} */ e) => { shown = shown.concat(e.detail.context.items) }
-    win.SieveContextMenu = { appendItems: (/** @type {any[]} */ items) => { shown = shown.concat(items) } }
+    /** @type {Promise<any[]>|undefined} */ let more
+    const listen = (/** @type {any} */ e) => { shown = shown.concat(e.detail.context.items); more = e.detail.context.more }
     document.addEventListener('sieve:contextmenu', listen)
     try {
       /** @type {HTMLElement} */ (target).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
       await settle()
     } finally {
       document.removeEventListener('sieve:contextmenu', listen)
-      delete win.SieveContextMenu
     }
+    shown = shown.concat(more ? await more : [])
     const sent = offered.mock.calls.map(([kind, entries]) =>
       [kind, entries.map((/** @type {any} */ e) => [e.mimeType, (e.context && e.context.parentId) || ''])])
     expect(sent).toEqual(asked)
@@ -593,8 +595,7 @@ describe('a page in a note', () => {
     expect(JSON.parse(whole[0].content)).toEqual(expect.objectContaining({ id: 'p1', image }))
   })
 
-  it('naming its origin, is titled as its notebook places it, and offers Open in notebook in its header and its menu, each asking the host to open its address', async () => {
-    FakeSocket.reset()
+  it('naming its origin, is titled as its notebook places it, and offers Open in notebook in its header and its menu, each asking the lens host\'s desktop to open its address', async () => {
     const wire = new NotebookWire(['np0', 'np1'])
     wire.notebook.name = 'Untitled 04/12'
     const { transcript, transcript_key } = BLOCKS.p1.attrs
@@ -609,12 +610,10 @@ describe('a page in a note', () => {
     items.find((it) => it.label === InkPageRenderer.Words.OPEN_IN_NOTEBOOK).action()
     const open = /** @type {HTMLElement} */ (page.querySelector(`.ink-page-block__control[title="${InkPageRenderer.Words.OPEN_IN_NOTEBOOK}"]`))
     open.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }))
-    const opened = { type: SurfaceIntent.OPEN_CONTAINER, uri: wire.origin('np1') }
-    expect(raised.mock.calls.filter(([e]) => e.type === SurfaceIntent.OPEN_CONTAINER)).toEqual([[opened], [opened]])
+    expect(lensHost.tabs.open.mock.calls).toEqual([[wire.origin('np1')], [wire.origin('np1')]])
   })
 
   it('naming its origin, shows its notebook\'s transcript and job, caches the transcript in the note, which find then matches, and its block menu\'s Try again asks the notebook', async () => {
-    FakeSocket.reset()
     const wire = new NotebookWire(['np1'])
     wire.notebook.setPage('np1', { status: 'ERROR', error: 'The model failed.' })
     blocks = { ...BLOCKS, p1: held('p1', 'ink-page', { ...BLOCKS.p1.attrs, origin: wire.origin('np1'), status: 'ERROR', error: 'This page is not in a notebook.' }) }
@@ -633,20 +632,20 @@ describe('a page in a note', () => {
     echo()
     const retry = menuItems().find((it) => it.label === InkPageRenderer.Words.TRY_AGAIN)
     retry.action()
-    expect(wire.sockets[0].sentOfType(DocumentFrame.RETRY_BLOCK_JOB).map((f) => [f.uuid, f.id])).toEqual([[wire.uuid, 'np1']])
+    await wire.answerPages()
+    expect(lensHost.editor?.RetryBlockJob.mock.calls).toEqual([[wire.uuid, 'np1']])
     const { transcript, transcript_key } = BLOCKS.p1.attrs
-    wire.push({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'np1', attrs: { status: 'COMPLETE', error: '', transcript, transcript_key } })
+    wire.pageChanged('np1', { status: 'COMPLETE', error: '', transcript, transcript_key })
     expect([shownMode(), document.querySelector(TRANSCRIPT_SHOWN)?.textContent]).toEqual(['transcript', expect.stringContaining('a handwritten pageword')])
     expect(pushed.mock.calls.slice(1)).toEqual([['p1', cached(transcript, transcript_key)]])
     echo()
-    expect([pushed.mock.calls.length, retried.mock.calls, labels(menuItems()).includes(InkPageRenderer.Words.TRY_AGAIN)]).toEqual([2, [], false])
-    s.setMarkResult(FIND_FEATURE, { count: 1, blocks: [{ blockId: 'pt1', marks: [mark('pageword', 0, 'prose')] }] })
+    expect([pushed.mock.calls.length, lensHost.editor?.RetryBlockJob.mock.calls.length, labels(menuItems()).includes(InkPageRenderer.Words.TRY_AGAIN)]).toEqual([2, 1, false])
+    s.setMarkResult(Feature.FeatureFind, { count: 1, blocks: [{ blockId: 'pt1', marks: [mark('pageword', 0, 'prose')] }] })
     expect(fake.find().all).toEqual(['pageword'])
   })
 
   it('naming its origin, draws its notebook\'s ink through the host\'s port, and takes a stroke and a live batch from it', async () => {
     Object.assign(/** @type {any} */ (globalThis).TipTap, { getStroke })
-    FakeSocket.reset()
     const frames = new Frames()
     frames.install()
     const wire = new NotebookWire(['np1'])
@@ -656,9 +655,9 @@ describe('a page in a note', () => {
     await wire.connect()
     const page = /** @type {HTMLElement} */ (document.querySelector('.ink-page-block'))
     expect([strokeEls(page, 's-np1').length, page.querySelector('.ink-page-block__image')]).toEqual([1, null])
-    wire.push({ type: DocumentFrame.INK_STROKE_ADDED, pageId: 'np1', seq: 11, stroke: pen('n1', 0.5, 0.5) })
-    wire.push({ type: DocumentFrame.INK_LIVE_PAGE, live: true, pageId: 'np1', view: '' })
-    wire.push({ type: DocumentFrame.INK_LIVE, records: [begin(7), ...points(7, 0, 4)] })
+    wire.ink({ change: InkChange.InkStrokeAdded, pageId: 'np1', seq: 11, stroke: pen('n1', 0.5, 0.5) })
+    wire.ink({ change: InkChange.InkLivePage, live: true, pageId: 'np1', view: '' })
+    wire.ink({ change: InkChange.InkLive, records: [begin(7), ...points(7, 0, 4)] })
     frames.run()
     expect([strokeEls(page, 'n1').length, layer(page, 'live').children.length]).toEqual([1, 1])
   })
@@ -674,7 +673,6 @@ describe('a page in a note', () => {
     }],
   ])('of two pages of one notebook, each draws the page its block names when one is %s, and the view it no longer has lets its page go', async (_name, change) => {
     Object.assign(/** @type {any} */ (globalThis).TipTap, { getStroke })
-    FakeSocket.reset()
     new Frames().install()
     const wire = new NotebookWire(['np1', 'np2'])
     wire.notebook.setPage('np1', { transcript: [{ kind: 'prose', attrs: { id: 't1', content: 'the first page' } }], transcript_key: 'k1' })
@@ -712,11 +710,11 @@ describe('a page in a note', () => {
     const after = [...document.querySelectorAll('.ink-page-block')]
     const gone = before.filter((el) => !after.includes(el))
     expect([gone.length, after.length]).toEqual([1, 2])
-    wire.push({ type: DocumentFrame.INK_STROKE_ADDED, pageId: 'np1', seq: 11, stroke: pen('n1', 0.5, 0.5) })
-    wire.push({ type: DocumentFrame.INK_STROKE_ADDED, pageId: 'np2', seq: 11, stroke: pen('n2', 0.5, 0.5) })
+    wire.ink({ change: InkChange.InkStrokeAdded, pageId: 'np1', seq: 11, stroke: pen('n1', 0.5, 0.5) })
+    wire.ink({ change: InkChange.InkStrokeAdded, pageId: 'np2', seq: 11, stroke: pen('n2', 0.5, 0.5) })
     expect(after.map((el) => [strokeEls(el, 'n1').length, strokeEls(el, 'n2').length]))
       .toEqual(pages.map((id) => (named(id) === 'np1' ? [1, 0] : [0, 1])))
-    expect([strokeEls(gone[0], 'n1').length, strokeEls(gone[0], 'n2').length, wire.open, wire.sockets.length]).toEqual([0, 0, true, 1])
+    expect([strokeEls(gone[0], 'n1').length, strokeEls(gone[0], 'n2').length, wire.open, wire.loads]).toEqual([0, 0, true, 1])
     expect(labels(menuItems()).slice(0, 1)).toEqual([`# ${drawn()[0][1]}`])
   })
 })

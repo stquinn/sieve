@@ -103,7 +103,7 @@ function caretInside(typeName, offset = 0) {
   caretAt(start + 1 + offset)
 }
 
-/** A candidate source with no socket behind it. */
+/** A candidate source with no app behind it. */
 function sourceOf(...candidates) {
   return { search: () => Promise.resolve(candidates) }
 }
@@ -313,7 +313,7 @@ describe('accepting a mention in a document', () => {
     // The token is GONE and nothing was echoed in its place: the chip in the
     // document IS the reference, so there is no `@Title` text to reconcile.
     expect(editor.state.doc.textContent).toBe('see  for detail')
-    // Go's shadow gets the deletion BEFORE the create arrives on the same socket.
+    // Go's shadow gets the deletion BEFORE the create is called.
     expect(flush).toHaveBeenCalledTimes(1)
     // The anchor argument is OMITTED — never an index. The editor derives the
     // index from the caret, which is what applies the empty-line placement rule.

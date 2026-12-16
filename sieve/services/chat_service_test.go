@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"sieve/sieve/block"
-	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -29,7 +28,7 @@ func newTestChats(t *testing.T) (*services.ChatService, *filestore.FileStore) {
 // chatsOver is the chat service over st and the real codec.
 func chatsOver(t *testing.T, st *filestore.FileStore) *services.ChatService {
 	t.Helper()
-	chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
+	chats, err := services.NewChatService(st, block.NewChatCodec(newTestRegistry()), nil)
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
@@ -46,10 +45,7 @@ func askedChat(question string) domain.SieveBlock {
 func TestChatService_CreateSaveLoadDelete(t *testing.T) {
 	chats, st := newTestChats(t)
 
-	c, err := chats.Create("")
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	c := newChat(t, chats)
 	uuid := c.UUID()
 	if len(c.Exchanges()) != 0 || c.Title() != "" {
 		t.Fatalf("created = %+v", c.Exchanges())
@@ -114,7 +110,7 @@ func TestChatService_CreateSaveLoadDelete(t *testing.T) {
 		t.Errorf("a chat has a .history directory: %v", err)
 	}
 
-	if err := reopened.Delete(loaded); err != nil {
+	if err := reopened.Delete(loaded.UUID()); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, err := reopened.Load(uuid); !errors.Is(err, domain.ErrNotChat) {
@@ -127,10 +123,7 @@ func TestChatService_CreateSaveLoadDelete(t *testing.T) {
 
 func TestChatService_SaveRefusesAnExchangeThatIsNotAnAIBlock(t *testing.T) {
 	chats, _ := newTestChats(t)
-	c, err := chats.Create("")
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	c := newChat(t, chats)
 	c.SetExchanges([]domain.SieveBlock{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "prose"})})
 	if _, err := chats.Save(c); err == nil {
 		t.Fatal("Save accepted a prose exchange")
@@ -143,17 +136,21 @@ func TestChatService_SaveRefusesAnExchangeThatIsNotAnAIBlock(t *testing.T) {
 
 func TestChatService_LoadNamesOnlyChats(t *testing.T) {
 	chats, st := newTestChats(t)
-	notebook, err := notebooksOver(t, st).Create(notebookFacts("Ideas", "", nil))
+	documents, err := services.NewDocumentService(st, block.NewDocumentCodec(newTestRegistry()), nil)
 	if err != nil {
-		t.Fatalf("Create notebook: %v", err)
+		t.Fatal(err)
 	}
-	for name, uuid := range map[string]string{"nothing": missingUUID, "a notebook": notebook.UUID()} {
+	buffer, err := documents.New(domain.KindBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, uuid := range map[string]string{"nothing": missingUUID, "a document": buffer.UUID()} {
 		if _, err := chats.Load(uuid); !errors.Is(err, domain.ErrNotChat) {
 			t.Errorf("%s: err = %v, want ErrNotChat", name, err)
 		}
 	}
 
-	broken, err := chats.Create("")
+	broken, err := chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -181,9 +178,13 @@ func TestChatService_Name(t *testing.T) {
 		{"a question with no words", "", []string{"  "}, "Untitled chat"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, err := chats.Create(tc.title)
-			if err != nil {
-				t.Fatalf("Create: %v", err)
+			c := newChat(t, chats)
+			if tc.title != "" {
+				renamed, err := chats.Rename(c.UUID(), tc.title)
+				if err != nil {
+					t.Fatalf("Rename: %v", err)
+				}
+				c = renamed.(*domain.Chat)
 			}
 			var asked []domain.SieveBlock
 			for _, q := range tc.questions {
@@ -204,10 +205,7 @@ func TestChatService_Name(t *testing.T) {
 // one hands naming back, the chat counting as never described.
 func TestChatService_DescribeAndRenameWriteTheMetaAlone(t *testing.T) {
 	chats, st := newTestChats(t)
-	c, err := chats.Create("")
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	c := newChat(t, chats)
 	c.SetExchanges([]domain.SieveBlock{askedChat("What errors can a parser raise?"), askedChat("Which is worst?")})
 	saved, err := chats.Save(c)
 	if err != nil {
@@ -291,18 +289,12 @@ func TestChatService_DescribeAndRenameWriteTheMetaAlone(t *testing.T) {
 }
 
 func TestChatService_Search(t *testing.T) {
-	for _, p := range []block.BlockProcessor{processors.NewAIBlockProcessor(block.BlockServices{}), &processors.ProseProcessor{}} {
-		block.RegisterProcessor(p)
-		t.Cleanup(func() { block.UnregisterProcessor(p.Kind()) })
-	}
 	chats, _ := newTestChats(t)
 	var exchanges []string
 	var uuids []string
 	for _, q := range []string{"Alpha question", "Beta question"} {
-		c, err := chats.Create("")
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
+		c := newChat(t, chats)
+		var err error
 		exchange := askedChat(q)
 		c.SetExchanges([]domain.SieveBlock{exchange})
 		if c, err = chats.Save(c); err != nil {
@@ -381,19 +373,16 @@ func (d *decodeCounter) Decode(body []byte) ([]domain.SieveBlock, error) {
 // the search asks for content and has terms. A chat with no title opens its
 // body for the opening words it is named by.
 func TestChatService_SearchOpensABodyOnlyForContent(t *testing.T) {
-	for _, p := range []block.BlockProcessor{processors.NewAIBlockProcessor(block.BlockServices{}), &processors.ProseProcessor{}} {
-		block.RegisterProcessor(p)
-		t.Cleanup(func() { block.UnregisterProcessor(p.Kind()) })
-	}
-	format := &decodeCounter{ChatFormat: block.NewChatCodec(block.GlobalRegistry())}
-	chats, err := services.NewChatService(newTestStore(t), format)
+	format := &decodeCounter{ChatFormat: block.NewChatCodec(newTestRegistry())}
+	chats, err := services.NewChatService(newTestStore(t), format, nil)
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	titled, err := chats.Create("Plum harvest")
+	renamed, err := chats.Rename(newChat(t, chats).UUID(), "Plum harvest")
 	if err != nil {
-		t.Fatalf("Create: %v", err)
+		t.Fatalf("Rename: %v", err)
 	}
+	titled := renamed.(*domain.Chat)
 	titled.SetExchanges([]domain.SieveBlock{askedChat("When do plums ripen?")})
 	if _, err := chats.Save(titled); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -401,10 +390,7 @@ func TestChatService_SearchOpensABodyOnlyForContent(t *testing.T) {
 	if _, err := chats.Describe(titled.UUID(), domain.NoteMetadata{Title: "Plum harvest", Keywords: []string{"orchard"}, Summary: "Ripening times."}, 1); err != nil {
 		t.Fatalf("Describe: %v", err)
 	}
-	untitled, err := chats.Create("")
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	untitled := newChat(t, chats)
 	untitled.SetExchanges([]domain.SieveBlock{askedChat("Pruning plum trees")})
 	if _, err := chats.Save(untitled); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -451,11 +437,8 @@ func TestChatService_RecentIsNewestModifiedFirst(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			chats, st := newTestChats(t)
 			var uuids []string
-			for i, modified := range tc.modified {
-				c, err := chats.Create(fmt.Sprintf("Chat %d", i))
-				if err != nil {
-					t.Fatalf("Create: %v", err)
-				}
+			for _, modified := range tc.modified {
+				c := newChat(t, chats)
 				uuids = append(uuids, c.UUID())
 				ms := c.Storable()
 				meta := maps.Clone(ms.Meta())

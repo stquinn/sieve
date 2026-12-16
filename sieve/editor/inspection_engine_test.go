@@ -3,6 +3,7 @@ package editor
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -10,7 +11,7 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 )
 
@@ -28,7 +29,7 @@ const (
 // order, each with the call's complete flag.
 type recordedMarks struct {
 	uuid     string
-	feature  string
+	feature  domain.Feature
 	complete bool
 	blockID  string
 	marks    []domain.TextMark
@@ -37,7 +38,7 @@ type recordedMarks struct {
 // recordedFrame is one TextMarks call whole.
 type recordedFrame struct {
 	uuid     string
-	feature  string
+	feature  domain.Feature
 	complete bool
 	blocks   []domain.BlockMarks
 }
@@ -56,7 +57,12 @@ type recordingNotifier struct {
 	arrivals int
 }
 
-func (n *recordingNotifier) TextMarks(uuid, feature string, complete bool, blocks []domain.BlockMarks) {
+func (n *recordingNotifier) Hear(e domain.Event) {
+	m, ok := e.(Marks)
+	if !ok {
+		return
+	}
+	uuid, feature, complete, blocks := m.UUID, m.Feature, m.Complete, m.Blocks
 	marked := false
 	for _, b := range blocks {
 		marked = marked || len(b.Marks) > 0
@@ -79,7 +85,7 @@ func (n *recordingNotifier) TextMarks(uuid, feature string, complete bool, block
 }
 
 // framesFor returns every call one feature made, whole, in call order.
-func (n *recordingNotifier) framesFor(feature string) []recordedFrame {
+func (n *recordingNotifier) framesFor(feature domain.Feature) []recordedFrame {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	var out []recordedFrame
@@ -127,7 +133,7 @@ func (n *recordingNotifier) forBlockAll(blockID string) [][]domain.TextMark {
 // forFeature returns every push one feature made, in call order. Two features
 // reading the same document are only told apart by which word their marks
 // arrived under.
-func (n *recordingNotifier) forFeature(feature string) []recordedMarks {
+func (n *recordingNotifier) forFeature(feature domain.Feature) []recordedMarks {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	var out []recordedMarks
@@ -162,9 +168,9 @@ var testSpell = services.NewSpellService(nil)
 // service_provider.go does — so a live op enqueues through the engine exactly as
 // it would in production. body is raw markdown, so a test writes the block tree
 // it wants.
-func openInspectedDoc(t *testing.T, body string) (*InspectionEngine, *EditorService, string) {
+func openInspectedDoc(t *testing.T, reg *block.Registry, body string) (*InspectionEngine, *editorService, string) {
 	t.Helper()
-	engine, _, es, uuids := openInspectedDocs(t, testSpell, 0, body)
+	engine, _, es, uuids := openInspectedDocs(t, reg, testSpell, 0, body)
 	return engine, es, uuids[0]
 }
 
@@ -175,20 +181,17 @@ func openInspectedDoc(t *testing.T, body string) (*InspectionEngine, *EditorServ
 // service rather than teaching the shared one; and debounce is the autosave delay
 // (0 = the production default, far longer than any test's patience), which a test
 // that must observe the BACKGROUND save an edit arms shortens.
-func openInspectedDocs(t *testing.T, spell *services.SpellService, debounce time.Duration, bodies ...string) (*InspectionEngine, *SpellInspector, *EditorService, []string) {
+func openInspectedDocs(t *testing.T, reg *block.Registry, spell *services.SpellService, debounce time.Duration, bodies ...string) (*InspectionEngine, *SpellInspector, *editorService, []string) {
 	t.Helper()
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, debounce)
-	t.Cleanup(es.CloseAll)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, debounce)
+	t.Cleanup(es.Stop)
 
 	uuids := make([]string, 0, len(bodies))
 	for _, body := range bodies {
-		doc, err := ds.New()
-		if err != nil {
-			t.Fatalf("New doc: %v", err)
-		}
+		doc := newBuffer(t, ds)
 		doc.SetBody([]byte(body))
-		doc, err = ds.Save(doc)
+		doc, err := ds.Save(doc)
 		if err != nil {
 			t.Fatalf("Save doc: %v", err)
 		}
@@ -197,14 +200,14 @@ func openInspectedDocs(t *testing.T, spell *services.SpellService, debounce time
 		}
 		uuids = append(uuids, doc.UUID())
 	}
-	engine := NewInspectionEngine(es)
+	activate(es, uuids[0])
+	engine := NewInspectionEngine(es, es.events)
 	inspector := NewSpellInspector(spell, engine)
 	engine.Register(inspector, ScopeWorkspace)
 	if err := engine.SetWorkspaceFeature(domain.FeatureSpellCheck, true, nil); err != nil {
 		t.Fatalf("enable spelling: %v", err)
 	}
 	es.SetInspectionEngine(engine)
-	es.SetFocusListener(engine)
 	return engine, inspector, es, uuids
 }
 
@@ -271,7 +274,7 @@ func staged(engine *InspectionEngine) (*fakeClock, *recordingNotifier) {
 	clock := &fakeClock{}
 	engine.after = clock.after
 	notifier := &recordingNotifier{}
-	engine.SetNotifier(notifier)
+	engine.events.Subscribe(notifier)
 	return clock, notifier
 }
 
@@ -283,12 +286,10 @@ func staged(engine *InspectionEngine) (*fakeClock, *recordingNotifier) {
 // flagged and is now clean earns the empty push that clears it (proven
 // separately, by TestInspectionEngine_ObservedOpsRecomputeAndClearOnCorrection).
 func TestInspectionEngine_SeedPushesOnlyFlaggedBlocks(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "probe"}})
 	body := proseRegion(proseA, "a helllo here") + "\n\n" +
 		proseRegion(proseB, "this sentence is entirely correct") + "\n\n" +
 		"```probe\nid: " + probeC + "\nsource: helllo helllo\nstatus: COMPLETE\n```"
-	engine, _, uuid := openInspectedDoc(t, body)
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "probe"}}), body)
 	clock, notifier := staged(engine)
 
 	engine.CheckAndPush(uuid)
@@ -337,10 +338,10 @@ func (anyText) Delivery() MarkDelivery { return DeliverPerBlock }
 // exactly as a processor is.
 type panickyInspector struct {
 	anyText
-	feature string
+	feature domain.Feature
 }
 
-func (p panickyInspector) Feature() string { return p.feature }
+func (p panickyInspector) Feature() domain.Feature { return p.feature }
 
 func (p panickyInspector) Inspect([]domain.TextSegment, map[string]any) []domain.TextMark {
 	panic("boom")
@@ -354,6 +355,7 @@ func (p panickyInspector) Inspect([]domain.TextSegment, map[string]any) []domain
 // A recovered panic yields zero marks, which is the SAME shape as a genuinely
 // clean block, so on a first check it is suppressed like any other: no frame.
 func TestInspectionEngine_APanicFailsOnlyItsOwnBlock(t *testing.T) {
+	reg := newTestRegistry()
 	cases := []struct {
 		name              string
 		block             string                  // an extra block, when the panic is a processor's
@@ -364,7 +366,7 @@ func TestInspectionEngine_APanicFailsOnlyItsOwnBlock(t *testing.T) {
 			name:  "the kind's own reading panics",
 			block: "```panicky\nid: " + probeC + "\nsource: boom\nstatus: COMPLETE\n```",
 			registerProcessor: func() {
-				block.RegisterProcessor(&panickyTextBearerProcessor{
+				reg.Register(&panickyTextBearerProcessor{
 					testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "panicky"}},
 				})
 			},
@@ -378,13 +380,12 @@ func TestInspectionEngine_APanicFailsOnlyItsOwnBlock(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resetRegistry()
 			body := proseRegion(proseA, "a helllo here")
 			if tc.registerProcessor != nil {
 				tc.registerProcessor()
 				body += "\n\n" + tc.block
 			}
-			engine, _, uuid := openInspectedDoc(t, body)
+			engine, _, uuid := openInspectedDoc(t, reg, body)
 			if tc.registerInspector != nil {
 				tc.registerInspector(engine)
 				if err := engine.SetWorkspaceFeature("panicky-feature", true, nil); err != nil {
@@ -416,13 +417,12 @@ func TestInspectionEngine_APanicFailsOnlyItsOwnBlock(t *testing.T) {
 // seed runs off the read loop, so it routinely arrives after the document it was
 // launched for has closed.
 func TestInspectionEngine_PushIsANoOpWithoutANotifierOrAnOpenDocument(t *testing.T) {
-	resetRegistry()
-	engine, es, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here"))
+	engine, es, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here"))
 
 	engine.CheckAndPush(uuid) // no notifier registered; seeds and arms a real timer
 
 	notifier := &recordingNotifier{}
-	engine.SetNotifier(notifier)
+	engine.events.Subscribe(notifier)
 	es.Close(uuid) // cancels that timer via SetInspectionEngine's wiring
 	engine.CheckAndPush(uuid)
 	if len(notifier.got) != 0 {
@@ -436,8 +436,7 @@ func TestInspectionEngine_PushIsANoOpWithoutANotifierOrAnOpenDocument(t *testing
 // survives to fire. Every block touched anywhere in the burst is still
 // recomputed in that one drain.
 func TestInspectionEngine_EnqueueCollapsesABurstIntoOneDrain(t *testing.T) {
-	resetRegistry()
-	engine, _, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
 	clock, notifier := staged(engine)
 
 	engine.enqueue(uuid, proseA)
@@ -463,8 +462,7 @@ func TestInspectionEngine_EnqueueCollapsesABurstIntoOneDrain(t *testing.T) {
 // clearing the client's mark; a document opened clean and left alone stays
 // silent, proving the hook does not enqueue on its own.
 func TestInspectionEngine_ObservedOpsRecomputeAndClearOnCorrection(t *testing.T) {
-	resetRegistry()
-	engine, es, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here"))
+	engine, es, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here"))
 	clock, notifier := staged(engine)
 
 	engine.CheckAndPush(uuid)
@@ -477,7 +475,7 @@ func TestInspectionEngine_ObservedOpsRecomputeAndClearOnCorrection(t *testing.T)
 
 	// A live op — NOT a direct enqueue call — fixes the typo. The post-apply
 	// hook in notifyBlockUpdated is what must enqueue this.
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
+	if _, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "update-block", Kind: "prose", BlockID: proseA,
 		Attrs: map[string]interface{}{"content": "a hello here"},
 	}); err != nil {
@@ -498,33 +496,32 @@ func TestInspectionEngine_ObservedOpsRecomputeAndClearOnCorrection(t *testing.T)
 
 // Closing the document must drop its queue outright: a timer already armed by an
 // enqueue is canceled rather than left to fire against a shadow and a client
-// that no longer exist. CloseAll (bulk retirement / library switch) is still
-// close, so both paths are pinned by the same assertions.
+// that no longer exist. Stop closes every document, so both are pinned by the
+// same assertions.
 func TestInspectionEngine_CloseVariantsCancelArmedDrains(t *testing.T) {
 	tests := []struct {
 		name  string
-		close func(es *EditorService, uuids []string)
+		close func(es *editorService, uuids []string)
 	}{
 		{
 			name: "Close",
-			close: func(es *EditorService, uuids []string) {
+			close: func(es *editorService, uuids []string) {
 				for _, uuid := range uuids {
 					es.Close(uuid)
 				}
 			},
 		},
 		{
-			name: "CloseAll",
-			close: func(es *EditorService, uuids []string) {
-				es.CloseAll()
+			name: "Stop",
+			close: func(es *editorService, uuids []string) {
+				es.Stop()
 			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetRegistry()
-			engine, _, es, uuids := openInspectedDocs(t, testSpell, 0,
+			engine, _, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0,
 				proseRegion(proseA, "a helllo here"),
 				proseRegion(proseB, "a wolrd here"))
 			clock, notifier := staged(engine)
@@ -561,12 +558,11 @@ func TestInspectionEngine_CloseVariantsCancelArmedDrains(t *testing.T) {
 // Whatever order the two producers were started in, the LAST thing the client
 // hears must be the empty clear.
 func TestInspectionEngine_ADisableDuringADrainStillEndsCleared(t *testing.T) {
-	resetRegistry()
-	engine, _, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here"))
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here"))
 	clock := &fakeClock{}
 	engine.after = clock.after
 	notifier := &recordingNotifier{gate: make(chan struct{})}
-	engine.SetNotifier(notifier)
+	engine.events.Subscribe(notifier)
 
 	engine.CheckAndPush(uuid)
 	if ran := clock.fire(); ran != 1 {
@@ -615,11 +611,10 @@ func TestInspectionEngine_ADisableDuringADrainStillEndsCleared(t *testing.T) {
 // goroutine draining. This drives both at once — run with -race — to prove the
 // mutex actually serializes access rather than just look like it does.
 func TestInspectionEngine_ConcurrentEnqueueAndDrainDoesNotRace(t *testing.T) {
-	resetRegistry()
-	engine, _, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
 	clock := &fakeClock{}
 	engine.after = clock.after
-	engine.SetNotifier(&recordingNotifier{})
+	engine.events.Subscribe(&recordingNotifier{})
 
 	const bursts = 50
 	var wg sync.WaitGroup
@@ -649,14 +644,19 @@ func TestInspectionEngine_ConcurrentEnqueueAndDrainDoesNotRace(t *testing.T) {
 	clock.fire() // whatever the last enqueue armed
 }
 
-// The toggle, both ways. OFF clears every block that carries the feature's marks
-// and stops the queue taking work at all; ON re-checks every open document
-// through the ordinary seed. A flip to the state already held does nothing — no
-// clears, no re-seed — so a client re-stating its position is free.
+// The toggle, both ways, as the page switches it (EditorService.SetWorkspaceFeature). OFF clears
+// every block that carries the feature's marks and stops the queue taking work at all; ON re-checks
+// every open document through the ordinary seed. A flip to the state already held does nothing —
+// no clears, no re-seed — so a client re-stating its position is free. Spelling's switch is kept
+// in the settings, so it outlives the run.
 func TestInspectionEngine_TogglingClearsEverythingAndThenRestoresIt(t *testing.T) {
-	resetRegistry()
-	engine, es, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
+	engine, es, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
 	clock, notifier := staged(engine)
+	settings, err := services.NewStateService(newTestStore(t), "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := workspaceOver(es, func(w *WorkspaceWiring) { w.State, w.Inspection = settings, engine })
 
 	engine.CheckAndPush(uuid)
 	if ran := clock.fire(); ran != 1 {
@@ -665,8 +665,11 @@ func TestInspectionEngine_TogglingClearsEverythingAndThenRestoresIt(t *testing.T
 
 	spell := func(on bool) {
 		t.Helper()
-		if err := engine.SetWorkspaceFeature(domain.FeatureSpellCheck, on, nil); err != nil {
+		if err := ws.SetWorkspaceFeature(domain.FeatureSpellCheck, on, nil); err != nil {
 			t.Fatalf("SetWorkspaceFeature(%v): %v", on, err)
+		}
+		if kept := settings.LoadSettings().SpellcheckEnabled(); kept != on {
+			t.Errorf("after switching spelling %v the setting is %v", on, kept)
 		}
 	}
 
@@ -680,7 +683,7 @@ func TestInspectionEngine_TogglingClearsEverythingAndThenRestoresIt(t *testing.T
 	}
 
 	// With the only feature off the queue takes nothing, so a live op arms no drain.
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
+	if _, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "update-block", Kind: "prose", BlockID: proseB,
 		Attrs: map[string]interface{}{"content": "now a wolrd typo"},
 	}); err != nil {
@@ -712,10 +715,10 @@ func TestInspectionEngine_TogglingClearsEverythingAndThenRestoresIt(t *testing.T
 // reads every class, which is also how it differs from spelling.
 type quoteInspector struct {
 	anyText
-	feature string
+	feature domain.Feature
 }
 
-func (q quoteInspector) Feature() string { return q.feature }
+func (q quoteInspector) Feature() domain.Feature { return q.feature }
 
 func (q quoteInspector) Inspect(segments []domain.TextSegment, parameters map[string]any) []domain.TextMark {
 	term, _ := parameters["term"].(string)
@@ -740,12 +743,11 @@ func (q quoteInspector) Inspect(segments []domain.TextSegment, parameters map[st
 // its own marks: the other's are neither cleared nor re-pushed, because the
 // disable was never about them.
 func TestInspectionEngine_TwoFeaturesDrainTogetherAndClearApart(t *testing.T) {
-	resetRegistry()
-	engine, _, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here"))
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here"))
 	engine.Register(quoteInspector{feature: "quotes"}, ScopeDocument)
 	clock, notifier := staged(engine)
 
-	if err := engine.SetDocumentFeature(uuid, "quotes", true, map[string]any{"term": "here"}); err != nil {
+	if _, err := engine.SetDocumentFeature(uuid, "quotes", true, map[string]any{"term": "here"}); err != nil {
 		t.Fatalf("enable quotes: %v", err)
 	}
 	if ran := clock.fire(); ran != 1 {
@@ -764,7 +766,7 @@ func TestInspectionEngine_TwoFeaturesDrainTogetherAndClearApart(t *testing.T) {
 		t.Errorf("the quotes mark names block %q, want %q — the engine stamps what a producer cannot know", found[0].marks[0].BlockID, proseA)
 	}
 
-	if err := engine.SetDocumentFeature(uuid, "quotes", false, nil); err != nil {
+	if _, err := engine.SetDocumentFeature(uuid, "quotes", false, nil); err != nil {
 		t.Fatalf("disable quotes: %v", err)
 	}
 	if cleared := notifier.forFeature("quotes"); len(cleared) != 2 || len(cleared[1].marks) != 0 {
@@ -779,22 +781,21 @@ func TestInspectionEngine_TwoFeaturesDrainTogetherAndClearApart(t *testing.T) {
 // enablement with different parameters re-runs the feature (a new search term is
 // a new answer); re-stating it with the same ones does nothing at all.
 func TestInspectionEngine_ParametersReachInspectAndReExecuteOnChange(t *testing.T) {
-	resetRegistry()
-	engine, _, uuid := openInspectedDoc(t, proseRegion(proseA, "the cat sat here"))
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "the cat sat here"))
 	engine.Register(quoteInspector{feature: "quotes"}, ScopeDocument)
 	clock, notifier := staged(engine)
 
-	if err := engine.SetDocumentFeature(uuid, "quotes", true, map[string]any{"term": "cat"}); err != nil {
+	if _, err := engine.SetDocumentFeature(uuid, "quotes", true, map[string]any{"term": "cat"}); err != nil {
 		t.Fatalf("enable quotes: %v", err)
 	}
 	clock.fire()
-	if err := engine.SetDocumentFeature(uuid, "quotes", true, map[string]any{"term": "cat"}); err != nil {
+	if _, err := engine.SetDocumentFeature(uuid, "quotes", true, map[string]any{"term": "cat"}); err != nil {
 		t.Fatalf("restate quotes: %v", err)
 	}
 	if ran := clock.fire(); ran != 0 {
 		t.Errorf("re-stating the same parameters ran %d drains, want 0", ran)
 	}
-	if err := engine.SetDocumentFeature(uuid, "quotes", true, map[string]any{"term": "here"}); err != nil {
+	if _, err := engine.SetDocumentFeature(uuid, "quotes", true, map[string]any{"term": "here"}); err != nil {
 		t.Fatalf("re-arm quotes: %v", err)
 	}
 	clock.fire()
@@ -813,8 +814,7 @@ func TestInspectionEngine_ParametersReachInspectAndReExecuteOnChange(t *testing.
 // the channel its scope names, so a workspace-wide answer cannot be given by one
 // document, nor a per-document one by the workspace.
 func TestInspectionEngine_RefusesWhatItCannotServe(t *testing.T) {
-	resetRegistry()
-	engine, _, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here"))
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here"))
 	engine.Register(quoteInspector{feature: "quotes"}, ScopeDocument)
 
 	cases := []struct {
@@ -829,16 +829,16 @@ func TestInspectionEngine_RefusesWhatItCannotServe(t *testing.T) {
 		},
 		{
 			name: "a feature nothing registered, from a document",
-			call: func() error { return engine.SetDocumentFeature(uuid, "nonesuch", true, nil) },
+			call: func() error { return errOf(engine.SetDocumentFeature(uuid, "nonesuch", true, nil)) },
 			want: ErrUnknownFeature,
 		},
 		{
-			name: "a workspace feature switched from a document channel",
-			call: func() error { return engine.SetDocumentFeature(uuid, domain.FeatureSpellCheck, false, nil) },
+			name: "a workspace feature switched as a document's",
+			call: func() error { return errOf(engine.SetDocumentFeature(uuid, domain.FeatureSpellCheck, false, nil)) },
 			want: ErrFeatureScope,
 		},
 		{
-			name: "a document feature switched from the workspace wire",
+			name: "a document feature switched as the workspace's",
 			call: func() error { return engine.SetWorkspaceFeature("quotes", true, nil) },
 			want: ErrFeatureScope,
 		},
@@ -868,12 +868,11 @@ func TestInspectionEngine_RefusesWhatItCannotServe(t *testing.T) {
 // same uuid starts with nothing switched on, and a client that wants its find
 // back re-arms by asking again.
 func TestInspectionEngine_DocumentFeaturesDieWithTheirChannel(t *testing.T) {
-	resetRegistry()
-	engine, es, uuid := openInspectedDoc(t, proseRegion(proseA, "the cat sat helllo here"))
+	engine, es, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "the cat sat helllo here"))
 	engine.Register(quoteInspector{feature: "quotes"}, ScopeDocument)
 	clock, notifier := staged(engine)
 
-	if err := engine.SetDocumentFeature(uuid, "quotes", true, map[string]any{"term": "cat"}); err != nil {
+	if _, err := engine.SetDocumentFeature(uuid, "quotes", true, map[string]any{"term": "cat"}); err != nil {
 		t.Fatalf("enable quotes: %v", err)
 	}
 	clock.fire()
@@ -893,17 +892,42 @@ func TestInspectionEngine_DocumentFeaturesDieWithTheirChannel(t *testing.T) {
 	}
 }
 
+// Marks go out only for the container the page states it shows (Show). Until it states one, as
+// after Start, a check and an edit send nothing; stating it sends the container's marks, and
+// stating it again, as a reloaded page does, sends them anew.
+func TestInspectionEngine_MarksGoOutOnlyOnceThePageDeclaresItsTab(t *testing.T) {
+	engine, _, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0,
+		proseRegion(proseA, "a helllo here"))
+	activate(es, "")
+	clock, notifier := staged(engine)
+
+	engine.CheckAndPush(uuids[0])
+	es.inspect(uuids[0], proseA)
+	if ran := clock.fire(); ran != 0 || len(notifier.forDocument(uuids[0])) != 0 {
+		t.Fatalf("with no tab declared, %d drains ran and %+v was sent", ran, notifier.forDocument(uuids[0]))
+	}
+	for i, step := range []string{"stated", "stated again"} {
+		es.Show(uuids[0])
+		if ran := clock.fire(); ran != 1 {
+			t.Fatalf("the tab %s ran %d drains, want 1", step, ran)
+		}
+		if got := notifier.forDocument(uuids[0]); len(got) != i+1 || got[i].blockID != proseA {
+			t.Errorf("the tab %s: heard %+v, want its marks", step, got)
+		}
+	}
+}
+
 // FOCUS IS A LIFECYCLE TRIGGER. The document the reader turns to is re-checked,
 // so what was switched on while it sat in the background catches up when it is
 // read again. It is ADDITIVE: the open-time seed and the op observer are
 // untouched, and a focus that names nothing asks for nothing.
 func TestInspectionEngine_AFocusChangeRechecksTheFocusedDocument(t *testing.T) {
-	resetRegistry()
-	engine, _, es, uuids := openInspectedDocs(t, testSpell, 0,
+	engine, _, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0,
 		proseRegion(proseA, "a helllo here"),
 		proseRegion(proseB, "a wolrd here"))
 	clock, notifier := staged(engine)
 
+	activate(es, uuids[1])
 	es.SetFocusedDocument(uuids[1])
 	if ran := clock.fire(); ran != 1 {
 		t.Fatalf("a focus change ran %d drains, want the one re-check", ran)
@@ -935,7 +959,7 @@ func TestInspectionEngine_AFocusChangeRechecksTheFocusedDocument(t *testing.T) {
 
 // contentOf is what a block's payload now holds — how a test reads back what a
 // write left behind.
-func contentOf(t *testing.T, es *EditorService, uuid, blockID string) string {
+func contentOf(t *testing.T, es *editorService, uuid, blockID string) string {
 	t.Helper()
 	shadow := es.shadowFor(uuid)
 	if shadow == nil {
@@ -950,7 +974,7 @@ func contentOf(t *testing.T, es *EditorService, uuid, blockID string) string {
 
 // sourceOf is the same read for a kind that keeps its text in a payload attr
 // rather than as content — the shape a read-only bearer takes.
-func sourceOf(t *testing.T, es *EditorService, uuid, blockID string) string {
+func sourceOf(t *testing.T, es *editorService, uuid, blockID string) string {
 	t.Helper()
 	shadow := es.shadowFor(uuid)
 	if shadow == nil {
@@ -967,30 +991,24 @@ func sourceOf(t *testing.T, es *EditorService, uuid, blockID string) string {
 // replaceAllDoc opens a document holding two prose blocks and one read-only
 // text bearer, with the REAL find producer registered document-scoped and
 // already switched on for term. What comes back is the wiring a replace-all
-// arrives into, plus every block replacement the editor echoed.
-func replaceAllDoc(t *testing.T, term string) (*InspectionEngine, *EditorService, string, *[]string) {
+// arrives into.
+func replaceAllDoc(t *testing.T, term string) (*InspectionEngine, *editorService, string) {
 	t.Helper()
-	resetRegistry()
-	block.RegisterProcessor(&sourceTextBearerProcessor{
+	reg := newTestRegistry()
+	reg.Register(&sourceTextBearerProcessor{
 		testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "sourcey"}},
 	})
 	body := proseRegion(proseA, "the cat sat on the mat") + "\n\n" +
 		proseRegion(proseB, "the end") + "\n\n" +
 		"```sourcey\nid: " + probeC + "\nsource: the log\nstatus: COMPLETE\n```"
-	engine, _, es, uuids := openInspectedDocs(t, testSpell, 0, body)
+	engine, _, es, uuids := openInspectedDocs(t, reg, testSpell, 0, body)
 	engine.Register(NewFindInspector(es), ScopeDocument)
 	staged(engine)
 
-	echoed := &[]string{}
-	es.SetLifecycleListener(&mockLifecycleListener{
-		onReplaced: func(_, _, _, newID string, _ map[string]interface{}, _ string) {
-			*echoed = append(*echoed, newID)
-		},
-	})
-	if err := engine.SetDocumentFeature(uuids[0], domain.FeatureFind, true, map[string]any{"term": term}); err != nil {
+	if _, err := engine.SetDocumentFeature(uuids[0], domain.FeatureFind, true, map[string]any{"term": term}); err != nil {
 		t.Fatalf("enable quotes: %v", err)
 	}
-	return engine, es, uuids[0], echoed
+	return engine, es, uuids[0]
 }
 
 // replaceAll is an imperative PARAMETER on the ordinary control frame, and the
@@ -1003,14 +1021,15 @@ func replaceAllDoc(t *testing.T, term string) (*InspectionEngine, *EditorService
 // and skipped here without an error — write participation is the processor's
 // answer, never the feature's.
 //
-// ONE BATCH PER BLOCK is what the echo count proves: two rewritten blocks, two
-// replacements, however many matches each of them held.
+// ONE BATCH PER BLOCK is what the changes returned prove: two rewritten blocks,
+// two replacements, however many matches each of them held.
 func TestInspectionEngine_ReplaceAllRewritesEveryCurrentMatchOnTheRequestPath(t *testing.T) {
-	engine, es, uuid, echoed := replaceAllDoc(t, "the")
+	engine, es, uuid := replaceAllDoc(t, "the")
 
-	if err := engine.SetDocumentFeature(uuid, domain.FeatureFind, true, map[string]any{
+	changes, err := engine.SetDocumentFeature(uuid, domain.FeatureFind, true, map[string]any{
 		"term": "the", "replacement": "a", "replaceAll": true,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("replace all: %v", err)
 	}
 
@@ -1023,8 +1042,14 @@ func TestInspectionEngine_ReplaceAllRewritesEveryCurrentMatchOnTheRequestPath(t 
 	if got := sourceOf(t, es, uuid, probeC); got != "the log" {
 		t.Errorf("the read-only bearer reads %q, want its text untouched", got)
 	}
-	if len(*echoed) != 2 {
-		t.Errorf("the editor echoed %d block replacements, want one per rewritten block", len(*echoed))
+	var replaced []string
+	for _, c := range changes {
+		if c.Kind == ChangeReplaced {
+			replaced = append(replaced, c.Replaces)
+		}
+	}
+	if want := []string{proseA, proseB}; !slices.Equal(replaced, want) {
+		t.Errorf("replace-all returned replacements of %v, want one per rewritten block: %v", replaced, want)
 	}
 }
 
@@ -1033,11 +1058,11 @@ func TestInspectionEngine_ReplaceAllRewritesEveryCurrentMatchOnTheRequestPath(t 
 // being read as a restatement of what is already true — and finds nothing left,
 // which is what makes replace-all idempotent.
 func TestInspectionEngine_ReplaceAllIsConsumedOnReceiptAndIdempotent(t *testing.T) {
-	engine, es, uuid, echoed := replaceAllDoc(t, "the")
+	engine, es, uuid := replaceAllDoc(t, "the")
 	frame := map[string]any{"term": "the", "replacement": "a", "replaceAll": true}
 
-	if err := engine.SetDocumentFeature(uuid, domain.FeatureFind, true, frame); err != nil {
-		t.Fatalf("replace all: %v", err)
+	if changes, err := engine.SetDocumentFeature(uuid, domain.FeatureFind, true, frame); err != nil || len(changes) != 2 {
+		t.Fatalf("replace all: %+v, %v; want the 2 blocks rewritten", changes, err)
 	}
 	held := engine.enabled[featureKey{uuid: uuid, feature: domain.FeatureFind}]
 	if _, kept := held["replaceAll"]; kept {
@@ -1051,14 +1076,15 @@ func TestInspectionEngine_ReplaceAllIsConsumedOnReceiptAndIdempotent(t *testing.
 	}
 
 	before := contentOf(t, es, uuid, proseA)
-	if err := engine.SetDocumentFeature(uuid, domain.FeatureFind, true, frame); err != nil {
+	again, err := engine.SetDocumentFeature(uuid, domain.FeatureFind, true, frame)
+	if err != nil {
 		t.Fatalf("replace all again: %v", err)
 	}
 	if after := contentOf(t, es, uuid, proseA); after != before {
 		t.Errorf("a repeat rewrote %q into %q, want nothing left to find", before, after)
 	}
-	if len(*echoed) != 2 {
-		t.Errorf("the editor echoed %d replacements, want the 2 the first pass made", len(*echoed))
+	if len(again) != 0 {
+		t.Errorf("a repeat returned %+v, want nothing left to rewrite", again)
 	}
 }
 
@@ -1066,9 +1092,9 @@ func TestInspectionEngine_ReplaceAllIsConsumedOnReceiptAndIdempotent(t *testing.
 // replacement that contains the term is not searched again: "the" → "there"
 // replaces each match once instead of growing without end.
 func TestInspectionEngine_ReplaceAllDoesNotCascadeIntoItsOwnReplacement(t *testing.T) {
-	engine, es, uuid, _ := replaceAllDoc(t, "the")
+	engine, es, uuid := replaceAllDoc(t, "the")
 
-	if err := engine.SetDocumentFeature(uuid, domain.FeatureFind, true, map[string]any{
+	if _, err := engine.SetDocumentFeature(uuid, domain.FeatureFind, true, map[string]any{
 		"term": "the", "replacement": "there", "replaceAll": true,
 	}); err != nil {
 		t.Fatalf("replace all: %v", err)
@@ -1111,8 +1137,8 @@ func TestInspectionEngine_ReplaceAllActsOnlyOnAnEnabledSearch(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			engine, es, uuid, _ := replaceAllDoc(t, "the")
-			if err := engine.SetDocumentFeature(uuid, domain.FeatureFind, tc.enabled, tc.parameters); err != nil {
+			engine, es, uuid := replaceAllDoc(t, "the")
+			if _, err := engine.SetDocumentFeature(uuid, domain.FeatureFind, tc.enabled, tc.parameters); err != nil {
 				t.Fatalf("control: %v", err)
 			}
 			if got := contentOf(t, es, uuid, proseA); got != "the cat sat on the mat" {
@@ -1133,7 +1159,7 @@ func TestInspectionEngine_ReplaceAllActsOnlyOnAnEnabledSearch(t *testing.T) {
 // registered per channel, plus the elements of its exchanges by role.
 type inspectedContainer struct {
 	engine    *InspectionEngine
-	es        *EditorService
+	es        *editorService
 	uuid      string
 	questions []string // the question element of each exchange, in order
 	answers   []string // the answer element of each exchange, in order
@@ -1165,14 +1191,11 @@ func openInspected(t *testing.T, asChat bool, lead, tail string, exchanges ...do
 	} else {
 		blocks := append([]domain.SieveBlock{domain.NewSieveBlock(block.KindProse, proseA, map[string]interface{}{"content": lead})}, exchanges...)
 		blocks = append(blocks, domain.NewSieveBlock(block.KindProse, proseB, map[string]interface{}{"content": tail}))
-		body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(blocks)
+		body, err := block.NewDocumentCodec(es.registry).Serialize(blocks)
 		if err != nil {
 			t.Fatalf("Serialize: %v", err)
 		}
-		doc, err := es.documents.New()
-		if err != nil {
-			t.Fatalf("New doc: %v", err)
-		}
+		doc := newBuffer(t, es.documents)
 		doc.SetBody([]byte(body))
 		if doc, err = es.documents.Save(doc); err != nil {
 			t.Fatalf("Save doc: %v", err)
@@ -1182,8 +1205,9 @@ func openInspected(t *testing.T, asChat bool, lead, tail string, exchanges ...do
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	activate(es, uuid)
 	got.uuid = uuid
-	got.engine = NewInspectionEngine(es)
+	got.engine = NewInspectionEngine(es, es.events)
 	got.engine.Register(NewSpellInspector(testSpell, got.engine), ScopeWorkspace)
 	got.engine.Register(NewFindInspector(es), ScopeDocument)
 	if err := got.engine.SetWorkspaceFeature(domain.FeatureSpellCheck, true, nil); err != nil {
@@ -1196,7 +1220,7 @@ func openInspected(t *testing.T, asChat bool, lead, tail string, exchanges ...do
 // find switches find on for the container with term and drains what it seeds.
 func (c inspectedContainer) find(t *testing.T, clock *fakeClock, term string) {
 	t.Helper()
-	if err := c.engine.SetDocumentFeature(c.uuid, domain.FeatureFind, true, map[string]any{findTerm: term}); err != nil {
+	if _, err := c.engine.SetDocumentFeature(c.uuid, domain.FeatureFind, true, map[string]any{findTerm: term}); err != nil {
 		t.Fatalf("enable find: %v", err)
 	}
 	clock.fire()
@@ -1248,7 +1272,7 @@ func TestInspectionEngine_FindDeliversOneWholeResultInReadingOrder(t *testing.T)
 				return
 			}
 			// A deleted block leaves the next result, which arrives unasked.
-			if err := c.es.HandleBlockOp(c.uuid, block.BlockOp{Type: "delete-block", BlockID: proseB}); err != nil {
+			if _, err := c.es.ApplyOp(c.uuid, block.BlockOp{Type: "delete-block", BlockID: proseB}); err != nil {
 				t.Fatalf("delete-block: %v", err)
 			}
 			clock.fire()
@@ -1289,7 +1313,7 @@ func TestInspectionEngine_SpellingRunsOnlyWhereTextCanBeWritten(t *testing.T) {
 // the old one in the next result.
 func TestInspectionEngine_AnAnswerIsReinspectedAsItStreams(t *testing.T) {
 	ex := answeredExchange("the question", "the first answer")
-	ex.Attrs["status"] = block.BlockStatusDispatched
+	ex.Attrs["status"] = string(domain.BlockStatusDispatched)
 	c := openInspected(t, true, "", "", ex)
 	clock, notifier := staged(c.engine)
 	c.find(t, clock, "the")
@@ -1338,25 +1362,28 @@ func TestInspectionEngine_AQueuedElementIsInspectedThroughItsHolder(t *testing.T
 	}
 }
 
-// AbilitiesOf derives a container's abilities from its session's traits and
-// each inspector's declared needs; with no session open there are none.
-func TestInspectionEngine_AbilitiesOfDerivesFromTheSessionsTraits(t *testing.T) {
+// AbilitiesOf derives a container's abilities from its traits and
+// each inspector's declared needs; with nothing open there are none.
+func TestInspectionEngine_AbilitiesOfDerivesFromTheContainersTraits(t *testing.T) {
 	c := openInspected(t, true, "", "", answeredExchange("q", "a"))
 	doc := openInspected(t, false, "lead", "tail")
 	const textNode, otherNode = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b10", "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b11"
 	c.es.mu.Lock()
-	c.es.sessions[textNode] = &heldSession{uuid: textNode, s: &nodeSession{blk: domain.SieveBlock{ID: textNode, Kind: block.KindProse}}, person: true}
-	c.es.sessions[otherNode] = &heldSession{uuid: otherNode, s: &nodeSession{blk: domain.SieveBlock{ID: otherNode, Kind: "no-such-kind"}}, person: true}
+	for uuid, kind := range map[string]string{textNode: block.KindProse, otherNode: "no-such-kind"} {
+		inst := &ContainerInstance{uuid: uuid, shadow: &oneBlock{blk: domain.SieveBlock{ID: uuid, Kind: kind}, registry: c.es.registry}, functions: c.es.forNode}
+		inst.take(personHolder)
+		c.es.instances[uuid] = inst
+	}
 	c.es.mu.Unlock()
 
-	all := func(find, replace, spell bool) map[string]bool {
-		return map[string]bool{domain.FeatureFind: find, domain.AbilityReplace: replace, domain.FeatureSpellCheck: spell}
+	all := func(find, replace, spell bool) map[domain.AbilityWord]bool {
+		return map[domain.AbilityWord]bool{domain.AbilityFind: find, domain.AbilityReplace: replace, domain.AbilitySpellCheck: spell}
 	}
 	for _, tc := range []struct {
 		name   string
 		engine *InspectionEngine
 		uuid   string
-		want   map[string]bool
+		want   map[domain.AbilityWord]bool
 	}{
 		{"a document", doc.engine, doc.uuid, all(true, true, true)},
 		{"a chat", c.engine, c.uuid, all(true, false, false)},
@@ -1381,11 +1408,12 @@ func TestInspectionEngine_FindReadsANotebooksTranscripts(t *testing.T) {
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	engine := NewInspectionEngine(es)
+	activate(es, uuid)
+	engine := NewInspectionEngine(es, es.events)
 	engine.Register(NewSpellInspector(testSpell, engine), ScopeWorkspace)
 	engine.Register(NewFindInspector(es), ScopeDocument)
 	es.SetInspectionEngine(engine)
-	want := map[string]bool{domain.FeatureFind: true, domain.AbilityReplace: false, domain.FeatureSpellCheck: false}
+	want := map[domain.AbilityWord]bool{domain.AbilityFind: true, domain.AbilityReplace: false, domain.AbilitySpellCheck: false}
 	if got := engine.AbilitiesOf(uuid); !reflect.DeepEqual(got, want) {
 		t.Errorf("AbilitiesOf a notebook = %v, want %v", got, want)
 	}
@@ -1402,7 +1430,7 @@ func TestInspectionEngine_FindReadsANotebooksTranscripts(t *testing.T) {
 		clock.fire()
 	}
 	setPages(func(pages []domain.SieveBlock) []domain.SieveBlock {
-		pages[1].Attrs[ink.AttrTranscript] = []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": kept, "content": "read it, read it again"}}}
+		pages[1].Attrs[notebook.AttrTranscript] = []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": kept, "content": "read it, read it again"}}}
 		return pages
 	})
 	if ids, count := lastWhole(t, notifier); strings.Join(ids, ",") != transcribed+","+kept || count != 3 {

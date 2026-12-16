@@ -8,7 +8,7 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 )
 
@@ -32,31 +32,34 @@ func (n citedNodes) Resolve(addr domain.Address) (domain.NodeDescriptor, error) 
 	return domain.NodeDescriptor{}, domain.ErrNodeNotFound
 }
 
-// registerEveryKind registers every kind the composition root registers, so the
+// everyKind is a registry of every kind the composition root registers, so the
 // vocabulary is read over the registry the app runs with, addresses resolving
-// through citedNodes and assets kept in a real store, and returns a document of
-// that store an answer can be held in.
-func registerEveryKind(t *testing.T) (string, *services.AssetService) {
+// through citedNodes and assets kept in a real store; and a document of that
+// store an answer can be held in. pending, when not nil, is registered after
+// them in place of their code kind.
+func everyKind(t *testing.T, pending block.BlockProcessor) (string, *services.AssetService, *block.Registry) {
 	t.Helper()
-	resetRegistry()
-	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	reg := newTestRegistry()
+	ds, fs := newTestDocumentService(t, reg)
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
 	assets := services.NewAssetService(fs, "")
 	svc := block.BlockServices{Nodes: citedNodes{assets: assets}, State: darkState(), Documents: ds, Assets: assets}
-	block.RegisterProcessor(NewDiagramProcessor(svc))
-	block.RegisterProcessor(NewSmartImageProcessor(svc))
-	block.RegisterProcessor(NewSmartCardProcessor(svc))
-	block.RegisterProcessor(NewReferenceProcessor(svc))
-	block.RegisterProcessor(NewWebClipBlockProcessor(svc))
-	block.RegisterProcessor(NewLogProcessor(svc))
-	block.RegisterProcessor(NewCodeBlockProcessor(svc))
-	block.RegisterProcessor(ink.NewInkPageKind())
-	block.RegisterProcessor(NewAIBlockProcessor(svc))
-	t.Cleanup(resetRegistry)
-	return doc.UUID(), assets
+	reg.Register(NewDiagramProcessor(svc))
+	reg.Register(NewSmartImageProcessor(svc))
+	reg.Register(NewSmartCardProcessor(svc))
+	reg.Register(NewReferenceProcessor(svc, reg))
+	reg.Register(NewWebClipBlockProcessor(svc))
+	reg.Register(NewLogProcessor(svc))
+	reg.Register(NewCodeBlockProcessor(svc))
+	reg.Register(notebook.NewInkPageKind(reg))
+	reg.Register(NewAIBlockProcessor(svc, reg))
+	if pending != nil {
+		reg.Register(pending)
+	}
+	return doc.UUID(), assets, reg
 }
 
 // Prose, diagram, image, link card, reference, web clip, log and code are
@@ -65,8 +68,7 @@ func registerEveryKind(t *testing.T) (string, *services.AssetService) {
 // lands; an example built from content is content its kind takes as a paste,
 // and is not acquired here.
 func TestAnswerVocabulary_EveryCardBuildsASettledElement(t *testing.T) {
-	doc, _ := registerEveryKind(t)
-	reg := block.GlobalRegistry()
+	doc, _, reg := everyKind(t, nil)
 
 	var offered []string
 	for _, card := range reg.AnswerCards() {
@@ -74,7 +76,7 @@ func TestAnswerVocabulary_EveryCardBuildsASettledElement(t *testing.T) {
 		if card.Use == "" || len(card.Attrs) == 0 || len(card.Example) == 0 {
 			t.Errorf("%s: a card must say when to use it, its attrs and an example: %+v", card.ContentType, card)
 		}
-		p := block.GetProcessor(strings.TrimPrefix(card.ContentType, "sieve/"))
+		p := reg.Get(strings.TrimPrefix(card.ContentType, "sieve/"))
 		if source, err := p.(block.AnswerKind).AnswerSource(card.Example); err != nil || source.Entries != nil {
 			if err != nil || !p.IsSupportedContent(source.Entries).Has(block.ActionPaste) {
 				t.Errorf("%s: its example is not content its kind pastes: %+v, %v", card.ContentType, source.Entries, err)
@@ -86,7 +88,7 @@ func TestAnswerVocabulary_EveryCardBuildsASettledElement(t *testing.T) {
 			t.Errorf("%s: its own example is refused: %v", card.ContentType, err)
 			continue
 		}
-		if el.Status() == block.BlockStatusPending && block.GetProcessor(el.Kind).DescribeJob(block.JobContext{Block: &el}) == nil {
+		if el.Status() == domain.BlockStatusPending && reg.Get(el.Kind).DescribeJob(block.JobContext{Block: &el}) == nil {
 			t.Errorf("%s: its example builds a PENDING element no job settles: %+v", card.ContentType, el.Attrs)
 		}
 	}
@@ -141,35 +143,35 @@ func TestAnswerVocabulary_BuildsThroughTheKindsProcessor(t *testing.T) {
 		held        map[string][]byte // assets the document holds before the build; "{doc}" in an attr or a wanted attr is its uuid
 	}{
 		{name: "prose", contentType: "sieve/prose", attrs: map[string]any{"content": "**Go** compiles."},
-			wantAttrs: map[string]any{"content": "**Go** compiles.", "status": block.BlockStatusComplete}},
+			wantAttrs: map[string]any{"content": "**Go** compiles.", "status": string(domain.BlockStatusComplete)}},
 		{name: "code: the language is the author's word", contentType: "sieve/code", attrs: map[string]any{"source": "func main() {}", "language": "go"},
-			wantAttrs: map[string]any{"source": "func main() {}", "language": "go", "title": "", "detectionMethod": "manual", "status": block.BlockStatusComplete}},
+			wantAttrs: map[string]any{"source": "func main() {}", "language": "go", "title": "", "detectionMethod": "manual", "status": string(domain.BlockStatusComplete)}},
 		{name: "code: a title rides beside the source", contentType: "sieve/code", attrs: map[string]any{"source": "func main() {}", "language": "go", "title": " main.go "},
-			wantAttrs: map[string]any{"source": "func main() {}", "language": "go", "title": "main.go", "detectionMethod": "manual", "status": block.BlockStatusComplete}},
+			wantAttrs: map[string]any{"source": "func main() {}", "language": "go", "title": "main.go", "detectionMethod": "manual", "status": string(domain.BlockStatusComplete)}},
 		{name: "diagram: Mermaid, drawn", contentType: "sieve/diagram", attrs: map[string]any{"source": "graph TD\n  A --> B"},
-			wantAttrs: map[string]any{"diagramType": "mermaid", "mode": "render", "status": block.BlockStatusComplete}},
+			wantAttrs: map[string]any{"diagramType": "mermaid", "mode": "render", "status": string(domain.BlockStatusComplete)}},
 		{name: "diagram: a title rides beside the source", contentType: "sieve/diagram", attrs: map[string]any{"source": "graph TD\n  A --> B", "title": " Request flow "},
 			wantAttrs: map[string]any{"title": "Request flow", "diagramType": "mermaid", "mode": "render"}},
 		{name: "diagram: PlantUML lands waiting on its render job", contentType: "sieve/diagram", attrs: map[string]any{"source": "A -> B", "diagramType": "plantuml"},
-			wantAttrs: map[string]any{"diagramType": "plantuml", "mode": "render", "status": block.BlockStatusPending}},
+			wantAttrs: map[string]any{"diagramType": "plantuml", "mode": "render", "status": string(domain.BlockStatusPending)}},
 		{name: "diagram: an engine there is none of", contentType: "sieve/diagram", attrs: map[string]any{"source": "A -> B", "diagramType": "graphviz"},
 			wantErr: []string{"sieve/diagram refused", "mermaid or plantuml"}},
 		{name: "log: lands waiting on its parse job", contentType: "sieve/log", attrs: map[string]any{"source": "2026-11-26T10:00:02Z ERROR pool exhausted"},
-			wantAttrs: map[string]any{"source": "2026-11-26T10:00:02Z ERROR pool exhausted", "status": block.BlockStatusPending}},
+			wantAttrs: map[string]any{"source": "2026-11-26T10:00:02Z ERROR pool exhausted", "status": string(domain.BlockStatusPending)}},
 		{name: "link card: lands waiting on its fetch job", contentType: "sieve/smart-card", attrs: map[string]any{"href": "https://go.dev/doc/effective_go"},
-			wantAttrs: map[string]any{"href": "https://go.dev/doc/effective_go", "status": block.BlockStatusPending}},
+			wantAttrs: map[string]any{"href": "https://go.dev/doc/effective_go", "status": string(domain.BlockStatusPending)}},
 		{name: "link card: not a web address", contentType: "sieve/smart-card", attrs: map[string]any{"href": "go.dev"},
 			wantErr: []string{"sieve/smart-card refused", "http or https"}},
 		{name: "web clip: summarised by default, landing waiting on its job", contentType: "sieve/web-clip", attrs: map[string]any{"source": "https://go.dev/blog/go1.22"},
-			wantAttrs: map[string]any{"source": "https://go.dev/blog/go1.22", "mode": "summarise", "status": block.BlockStatusPending}},
+			wantAttrs: map[string]any{"source": "https://go.dev/blog/go1.22", "mode": "summarise", "status": string(domain.BlockStatusPending)}},
 		{name: "web clip: fetched whole", contentType: "sieve/web-clip", attrs: map[string]any{"source": "https://go.dev/blog/go1.22", "mode": "fetch"},
-			wantAttrs: map[string]any{"mode": "fetch", "status": block.BlockStatusPending}},
+			wantAttrs: map[string]any{"mode": "fetch", "status": string(domain.BlockStatusPending)}},
 		{name: "web clip: not a web address", contentType: "sieve/web-clip", attrs: map[string]any{"source": "go.dev"},
 			wantErr: []string{"sieve/web-clip refused", "http or https"}},
 		{name: "web clip: a mode there is none of", contentType: "sieve/web-clip", attrs: map[string]any{"source": "https://go.dev", "mode": "archive"},
 			wantErr: []string{"sieve/web-clip refused", "summarise or fetch"}},
 		{name: "image: downloaded into the note, landing waiting on its describe job", contentType: "sieve/smart-image", attrs: map[string]any{"url": web.URL + "/chart.png"},
-			wantAttrs: map[string]any{"width": "4", "height": "3", "status": block.BlockStatusPending}, wantAsset: "chart.png"},
+			wantAttrs: map[string]any{"width": "4", "height": "3", "status": string(domain.BlockStatusPending)}, wantAsset: "chart.png"},
 		{name: "image: a URL that does not fetch", contentType: "sieve/smart-image", attrs: map[string]any{"url": web.URL + "/gone.png"},
 			wantErr: []string{"sieve/smart-image refused", "download", "404"}},
 		{name: "image: what is there is not an image", contentType: "sieve/smart-image", attrs: map[string]any{"url": web.URL + "/page.png"},
@@ -179,7 +181,7 @@ func TestAnswerVocabulary_BuildsThroughTheKindsProcessor(t *testing.T) {
 		{name: "image: not a web address", contentType: "sieve/smart-image", attrs: map[string]any{"url": "chart.png"},
 			wantErr: []string{"sieve/smart-image refused", "http or https"}},
 		{name: "image: an asset the note holds is placed, not copied", contentType: "sieve/smart-image", attrs: map[string]any{"url": "sieve://{doc}/chart.png"},
-			held: map[string][]byte{"chart.png": chart}, wantAttrs: map[string]any{"status": block.BlockStatusPending}, wantAsset: "chart.png"},
+			held: map[string][]byte{"chart.png": chart}, wantAttrs: map[string]any{"status": string(domain.BlockStatusPending)}, wantAsset: "chart.png"},
 		{name: "image: an asset that is no image", contentType: "sieve/smart-image", attrs: map[string]any{"url": "sieve://{doc}/report.pdf"},
 			held: map[string][]byte{"report.pdf": []byte("%PDF-1.7\n")}, wantErr: []string{"sieve/smart-image refused", "not an image", "sieve/reference"}},
 		{name: "image: an asset the note does not hold", contentType: "sieve/smart-image", attrs: map[string]any{"url": "sieve://{doc}/missing.png"},
@@ -228,7 +230,11 @@ func TestAnswerVocabulary_BuildsThroughTheKindsProcessor(t *testing.T) {
 			wantErr: []string{"sieve/code refused", "no job"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc, assets := registerEveryKind(t)
+			var pending block.BlockProcessor
+			if tc.pending {
+				pending = pendingCode{NewCodeBlockProcessor(block.BlockServices{})}
+			}
+			doc, assets, reg := everyKind(t, pending)
 			for key, data := range tc.held {
 				if _, err := assets.Save(doc, key, data); err != nil {
 					t.Fatalf("hold %s: %v", key, err)
@@ -241,14 +247,11 @@ func TestAnswerVocabulary_BuildsThroughTheKindsProcessor(t *testing.T) {
 					}
 				}
 			}
-			if tc.pending {
-				block.RegisterProcessor(pendingCode{NewCodeBlockProcessor(block.BlockServices{})})
-			}
 			container := doc
 			if tc.noDocument {
 				container = ""
 			}
-			el, err := block.GlobalRegistry().BuildAnswerElement(container, tc.contentType, tc.attrs)
+			el, err := reg.BuildAnswerElement(container, tc.contentType, tc.attrs)
 			if tc.wantErr != nil {
 				if err == nil {
 					t.Fatalf("built %+v, want a refusal", el.Attrs)

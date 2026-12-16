@@ -22,6 +22,7 @@ import { LineGutter } from './line-gutter.js'
 import { AdvancedHeaderProvider, badgeEl, HeaderBar } from './header-bar.js'
 import { registerBlockRenderer } from './block-kinds.js'
 import { TextHighlights } from './text-highlights.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {{ id?: string, source?: string, parsedAssetRef?: string, resolvedAssetUrl?: string, logFormatName?: string, logFormatRegex?: string, status?: string, mode?: string, filter?: string, disabledCols?: string, hideNoise?: boolean }} LogAttrs */
 /** @typedef {{ key: string, name: string }} LogColumn */
@@ -382,7 +383,7 @@ export class LogRenderer extends BlockRenderer {
   #loadAsset(attrs) {
     if (!this.#tableContainer) return
     if (!attrs.parsedAssetRef) return
-    if (attrs.status === 'PENDING' || attrs.status === 'DISPATCHED') {
+    if (attrs.status === BlockStatus.BlockStatusPending || attrs.status === BlockStatus.BlockStatusDispatched) {
       this.#tableContainer.innerHTML = '<div class="log-block__table-msg">Processing logs...</div>'
       return
     }

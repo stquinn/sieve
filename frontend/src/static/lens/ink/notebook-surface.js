@@ -29,9 +29,9 @@
 // first, and a step forward from a mark not on screen shows that mark.
 
 import { AbstractSurface, SurfaceEvent, SurfaceIntent } from '../abstract-surface.js'
-import { InkFeed } from '../../contract/ink-container-provider.js'
+import { InkChange } from '../../generated/bindings/sieve/sieve/notebook/models.js'
 import { SieveBlock } from '../../contract/sieve-block.js'
-import { FIND_FEATURE } from '../../contract/container-update-listener.js'
+import { Feature } from '../../generated/bindings/sieve/sieve/domain/models.js'
 import { DrawnBlocks } from '../../renderers/drawn-blocks.js'
 import { InkPageRenderer } from '../../renderers/ink-page-renderer.js'
 import { InkSheet } from '../../renderers/ink-sheet.js'
@@ -184,7 +184,7 @@ export class NotebookSurface extends AbstractSurface {
   /** @type {import('../../contract/ink-container-provider.js').InkPagePort|null} handed to each page's renderer */ #inkPages
   /** @type {DrawnBlocks} what the page shown drew, by block id */ #drawn = new DrawnBlocks()
   /** @type {MarkDelivery} the find result, delivered to #drawn, and the reader's place in it */
-  #find = new MarkDelivery(this.#drawn, FIND_FEATURE, { bring: (blockId) => this.#bring(blockId) })
+  #find = new MarkDelivery(this.#drawn, Feature.FeatureFind, { bring: (blockId) => this.#bring(blockId) })
 
   /** @type {string} the mode shown, one of Mode */ #mode
   /** @type {boolean} between mount and unmount */ #mounted = false
@@ -199,6 +199,7 @@ export class NotebookSurface extends AbstractSurface {
   /** @type {boolean} whether the note is a diary */ #diary = false
 
   /** @type {string|null} the page the reader is on */ #shown = null
+  /** @type {import('../../contract/lens-host.js').LensHost|null} */ #lensHost = null
   /** @type {InkPageRenderer|null} the renderer of the page shown */ #page = null
   /** @type {boolean} whether a page, or the note's having none, has been shown */ #painted = false
   /** @type {Set<string>} pages with ink not seen since it arrived */ #unseen = new Set()
@@ -218,9 +219,11 @@ export class NotebookSurface extends AbstractSurface {
    *   from mount to unmount
    * @param {NotebookSurfaceHost} host
    * @param {{mode?: string, view?: ReaderView|null, transcribes?: boolean,
-   *   inkPages?: import('../../contract/ink-container-provider.js').InkPagePort|null}} [options]
+   *   inkPages?: import('../../contract/ink-container-provider.js').InkPagePort|null,
+   *   lensHost?: import('../../contract/lens-host.js').LensHost|null}} [options]
    *   the mode shown first, where an earlier surface over the note left the
    *   reader, whether its pages may be transcribed, and the host's InkPagePort
+   *   and LensHost, handed to each page's renderer
    */
   constructor(provider, host, options = {}) {
     super()
@@ -229,6 +232,7 @@ export class NotebookSurface extends AbstractSurface {
     this.#mode = options.mode === NotebookSurface.Mode.TRANSCRIPT ? NotebookSurface.Mode.TRANSCRIPT : NotebookSurface.Mode.PAGE
     this.#transcribes = options.transcribes === true
     this.#inkPages = options.inkPages || null
+    this.#lensHost = options.lensHost || null
     rendererStyles.register(NotebookSurface)
     const view = options.view || null
     this.#scale = view && NotebookSurface.#isScale(view.scale) ? view.scale : NotebookSurface.Scale.PAGE
@@ -291,7 +295,7 @@ export class NotebookSurface extends AbstractSurface {
    * @override @param {string} feature
    * @param {Readonly<import('../../contract/container-update-listener.js').MarkResult>} result */
   setMarkResult(feature, result) {
-    if (feature === FIND_FEATURE) this.#find.setResult(result)
+    if (feature === Feature.FeatureFind) this.#find.setResult(result)
   }
 
   /** @override @returns {{current: number, total: number}} */
@@ -590,21 +594,21 @@ export class NotebookSurface extends AbstractSurface {
    */
   onFeed(event) {
     if (!this.#mounted) return
-    switch (event.type) {
-      case InkFeed.STROKE_ADDED:
-      case InkFeed.STROKE_REMOVED:
-        this.#heard(event.seq, event.type === InkFeed.STROKE_ADDED ? [event.stroke] : [])
+    switch (event.change) {
+      case InkChange.InkStrokeAdded:
+      case InkChange.InkStrokeRemoved:
+        this.#heard(event.seq, event.change === InkChange.InkStrokeAdded ? [event.stroke] : [])
         if (event.pageId !== this.#shown) {
           this.#unseen.add(event.pageId)
           this.#toolbarChanged()
         }
         break
-      case InkFeed.LIVE_PAGE:
+      case InkChange.InkLivePage:
         this.#livePage = event.live ? event.pageId : null
         this.#liveView = event.live && event.view ? event.view : null
         this.#toolbarChanged()
         break
-      case InkFeed.LOG_RESTARTED:
+      case InkChange.InkLogRestarted:
         this.#unseen.clear()
         this.#heardSeq = 0
         if (this.#shown !== null) break
@@ -870,6 +874,7 @@ export class NotebookSurface extends AbstractSurface {
       readOnly: !this.#transcribes,
       drawnBlocks: this.#drawn,
       inkPages: this.#inkPages,
+      lensHost: this.#lensHost,
       mode: this.#rendererMode(),
       wholeSurface: true,
       scale: this.#scale,
@@ -939,7 +944,7 @@ export class NotebookSurface extends AbstractSurface {
       if (!syncing || ask !== this.#syncAsk || !this.#mounted) return
       this.#emptyNotice.hidden = true
       this.#syncing.element.hidden = false
-    }, (err) => console.warn('[ink] whether the note is syncing could not be asked', err))
+    })
   }
 
   /** Shows what the mode shows: the page's renderer, or with no page the empty notice. */

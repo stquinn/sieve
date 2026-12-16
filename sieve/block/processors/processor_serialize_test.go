@@ -12,16 +12,14 @@ import (
 // blocks and asks EACH flavour to serialize itself — no `if KindProse`, no free
 // serializer functions. Prose owns its markers; structured kinds share the fence.
 func TestSerialize_IsProcessorOwned_NoKindSwitch(t *testing.T) {
-	resetRegistry() // restores the built-in prose flavour
-	block.RegisterProcessor(NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor("code") })
+	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	blocks := []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "Hello **world**."}},
 		{ID: "co-1", Kind: "code", Attrs: map[string]interface{}{"id": "co-1", "source": "x = 1"}},
 	}
 
-	got, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(blocks)
+	got, err := block.NewDocumentCodec(reg).Serialize(blocks)
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
 	}
@@ -41,9 +39,7 @@ func TestSerialize_IsProcessorOwned_NoKindSwitch(t *testing.T) {
 // (processor-owned) spine must parse back via the PRODUCTION codec to the same
 // blocks — a real defect in the codec actually fails here.
 func TestSerialize_RoundTripsThroughProductionParser(t *testing.T) {
-	resetRegistry() // restores the built-in prose flavour
-	block.RegisterProcessor(NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { resetRegistry() })
+	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	blocks := []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "Intro **prose**."}},
@@ -51,11 +47,11 @@ func TestSerialize_RoundTripsThroughProductionParser(t *testing.T) {
 		{ID: "pr-2", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "Tail."}},
 	}
 
-	md, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(blocks) // production serialize (processor-owned)
+	md, err := block.NewDocumentCodec(reg).Serialize(blocks) // production serialize (processor-owned)
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
 	}
-	back, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md) // production parse — the real thing
+	back, err := block.NewDocumentCodec(reg).Deserialize(md) // production parse — the real thing
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -77,7 +73,7 @@ func TestSerialize_RoundTripsThroughProductionParser(t *testing.T) {
 // ProseProcessor owns prose serialization directly — the delimiters live ON the
 // flavour, not in the spine.
 func TestProseProcessor_Serialize_InjectsHandleDelimiters(t *testing.T) {
-	p := &ProseProcessor{}
+	p := NewProseProcessor(newTestRegistry())
 	got, err := p.Serialize(domain.SieveBlock{
 		ID:      "pr-aaaa",
 		Kind:    block.KindProse,
@@ -96,7 +92,7 @@ func TestProseProcessor_Serialize_InjectsHandleDelimiters(t *testing.T) {
 // Prose extract seam: Transform turns entries (e.g. an AI block's table) into a
 // prose block's content — so "extract into the document as prose" has a path.
 func TestProseProcessor_Transform_ExtractsEntriesToContent(t *testing.T) {
-	p := &ProseProcessor{}
+	p := NewProseProcessor(newTestRegistry())
 	attrs := p.Transform([]block.ContentEntry{
 		{MIMEType: "text/markdown", Content: "| a | b |\n|---|---|\n| 1 | 2 |"},
 	}, "uuid", "pr-1", block.ActionExtract)

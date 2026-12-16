@@ -1,19 +1,20 @@
 // @ts-check
 // The client's follower model of ONE container.
 //
-// It is a FOLD over the wire shapes that already exist: the load answer is the
-// initial state, and the document channel's render-backs and the workspace's
-// `container-updated` maintain it. There is no
-// serialized-container frame and deliberately no optimistic apply path — Go
-// leads, this follows, and an intent shows up here only as the effect Go echoed
-// back.
+// It is a FOLD: the editor's load answer is the initial state, and what is
+// folded after it is what Go says changed — the changes a page call returns,
+// the block a job changed, the marks inspection found, and the workspace's
+// `container-updated`. There is deliberately no optimistic apply path: Go
+// leads, this follows, and an intent shows up here only as the change Go
+// reported.
 //
 // Reads hand out frozen deep COPIES. That is not defensiveness about callers: the
 // same contract has to survive being served across a process boundary later,
 // where a reference is not a thing that can be returned.
 
 import { ContractViolation } from '../contract/sieve-block.js'
-import { DocumentFrame } from '../generated/protocol.js'
+import { ChangeKind } from '../generated/bindings/sieve/sieve/editor/models.js'
+import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /**
  * One child of the container, as JSON-shaped data.
@@ -59,29 +60,26 @@ import { DocumentFrame } from '../generated/protocol.js'
  */
 
 /**
- * The load answer this model seeds from — `load-content` / `wysiwyg-content` read
- * as data.
+ * The load answer this model seeds from: the editor's `Content` read as data.
  *
  * @typedef {object} ContainerContent
  * @property {string} [uuid]  empty when Go found nothing, which seeds an empty container
  * @property {string} [name]  what the container is called; absent from an answer that does not say, which leaves the name held
  * @property {Array<{id?: string, kind?: string, attrs?: Record<string, any>}>} [blocks]
- * @property {Record<string, boolean>} [abilities]  what can be done with the container's text, by ability word; absent leaves what is held
+ * @property {{[word in import('../generated/bindings/sieve/sieve/domain/models.js').AbilityWord]?: boolean}} [abilities]  what can be done with the container's text, by ability word; absent leaves what is held
  * @property {Record<string, string>} [meta]  the container's whole .meta, as strings; absent from an answer that does not say, which leaves the .meta held
  */
 
 /**
  * What a container is, whole, as the workspace's `container-updated` tells it.
- *
- * @typedef {object} ContainerUpdate
- * @property {string} uuid  the container
- * @property {string} kind  its own noun: note | buffer | chat | digital-note
- * @property {string} name  what it is called now; '' when it has no name
- * @property {Record<string, string>} [meta]  its whole .meta, as strings; absent from a frame that carries none
- * @property {string} change  what changed about it, a `ContainerChange` word: what a listener filters on, never where its state is read
- * @property {boolean} edited  true while the session holding it open has content no save has written
- * @property {boolean} [created]  true on the write that made the container; absent otherwise
+ * @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').ContainerUpdated} ContainerUpdate
  */
+
+/** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').Change} BlockChange */
+/** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').BlockChanged} BlockChanged */
+/** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').Marks} MarksFound */
+/** @typedef {import('../generated/bindings/sieve/sieve/block/models.js').FrontendBlock} ServedBlock */
+/** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').Content} ServedContent */
 
 // A block arriving without a kind is a WYSIWYG block, and the surface's own
 // default for one is 'code'. Two independent defaults for the same absent field
@@ -106,6 +104,10 @@ export class ContainerModel {
    *  KEYED BY FEATURE FIRST: two producers reading the same block are two
    *  independent answers, and each replaces only its own. */
   #marks = new Map()
+  /** @type {Map<string, Readonly<BlockChanged>>} the id of a block this model
+   *  does not hold → the latest change to it no page call made, folded when the
+   *  block arrives (applyBlockChanged). */
+  #waiting = new Map()
   /** @type {Set<ContainerUpdateListener>} */ #listeners = new Set()
 
   /**
@@ -113,10 +115,10 @@ export class ContainerModel {
    * @param {string} [kind]  the container's kind as a DATA word, the noun the server states ('note', 'chat', 'digital-note', or for a node served as its one block that block's kind, …);
    *   affordances read it, nothing subclasses on it
    */
-  constructor(uuid, kind = 'note') {
+  constructor(uuid, kind = ContainerKind.KindNote) {
     if (!uuid) throw new ContractViolation('ContainerModel: uuid is required')
     this.#uuid = uuid
-    this.#kind = kind || 'note'
+    this.#kind = kind || ContainerKind.KindNote
   }
 
   /** @returns {string} */
@@ -202,7 +204,9 @@ export class ContainerModel {
 
   /** Seeds the whole container from a load answer — a RESET, not a merge. The
    *  answer is the complete truth at that moment, so it is the one inbound shape
-   *  that can retire a child this model still holds without naming it.
+   *  that can retire a child this model still holds without naming it. A change
+   *  waiting for a block the answer holds is folded after it; every other one
+   *  waiting is dropped.
    *  @param {ContainerContent} content */
   applyLoad(content) {
     const c = content || {}
@@ -225,22 +229,73 @@ export class ContainerModel {
     if (c.abilities && typeof c.abilities === 'object') this.#abilities = Object.freeze({ ...c.abilities })
     if (c.meta && typeof c.meta === 'object') this.#meta = this.#metaOf(c.meta)
     this.#emit(order, true)
+    const waiting = this.#waiting
+    this.#waiting = new Map()
+    for (const [id, changed] of waiting) {
+      if (this.#nodes.has(id)) this.applyBlockChanged(changed)
+    }
+  }
+
+  /** Seeds the whole container from the editor's Content, as applyLoad does
+   *  from a load answer: its container's uuid, name and .meta, its blocks and
+   *  its abilities.
+   *  @param {Readonly<ServedContent>} content */
+  applyContent(content) {
+    const container = content.container
+    this.applyLoad({
+      uuid: container ? container.uuid : undefined,
+      name: container ? container.name : undefined,
+      meta: container ? container.meta : undefined,
+      blocks: content.blocks,
+      abilities: content.abilities,
+    })
   }
 
   /**
-   * Folds one document-channel render-back. Frames this model does not claim are
-   * dropped in silence — it shares its channel with acks, mode replies and the
-   * ping watchdog. A frame's ORIGIN is not read here and not carried out.
-   * @param {Record<string, any>} frame
+   * Folds one change a page call made. Each change is its own cue, as each
+   * would be had another view made it. A change of a kind this model does not
+   * know changes nothing.
+   * @param {Readonly<BlockChange>} change
    */
-  applyFrame(frame) {
-    const f = frame || {}
-    if (f.type === DocumentFrame.INSERT_BLOCK) this.#applyInsert(f)
-    else if (f.type === DocumentFrame.REPLACE_BLOCK) this.#applyReplace(f)
-    else if (f.type === DocumentFrame.BLOCK_ATTRS_UPDATED) this.#applyAttrs(f)
-    else if (f.type === DocumentFrame.REMOVE_BLOCK) this.#applyRemove(f)
-    else if (f.type === DocumentFrame.ORDER_CHANGED) this.#applyOrderChanged(f)
-    else if (f.type === DocumentFrame.TEXT_MARKS) this.#applyMarks(f)
+  applyChange(change) {
+    const c = change || /** @type {BlockChange} */ ({ kind: '' })
+    const block = c.block
+    switch (c.kind) {
+      case ChangeKind.ChangeInserted:
+        if (block) this.#applyInsert(block, c.index, c.markdown)
+        break
+      case ChangeKind.ChangeUpdated:
+        if (block) this.#applyUpdate(block)
+        break
+      case ChangeKind.ChangeReplaced:
+        if (block) this.#applyReplace(c.replaces || block.id, block)
+        break
+      case ChangeKind.ChangeRemoved:
+        this.#applyRemove(c.id || '')
+        break
+      case ChangeKind.ChangeOrder:
+        this.#applyOrderChanged(c.order)
+        break
+    }
+  }
+
+  /**
+   * Folds a change to one block no page call made. A block in a slot of its own
+   * is updated; one in the slot of `replaces` replaces it. A change to a block
+   * this model does not hold yet (the block, or the one it replaces) waits for
+   * it, the latest per block replacing any earlier, and is folded when the
+   * block arrives by a page call's change or a load; a block removed takes what
+   * waited for it with it.
+   * @param {Readonly<BlockChanged>} changed
+   */
+  applyBlockChanged(changed) {
+    const block = changed && changed.block
+    if (!block || !block.id) return
+    const awaited = changed.replaces || block.id
+    if (!this.#nodes.has(awaited)) { this.#waiting.set(awaited, changed); return }
+    this.#waiting.delete(awaited)
+    if (changed.replaces) this.#applyReplace(changed.replaces, block)
+    else this.#applyUpdate(block)
   }
 
   /** Takes a workspace `container-updated` for this container, what it is
@@ -269,24 +324,22 @@ export class ContainerModel {
   }
 
   /**
-   * Folds one feature's `text-marks` frame. A COMPLETE frame is the feature's
-   * whole result and replaces everything held for it, in the order it came: a
-   * block held before and absent now is cleared. Any other frame replaces what
-   * is held for the blocks it names, and nothing else. Each block whose marks
-   * the frame touched is handed to `onMarksChanged`, then the feature's result
-   * as it now stands to `onMarkResult`. Marks are not folded into the block: a
-   * mark is a reading OF a block, it never travels back.
-   * @param {Record<string, any>} f
+   * Folds one feature's marks. A COMPLETE result replaces everything held for
+   * the feature, in the order it came: a block held before and absent now is
+   * cleared. Any other replaces what is held for the blocks it names, and
+   * nothing else. Each block whose marks it touched is handed to
+   * `onMarksChanged`, then the feature's result as it now stands to
+   * `onMarkResult`. Marks are not folded into the block: a mark is a reading OF
+   * a block, it never travels back.
+   * @param {Readonly<MarksFound>} f
    */
-  #applyMarks(f) {
-    if (!f.feature) return
+  applyMarks(f) {
+    if (!f || !f.feature) return
     /** @type {Array<{blockId: string, marks: ReadonlyArray<Readonly<SieveTextMark>>}>} */
     const named = []
     for (const b of Array.isArray(f.blocks) ? f.blocks : []) {
       if (!b || !b.blockId) continue
-      /** @type {SieveTextMark[]} */
-      const cloned = structuredClone(b.marks || [])
-      named.push({ blockId: b.blockId, marks: this.#deepFreeze(cloned) })
+      named.push({ blockId: b.blockId, marks: this.#deepFreeze(b.marks || []) })
     }
     const before = this.#marks.get(f.feature) || new Map()
     const held = f.complete ? new Map() : new Map(before)
@@ -337,77 +390,83 @@ export class ContainerModel {
     }
   }
 
-  /** @param {Record<string, any>} f */
-  #applyInsert(f) {
-    if (!f.id) return
-    const node = this.#node(f.id, f.kind, f.attrs, f.markdown)
-    const known = this.#order.indexOf(f.id) >= 0
-    this.#nodes.set(f.id, node)
-    if (!known) this.#order.splice(this.#positionFor(f.index), 0, f.id)
-    this.#emit([f.id], !known)
+  /** An id the container already holds takes the kind and attrs `block`
+   *  carries, in its own slot.
+   *  @param {ServedBlock} block @param {number|undefined} index @param {string|undefined} markdown */
+  #applyInsert(block, index, markdown) {
+    if (!block.id) return
+    const node = this.#node(block.id, block.kind, block.attrs, markdown)
+    const known = this.#order.indexOf(block.id) >= 0
+    this.#nodes.set(block.id, node)
+    if (!known) this.#order.splice(this.#positionFor(index), 0, block.id)
+    this.#emit([block.id], !known)
+    this.#applyWaiting(block.id)
+  }
+
+  /** A block whose attrs changed, stated whole; one this container does not
+   *  hold changes nothing. @param {ServedBlock} block */
+  #applyUpdate(block) {
+    const prior = block.id ? this.#nodes.get(block.id) : undefined
+    if (!prior) return
+    this.#nodes.set(block.id, this.#node(block.id, block.kind || prior.kind, block.attrs))
+    this.#emit([block.id], false)
   }
 
   /**
-   * Installs a block the host REWROTE, in the slot the old one held. The node is
-   * taken WHOLE — this frame is not a patch — so the cue names it replaced and a
-   * lens holding its own copy of that block's content takes this one.
-   *
-   * The ids may be the same block (a transform, a text edit Go executed) or two
-   * (a transform that minted a fresh identity), and only the second retires an
-   * id: whatever still has to ROUTE for it is the transport's business.
-   * @param {Record<string, any>} f
+   * Installs a block the host REWROTE, in the slot `oldId` held. The node is
+   * taken WHOLE, so the cue names it replaced and a lens holding its own copy of
+   * that block's content takes this one. The ids are the same block (a text edit
+   * Go executed) or two (a transform that minted a fresh identity), and only the
+   * second retires an id.
+   * @param {string} oldId @param {ServedBlock} block
    */
-  #applyReplace(f) {
-    if (!f.newId) return
-    const node = this.#node(f.newId, f.newKind, f.attrs)
-    this.#nodes.set(f.newId, node)
-    if (f.newId === f.oldId) { this.#emit([f.newId], false, [f.newId]); return }
+  #applyReplace(oldId, block) {
+    if (!block.id) return
+    const node = this.#node(block.id, block.kind, block.attrs)
+    this.#nodes.set(block.id, node)
+    if (block.id === oldId) { this.#emit([block.id], false, [block.id]); return }
 
-    const at = f.oldId ? this.#order.indexOf(f.oldId) : -1
-    if (at >= 0) this.#order[at] = f.newId
-    else this.#order.push(f.newId)
-    if (f.oldId) { this.#nodes.delete(f.oldId); this.#forgetMarks(f.oldId) }
-    this.#emit(f.oldId ? [f.oldId, f.newId] : [f.newId], true, [f.newId])
+    const at = oldId ? this.#order.indexOf(oldId) : -1
+    if (at >= 0) this.#order[at] = block.id
+    else this.#order.push(block.id)
+    if (oldId) { this.#nodes.delete(oldId); this.#forgetMarks(oldId); this.#waiting.delete(oldId) }
+    this.#emit(oldId ? [oldId, block.id] : [block.id], true, [block.id])
+    this.#applyWaiting(block.id)
   }
 
-  /** An update of a block this container holds merges into its node; one naming
-   *  any other id, the container's own uuid included, changes nothing.
-   *  @param {Record<string, any>} f */
-  #applyAttrs(f) {
-    const prior = f.id ? this.#nodes.get(f.id) : undefined
-    if (!prior) return // an id this container never held has no kind to author under
-    // MERGE, though Go documents this frame's attrs as the full bag: a partial bag
-    // must not silently erase the keys it omits, and a full one makes the merge an
-    // identity anyway.
-    this.#nodes.set(f.id, this.#node(f.id, prior.kind, Object.assign({}, prior.attrs, f.attrs)))
-    this.#emit([f.id], false)
+  /** Folds the change waiting for block `id`, which has just arrived.
+   *  @param {string} id */
+  #applyWaiting(id) {
+    const changed = this.#waiting.get(id)
+    if (changed) this.applyBlockChanged(changed)
   }
 
-  /** @param {Record<string, any>} f */
-  #applyRemove(f) {
-    if (!f.id || !this.#nodes.has(f.id)) return // an id this container never held has nothing to retire
-    const at = this.#order.indexOf(f.id)
+  /** @param {string} id */
+  #applyRemove(id) {
+    this.#waiting.delete(id)
+    if (!id || !this.#nodes.has(id)) return // an id this container never held has nothing to retire
+    const at = this.#order.indexOf(id)
     if (at >= 0) this.#order.splice(at, 1)
-    this.#nodes.delete(f.id)
-    this.#forgetMarks(f.id)
-    this.#emit([f.id], at >= 0)
+    this.#nodes.delete(id)
+    this.#forgetMarks(id)
+    this.#emit([id], at >= 0)
   }
 
   /**
    * Installs the container's complete new child order. A name this model has no
    * node for is dropped: it is a position that cannot be painted, and the next
-   * load answer repairs it. Ids it does NOT name are left alone — a block leaves
-   * by remove-block, and Go echoes only permutations of what the container holds.
-   * @param {Record<string, any>} f
+   * load answer repairs it. Ids it does NOT name are left alone: a block leaves
+   * by its removal, and Go states only permutations of what the container holds.
+   * @param {ReadonlyArray<string>|undefined} order
    */
-  #applyOrderChanged(f) {
-    if (!Array.isArray(f.order)) return
-    this.#order = f.order.filter((id) => this.#nodes.has(id))
+  #applyOrderChanged(order) {
+    if (!Array.isArray(order)) return
+    this.#order = order.filter((id) => this.#nodes.has(id))
     this.#emit([], true)
   }
 
   /**
-   * Authors a node from wire parts. `id` is stamped into the attrs bag as well as
+   * Authors a node from the parts Go served. `id` is stamped into the attrs bag as well as
    * the field, because the bag is what a renderer and the fenced serializer read a
    * block's identity out of. The bag is CLONED, so the model owns every byte of
    * its state, and the clone refuses a non-serializable attr at the door — this
@@ -425,7 +484,7 @@ export class ContainerModel {
     return this.#deepFreeze(node)
   }
 
-  /** The insertion slot for a wire index; -1 and anything past the end both mean
+  /** The insertion slot for an index Go named; -1 and anything past the end both mean
    *  "at the end". @param {number} index @returns {number} */
   #positionFor(index) {
     const end = this.#order.length

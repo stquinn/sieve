@@ -95,7 +95,7 @@ const (
 )
 
 // Task is one kind of AI job. Name keys its timeout override, its log lines and
-// its stored addendum; DisplayName is what the Prompts dialog shows.
+// its stored addendum; DisplayName is what the task is listed as.
 type Task struct {
 	Name        string
 	DisplayName string

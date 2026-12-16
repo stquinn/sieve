@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -12,7 +13,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -168,11 +169,12 @@ func labelled(labels map[string]assetLabel) assetIndex {
 // a child holds is the child's: labelled from it and held by it, not by the
 // block holding the child.
 func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewWebClipBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry()
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
+	reg.Register(processors.NewSmartImageProcessor(block.BlockServices{}))
+	reg.Register(processors.NewDiagramProcessor(block.BlockServices{}))
+	reg.Register(processors.NewReferenceProcessor(block.BlockServices{}, reg))
+	reg.Register(processors.NewWebClipBlockProcessor(block.BlockServices{}))
 
 	const doc = "0194820a-0000-7d34-8000-00000000d0c1"
 	const other = "0194820a-0000-7d34-8000-00000000d0c2"
@@ -184,11 +186,11 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 		"```reference\nid: ref-blk-2\nuri: sieve://" + other + "/foreign.pdf\ncache:\n  title: Foreign\n```\n\n" +
 		"```ai-block\nid: ab-blk-1\nstatus: COMPLETE\nsummary: The exchange\nanswer:\n  - kind: smart-image\n    attrs:\n" +
 		"      id: img-child-1\n      src: sieve://" + doc + "/child.png\n      title: Child Chart\n```\n"
-	blocks, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(docBody)
+	blocks, err := block.NewDocumentCodec(reg).Deserialize(docBody)
 	if err != nil {
 		t.Fatalf("Deserialize: %v", err)
 	}
-	idx := (&MetaHandler{}).indexBlocks(doc, blocks)
+	idx := (&MetaHandler{ServiceProvider: &sieve.ServiceProvider{Registry: reg}}).indexBlocks(doc, blocks)
 	for _, tc := range []struct {
 		key, name, detail string
 	}{
@@ -248,21 +250,20 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	rig := newContainerRig(t, fs, 0)
+	rig := newContainerRig(t, fs, 0, nil, nil)
 	ds, es := rig.ds, rig.es
 	assets := services.NewAssetService(fs, "")
-	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewWebClipBlockProcessor(block.BlockServices{}))
-	announced := 0
+	rig.registry.Register(processors.NewSmartImageProcessor(block.BlockServices{}))
+	rig.registry.Register(processors.NewWebClipBlockProcessor(block.BlockServices{}))
+	heard := &heardEvents{}
 	r := chi.NewRouter()
 	(&MetaHandler{
-		ServiceProvider:   &sieve.ServiceProvider{Documents: ds, Assets: assets, Editor: es},
-		EmitAssetsChanged: func() { announced++ },
+		ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es, Events: services.NewEventBus(heard)},
 	}).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	uuid := doc.UUID()
 	for _, key := range []string{"held.png", "page-suzuka.html", "café.png", "placed.png"} {
 		if _, err := assets.Save(uuid, key, []byte{0x89, 0x50, 0x4E, 0x47}); err != nil {
@@ -282,15 +283,16 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 	}
 	var sharing []string
 	for range 2 {
-		id, _, err := es.CreateBlock(uuid, "smart-image", map[string]interface{}{"src": "sieve://" + uuid + "/placed.png", "summary": "s"}, block.AppendIndex)
+		placed, err := es.ApplyOp(uuid, block.BlockOp{Type: block.OpCreateBlock, Kind: "smart-image",
+			Attrs: map[string]interface{}{"src": "sieve://" + uuid + "/placed.png", "summary": "s"}})
 		if err != nil {
 			t.Fatalf("place: %v", err)
 		}
-		sharing = append(sharing, id)
+		sharing = append(sharing, placed.Changes[0].Block.ID)
 	}
 	removeBlock := func(id string) func(t *testing.T) {
 		return func(t *testing.T) {
-			if err := es.HandleBlockOp(uuid, block.BlockOp{Type: "delete-block", BlockID: id}); err != nil {
+			if _, err := es.ApplyOp(uuid, block.BlockOp{Type: "delete-block", BlockID: id}); err != nil {
 				t.Fatalf("delete block: %v", err)
 			}
 		}
@@ -314,7 +316,6 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 			if tc.first != nil {
 				tc.first(t)
 			}
-			before := announced
 			status, body := do(t, http.MethodDelete, srv.URL+"/api/document/"+uuid+"/asset/"+tc.key, "", "")
 			if status != tc.wantStatus {
 				t.Fatalf("status = %d (%s), want %d", status, body, tc.wantStatus)
@@ -324,8 +325,8 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 			if gone := err != nil; gone != tc.wantGone && key != "missing.png" {
 				t.Errorf("asset gone = %v, want %v", gone, tc.wantGone)
 			}
-			if wantAnnounce := tc.wantGone; (announced > before) != wantAnnounce {
-				t.Errorf("announced = %v, want %v", announced > before, wantAnnounce)
+			if announced := slices.Contains(heard.drain(), any(viewEvent("assets"))); announced != tc.wantGone {
+				t.Errorf("announced = %v, want %v", announced, tc.wantGone)
 			}
 		})
 	}
@@ -340,26 +341,26 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	rig := newContainerRig(t, fs, 0)
+	rig := newContainerRig(t, fs, 0, nil, nil)
 	ds, es, notebooks := rig.ds, rig.es, rig.notebooks
-	block.RegisterProcessor(ink.NewInkPageKind())
+	rig.registry.Register(notebook.NewInkPageKind(rig.registry))
 	assets := services.NewAssetService(fs, "")
-	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Documents: ds, Assets: assets, Editor: es}, EmitAssetsChanged: func() {}}
+	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es, Events: rig.events}}
 	r := chi.NewRouter()
 	h.RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 
 	const page = "019a0000-0000-7000-8000-000000000011"
-	nb := newStoredNotebook(t, notebooks, nil)
+	nb := newStoredNotebook(t, fs, notebooks, nil)
 	uuid := nb.UUID()
 	image := domain.NewLeafAddress(uuid, "page-1.png").String()
 	if _, err := notebooks.Update(uuid, func(n *domain.Notebook) {
-		n.Rebuild([]domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page, ink.AttrPageImage: image}}})
+		n.Rebuild([]domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page, notebook.AttrPageImage: image}}})
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{ink.StrokesKey, "page-1.png", "unused.png"} {
+	for _, key := range []string{notebook.StrokesKey, "page-1.png", "unused.png"} {
 		if _, err := assets.Save(uuid, key, []byte{0x89, 0x50, 0x4E, 0x47}); err != nil {
 			t.Fatalf("seed %s: %v", key, err)
 		}
@@ -380,7 +381,7 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 				t.Errorf("the %s notebook's %s in use %v, holder %q; want in use %v and no holder", state, v.FileName, v.InUse, v.HolderID, want)
 			}
 		}
-		for _, key := range []string{ink.StrokesKey, "page-1.png"} {
+		for _, key := range []string{notebook.StrokesKey, "page-1.png"} {
 			if status, body := do(t, http.MethodDelete, srv.URL+"/api/document/"+uuid+"/asset/"+key, "", ""); status != http.StatusConflict {
 				t.Errorf("deleting the %s notebook's %s: %d %s, want 409", state, key, status, body)
 			}

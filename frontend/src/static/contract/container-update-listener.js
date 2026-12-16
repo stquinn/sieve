@@ -35,15 +35,7 @@
  * in its own reading and DROPS the mark where that does not resolve — a mark is
  * derived from text that has since moved on, and staleness is its absence.
  *
- * @typedef {object} SieveTextMark
- * @property {string} locator      which part of the block's payload the mark came from; opaque — only the block's own processor reads it
- * @property {string} quote        the exact text flagged; the anchor, not a label
- * @property {number} occurrence   0-based index among identical quotes in the same part
- * @property {string} grain        how the occurrence is counted — `word` among identical word runs, `literal` among non-overlapping literal matches; declared at the mint, never inferred
- * @property {number} start        offset hint into the block's stored form
- * @property {number} end          offset hint, exclusive
- * @property {string} class        the kind of language the text is — prose, code, label, caption, key
- * @property {ReadonlyArray<string>} suggestions   replacements offered for the quote, best first; never absent, often empty
+ * @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').TextMark} SieveTextMark
  */
 
 /**
@@ -68,27 +60,25 @@
  * implement it — and `subscribe` cues it for every (feature, block) the host
  * already holds marks for, the way it cues `onChanged` with the whole container.
  *
- * `onMarkResult` follows the `onMarksChanged` calls a `text-marks` frame
- * causes: one feature's whole result as the host now holds it, the blocks with
+ * `onMarkResult` follows the `onMarksChanged` calls one telling of a feature's
+ * marks causes: one feature's whole result as the host now holds it, the blocks with
  * marks in the host's reading order and the count of their marks. The count and
  * the order are the host's; a lens works out neither. It is optional too, and
  * `subscribe` cues it for every feature the host holds marks for.
  *
- * @typedef {object} BlockMarks
- * @property {string} blockId  a top-level block or a child of one
- * @property {ReadonlyArray<Readonly<SieveTextMark>>} marks
+ * A block's marks: `blockId` is a top-level block or a child of one.
+ * @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').BlockMarks} BlockMarks
  *
  * @typedef {object} MarkResult
  * @property {number} count  how many marks the blocks hold
  * @property {ReadonlyArray<Readonly<BlockMarks>>} blocks  in reading order
  *
+ * @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').Feature} Feature
+ *
  * @typedef {object} ContainerUpdateListener
  * @property {(change: Readonly<ContainerChange>) => void} onChanged
- * @property {((feature: string, blockId: string, marks: ReadonlyArray<Readonly<SieveTextMark>>) => void)} [onMarksChanged]
- * @property {((feature: string, result: Readonly<MarkResult>) => void)} [onMarkResult]
+ * @property {((feature: Feature, blockId: string, marks: ReadonlyArray<Readonly<SieveTextMark>>) => void)} [onMarksChanged]
+ * @property {((feature: Feature, result: Readonly<MarkResult>) => void)} [onMarkResult]
  */
 
-/** The feature whose result a lens walks with its find verbs. The word is the
- *  wire's `Feature.FIND`; a lens may not import the generated wire module, and
- *  mark-delivery.test.js pins the two together. */
-export const FIND_FEATURE = 'find'
+export {}

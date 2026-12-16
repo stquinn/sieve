@@ -15,26 +15,37 @@ import (
 	"sieve/store/filestore"
 )
 
-func newTestDocumentService(t *testing.T) (*services.DocumentService, *filestore.FileStore) {
+// newTestRegistry is the registry a test reads blocks through: prose, the
+// terminal kind every document parses into, and then processors, registered in
+// order.
+func newTestRegistry(processors ...block.BlockProcessor) *block.Registry {
+	r := block.NewRegistry()
+	r.Register(NewProseProcessor(r))
+	for _, p := range processors {
+		r.Register(p)
+	}
+	return r
+}
+
+// shadowHolding is a document with no uuid holding blocks, read through
+// registry.
+func shadowHolding(registry *block.Registry, blocks []domain.SieveBlock) *block.ShadowDocument {
+	s := block.NewShadow("", "", block.NewDocumentCodec(registry), 0, nil)
+	s.Blocks = blocks
+	return s
+}
+
+func newTestDocumentService(t *testing.T, registry *block.Registry) (*services.DocumentService, *filestore.FileStore) {
 	t.Helper()
 	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry), nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
 	return ds, fs
-}
-
-// resetRegistry clears the global processor registry and re-registers the
-// built-in prose terminal — the production baseline a codec test starts from.
-// (block.ResetRegistry only clears; prose lives here in processors, so the
-// restore must too.)
-func resetRegistry() {
-	block.ResetRegistry()
-	block.RegisterProcessor(&ProseProcessor{})
 }
 
 // blockIDOfKind returns the id of the first block of the given kind in the open
@@ -89,6 +100,7 @@ func documentHeader(doc string) string {
 // recordingRunner is a CLI runner that runs nothing: it keeps the last run it is
 // handed and answers it with a fixed final message.
 type recordingRunner struct {
+	ai.CLIRunner
 	mu   sync.Mutex
 	last ai.Run
 }
@@ -111,8 +123,8 @@ func (r *recordingRunner) lastRun() ai.Run {
 // whose CLI runs are kept by the runner it returns and never executed.
 func newRecordedAI(t *testing.T) (*ai.AIService, *recordingRunner) {
 	t.Helper()
-	ds, fs := newTestDocumentService(t)
-	state, err := services.NewStateService(fs, "", nil)
+	ds, fs := newTestDocumentService(t, newTestRegistry())
+	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}

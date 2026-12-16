@@ -3,7 +3,7 @@ package processors
 import "testing"
 
 func TestProseProcessor_Shapes(t *testing.T) {
-	shapes := (&ProseProcessor{}).Shapes()
+	shapes := (NewProseProcessor(newTestRegistry())).Shapes()
 	if len(shapes) != 1 {
 		t.Fatalf("prose has no aliases: want 1 shape, got %d: %+v", len(shapes), shapes)
 	}

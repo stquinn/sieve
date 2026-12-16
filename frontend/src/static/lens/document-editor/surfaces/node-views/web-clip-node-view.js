@@ -11,6 +11,9 @@ import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.j
 import { labelForAction } from '../../../../renderers/action-label.js'
 import { REGION } from '../../../../renderers/block-renderer.js'
 import { WebClipRenderer } from '../../../../renderers/web-clip-renderer.js'
+import { SieveIcons } from '../../../../base/icons.js'
+import { Action } from '../../../../generated/bindings/sieve/sieve/block/models.js'
+import { BlockStatus } from '../../../../generated/bindings/sieve/sieve/domain/models.js'
 
 ;(function () {
   'use strict'
@@ -30,7 +33,7 @@ import { WebClipRenderer } from '../../../../renderers/web-clip-renderer.js'
 
   var WebClipNodeView = {
 
-    getIcon: function() { return window.SieveIcons && window.SieveIcons.externalLink },
+    getIcon: function() { return SieveIcons.externalLink },
     getFriendlyName: function(node) { return 'Web Clip' },
 
     // The title and the body (the fetched or summarised article) are rendered by
@@ -53,8 +56,8 @@ import { WebClipRenderer } from '../../../../renderers/web-clip-renderer.js'
     // choice to offer and takes the framework's own item.
     getExtractionMenuItems: function(sourceNode, entries, defaultAction, opts) {
       if ((entries || []).some(function (e) { return e && e.mimeType === 'sieve/web-clip' })) return null
-      var IC = window.SieveIcons || {}
-      var action = (opts && opts.operation) || 'extract'
+      var IC = SieveIcons
+      var action = (opts && opts.operation) || Action.ActionExtract
       // sourceKind is deliberately not passed: labelForAction's source-sensitive
       // cases are all prose-TARGET ones, and the target here is always web-clip.
       var verb = labelForAction(action, WebClipNodeView.getFriendlyName(), { kind: 'web-clip' })
@@ -197,8 +200,8 @@ import { WebClipRenderer } from '../../../../renderers/web-clip-renderer.js'
     },
 
     buildContextMenuItems: function ({ node }) {
-      var status = node.attrs.status || 'PENDING'
-      var isComplete = status === 'COMPLETE'
+      var status = node.attrs.status || BlockStatus.BlockStatusPending
+      var isComplete = status === BlockStatus.BlockStatusComplete
 
       var domain = ''
       try { domain = new URL(node.attrs.source || '').hostname } catch (_) { domain = node.attrs.source || '' }

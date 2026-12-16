@@ -1,43 +1,48 @@
 // @ts-check
-// save-states.js — SaveStates: whether each container is edited, as the
-// workspace wire last said. Every `container-updated` frame says it for the
-// container it names, whatever the frame was sent for, so what is held here is
-// replaced by each frame and never worked out from a sequence of them.
+// save-states.js — SaveStates: whether each document is edited (dirty), as the
+// app last said. A document says it (`document:save-state`) each time it
+// changes, so what is held here is replaced by each saying and never worked
+// out from a sequence of them. No other container is ever edited.
 
-import { InvalidationService } from './invalidation-service.js'
+import * as AppEvent from '../generated/bindings/events/index.js'
 
 export class SaveStates {
-  /** @type {Map<string, boolean>} uuid → whether a save is owed the container, for every container a frame has named */
+  /** @type {Map<string, boolean>} uuid → whether a save is owed the container, for every container the editor has named */
   #edited = new Map()
   /** @type {Set<(uuid: string) => void>} */
   #listeners = new Set()
 
-  /** @param {EventTarget} [target]  where the workspace's events are published; `document` in the app */
-  constructor(target = document) {
-    target.addEventListener('sieve:container-updated', (e) => {
-      const detail = /** @type {CustomEvent} */ (e).detail
-      if (detail?.uuid) this.#set(String(detail.uuid), detail.edited === true)
+  /** @param {Pick<import('./desktop-bridge.js').DesktopBridge, 'on'>} events what the desktop app tells the page */
+  constructor(events) {
+    events.on(AppEvent.DocumentSaveState, (said) => {
+      if (said?.uuid) this.#set(String(said.uuid), said.dirty === true)
     })
-    target.addEventListener('sieve:container-deleted', (e) => {
-      const uuid = /** @type {CustomEvent} */ (e).detail?.uuid
+    events.on(AppEvent.ContainerDeleted, (deleted) => {
+      const uuid = deleted?.uuid
       if (uuid && this.#edited.delete(uuid)) this.#notify(uuid)
-    })
-    // What was said before the socket came up may no longer hold. The server
-    // names every edited container again on connect, so nothing said is
-    // nothing edited.
-    target.addEventListener(InvalidationService.CONTAINERS_RESYNC, () => {
-      const uuids = [...this.#edited.keys()]
-      this.#edited.clear()
-      for (const uuid of uuids) this.#notify(uuid)
     })
   }
 
   /**
-   * Whether a save is owed container uuid: undefined when no frame has said.
+   * Whether a save is owed container uuid: true while a lens over it holds an
+   * edit it has not handed over (`held`), else what the app last said, and
+   * undefined when it has said nothing.
    * @param {string} uuid
+   * @param {boolean} [held] whether a lens over the container holds an edit
    * @returns {boolean|undefined}
    */
-  edited(uuid) { return this.#edited.get(uuid) }
+  edited(uuid, held = false) { return held ? true : this.#edited.get(uuid) }
+
+  /**
+   * Forgets everything the app said: what was said before the page listens may
+   * no longer hold, and once it listens the app names every edited container
+   * again.
+   */
+  forgetAll() {
+    const uuids = [...this.#edited.keys()]
+    this.#edited.clear()
+    for (const uuid of uuids) this.#notify(uuid)
+  }
 
   /**
    * Registers a listener called with the uuid of each container whose answer

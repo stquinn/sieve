@@ -7,27 +7,14 @@ import (
 	"testing"
 )
 
-// fakeRegistry lets us exercise the codec dispatch with a controlled processor set.
-type fakeRegistry struct {
-	byKind  map[string]block.BlockProcessor
-	ordered []block.BlockProcessor
-}
-
-func (f fakeRegistry) Get(kind string) block.BlockProcessor             { return f.byKind[kind] }
-func (f fakeRegistry) Ordered() []block.BlockProcessor                  { return f.ordered }
-func (fakeRegistry) SearchTexts([]domain.SieveBlock) []domain.BlockText { return nil }
-
-func newFakeRegistry() fakeRegistry {
-	prose := &ProseProcessor{}
-	code := NewCodeBlockProcessor(block.BlockServices{})
-	return fakeRegistry{
-		byKind:  map[string]block.BlockProcessor{block.KindProse: prose, "code": code},
-		ordered: []block.BlockProcessor{code, prose}, // structured first, prose terminal
-	}
+// codeRegistry is prose and code: the codec's dispatch over a controlled
+// processor set.
+func codeRegistry() *block.Registry {
+	return newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 }
 
 func TestDocumentCodec_DeserializeStructuredAndProse(t *testing.T) {
-	c := block.NewDocumentCodec(newFakeRegistry())
+	c := block.NewDocumentCodec(codeRegistry())
 	md := "intro prose\n\n```code\nid: co-1\nsource: x\n```\n\ntrailing prose"
 	blocks, err := c.Deserialize(md)
 	if err != nil {
@@ -51,7 +38,7 @@ func TestDocumentCodec_DeserializeStructuredAndProse(t *testing.T) {
 // prose's id-carrier before native prose ids (D-r.7); prose now carries the id
 // directly, so the anchor is redundant and reads as plain id-bearing prose.
 func TestDocumentCodec_LegacyBlockAnchorUpgradesToProse(t *testing.T) {
-	c := block.NewDocumentCodec(newFakeRegistry())
+	c := block.NewDocumentCodec(codeRegistry())
 	md := "[!block] id=\"blk-1\"\n\nHello world.\n\n[!block-end]"
 	blocks, err := c.Deserialize(md)
 	if err != nil {
@@ -76,7 +63,7 @@ func TestDocumentCodec_LegacyBlockAnchorUpgradesToProse(t *testing.T) {
 // separate prose regions that cannot pair. The inner block survives as itself;
 // the orphaned delimiter lines are stripped, never leaking as literal prose.
 func TestDocumentCodec_LegacyAnchorWrappingStructuredBlockStrips(t *testing.T) {
-	c := block.NewDocumentCodec(newFakeRegistry())
+	c := block.NewDocumentCodec(codeRegistry())
 	md := "[!block] id=\"blk-1\"\n\n```code\nid: co-1\nsource: x\n```\n\n[!block-end]"
 	blocks, err := c.Deserialize(md)
 	if err != nil {
@@ -100,7 +87,7 @@ func TestDocumentCodec_LegacyAnchorWrappingStructuredBlockStrips(t *testing.T) {
 }
 
 func TestDocumentCodec_UnclaimedFenceCoalescesIntoProse(t *testing.T) {
-	c := block.NewDocumentCodec(newFakeRegistry())
+	c := block.NewDocumentCodec(codeRegistry())
 	// ```python is unclaimed → it must stay as ONE prose block with its neighbours.
 	md := "before\n```python\nprint(1)\n```\nafter"
 	blocks, err := c.Deserialize(md)
@@ -122,7 +109,7 @@ func TestDocumentCodec_UnclaimedFenceCoalescesIntoProse(t *testing.T) {
 // of that is one prose block, byte for byte — the editor's markdown parse is what
 // splits a region into nodes, and Go must not anticipate it.
 func TestDocumentCodec_ComplexHTMLTableStaysOneProseBlock(t *testing.T) {
-	c := block.NewDocumentCodec(newFakeRegistry())
+	c := block.NewDocumentCodec(codeRegistry())
 	body := "<table>\n<tr><th>\n\nRequest\n\n</th></tr>\n<tr><td>\n\n```json\n{\"id\": 1}\n```\n\n</td></tr>\n</table>"
 	md := "<!--s:pr-1-->\n" + body + "\n<!--/s:pr-1-->"
 	blocks, err := c.Deserialize(md)
@@ -175,7 +162,7 @@ func TestFencedDeserializer_DeserializeBuildsOneBlock(t *testing.T) {
 }
 
 func TestDocumentCodec_AllProse(t *testing.T) {
-	c := block.NewDocumentCodec(newFakeRegistry())
+	c := block.NewDocumentCodec(codeRegistry())
 	md := "just a paragraph\n\nand another"
 	blocks, err := c.Deserialize(md)
 	if err != nil {
@@ -192,7 +179,7 @@ func TestDocumentCodec_AllProse(t *testing.T) {
 }
 
 func TestDocumentCodec_OnlyStructuredNoSpuriousProse(t *testing.T) {
-	c := block.NewDocumentCodec(newFakeRegistry())
+	c := block.NewDocumentCodec(codeRegistry())
 	md := "```code\nid: co-1\nsource: x\n```"
 	blocks, err := c.Deserialize(md)
 	if err != nil {
@@ -210,7 +197,7 @@ func TestDocumentCodec_OnlyStructuredNoSpuriousProse(t *testing.T) {
 }
 
 func TestDocumentCodec_BackToBackStructured(t *testing.T) {
-	c := block.NewDocumentCodec(newFakeRegistry())
+	c := block.NewDocumentCodec(codeRegistry())
 	md := "```code\nid: co-1\nsource: a\n```\n\n```code\nid: co-2\nsource: b\n```"
 	blocks, err := c.Deserialize(md)
 	if err != nil {
@@ -228,13 +215,7 @@ func TestDocumentCodec_BackToBackStructured(t *testing.T) {
 }
 
 func TestDocumentCodec_RoundTrip(t *testing.T) {
-	// Register the "code" processor in the global registry so GlobalRegistry()
-	// can accept code regions during Deserialize. ProseProcessor self-registers
-	// via init(), so KindProse is always present.
-	block.RegisterProcessor(NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor("code") })
-
-	c := block.NewDocumentCodec(block.GlobalRegistry()) // REAL registry — production path
+	c := block.NewDocumentCodec(codeRegistry())
 	original := []domain.SieveBlock{
 		(ProseProcessor{}).newProseBlock("pr-1", "An intro paragraph."),
 		domain.NewSieveBlock("code", "co-1", map[string]interface{}{"id": "co-1", "source": "x := 1"}),
@@ -277,7 +258,7 @@ func TestDocumentCodec_RoundTrip(t *testing.T) {
 // registers a processor is claimed and becomes structured automatically.
 func TestDocumentCodec_ProcessorlessFenceCoalescesToProse(t *testing.T) {
 	// newFakeRegistry registers only code + prose; "mystery" has no processor.
-	c := block.NewDocumentCodec(newFakeRegistry())
+	c := block.NewDocumentCodec(codeRegistry())
 	md := "```mystery\nfoo: bar\nbaz: 1\n```"
 	blocks, err := c.Deserialize(md)
 	if err != nil {
@@ -303,7 +284,7 @@ func TestDocumentCodec_ProcessorlessFenceCoalescesToProse(t *testing.T) {
 // TestDocumentCodec_UnclaimedFenceCoalescesIntoProse covers a minimal case;
 // this test exercises the three-segment (before + fence + after) variant.
 func TestDocumentCodec_PlainLanguageFenceStaysProse(t *testing.T) {
-	c := block.NewDocumentCodec(newFakeRegistry())
+	c := block.NewDocumentCodec(codeRegistry())
 	md := "text\n\n```python\nprint(1)\n```\n\nmore"
 	blocks, err := c.Deserialize(md)
 	if err != nil {
@@ -325,19 +306,6 @@ func TestDocumentCodec_PlainLanguageFenceStaysProse(t *testing.T) {
 	}
 }
 
-func TestGlobalRegistry_GetAndOrdered(t *testing.T) {
-	reg := block.GlobalRegistry()
-	if reg.Get(block.KindProse) == nil {
-		t.Fatal("prose must always be resolvable")
-	}
-	if reg.Get("definitely-not-a-kind") != nil {
-		t.Error("unknown kind must resolve to nil")
-	}
-	if len(reg.Ordered()) == 0 {
-		t.Error("Ordered must return the registered processors")
-	}
-}
-
 // TestDocumentCodec_SlideMarkerProseSpan pins that a slide marker is prose: a
 // `<!-- SLIDE MARKER -->` span survives the trip byte for byte, keeps its own
 // block, and is never read as a `<!--s:` handle — written by the editor as its
@@ -346,7 +314,7 @@ func TestGlobalRegistry_GetAndOrdered(t *testing.T) {
 // parse it as a block (top-level, or a child of a multi-node prose block), and the
 // written form is stable from the first save.
 func TestDocumentCodec_SlideMarkerProseSpan(t *testing.T) {
-	c := block.NewDocumentCodec(newFakeRegistry())
+	c := block.NewDocumentCodec(codeRegistry())
 	const marker = "<!-- SLIDE MARKER -->"
 	original := []domain.SieveBlock{
 		(ProseProcessor{}).newProseBlock("pr-1", "# Title"),

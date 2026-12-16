@@ -86,11 +86,22 @@ type NodeClaimer interface {
 // holds coordinates as opaque strings and asks for one of these, leaving the
 // scheme, the pin rule and the container/leaf split decided in Go.
 type OpenTarget struct {
-	URI     string // the address it was derived from
-	UUID    string // the container to open
-	BlockID string // the block to reveal inside it; empty for a whole container
-	Kind    string // the container's own noun: "note", "buffer", a block kind
-	Title   string
+	URI     string `json:"uri"`     // the address it was derived from
+	UUID    string `json:"uuid"`    // the container to open
+	BlockID string `json:"blockId"` // the block to reveal inside it; empty for a whole container
+	Kind    string `json:"kind"`    // the container's own noun: "note", "buffer", a block kind
+	Title   string `json:"title"`
+}
+
+// Opened is what came of the desktop opening an address. Tab is the id of the
+// tab opened, now the session's active one, when the address named a container,
+// or a leaf inside one; "" when the address was handed to the system (a web page
+// to the browser, an asset's file to its handler). Leaf is the block uuid or
+// alias, as the address spelled it, for the container's lens to reveal; "" for
+// the whole container.
+type Opened struct {
+	Tab  string `json:"tab"`
+	Leaf string `json:"leaf"`
 }
 
 // Candidate is one hit of a search, and the one hit type every consumer reads:

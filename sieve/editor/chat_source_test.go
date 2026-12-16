@@ -11,14 +11,13 @@ import (
 )
 
 func TestChatSource_SearchAndResolve(t *testing.T) {
-	chats, notebooks, ds, _ := newTestChats(t)
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	source := NewChatSource(chats)
+	reg := newTestRegistry()
+	chats, notebooks, ds, _ := newTestChats(t, reg)
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
+	source := NewChatSource(chats, reg)
 
-	c, err := chats.Create("")
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	c := newChat(t, chats)
+	var err error
 	first, second := answeredExchange("What is a chat?", "A list."), answeredExchange("And an exchange?", "One turn.")
 	c.SetExchanges([]domain.SieveBlock{first, second})
 	if c, err = chats.Save(c); err != nil {
@@ -91,17 +90,14 @@ func TestChatSource_SearchAndResolve(t *testing.T) {
 		t.Errorf("Search by a keyword = %+v, want the chat with its summary", hits)
 	}
 
-	doc, err := ds.New()
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	notebook, err := notebooks.Create(func(string) map[string]string { return nil })
-	if err != nil {
-		t.Fatalf("Create notebook: %v", err)
-	}
+	notebook := notebooks.add(t, func(string) map[string]string { return nil })
 	for name, uri := range map[string]string{
 		"a document":    "sieve://" + doc.UUID(),
-		"a notebook":    "sieve://" + notebook.UUID(),
+		"a notebook":    "sieve://" + notebook,
 		"nothing":       "sieve://" + testMissingUUID,
 		"a pinned chat": "sieve://" + uuid + "?version=1",
 		"unknown leaf":  "sieve://" + uuid + "/no-such-leaf",

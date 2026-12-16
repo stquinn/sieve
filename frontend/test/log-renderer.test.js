@@ -7,7 +7,8 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { LogRenderer } from '../src/static/renderers/log-renderer.js'
 import { SieveBlock, MODE } from '../src/static/contract/sieve-block.js'
-import { providerRig } from './helpers/service-rig.js'
+import { providerRig, settle } from './helpers/service-rig.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('log', payload) }
@@ -124,20 +125,22 @@ describe('LogRenderer (bare-page DoD)', () => {
     expect(() => renderer.destroy()).not.toThrow()
   })
 
-  it('setMode and toggleColumn map to this kind\'s wire patches through a real ContainerTransport', () => {
-    const { provider, sock } = providerRig({ blocks: [{ id: 'lg-test', kind: 'log' }] })
+  it('setMode and toggleColumn map to this kind\'s patches, through the real host data plane', async () => {
+    const { provider, services, bound } = providerRig({ blocks: [{ id: 'lg-test', kind: 'log' }] })
 
-    const renderer = new LogRenderer(blk({ id: 'lg-test', source: 'x', mode: 'raw' }), provider)
+    const renderer = new LogRenderer(blk({ id: 'lg-test', source: 'x', mode: 'raw' }), provider, undefined, { lensHost: new FakeLensHost({ editor: bound.editor }) })
     renderer.render()
 
     renderer.setMode(MODE.EDIT)     // already raw — faithful no-op (old header guard)
-    expect(sock.sentOfType('block-op')).toEqual([])
+    await settle()
+    expect(services.editor.ApplyOp).not.toHaveBeenCalled()
 
-    renderer.setMode(MODE.RENDER)   // MODE enum → this kind's wire string, privately
+    renderer.setMode(MODE.RENDER)   // MODE enum → this kind's attr word, privately
     renderer.toggleColumn('level')  // disabledCols encoding stays renderer-private
-    expect(sock.sentOfType('block-op')).toEqual([
-      { type: 'block-op', uuid: 'doc-1', opId: expect.stringMatching(/^op-\d+$/), op: { type: 'update-block', blockId: 'lg-test', kind: 'log', attrs: { mode: 'explore' } } },
-      { type: 'block-op', uuid: 'doc-1', opId: expect.stringMatching(/^op-\d+$/), op: { type: 'update-block', blockId: 'lg-test', kind: 'log', attrs: { disabledCols: 'level' } } },
+    await settle()
+    expect(services.editor.ApplyOp.mock.calls).toEqual([
+      ['doc-1', { type: 'update-block', blockId: 'lg-test', kind: 'log', attrs: { mode: 'explore' } }],
+      ['doc-1', { type: 'update-block', blockId: 'lg-test', kind: 'log', attrs: { disabledCols: 'level' } }],
     ])
   })
 

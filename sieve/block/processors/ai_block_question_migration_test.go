@@ -22,7 +22,7 @@ const (
 func migrationTree(ref, blockType, response string) []domain.SieveBlock {
 	ask := domain.NewSieveBlock("ai-block", migrationAskID, map[string]interface{}{
 		"id": migrationAskID, "ref": ref, "type": blockType,
-		"status": block.BlockStatusComplete, "question": migrationQuestion, "response": response,
+		"status": string(domain.BlockStatusComplete), "question": migrationQuestion, "response": response,
 	})
 	ask.SetAttachments(domain.Attachments{{URI: authURI, Title: "Auth Design"}})
 	return []domain.SieveBlock{
@@ -37,7 +37,7 @@ func migrationTree(ref, blockType, response string) []domain.SieveBlock {
 // halves of a comparison are read through the same view.
 func migrationDocView(t *testing.T, blocks []domain.SieveBlock) block.DocView {
 	t.Helper()
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(newTestRegistry())
 	body, err := codec.Serialize([]domain.SieveBlock{
 		domain.NewSieveBlock(block.KindProse, migrationProseID, map[string]interface{}{"content": "seed"}),
 	})
@@ -117,14 +117,13 @@ var migrationCases = []migrationCase{
 // Converting a question into elements must not move the prompt: the record read
 // as a list assembles the three slots the flat attrs assembled, byte for byte.
 func TestAIBlock_MigratedQuestionAssemblesTheSamePrompt(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	for _, tc := range migrationCases {
 		t.Run(tc.name, func(t *testing.T) {
-			migrated, changed := block.AIBlockMigrator{}.Migrate(migrationTree(tc.ref, tc.blockType, ""), migrationDocUUID)
+			migrated, changed := block.NewAIBlockMigrator(reg).Migrate(migrationTree(tc.ref, tc.blockType, ""), migrationDocUUID)
 			if !changed {
 				t.Fatal("the legacy record was not converted")
 			}
@@ -161,18 +160,17 @@ func TestAIBlock_MigratedQuestionAssemblesTheSamePrompt(t *testing.T) {
 // targets differently, and all five render identically — conversion did not move
 // the export, whatever a record's targets were.
 func TestAIBlock_MigratedQuestionExportsTheSameMarkdown(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	const want = "### " + migrationQuestion + "\n\n" +
 		"[Auth Design](" + authURI + ")\n\n" +
 		"because chlorophyll"
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	for _, tc := range migrationCases {
 		t.Run(tc.name, func(t *testing.T) {
-			migrated, changed := block.AIBlockMigrator{}.Migrate(
+			migrated, changed := block.NewAIBlockMigrator(reg).Migrate(
 				migrationTree(tc.ref, tc.blockType, "because chlorophyll"), migrationDocUUID)
 			if !changed {
 				t.Fatal("the legacy record was not converted")

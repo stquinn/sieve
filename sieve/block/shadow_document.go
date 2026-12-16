@@ -70,6 +70,9 @@ type ShadowDocument struct {
 // slot that held blocks of several kinds keeps one of each.
 type keptKey struct{ id, kind string }
 
+// NewShadow holds body, the stored markdown of the document uuid, as its live
+// state: parsed by codec and migrated (DocumentMigrator), each block read
+// through its kind's processor in the codec's registry.
 func NewShadow(uuid, body string, codec *DocumentCodec, debounce time.Duration, onFlush func()) *ShadowDocument {
 	// codec.Deserialize constructs every block via NewSieveBlock, which mints
 	// an id for any id-less (marker-less) prose at construction — so the shadow's
@@ -85,9 +88,9 @@ func NewShadow(uuid, body string, codec *DocumentCodec, debounce time.Duration, 
 	// reference face folds under its cache attr. This is the load
 	// path — the one place minting can be followed by a save — which is why
 	// DocumentMigrator is not run inside Deserialize.
-	blocks, migrated := DocumentMigrator{}.Migrate(blocks, uuid)
+	blocks, migrated := NewDocumentMigrator(codec.registry, false).Migrate(blocks, uuid)
 	s := &ShadowDocument{
-		LiveBlocks: LiveBlocks{Blocks: blocks},
+		LiveBlocks: LiveBlocks{Blocks: blocks, registry: codec.registry},
 		UUID:       uuid,
 		codec:      codec,
 		debounce:   debounce,
@@ -138,7 +141,7 @@ func (s *ShadowDocument) reparseDoc(md string) {
 // holds s.mu; the transient DocView shares the slice read-only under that lock,
 // so the single derivation logic lives on DocView.
 func (s *ShadowDocument) deriveMarkdown() string {
-	return DocView{ContainerAddressing: ContainerAddressing{UUID: s.UUID}, rawAuthoritative: s.rawAuthoritative, mdModeBuffer: s.mdModeBuffer, Blocks: s.Blocks, codec: s.codec}.deriveMarkdown()
+	return DocView{ContainerAddressing: ContainerAddressing{UUID: s.UUID}, rawAuthoritative: s.rawAuthoritative, mdModeBuffer: s.mdModeBuffer, Blocks: s.Blocks, codec: s.codec, registry: s.registry}.deriveMarkdown()
 }
 
 // Export renders the LIVE document through generator: each block surviving the
@@ -148,7 +151,7 @@ func (s *ShadowDocument) deriveMarkdown() string {
 func (s *ShadowDocument) Export(filter BlockFilter, generator ExportGenerator) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return DocView{ContainerAddressing: ContainerAddressing{UUID: s.UUID}, rawAuthoritative: s.rawAuthoritative, mdModeBuffer: s.mdModeBuffer, Blocks: s.Blocks, codec: s.codec}.deriveExport(filter, generator)
+	return DocView{ContainerAddressing: ContainerAddressing{UUID: s.UUID}, rawAuthoritative: s.rawAuthoritative, mdModeBuffer: s.mdModeBuffer, Blocks: s.Blocks, codec: s.codec, registry: s.registry}.deriveExport(filter, generator)
 }
 
 func (s *ShadowDocument) SetMarkdown(md string) {
@@ -275,10 +278,10 @@ func (s *ShadowDocument) contentHash() string {
 	return domain.HashContent([]byte(s.deriveMarkdown()))
 }
 
-// OwesSave reports whether the document holds content the store does not: it
+// Dirty reports whether the document holds content the store does not: it
 // serialises the document as a save would and compares its hash with the
 // stored one.
-func (s *ShadowDocument) OwesSave() bool {
+func (s *ShadowDocument) Dirty() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.debt.owes(s.contentHash())
@@ -295,7 +298,7 @@ func (s *ShadowDocument) StoredAs(hash string) {
 	s.tellOwed()
 }
 
-// SetOnOwedChanged registers who hears the answer of OwesSave change because
+// SetOnOwedChanged registers who hears the answer of Dirty change because
 // the document did: when it comes to hold content the store does not, and when
 // it comes to hold what is stored again. A save ending is told by its caller.
 // It is called on the goroutine of the call that changed the document, after
@@ -452,10 +455,32 @@ type Anchor struct {
 	AtFront      bool   `json:"atFront,omitempty" doc:"insert at position 0; ignored when afterBlockId is set"`
 }
 
+// OpType is which change a BlockOp makes.
+type OpType string
+
+const (
+	// OpCreateBlock puts a new block into the top-level order where the op's
+	// Anchor names.
+	OpCreateBlock OpType = "create-block"
+	// OpUpdateBlock merges the op's Attrs into the block it names, at any depth;
+	// its Aliases, when present, replace the block's.
+	OpUpdateBlock OpType = "update-block"
+	// OpReplaceBlock states the block it names whole, under the op's Kind.
+	OpReplaceBlock OpType = "replace-block"
+	// OpDeleteBlock removes the block it names from the top-level order.
+	OpDeleteBlock OpType = "delete-block"
+	// OpSetOrder installs the op's Order as the complete top-level order.
+	OpSetOrder OpType = "set-order"
+	// OpMove moves the block it names to the op's Index in the top-level order.
+	OpMove OpType = "move"
+	// OpReorder is OpMove.
+	OpReorder OpType = "reorder"
+)
+
 // BlockOp is a granular mutation of the BlockDoc tree, carried over the wire
 // (Stage C, spec §4). One op == one user-visible block change.
 type BlockOp struct {
-	Type    string `json:"type"` // "create-block","update-block","replace-block","delete-block","move","set-order"
+	Type    OpType `json:"type"`
 	BlockID string `json:"blockId"`
 	Kind    string `json:"kind,omitempty"`
 	// Attrs is the block's payload bag — uniform across kinds. Every kind's body
@@ -473,7 +498,7 @@ type BlockOp struct {
 	ParentID string `json:"parentId,omitempty"`
 	// Order is the COMPLETE top-level block order a set-order op installs, newest
 	// first position to last. It is the whole order rather than a delta because
-	// applying it is idempotent: a duplicate or out-of-sequence frame lands the
+	// applying it is idempotent: a duplicate or out-of-sequence op lands the
 	// document in the same place, so the op is safe to send last in a batch that
 	// also created or deleted blocks.
 	Order []string `json:"order,omitempty" doc:"set-order only: the complete top-level block id order to install"`
@@ -488,7 +513,7 @@ type BlockOp struct {
 // alone: a child is placed, replaced or removed only by the block holding it.
 func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 	switch op.Type {
-	case "update-block":
+	case OpUpdateBlock:
 		b := s.findBlock(op.BlockID)
 		if b == nil {
 			return fmt.Errorf("update-block: block %q not found", op.BlockID)
@@ -499,7 +524,7 @@ func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 		b.Merge(domain.SieveBlock{Attrs: op.Attrs, Aliases: op.Aliases})
 		return nil
 
-	case "replace-block":
+	case OpReplaceBlock:
 		// The slot takes the stated block whole — a change of kind cannot be a
 		// merge, because the old kind's payload means nothing to the new one. A
 		// block built from the op keeps the slot's aliases.
@@ -515,7 +540,7 @@ func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 		s.keep(current)
 		return nil
 
-	case "create-block":
+	case OpCreateBlock:
 		// create-block is a construction point: route through the factory so an
 		// op with no blockId gets one minted (given an id or generate one) rather
 		// than admitting an id-less block. The frontend normally supplies the id.
@@ -531,7 +556,7 @@ func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 		s.insertBlockAt(op.Index, nb)
 		return nil
 
-	case "delete-block":
+	case OpDeleteBlock:
 		removed, ok := s.removeBlock(op.BlockID)
 		if !ok {
 			return fmt.Errorf("delete-block: block %q not found", op.BlockID)
@@ -539,10 +564,10 @@ func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 		s.keep(removed)
 		return nil
 
-	case "set-order":
+	case OpSetOrder:
 		return s.setOrder(op.Order)
 
-	case "move", "reorder":
+	case OpMove, OpReorder:
 		if op.ParentID != "" {
 			return fmt.Errorf("move: a block is moved in the top-level order, not into parent %q", op.ParentID)
 		}

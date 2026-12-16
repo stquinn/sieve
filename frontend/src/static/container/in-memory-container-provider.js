@@ -1,25 +1,27 @@
 // @ts-check
 // The container a DRAFT is edited through: it lives in the page, and it dies
-// with the host that made it. No wire, no persistence, nothing behind it.
+// with the host that made it. No Go, no persistence, nothing behind it.
 //
-// It is BOTH HALVES AT ONCE — the authority and the follower. Every verb applies
-// to its own state and echoes `onChanged`: there is no Go behind it to lead, so
-// nothing here is optimistic. A block the lens already drew keeps the UUIDv7 the
-// lens minted, and this authority adopts it.
+// It is BOTH HALVES AT ONCE — the model and what edits it. Its views read it as
+// any provider is read, and edit it through its `editor`, the draft's LensHost
+// editor, whose one verb applies an op to the model at once and echoes
+// `onChanged`: there is no Go behind it to lead, so nothing here is optimistic.
+// A block the lens already drew keeps the UUIDv7 the lens minted, and the draft
+// adopts it.
 //
-// WHAT IT OMITS IS PART OF THE CONTRACT. There is no `paste`, no
-// `detectExtractions`, no `requestTransform` and no whole-content half. Each of
-// those is server work, and each is gated at its call site by the presence of
-// the method; their ABSENCE is what removes the affordances riding them, so a
-// stub here would silently put every one of them back.
+// WHAT ITS EDITOR OMITS IS PART OF THE CONTRACT. It has no `Paste`, no
+// `Extract`, no `ReplaceText` and no whole-content half. Each of those is server
+// work, and each is gated at its call site by the presence of the verb; their
+// ABSENCE is what removes the affordances riding them, so a stub here would
+// silently put every one of them back.
 
 import { ContainerModel } from './container-model.js'
-import { CONTENT_ATTR } from './block-provider-adapter.js'
-import { Ability, DocumentFrame } from '../generated/protocol.js'
-import { ContractViolation } from '../contract/sieve-block.js'
+import { OpType } from '../generated/bindings/sieve/sieve/block/models.js'
+import { AbilityWord } from '../generated/bindings/sieve/sieve/domain/models.js'
 import { Ident } from '../ident/ident.js'
+import { ChangeKind } from '../generated/bindings/sieve/sieve/editor/models.js'
 
-// The container's kind as a DATA word, alongside 'note' and 'prompt': what is
+// The container's kind as a DATA word, alongside 'note': what is
 // being edited is a message under composition, not a document.
 const DRAFT_KIND = 'draft'
 
@@ -53,7 +55,7 @@ export class InMemoryContainerProvider {
   getAbilities() { return this.#model.getAbilities() }
 
   /** @returns {boolean} whether the container's abilities say `transcribe` */
-  canTranscribe() { return this.getAbilities()[Ability.TRANSCRIBE] === true }
+  canTranscribe() { return this.getAbilities()[AbilityWord.AbilityTranscribe] === true }
 
   /** @returns {Readonly<Record<string, string>>|null} */
   getMeta() { return this.#model.getMeta() }
@@ -80,119 +82,111 @@ export class InMemoryContainerProvider {
   /** @param {import('../contract/container-feed-listener.js').ContainerFeedListener} listener */
   unsubscribeFeed(listener) {}
 
-  // ── The block verbs. Void, and answered only by a later cue ────────────────
+  /** The order `order` states, merged into the draft's whole order: a read,
+   *  as ContainerModel.mergeOrder answers it.
+   *  @param {ReadonlyArray<string>} order @returns {{held: boolean, order: string[]|null}} */
+  mergeOrder(order) { return this.#model.mergeOrder(order) }
+
+  // ── The draft's editor ─────────────────────────────────────────────────────
 
   /**
-   * Puts a new block into the draft. `attrs.id` is the block's own name when the
-   * lens already drew it; without one a UUIDv7 is minted here, which is what an
-   * authority does.
-   * @param {string} kind @param {Record<string, any>} attrs
-   * @param {string|null} [afterBlockId] anchor; omitted or unknown appends, null is the front
+   * What the draft's views edit it through, as a container Go holds is edited
+   * through the host's editor: `ApplyOp(uuid, op)` applies one block op to the
+   * draft at once and answers nothing. It is the only verb it has, so a view
+   * offers nothing that needs another. An op naming another container, or a
+   * block the draft does not hold, is dropped with a warning.
+   * @returns {Readonly<{ApplyOp: (uuid: string, op: Record<string, any>) => Promise<void>}>}
    */
-  requestAddBlock(kind, attrs, afterBlockId) {
-    if (!kind) throw new ContractViolation('requestAddBlock: kind is required')
-    const bag = Object.assign({}, attrs)
-    this.#model.applyFrame({
-      type: DocumentFrame.INSERT_BLOCK,
-      id: bag.id || Ident.mint(),
-      kind: kind,
-      attrs: bag,
-      index: this.#slotAfter(afterBlockId),
-    })
-  }
+  get editor() { return this.#editor }
 
-  /** @param {string} blockId @param {Record<string, any>} patch a DELTA, not the whole bag */
-  requestSetBlock(blockId, patch) {
-    if (!this.#holds(blockId, 'requestSetBlock')) return
-    this.#model.applyFrame({
-      type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: blockId, attrs: patch || {},
-    })
-  }
+  /** @type {Readonly<{ApplyOp: (uuid: string, op: Record<string, any>) => Promise<void>}>} */
+  #editor = Object.freeze({
+    ApplyOp: (/** @type {string} */ uuid, /** @type {Record<string, any>} */ op) => {
+      if (uuid !== this.getUuid()) this.#drop('ApplyOp: another container', uuid)
+      else this.#apply(op || {})
+      return Promise.resolve()
+    },
+  })
 
   /**
-   * Takes a block whole under `kind`, in its slot. It cues as the wire's echo
-   * does — the block arriving again — because the lens already holds it.
-   * @param {string} blockId @param {string} kind @param {Record<string, any>} attrs the whole payload
+   * Applies one block op to the draft. A create keeps `attrs.id`, the name the
+   * lens gave a block it already drew, and mints one otherwise; it lands after
+   * the op's anchor. An update merges its attrs into the block's; a replace
+   * takes the block whole under the op's kind, cued as an insertion of a block
+   * already held, because the lens already holds it; an order installs the
+   * order it names whole.
+   * @param {Record<string, any>} op
    */
-  requestReplaceBlock(blockId, kind, attrs) {
-    if (!this.#holds(blockId, 'requestReplaceBlock')) return
-    this.#model.applyFrame({
-      type: DocumentFrame.INSERT_BLOCK, id: blockId, kind: kind, attrs: Object.assign({}, attrs),
-      index: this.#model.getOrder().indexOf(blockId),
-    })
-  }
-
-  /** @param {string} blockId */
-  requestRemoveBlock(blockId) {
-    if (!this.#holds(blockId, 'requestRemoveBlock')) return
-    this.#model.applyFrame({ type: DocumentFrame.REMOVE_BLOCK, id: blockId })
-  }
-
-  /**
-   * States the order of the named children. The list may be a SUBSEQUENCE of what
-   * the draft holds — a surface can only name what it paints, and this draft also
-   * holds question elements no surface draws — so the merge into the draft's full
-   * order is what gets installed. An id the draft does not hold DROPS the whole
-   * statement: a list naming a stranger is indistinguishable from a stale one.
-   * @param {ReadonlyArray<string>} order
-   */
-  requestSetOrder(order) {
-    const statement = this.#model.mergeOrder(order)
-    if (!statement.held) {
-      return this.#drop('requestSetOrder: not held by the draft', Array.from(order || []).join(','))
+  #apply(op) {
+    switch (op.type) {
+      case OpType.OpCreateBlock: {
+        if (!op.kind) return this.#drop('ApplyOp: a create names no kind', op.blockId || '')
+        const bag = Object.assign({}, op.attrs)
+        this.#model.applyChange({
+          kind: ChangeKind.ChangeInserted,
+          block: { id: bag.id || op.blockId || Ident.mint(), kind: op.kind, attrs: bag },
+          index: this.#slotAfter(op),
+        })
+        return
+      }
+      case OpType.OpUpdateBlock:
+        if (this.#holds(op.blockId)) this.#patch(op.blockId, op.attrs || {})
+        return
+      case OpType.OpReplaceBlock:
+        if (!this.#holds(op.blockId)) return
+        this.#model.applyChange({
+          kind: ChangeKind.ChangeInserted,
+          block: { id: op.blockId, kind: op.kind, attrs: Object.assign({}, op.attrs) },
+          index: this.#model.getOrder().indexOf(op.blockId),
+        })
+        return
+      case OpType.OpDeleteBlock:
+        if (this.#holds(op.blockId)) this.#model.applyChange({ kind: ChangeKind.ChangeRemoved, id: op.blockId })
+        return
+      case OpType.OpSetOrder: {
+        const statement = this.#model.mergeOrder(op.order || [])
+        if (!statement.held) return this.#drop('ApplyOp: an order naming a block the draft does not hold', Array.from(op.order || []).join(','))
+        if (statement.order) this.#model.applyChange({ kind: ChangeKind.ChangeOrder, order: statement.order })
+        return
+      }
+      default:
+        this.#drop('ApplyOp: an op the draft does not take', String(op.type))
     }
-    if (!statement.order) return
-    this.#model.applyFrame({ type: DocumentFrame.ORDER_CHANGED, order: statement.order })
   }
 
-  /**
-   * Takes over one block's in-flight text. A draft has nowhere to flush TO, so
-   * the text simply becomes the block's state.
-   * @param {string} blockId @param {string} text
-   */
-  flush(blockId, text) {
+  /** Merges `patch` into the attrs of a block the draft holds.
+   *  @param {string} blockId @param {Record<string, any>} patch */
+  #patch(blockId, patch) {
     const node = this.#model.getBlock(blockId)
-    if (!node) return this.#drop('flush: unknown block id', blockId)
-    /** @type {Record<string, any>} */
-    const patch = {}
-    patch[CONTENT_ATTR[node.kind] || 'content'] = text
-    this.#model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: blockId, attrs: patch })
+    if (!node) return
+    this.#model.applyChange({
+      kind: ChangeKind.ChangeUpdated,
+      block: { id: blockId, kind: node.kind, attrs: Object.assign({}, node.attrs, patch) },
+    })
   }
 
-  /** A draft persists nowhere, so there is nothing to commit. */
-  requestPersist() {}
-
-  /** Nothing here runs async work on a block's behalf, so there is nothing to run again.
-   *  @param {string} _blockId */
-  requestRetry(_blockId) {}
-
-  /** Nothing here runs async work on a held block's behalf either.
-   *  @param {string} _holderId @param {string} _blockId */
-  requestRetryHeld(_holderId, _blockId) {}
-
   /**
-   * The container position a child anchored after `afterBlockId` takes. Omitted
-   * and an id the draft does not hold both APPEND; `null` is the front, which is
-   * a place rather than an absence.
-   * @param {string|null|undefined} afterBlockId @returns {number}
+   * The container position a child anchored by `anchor` takes (the editor's
+   * Anchor): the front when it says so, after the block it names, and appended
+   * when it names none or one the draft does not hold.
+   * @param {{atFront?: boolean, afterBlockId?: string}} anchor @returns {number}
    */
-  #slotAfter(afterBlockId) {
-    if (afterBlockId === null) return 0
+  #slotAfter(anchor) {
+    if (anchor.atFront) return 0
     const order = this.#model.getOrder()
-    if (!afterBlockId) return order.length
-    const at = order.indexOf(afterBlockId)
+    const at = anchor.afterBlockId ? order.indexOf(anchor.afterBlockId) : -1
     return at < 0 ? order.length : at + 1
   }
 
-  /** @param {string} blockId @param {string} verb @returns {boolean} */
-  #holds(blockId, verb) {
+  /** @param {string} blockId @returns {boolean} */
+  #holds(blockId) {
     if (this.#model.getBlock(blockId)) return true
-    this.#drop(verb + ': unknown block id', blockId)
+    this.#drop('ApplyOp: unknown block id', blockId)
     return false
   }
 
-  /** A verb the draft cannot honour is dropped with a warning, never thrown:
-   *  these are void and called mid-gesture.
+  /** An op the draft cannot honour is dropped with a warning, never thrown:
+   *  its views call it mid-gesture.
    *  @param {string} reason @param {string} detail */
   #drop(reason, detail) {
     console.warn('[in-memory-container] ' + reason + ', dropped', detail)

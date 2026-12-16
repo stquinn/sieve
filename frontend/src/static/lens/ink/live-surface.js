@@ -8,7 +8,7 @@
 // it asks its lens for the lens's menu.
 
 import { AbstractSurface, SurfaceEvent, SurfaceIntent } from '../abstract-surface.js'
-import { InkFeed } from '../../contract/ink-container-provider.js'
+import { InkChange } from '../../generated/bindings/sieve/sieve/notebook/models.js'
 import { PageNames } from '../../renderers/page-names.js'
 import { rendererStyles } from '../../renderers/renderer-style-registry.js'
 import { InkPlace } from './ink-place.js'
@@ -166,15 +166,15 @@ export class LiveSurface extends AbstractSurface {
    */
   onFeed(event) {
     if (!this.#mounted) return
-    switch (event.type) {
-      case InkFeed.STROKE_ADDED:
-      case InkFeed.STROKE_REMOVED:
+    switch (event.change) {
+      case InkChange.InkStrokeAdded:
+      case InkChange.InkStrokeRemoved:
         this.#sheet.takeStroke(event)
         break
-      case InkFeed.LIVE:
+      case InkChange.InkLive:
         this.#sheet.takeLive(event.records)
         break
-      case InkFeed.LOG_RESTARTED:
+      case InkChange.InkLogRestarted:
         this.#sheet.restart(NOTHING)
         break
     }

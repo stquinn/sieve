@@ -27,10 +27,11 @@
 // and has its link as its source once the link is ready. Its transcript, name,
 // image and drawing (CACHED) and its job's state and error (LIVE) are what the
 // notebook holds of the page, taken from the link when it is ready and each
-// time it tells them changed; Transcribe asks the notebook through the link,
+// time it tells them changed; Transcribe runs the page's job in the notebook the
+// link names, through the LensHost's editor (BlockJob),
 // offered while the notebook can transcribe. The copy's block is a cache of the
 // CACHED attrs: each time the source is taken and the block's differ from it,
-// or the block holds a job's state or error, one write through the provider
+// or the block holds a job's state or error, one write on the host's editor
 // puts the source's CACHED attrs in the block and clears its status and error
 // (#cache). The transcript differs when its key does, or when the source holds
 // none and the block one. The source is taken, the block written, and only
@@ -70,7 +71,7 @@
 // `view` attr (PageView): the mode chosen, and a fixed page's scale and scroll
 // or a whiteboard's window. It opens as its view says, and with none at its
 // defaults: a fixed page whole within its frame, a whiteboard framing its ink.
-// The view is written through the provider when a gesture ends (a run of the
+// The view is written on the host's editor when a gesture ends (a run of the
 // wheel settling, a drag or pinch released, a control pressed, the mode
 // chosen), and only when it changed; a read-only page, or one with no provider,
 // keeps it for its own life and writes nothing (BlockRenderer._pushAttrs). A
@@ -81,8 +82,8 @@
 // of this page redraws the header and the image, the transcript side only when
 // what it draws changed, and the ink only when what the drawing depends on
 // changed or it is not drawn. Without the right to change the page the host builds it read-only,
-// which leaves no Transcribe button and leaves retry() only the port it may be
-// handed (BlockRenderer.retry). The renderer knows
+// which leaves no Transcribe button and leaves retry() what BlockRenderer.retry
+// allows a read-only block. The renderer knows
 // the page alone, never where it is held.
 //
 // Who owns plain scrolling is the host's to say. A host that gives the page its
@@ -95,6 +96,7 @@
 // page's scale (InkSheet.LEVELS) in either.
 
 import { BlockRenderer } from './block-renderer.js'
+import { BlockJob } from './block-job.js'
 import { QuestionListView } from './question-list-view.js'
 import { ActionStatus } from './action-status.js'
 import { resolveImageSrc } from './asset-urls.js'
@@ -106,7 +108,8 @@ import { InkSheet } from './ink-sheet.js'
 import { INK_RULES } from './ink-renderer.js'
 import { NotebookFacts } from './notebook-facts.js'
 import { PageNames } from './page-names.js'
-import { InkFeed } from '../contract/ink-container-provider.js'
+import { InkChange } from '../generated/bindings/sieve/sieve/notebook/models.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {import('../contract/sieve-block.js').SieveBlock} SieveBlock */
 /** @typedef {import('../contract/ink-container-provider.js').InkPageLink} InkPageLink */
@@ -263,8 +266,8 @@ export class InkPageRenderer extends BlockRenderer {
    * The state of a page's transcription; '' for a page never transcribed and
    * not being transcribed. It is read from the page's job status and whether it
    * has a transcript (`transcript_key`): DISPATCHED is RUNNING, ERROR and
-   * TIMEOUT FAILED, PENDING with a transcript STALE, and COMPLETE, which a page
-   * with no status is, READY with a transcript.
+   * TIMEOUT FAILED, PENDING or STOPPED with a transcript STALE, and COMPLETE,
+   * which a page with no status is, READY with a transcript.
    */
   static Status = Object.freeze({ READY: 'ready', STALE: 'stale', RUNNING: 'running', FAILED: 'failed' })
 
@@ -590,11 +593,12 @@ export class InkPageRenderer extends BlockRenderer {
     const S = InkPageRenderer.Status
     const attrs = this.#shown
     const transcribed = String(attrs.transcript_key || '') !== ''
-    switch (String(attrs.status || 'COMPLETE')) {
-      case 'DISPATCHED': return S.RUNNING
-      case 'ERROR':
-      case 'TIMEOUT': return S.FAILED
-      case 'PENDING': return transcribed ? S.STALE : ''
+    switch (String(attrs.status || BlockStatus.BlockStatusComplete)) {
+      case BlockStatus.BlockStatusDispatched: return S.RUNNING
+      case BlockStatus.BlockStatusError:
+      case BlockStatus.BlockStatusTimeout: return S.FAILED
+      case BlockStatus.BlockStatusPending:
+      case BlockStatus.BlockStatusStopped: return transcribed ? S.STALE : ''
       default: return transcribed ? S.READY : ''
     }
   }
@@ -726,7 +730,7 @@ export class InkPageRenderer extends BlockRenderer {
       this.#transcriptDrawn = new DrawnBlocks()
       this.#unwatch = this.#transcriptDrawn.watch((id, drawer) => this.#relay(id, drawer))
     }
-    this.#list = new QuestionListView(this._container, { drawnBlocks: this.#transcriptDrawn })
+    this.#list = new QuestionListView(this._container, { drawnBlocks: this.#transcriptDrawn, lensHost: this._lensHost })
 
     body.append(this.#inkSlot, this.#transcriptEl)
     this.#drawImage()
@@ -800,16 +804,18 @@ export class InkPageRenderer extends BlockRenderer {
   onNotebookChanged() { this.#heard() }
 
   /**
-   * Asks for the page to be transcribed: of its notebook, through its link, while its source speaks for
-   * it, and else of its provider (BlockRenderer.retry) while the container it is drawn from can transcribe.
-   * Nothing is asked while no Transcribe is offered for a page whose source speaks for it.
+   * Asks for the page to be transcribed: of its notebook, the one its link names, while its source
+   * speaks for it, and else of the container it is drawn from (BlockRenderer.retry) while that can
+   * transcribe. Nothing is asked while no Transcribe is offered for a page whose source speaks for it.
    */
   retry() {
     if (this.#source === null) {
       if (this._canTranscribe) super.retry()
       return
     }
-    if (this.#transcribes && this.#link) this.#link.transcribe()
+    const link = this.#link
+    const job = this.#transcribes && link ? BlockJob.of(this._lensHost.editor, link.notebook || '', link.pageId || '') : null
+    if (job) job.retry()
   }
 
   /**
@@ -1048,18 +1054,18 @@ export class InkPageRenderer extends BlockRenderer {
   onFeed(event) {
     const sheet = this.#sheet
     if (!this.#hearing || !sheet) return
-    switch (event.type) {
-      case InkFeed.STROKE_ADDED:
-      case InkFeed.STROKE_REMOVED:
+    switch (event.change) {
+      case InkChange.InkStrokeAdded:
+      case InkChange.InkStrokeRemoved:
         sheet.takeStroke(event)
         break
-      case InkFeed.LIVE:
+      case InkChange.InkLive:
         sheet.takeLive(event.records)
         break
-      case InkFeed.LIVE_PAGE:
+      case InkChange.InkLivePage:
         sheet.livePage = event.live ? event.pageId : null
         break
-      case InkFeed.LOG_RESTARTED:
+      case InkChange.InkLogRestarted:
         if (this.#askedWith !== null) sheet.restart(InkPageRenderer.Words.UNDRAWN)
         break
     }
@@ -1124,7 +1130,7 @@ export class InkPageRenderer extends BlockRenderer {
     const stale = InkPageRenderer.#CACHED.some((key) => key !== 'transcript' && text(held[key]) !== source[key]) ||
       (source.transcript.length === 0 && InkPageRenderer.transcriptOf(held).length > 0)
     const status = text(held.status)
-    const jobHeld = (status !== '' && status !== 'COMPLETE') || text(held.error) !== ''
+    const jobHeld = (status !== '' && status !== BlockStatus.BlockStatusComplete) || text(held.error) !== ''
     if (!stale && !jobHeld) return
     /** @type {Record<string, any>} */
     const patch = {}

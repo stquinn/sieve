@@ -1,7 +1,6 @@
 package requesthandlers
 
 import (
-	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -11,10 +10,8 @@ import (
 	"time"
 
 	"sieve/sieve"
-	"sieve/sieve/block"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
-	"sieve/sieve/protocol"
+	"sieve/sieve/notebook"
 	"sieve/store"
 
 	"github.com/go-chi/chi/v5"
@@ -23,34 +20,29 @@ import (
 type MetaHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	// EmitAssetsChanged announces that a file a container keeps was added, changed or deleted.
-	EmitAssetsChanged func()
 }
 
 func (h *MetaHandler) RegisterPaths(r chi.Router) {
 	r.Get("/ui/views/meta", h.handleMeta)
 	r.Get("/ui/views/meta/dialog/restore", h.handleRestorePrompt)
-	r.Post("/api/meta/restore", h.handleRestore)
 	r.Get("/ui/views/meta/dialog/delete-asset", h.handleDeleteAssetPrompt)
 	r.Delete("/api/document/{uuid}/asset/{key}", h.handleDeleteAsset)
 }
 
 type metaPanelData struct {
-	UUID       string
-	Path       string
-	FileName   string
-	Tab        string
-	Meta       *metaViewData
-	Versions   []versionViewData
-	Assets     []assetViewData
-	IsPrompt   bool
-	PromptType string
-	Now        string
-	HasAssets  bool
+	UUID      string
+	Path      string
+	FileName  string
+	Tab       string
+	Meta      *metaViewData
+	Versions  []versionViewData
+	Assets    []assetViewData
+	Now       string
+	HasAssets bool
 	// KeepsAssets reports that what is shown is a container that keeps assets, of
 	// any kind, and so offers the Assets tab.
 	KeepsAssets bool
-	// ReadOnly reports that the container's open session takes no writes from a
+	// ReadOnly reports that the container, held open, takes no writes from a
 	// client, so its assets offer no Insert, drag or Delete.
 	ReadOnly bool
 	// InUseHint is why an in-use asset's Delete is disabled.
@@ -89,10 +81,11 @@ type metaContainerView struct {
 	RenameType string
 }
 
-// metaNameNow is the button that describes a container at once: it posts to URL and says what
-// came of it beside itself, Failure when the server gives no reason.
+// metaNameNow is the button that describes a container at once: it declares the container named
+// now through the bound editor, and says what came of it beside itself, Failure when no reason is
+// given.
 type metaNameNow struct {
-	Label, URL, Failure string
+	Label, Failure string
 }
 
 type metaViewData struct {
@@ -160,6 +153,9 @@ type assetViewData struct {
 type assetIndex struct {
 	labels  map[string]assetLabel
 	holders map[string]domain.SieveBlock
+	// placers is, for each asset whose holder places it (block.Registry.PlacesHeldAssets), the
+	// holder's id.
+	placers map[string]string
 	known   bool
 }
 
@@ -226,41 +222,6 @@ func (h *MetaHandler) handleRestorePrompt(w http.ResponseWriter, r *http.Request
 	}
 }
 
-func (h *MetaHandler) handleRestore(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Query().Get("uuid")
-	versionID := r.URL.Query().Get("version")
-	if path == "" || versionID == "" {
-		http.Error(w, "missing path or version", http.StatusBadRequest)
-		return
-	}
-
-	vref := store.VersionRef{ID: versionID}
-	doc, err := h.ServiceProvider.Documents.LoadByUUID(path)
-	if err != nil {
-		http.Error(w, "document not found", http.StatusNotFound)
-		return
-	}
-	doc, err = h.ServiceProvider.Documents.ReplaceWithVersion(doc, vref)
-	if err != nil {
-		http.Error(w, "restore failed", http.StatusInternalServerError)
-		return
-	}
-
-	// Reload the open shadow from the just-restored disk so the editor renders the
-	// restored BLOCKS (codec-parsed, marker ids intact) via the block-list path —
-	// NOT a frontend setContent re-parse, which can't read <!--s:ID--> markers and
-	// would re-mint ids, then persist that corruption on save-back. Send only the
-	// uuid; the frontend asks its document channel to load again (the fresh shadow).
-	_ = h.ServiceProvider.Editor.Refresh(doc.UUID())
-
-	trigger, _ := json.Marshal(map[string]interface{}{
-		"editor:restore": map[string]string{"uuid": doc.UUID()},
-	})
-	w.Header().Set("HX-Trigger", string(trigger))
-	w.WriteHeader(http.StatusOK)
-
-}
-
 func (h *MetaHandler) handleDeleteAssetPrompt(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	data := struct {
@@ -298,9 +259,7 @@ func (h *MetaHandler) handleDeleteAsset(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "asset not found", http.StatusNotFound)
 		return
 	}
-	if h.EmitAssetsChanged != nil {
-		h.EmitAssetsChanged()
-	}
+	h.ServiceProvider.Events.Publish(domain.Invalidation{Topic: domain.TopicAssets})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -308,38 +267,27 @@ func (h *MetaHandler) handleDeleteAsset(w http.ResponseWriter, r *http.Request) 
 // do instead.
 const assetInUseMessage = "Used in this document — delete the block that holds it first"
 
-func (h *MetaHandler) buildMetaPanelData(uuidOrPromptName, tab string) metaPanelData {
-	isPrompt := strings.HasPrefix(uuidOrPromptName, "prompt:")
-	promptType := ""
-	if isPrompt {
-		promptType = strings.TrimPrefix(uuidOrPromptName, "prompt:")
-	}
-
+func (h *MetaHandler) buildMetaPanelData(uuid, tab string) metaPanelData {
 	data := metaPanelData{
-		UUID:       uuidOrPromptName,
-		Tab:        tab,
-		IsPrompt:   isPrompt,
-		PromptType: promptType,
-		Now:        metaFmtTime(time.Now()),
-		InUseHint:  assetInUseMessage,
-	}
-	if isPrompt {
-		return data
+		UUID:      uuid,
+		Tab:       tab,
+		Now:       metaFmtTime(time.Now()),
+		InUseHint: assetInUseMessage,
 	}
 	if h.ServiceProvider.State != nil {
 		session := h.ServiceProvider.State.LoadSession()
-		if shown, open := session.Tab(uuidOrPromptName); open && !shown.IsDocument() {
+		if shown, open := session.Tab(uuid); open && !shown.IsDocument() {
 			if v := h.containerView(shown); v != nil {
 				data.Container, data.FileName = v, v.Name
 			}
-			h.fillAssets(&data, uuidOrPromptName)
+			h.fillAssets(&data, uuid)
 			if data.Tab != "assets" || !data.KeepsAssets {
 				data.Tab = "meta"
 			}
 			return data
 		}
 	}
-	if b, err := h.ServiceProvider.Documents.LoadByUUID(uuidOrPromptName); err == nil {
+	if b, err := h.ServiceProvider.Documents.LoadByUUID(uuid); err == nil {
 		data.UUID = b.UUID()
 		if fname := b.Meta().Filename(); fname != nil {
 			data.FileName = *fname
@@ -356,7 +304,7 @@ func (h *MetaHandler) buildMetaPanelData(uuidOrPromptName, tab string) metaPanel
 }
 
 // fillAssets fills data with the assets container uuid keeps, whatever kind of
-// container it is, and whether its open session takes writes. A uuid naming no
+// container it is, and whether it takes writes while held open. A uuid naming no
 // container that keeps assets leaves data without them.
 func (h *MetaHandler) fillAssets(data *metaPanelData, uuid string) {
 	if h.ServiceProvider.Assets == nil {
@@ -380,7 +328,7 @@ func (h *MetaHandler) fillAssets(data *metaPanelData, uuid string) {
 // meta to show.
 func (h *MetaHandler) containerView(tab domain.Tab) *metaContainerView {
 	switch tab.ContainerKind() {
-	case ink.KindDigitalNote:
+	case notebook.KindDigitalNote:
 		return h.notebookView(tab.ID)
 	case domain.ChatKind:
 		return h.chatView(tab.ID)
@@ -390,10 +338,10 @@ func (h *MetaHandler) containerView(tab domain.Tab) *metaContainerView {
 
 // notebookView is the synced Digital Note uuid as the Meta tab shows it; nil when there is none.
 func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
-	if h.ServiceProvider.Ink == nil {
+	if h.ServiceProvider.Notebooks == nil {
 		return nil
 	}
-	note, err := h.ServiceProvider.Ink.Notebook(uuid)
+	note, err := h.ServiceProvider.Notebooks.Notebook(uuid)
 	if err != nil {
 		return nil
 	}
@@ -416,11 +364,10 @@ func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
 			{"Synced to", fmt.Sprintf("seq %d", note.Seq)},
 			{"Described as of", describedAs},
 		},
-		NameNow: metaNameNow{Label: "Refresh name and summary", URL: "/api/ink/notes/" + uuid + "/describe",
-			Failure: "Could not name this notebook"},
+		NameNow: metaNameNow{Label: "Refresh name and summary", Failure: "Could not name this notebook"},
 	}
 	if v.Name == "" {
-		v.Name = ink.UntitledNotebook
+		v.Name = notebook.UntitledNotebook
 	}
 	if note.Title != "" && note.Title != v.Name {
 		v.TabletTitle = note.Title
@@ -450,8 +397,7 @@ func (h *MetaHandler) chatView(uuid string) *metaContainerView {
 		Summary: d.Summary, Keywords: d.Keywords, Categories: d.Categories,
 		Provenance: []MetaRow{{"Name you gave", userName}, {"CLI", h.orDash(cli)}, {"AI described", h.orDash(metaFmtTimeStr(at))}},
 		Facts:      []MetaRow{{"Modified", modified}},
-		NameNow: metaNameNow{Label: "Name now", URL: "/api/chat/" + uuid + "/describe",
-			Failure: "Could not name this chat"},
+		NameNow:    metaNameNow{Label: "Name now", Failure: "Could not name this chat"},
 		RenameType: string(domain.ChatKind),
 	}
 }
@@ -459,7 +405,7 @@ func (h *MetaHandler) chatView(uuid string) *metaContainerView {
 func toMetaView(d domain.Document) *metaViewData {
 	m := d.Meta()
 	mv := &metaViewData{
-		Status:         d.Kind().FiledStatus(),
+		Status:         string(d.Kind().FiledStatus()),
 		Version:        m.Version(),
 		FocusCount:     m.FocusCount(),
 		AiEval:         m.AiEval(),
@@ -567,9 +513,10 @@ func (h *MetaHandler) indexBlocks(uuid string, blocks []domain.SieveBlock) asset
 	idx := assetIndex{
 		labels:  make(map[string]assetLabel, len(blocks)),
 		holders: make(map[string]domain.SieveBlock),
+		placers: make(map[string]string),
 		known:   true,
 	}
-	registry := block.GlobalRegistry()
+	registry := h.ServiceProvider.Registry
 	for blk := range registry.Walk(blocks) {
 		held := blk.OwnHeldAssets(self)
 		for _, key := range held {
@@ -598,6 +545,11 @@ func (h *MetaHandler) indexBlocks(uuid string, blocks []domain.SieveBlock) asset
 			if stem := strings.TrimSuffix(key, filepath.Ext(key)); stem != "" {
 				idx.labels[stem] = label
 			}
+		}
+	}
+	for key, holder := range idx.holders {
+		if registry.PlacesHeldAssets(holder) {
+			idx.placers[key] = holder.ID
 		}
 	}
 	return idx
@@ -629,9 +581,9 @@ func toAssetViews(uuid string, storables []store.Storable, idx assetIndex) []ass
 			} else if detail == shown {
 				detail = ""
 			}
-			holder, held := idx.holders[name]
+			_, held := idx.holders[name]
 			view := assetViewData{
-				SrcURL:   string(protocol.NewAssetURL(addr)),
+				SrcURL:   domain.AssetRoutes{}.URL(addr),
 				Name:     shown,
 				Detail:   detail,
 				FileName: name,
@@ -640,8 +592,8 @@ func toAssetViews(uuid string, storables []store.Storable, idx assetIndex) []ass
 				InUse:    held || !idx.known,
 				Address:  addr.String(),
 			}
-			if held && block.GlobalRegistry().PlacesHeldAssets(holder) {
-				view.HolderID = holder.ID
+			if placer, placed := idx.placers[name]; placed {
+				view.HolderID = placer
 			}
 			out = append(out, view)
 		}

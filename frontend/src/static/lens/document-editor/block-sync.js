@@ -17,6 +17,8 @@
 // and markdown mode is a separate verbatim breakglass buffer. An id-less node is
 // the trailing editing surface, not a block yet, and is simply skipped.
 
+import { OpType } from '../../generated/bindings/sieve/sieve/block/models.js'
+
 // blockSig is a block's change-signature, prefixed with kind so a cached entry's
 // kind is recoverable. Prose hashes on content + aliases; structured hashes on its
 // attrs-JSON (carried in `content` for structured — a signature, never an op body).
@@ -36,7 +38,7 @@ function stateOp(type, b, index) {
   var attrs = b.kind === 'prose' ? { content: b.content || '' } : (b.attrs || {})
   var op = { type: type, blockId: b.id || '', kind: b.kind, attrs: attrs }
   if (b.aliases && b.aliases.length) op.aliases = b.aliases
-  if (type === 'create-block') op.index = index
+  if (type === OpType.OpCreateBlock) op.index = index
   return op
 }
 
@@ -118,15 +120,15 @@ export function computeBlockSync(curr, prev) {
     var p = curr[k]
     if (!p.id) continue                      // the trailing editing surface
     if (!(p.id in next)) continue            // ephemeral blank, not baselined
-    if (!(p.id in prev)) { ops.push(stateOp('create-block', p, k)); continue }
-    if (sigKind(prev[p.id]) !== p.kind) { ops.push(stateOp('replace-block', p, k)); continue }
-    if (p.kind === 'prose' && prev[p.id] !== next[p.id]) ops.push(stateOp('update-block', p, k))
+    if (!(p.id in prev)) { ops.push(stateOp(OpType.OpCreateBlock, p, k)); continue }
+    if (sigKind(prev[p.id]) !== p.kind) { ops.push(stateOp(OpType.OpReplaceBlock, p, k)); continue }
+    if (p.kind === 'prose' && prev[p.id] !== next[p.id]) ops.push(stateOp(OpType.OpUpdateBlock, p, k))
   }
   // Deletes are kind-agnostic. Every id here is one Go was told about — a block
   // reaches the baseline only by being loaded or created.
   for (var id in prev) {
     if (!(id in next)) {
-      ops.push({ type: 'delete-block', blockId: id })
+      ops.push({ type: OpType.OpDeleteBlock, blockId: id })
     }
   }
   return { ops: ops, next: next }
@@ -141,7 +143,7 @@ export function computeBlockSync(curr, prev) {
  * id-less node is an editing surface rather than a block, Go was never told about
  * one, and so it is SKIPPED — the statement is complete over the population both
  * sides share. Stating a whole order rather than a sequence of moves is what makes
- * it idempotent: a duplicated or late frame lands the document in the same place.
+ * it idempotent: a duplicated or late statement lands the document in the same place.
  *
  * It holds off for the one case where that population is still moving — the same
  * tick creates or deletes — leaving the baseline STALE deliberately, so the next
@@ -161,7 +163,7 @@ export function computeOrderOp(curr, prevIds, ops) {
   }
   for (var j = 0; j < (ops || []).length; j++) {
     var t = ops[j] && ops[j].type
-    if (t === 'create-block' || t === 'delete-block') return { op: null, next: prevIds }
+    if (t === OpType.OpCreateBlock || t === OpType.OpDeleteBlock) return { op: null, next: prevIds }
   }
   if (!prevIds) return { op: null, next: ids }            // first call: seed only
   if (prevIds.length === ids.length) {
@@ -171,5 +173,5 @@ export function computeOrderOp(curr, prevIds, ops) {
     }
     if (same) return { op: null, next: ids }
   }
-  return { op: { type: 'set-order', order: ids }, next: ids }
+  return { op: { type: OpType.OpSetOrder, order: ids }, next: ids }
 }

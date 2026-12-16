@@ -15,10 +15,15 @@ import (
 // command's correlation id. Container names the document a command was run
 // over, when there is one, and holds nothing of its answer. An Exchange with no
 // Block grants the container alone and answers nothing.
+//
+// Job is the id of the job the run is made for (services.Job), "" for a run made
+// for none. A run naming a job can be stopped by that id: its CLI process and
+// its MCP grant are ended.
 type Exchange struct {
 	Container string
 	Block     string
 	Holder    AnswerHolder
+	Job       string
 }
 
 // AnswerHolder names what holds an exchange's block.

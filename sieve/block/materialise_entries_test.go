@@ -17,15 +17,13 @@ func (p *holdingProcessor) MaterialiseContent(uuid string, attrs map[string]inte
 }
 
 func TestMaterialiseEntries_appendsHeldContentStampedWithItsHolder(t *testing.T) {
-	ResetRegistry()
-	RegisterProcessor(&holdingProcessor{
+	reg := newTestRegistry(&holdingProcessor{
 		mockProcessor: mockProcessor{FencedDeserializer: FencedDeserializer{Kind: "holder"}},
 		held:          "the file text",
 	})
-	defer UnregisterProcessor("holder")
 
 	entries := []ContentEntry{{MIMEType: "sieve/holder", Content: `{"id":"h-1"}`}}
-	got := MaterialiseEntries("doc-9", entries)
+	got := reg.MaterialiseEntries("doc-9", entries)
 
 	if len(got) != 2 {
 		t.Fatalf("expected the source entry plus its held content, got %d entries", len(got))
@@ -43,15 +41,13 @@ func TestMaterialiseEntries_appendsHeldContentStampedWithItsHolder(t *testing.T)
 }
 
 func TestMaterialiseEntries_leavesOrdinaryEntriesAlone(t *testing.T) {
-	ResetRegistry()
-	RegisterProcessor(&mockProcessor{FencedDeserializer: FencedDeserializer{Kind: "plain"}})
-	defer UnregisterProcessor("plain")
+	reg := newTestRegistry(&mockProcessor{FencedDeserializer: FencedDeserializer{Kind: "plain"}})
 
 	entries := []ContentEntry{
 		{MIMEType: "text/plain", Content: "hello"},
 		{MIMEType: "sieve/plain", Content: `{"id":"p-1"}`},
 	}
-	if got := MaterialiseEntries("doc-9", entries); len(got) != len(entries) {
+	if got := reg.MaterialiseEntries("doc-9", entries); len(got) != len(entries) {
 		t.Errorf("a kind that holds nothing must add nothing; got %d entries", len(got))
 	}
 }
@@ -59,8 +55,7 @@ func TestMaterialiseEntries_leavesOrdinaryEntriesAlone(t *testing.T) {
 // An offer that exists ONLY because the source is holding content cannot replace
 // that source: the extraction would destroy what it was read out of.
 func TestDetectExtractions_offerRestingOnHeldContentIsAdditive(t *testing.T) {
-	ResetRegistry()
-	RegisterProcessor(&mockProcessor{
+	reg := newTestRegistry(&mockProcessor{
 		FencedDeserializer: FencedDeserializer{Kind: "reader"},
 		actionsFn: func(entries []ContentEntry) SupportedActions {
 			for _, e := range entries {
@@ -71,13 +66,12 @@ func TestDetectExtractions_offerRestingOnHeldContentIsAdditive(t *testing.T) {
 			return SupportedActions{Kind: "reader"}
 		},
 	})
-	defer UnregisterProcessor("reader")
 
 	entries := []ContentEntry{
 		{MIMEType: "sieve/holder", Content: `{"id":"h-1"}`},
 		ContentEntry{MIMEType: "text/plain", Content: "the file text"}.heldBy("h-1"),
 	}
-	offers := DetectExtractions("holder", entries)
+	offers := reg.DetectExtractions("holder", entries)
 
 	reader, ok := offerFor(offers, "reader")
 	if !ok {
@@ -94,8 +88,7 @@ func TestDetectExtractions_offerRestingOnHeldContentIsAdditive(t *testing.T) {
 // The same kind claiming the source's OWN view keeps its in-place transform: only
 // offers that rest on held content are demoted.
 func TestDetectExtractions_offerRestingOnTheSourceItselfKeepsTransform(t *testing.T) {
-	ResetRegistry()
-	RegisterProcessor(&mockProcessor{
+	reg := newTestRegistry(&mockProcessor{
 		FencedDeserializer: FencedDeserializer{Kind: "sink"},
 		actionsFn: func(entries []ContentEntry) SupportedActions {
 			for _, e := range entries {
@@ -106,13 +99,12 @@ func TestDetectExtractions_offerRestingOnTheSourceItselfKeepsTransform(t *testin
 			return SupportedActions{Kind: "sink"}
 		},
 	})
-	defer UnregisterProcessor("sink")
 
 	entries := []ContentEntry{
 		{MIMEType: "sieve/holder", Content: `{"id":"h-1"}`},
 		ContentEntry{MIMEType: "text/plain", Content: "the file text"}.heldBy("h-1"),
 	}
-	offers := DetectExtractions("holder", entries)
+	offers := reg.DetectExtractions("holder", entries)
 
 	sink, ok := offerFor(offers, "sink")
 	if !ok {

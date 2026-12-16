@@ -27,8 +27,8 @@ type Document interface {
 	Storable() store.MetaStorable
 	// AIAbilities are the ability words of what an AI can do with the document:
 	// transcribe the pages made from an image it holds.
-	AIAbilities() []string
+	AIAbilities() []AbilityWord
 }
 
 // documentAIAbilities are the AI ability words of every document.
-var documentAIAbilities = [...]string{AbilityTranscribe}
+var documentAIAbilities = [...]AbilityWord{AbilityTranscribe}

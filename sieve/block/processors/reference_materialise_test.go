@@ -21,7 +21,7 @@ func heldAttrs(uuid, key, mimeType string, size int) map[string]interface{} {
 		"id":     "at-1",
 		"uri":    domain.NewLeafAddress(uuid, key).String(),
 		"cache":  map[string]interface{}{"mime": mimeType, "bytes": strconv.Itoa(size)},
-		"status": block.BlockStatusComplete,
+		"status": string(domain.BlockStatusComplete),
 	}
 }
 
@@ -29,7 +29,7 @@ func TestReferenceProcessor_MaterialiseContent_handsOverHeldText(t *testing.T) {
 	uuid := ident.New()
 	p := NewReferenceProcessor(block.BlockServices{
 		Assets: fakeAssets{files: map[string][]byte{uuid + "/at-1.sql": []byte(sqlFixture)}},
-	})
+	}, block.NewRegistry())
 
 	got := p.MaterialiseContent(uuid, heldAttrs(uuid, "at-1.sql", "application/sql", len(sqlFixture)))
 	if len(got) != 1 {
@@ -50,7 +50,7 @@ func TestReferenceProcessor_MaterialiseContent_refusesBinary(t *testing.T) {
 	uuid := ident.New()
 	p := NewReferenceProcessor(block.BlockServices{
 		Assets: fakeAssets{files: map[string][]byte{uuid + "/at-1.png": png}},
-	})
+	}, block.NewRegistry())
 
 	if got := p.MaterialiseContent(uuid, heldAttrs(uuid, "at-1.png", "image/png", len(png))); got != nil {
 		t.Errorf("a binary file must hand over nothing; got %v", got)
@@ -62,7 +62,7 @@ func TestReferenceProcessor_MaterialiseContent_refusesOversizedText(t *testing.T
 	uuid := ident.New()
 	p := NewReferenceProcessor(block.BlockServices{
 		Assets: fakeAssets{files: map[string][]byte{uuid + "/at-1.js": []byte(big)}},
-	})
+	}, block.NewRegistry())
 
 	if got := p.MaterialiseContent(uuid, heldAttrs(uuid, "at-1.js", "text/javascript", len(big))); got != nil {
 		t.Errorf("a file over the editable-content ceiling must hand over nothing; got %d entries", len(got))
@@ -76,7 +76,7 @@ func TestReferenceProcessor_MaterialiseContent_refusesUnderstatedSize(t *testing
 	uuid := ident.New()
 	p := NewReferenceProcessor(block.BlockServices{
 		Assets: fakeAssets{files: map[string][]byte{uuid + "/at-1.js": []byte(big)}},
-	})
+	}, block.NewRegistry())
 
 	if got := p.MaterialiseContent(uuid, heldAttrs(uuid, "at-1.js", "text/javascript", 12)); got != nil {
 		t.Errorf("an understated size must not get past the post-read check; got %d entries", len(got))
@@ -89,7 +89,7 @@ func TestReferenceProcessor_MaterialiseContent_refusesAPointer(t *testing.T) {
 	uuid := ident.New()
 	p := NewReferenceProcessor(block.BlockServices{
 		Assets: fakeAssets{files: map[string][]byte{uuid + "/at-1.sql": []byte(sqlFixture)}},
-	})
+	}, block.NewRegistry())
 	attrs := heldAttrs(uuid, "at-1.sql", "sieve/note", len(sqlFixture))
 
 	if got := p.MaterialiseContent(uuid, attrs); got != nil {
@@ -103,7 +103,7 @@ func TestReferenceProcessor_MaterialiseContent_refusesAnUnfacedReference(t *test
 	uuid := ident.New()
 	p := NewReferenceProcessor(block.BlockServices{
 		Assets: fakeAssets{files: map[string][]byte{uuid + "/at-1.sql": []byte(sqlFixture)}},
-	})
+	}, block.NewRegistry())
 	attrs := map[string]interface{}{
 		"id": "at-1", "uri": domain.NewLeafAddress(uuid, "at-1.sql").String(),
 	}
@@ -120,7 +120,7 @@ func TestReferenceProcessor_MaterialiseContent_readsTheContainerItsAddressNames(
 	origin, elsewhere := ident.New(), ident.New()
 	p := NewReferenceProcessor(block.BlockServices{
 		Assets: fakeAssets{files: map[string][]byte{origin + "/at-1.sql": []byte(sqlFixture)}},
-	})
+	}, block.NewRegistry())
 
 	got := p.MaterialiseContent(elsewhere, heldAttrs(origin, "at-1.sql", "application/sql", len(sqlFixture)))
 	if len(got) != 1 || got[0].Content != sqlFixture {

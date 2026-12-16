@@ -8,18 +8,19 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { BlockLens } from '../src/static/lens/block/block-lens.js'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
-import { DocumentFrame } from '../src/static/generated/protocol.js'
 import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
+import { change, marksFound } from './helpers/service-rig.js'
 import '../src/static/renderers/block-renderers.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 const UUID = '0190a0a0-0000-7000-8000-000000000001'
 
 /** A BlockLens presented over a container holding one block of `kind`. */
-async function presented(kind, attrs) {
+async function presented(kind, attrs, lensHost) {
   const model = new ContainerModel(UUID, kind)
   model.applyLoad({ uuid: UUID, blocks: [{ id: UUID, kind: kind, attrs: Object.assign({ id: UUID }, attrs) }] })
-  const lens = new BlockLens(UUID, { provider: new ProviderAdapter(model) })
+  const lens = new BlockLens(UUID, { provider: new ProviderAdapter(model), lensHost })
   const root = document.createElement('div')
   document.body.appendChild(root)
   await lens.presentMode('wysiwyg', root)
@@ -48,30 +49,31 @@ describe('BlockLens', () => {
 
   it('repaints from the provider when the container changes', async () => {
     const { model, root } = await presented('a-kind-nothing-draws', { title: 'before' })
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: UUID, attrs: { title: 'after' } })
+    model.applyChange(change.updated(UUID, '', { ...model.getBlock(UUID).attrs, title: 'after' }))
     expect(root.querySelector('.block-record__title')?.textContent).toBe('after')
   })
 
-  it('is read-only by construction: no capability, and no verb reaches the provider', async () => {
-    const { lens } = await presented('code', { source: 'x := 1' })
+  it('is read-only by construction: no capability, and no verb reaches its host\'s editor', async () => {
+    const lensHost = new FakeLensHost()
+    const { lens } = await presented('code', { source: 'x := 1' }, lensHost)
     expect(lens.getCapabilities()).toEqual({ markdown: false, mentions: false, commands: false, blocks: false, ask: false })
     expect(lens.canEditBlocks).toBe(false)
-    const provider = /** @type {any} */ (lens.provider)
-    for (const verb of ['requestAddBlock', 'requestSetBlock', 'requestRemoveBlock', 'requestReplaceText', 'requestPersist', 'setContents', 'flushContents', 'paste']) {
-      expect(typeof provider[verb]).toBe('undefined')
-    }
+    expect(lens.canPaste).toBe(false)
+    expect(typeof (/** @type {any} */ (lens.provider)).setContents).toBe('undefined')
     lens.createBlock('code', {})
     lens.replaceText({ blockId: UUID }, 'y')
     lens.setRawContent('raw')
     await lens.flushSave()
     expect(await lens.setMode('markdown')).toBe(false)
+    const edits = ['ApplyOp', 'ReplaceText', 'Paste', 'Place', 'PasteSlice', 'Drop', 'Extract', 'AppendExchange', 'UpdateMarkdown', 'Flush']
+    expect(edits.filter((verb) => lensHost.editor[verb].mock.calls.length)).toEqual([])
   })
 
   it('destroy empties the root and stops following the container', async () => {
     const { model, lens, root } = await presented('a-kind-nothing-draws', { title: 'before' })
     lens.destroy()
     expect(root.childElementCount).toBe(0)
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: UUID, attrs: { title: 'after' } })
+    model.applyChange(change.updated(UUID, '', { ...model.getBlock(UUID).attrs, title: 'after' }))
     expect(root.childElementCount).toBe(0)
   })
 })
@@ -82,16 +84,14 @@ describe('BlockLens — find', () => {
   afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
   /** @param {number} count */
-  const found = (count) => ({
-    type: DocumentFrame.TEXT_MARKS, feature: 'find', complete: true, count,
-    blocks: count ? [{ blockId: UUID, marks: Array.from({ length: count }, (_, i) => FakeHighlights.mark('x', i, 'code')) }] : [],
-  })
+  const found = (count) => marksFound(UUID, 'find', true,
+    count ? [[UUID, Array.from({ length: count }, (_, i) => FakeHighlights.mark('x', i, 'code'))]] : [])
 
   it("draws the result in the block's renderer, reads 1 of N, and steps through it", async () => {
     const fake = new FakeHighlights().install()
     const scrolled = vi.spyOn(VerticalScroll, 'toBox').mockImplementation(() => {})
     const { model, lens } = await presented('code', { source: 'x := 1\nx = 2' })
-    model.applyFrame(found(2))
+    model.applyMarks(found(2))
     expect(fake.find()).toEqual({ all: ['x', 'x'], current: ['x'] })
     expect(lens.findPosition()).toEqual({ current: 1, total: 2 })
     expect(lens.currentFindMark()).toMatchObject({ blockId: UUID, occurrence: 0 })
@@ -106,8 +106,8 @@ describe('BlockLens — find', () => {
   it('keeps the result drawn when the block is drawn again', async () => {
     const fake = new FakeHighlights().install()
     const { model } = await presented('code', { source: 'x := 1\nx = 2' })
-    model.applyFrame(found(2))
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: UUID, attrs: { title: 'renamed' } })
+    model.applyMarks(found(2))
+    model.applyChange(change.updated(UUID, '', { ...model.getBlock(UUID).attrs, title: 'renamed' }))
     expect(fake.find()).toEqual({ all: ['x', 'x'], current: ['x'] })
   })
 
@@ -115,7 +115,7 @@ describe('BlockLens — find', () => {
     const fake = new FakeHighlights().install()
     const { model, lens } = await presented('code', { source: 'x := 1\nx = 2' })
     lens.destroy()
-    model.applyFrame(found(2))
+    model.applyMarks(found(2))
     expect(fake.find()).toEqual({ all: [], current: [] })
     expect(lens.findPosition()).toEqual({ current: 0, total: 0 })
   })

@@ -13,14 +13,15 @@
  */
 
 /**
- * @typedef {object} ContentEntry
- * @property {string} mimeType
- * @property {string} content
- * @property {Record<string, any>} [context]   where the entry came from as opposed to what it is (a picked file's name, the parent a transform ran inside); absent for a plain clipboard string
+ * One content view of a paste, a drop or a picked file: `context` is where the
+ * entry came from as opposed to what it is (a picked file's name, the parent a
+ * transform ran inside), absent for a plain clipboard string.
+ * @typedef {import('../generated/bindings/sieve/sieve/block/models.js').ContentEntry} ContentEntry
  */
 
 /**
- * What a paste is, as DATA: one query, five kinds.
+ * What a paste is, as DATA: one paste, five kinds, each carried by its own verb
+ * of the host's editor.
  *
  * - `smart`            — a clipboard the page could read; `entries` is it.
  * - `place`            — content the host chose to place (an asset from the
@@ -45,21 +46,21 @@
 /**
  * Outcome of one paste round trip. A declined paste surfaces no error.
  *
- * - `block`   — a block was created server-side; nothing further to do here.
- * - `content` — Go composed a fragment for the caret; insert `content`.
- * - `none`    — not a Sieve concern; the caller replays the clipboard natively.
+ * - `OutcomeBlock`   — a block was created server-side; nothing further to do here.
+ * - `OutcomeContent` — Go composed a fragment for the caret; insert `content`.
+ * - `OutcomeNothing` — not a Sieve concern; the caller replays the clipboard natively.
  *
  * @typedef {object} PasteDecision
- * @property {'block'|'content'|'none'} outcome
- * @property {string} [content]   present only when outcome === 'content'
+ * @property {PasteOutcome} outcome
+ * @property {string} [content]   present only when the outcome is `OutcomeContent`
  */
+
+/** @typedef {import('../generated/bindings/sieve/sieve/block/models.js').PasteOutcome} PasteOutcome */
 
 /**
  * One kind Go can extract/transform a source block's content into, and the
  * operations it supports for that kind.
- * @typedef {object} ExtractionOffer
- * @property {string} kind
- * @property {string[]} actions
+ * @typedef {import('../generated/bindings/sieve/sieve/block/models.js').SupportedActions} ExtractionOffer
  */
 
 /**
@@ -70,7 +71,7 @@
  * @typedef {object} ContainerProvider
  * @property {() => string} getUuid
  * @property {() => string} getKind                    the container's kind as a DATA word, the noun the server states ('note', 'chat', 'digital-note', or for a node served as its one block that block's kind, …); affordances read it, nothing subclasses on it
- * @property {() => Readonly<Record<string, boolean>>} getAbilities  what can be done with the container's text, by the generated `Ability` words; an absent word is false, and it does not change while the container is open
+ * @property {() => Readonly<{[word in import('../generated/bindings/sieve/sieve/domain/models.js').AbilityWord]?: boolean}>} getAbilities  what can be done with the container's text, by ability word; an absent word is false, and it does not change while the container is open
  * @property {() => boolean} canTranscribe  whether its abilities say `transcribe`: the container can transcribe the pages it holds
  * @property {() => string} getName                    what the container is called; '' when it has no name. A new name arrives as an `onChanged` naming no block
  * @property {() => Readonly<Record<string, string>>|null} getMeta  the container's .meta, what it is apart from its blocks (for a notebook, its facts), each value a string; null when none was loaded. A change arrives, with the name, as an `onChanged` naming no block
@@ -85,82 +86,50 @@
  */
 
 /**
- * Adds block intents to the read-only minimum. Every `request*` verb is VOID: Go
- * may decline silently, and the only visible effect is a later `onChanged`.
+ * A container whose blocks a lens edits. The provider is the MODEL: it adds no
+ * verb. A lens edits the container on its host's `editor` (LensHost.editor),
+ * naming this provider's uuid — `ApplyOp` to add, change, replace, remove or
+ * order blocks, `Paste` and its siblings for a clipboard or a drop, `Extract`
+ * to play back an offer `DetectExtractions` made, `ReplaceText` to write one
+ * anchored run — and what the call changed reaches every lens as `onChanged`.
  *
- * Anchoring is by BLOCK ID, never an index. `afterBlockId` omitted appends;
- * `null` means the front of the container; an id the container does not hold
- * appends. A block the lens already drew passes the UUIDv7 it minted as
- * `attrs.id`; one it has not drawn omits it.
+ * Anchoring is by BLOCK ID, never an index (EditorCall.anchor): the editor
+ * resolves the anchor against the container it holds, so an id this lens has
+ * not seen yet still travels. A block the lens already drew passes the UUIDv7
+ * it minted as `attrs.id`; one it has not drawn omits it.
  *
- * `requestSetBlock` sends a DELTA under the kind the container holds;
- * `requestReplaceBlock` states a block WHOLE under a kind the lens names, for a
- * block the lens holds as another kind than the container does.
+ * An order is stated COMPLETE, so a duplicate or late statement is idempotent.
+ * A lens names only what it paints, so `mergeOrder` reads the container's whole
+ * order implied by the children it names: `held` is false when it names a block
+ * the container does not hold, which makes the statement unusable, and `order`
+ * is null when there is nothing to state.
  *
- * `requestSetOrder` states the COMPLETE child order rather than moving one block
- * relative to another, so a duplicate or late request is idempotent.
- *
- * `requestPersist` commits what the container already holds; `flush` hands over
- * one block's in-flight text. Neither implies the other.
- *
- * `requestRetryHeld` runs again the job of `blockId`, a block held inside the
- * top-level block `holderId` (an element of its answer, at any depth). A holder
- * the container does not hold is dropped; whether the held block exists and may
- * run again is the host's to judge, and the outcome arrives as the holder
- * changing.
- *
- * `requestReplaceText` writes one anchored run of a block's text — the write the
- * host's marks made possible, where a lens points at text it was shown and says
- * what belongs there instead. The anchor is the MARK, not a range: the host
- * resolves it in the block's current text, so an edit that displaced the run
- * costs nothing and a run that has been typed over is not written to at all. The
- * corrected block arrives as an ordinary `onChanged`, and a run that no longer
- * resolves arrives as nothing.
+ * Spelling is checked in every document or in none: `isSpellChecked` says
+ * which, and `requestSpellCheck` turns it on or off for them all. What it found
+ * arrives as the marks of the spelling feature.
  *
  * @typedef {ContainerProvider & {
- *   requestAddBlock: (kind: string, attrs: Record<string, any>, afterBlockId?: string|null) => void,
- *   requestSetBlock: (blockId: string, patch: Record<string, any>) => void,
- *   requestReplaceBlock: (blockId: string, kind: string, attrs: Record<string, any>) => void,
- *   requestRemoveBlock: (blockId: string) => void,
- *   requestSetOrder: (order: ReadonlyArray<string>) => void,
- *   requestTransform: (blockId: string, targetKind: string, operation: string, entries: ContentEntry[]) => void,
- *   requestRetry: (blockId: string) => void,
- *   requestRetryHeld: (holderId: string, blockId: string) => void,
- *   requestReplaceText: (blockId: string, anchor: Readonly<import('./container-update-listener.js').SieveTextMark>, replacement: string) => void,
- *   requestPersist: () => void,
- *   paste: (payload: PastePayload, afterBlockId: string|null) => Promise<PasteDecision>,
- *   detectExtractions: (sourceKind: string, entries: ContentEntry[]) => Promise<ExtractionOffer[]>,
- *   flush: (blockId: string, text: string) => void,
+ *   mergeOrder: (order: ReadonlyArray<string>) => {held: boolean, order: string[]|null},
+ *   isSpellChecked: () => boolean,
+ *   requestSpellCheck: (checked: boolean) => void,
  * }} BlockContainerProvider
- */
-
-/**
- * What a host hands the view drawing a block's child blocks so that a child whose
- * job failed can be run again, and nothing else of it can be done: `retry` asks
- * for the job of the child block `blockId` to run again. The port is bound to the
- * block holding the children, so a child names only itself. Void, like every
- * request: the outcome arrives as the holder changing.
- * @typedef {object} BlockRetryPort
- * @property {(blockId: string) => void} retry
  */
 
 /**
  * The whole-container-as-text extension. The projection is Go-serialized; never
  * re-implement serialization client-side.
  *
- *   getContents()      — the authoritative whole projection. On a container with
- *                        a live channel this IS the hand-over: Go starts treating
- *                        the text as the truth.
  *   setContents(text)  — hand the entirety back. Go RE-PARSES, and the deltas
  *                        arrive down `onChanged`. Resolves once Go has taken it.
- *   flushContents(text)— keep this buffer, do NOT re-parse. Never use
- *                        `setContents` for a half-typed buffer: re-parsing takes
- *                        Go out of verbatim mode mid-keystroke.
+ *
+ * The text is entered, and a buffer handed over as it stands, on the host's
+ * `editor`: `EnterMarkdown` answers the authoritative whole projection, from
+ * when Go treats the text as the truth, and `UpdateMarkdown` keeps a buffer
+ * without re-parsing it. Never use `setContents` for a half-typed buffer:
+ * re-parsing takes Go out of verbatim mode mid-keystroke.
  *
  * @typedef {ContainerProvider & {
- *   getContents: () => Promise<string>,
  *   setContents: (text: string) => Promise<void>,
- *   flushContents: (text: string) => void,
  * }} WholeContentProvider
  */
 

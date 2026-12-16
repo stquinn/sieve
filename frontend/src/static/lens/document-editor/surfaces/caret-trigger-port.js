@@ -117,7 +117,7 @@ export class CaretTriggerPort {
    * Acceptance in the document: the token goes and a block takes its place.
    *
    * The FLUSH is load-bearing — Go's shadow must hold the token deletion before
-   * the create arrives on the same socket. The create itself is the editor's,
+   * the create, which the host makes after it on the container's calls. The create itself is the editor's,
    * which owns the id→index math; nothing here computes a document position, and
    * the anchor argument is omitted deliberately so the standard placement rule
    * (consume an empty paragraph, else the next line) applies.

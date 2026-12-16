@@ -26,10 +26,8 @@
 // the chat. Quote on a message reports the `quote` intent carrying the
 // message's exchange and the quoted text, every press, and changes nothing
 // about the selection.
-// An attachment chip or a block that asks to open an address reports the
-// `open-container` intent with that address, and with the text the block seeks
-// there when it names one; a block opening a file reports `open-file`
-// with the file's address.
+// What an attachment chip or a block asks to open goes to the desktop of its
+// lens's LensHost, which every message is handed.
 
 import { AbstractSurface, SurfaceEvent, SurfaceIntent } from '../abstract-surface.js'
 import { ChatMessage } from '../../renderers/chat-message.js'
@@ -37,7 +35,7 @@ import { ThreadTime } from '../../renderers/thread-time.js'
 import { rendererStyles } from '../../renderers/renderer-style-registry.js'
 import { DrawnBlocks } from '../../renderers/drawn-blocks.js'
 import { MarkDelivery } from '../mark-delivery.js'
-import { FIND_FEATURE } from '../../contract/container-update-listener.js'
+import { Feature } from '../../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {import('../document-editor/selection-model.js').RawSelectionDescriptor} RawSelectionDescriptor */
 /** @typedef {import('../../renderers/chat-message.js').MessageQuote} MessageQuote */
@@ -51,15 +49,13 @@ import { FIND_FEATURE } from '../../contract/container-update-listener.js'
  * @property {string} uuid the chat
  * @property {import('../../contract/ink-container-provider.js').InkPagePort|null} inkPages the
  *   host's InkPagePort, handed to every message's blocks
- * @property {(exchangeId: string) => void} retry
- * @property {(exchangeId: string, blockId: string) => void} retryHeld runs again
- *   the job of a block of the exchange's answer
+ * @property {import('../../contract/lens-host.js').LensHost} lensHost the host's
+ *   LensHost, handed to every message, whose editor runs and stops its jobs
  * @property {(text: string, blocks: ReadonlyArray<import('../../renderers/question-list.js').QuestionElement>) => unknown} copy
  * @property {(event: import('../abstract-surface.js').SurfaceEventMsg) => void} onSurfaceEvent
  *   told when the thread holds a different number of exchanges, when the
- *   selection it feeds changes, when a message is quoted, when a message asks
- *   to open an address, and when the scroll it reports may have moved: after
- *   every repaint, and once the reader's scrolling has settled
+ *   selection it feeds changes, when a message is quoted, and when the scroll
+ *   it reports may have moved: after every repaint, and once the reader's scrolling has settled
  */
 
 export class ChatThreadSurface extends AbstractSurface {
@@ -96,7 +92,19 @@ export class ChatThreadSurface extends AbstractSurface {
   static JUMP_LABEL = 'Jump to latest'
   static ARRIVED_LABEL = 'Jump to latest: new messages'
 
+  /**
+   * The Retry of every answer but the thread's last, which the stylesheet hides:
+   * a chat runs again only its last exchange. The column holds day separators
+   * and messages alone, and a separator only ever precedes a message, so its
+   * last child is the last exchange's answer.
+   */
+  static EARLIER_RETRY = '.chat-thread__column > .chat-message--answer:not(:last-child) .chat-message__retry'
+
   static styles = /* css */ `
+  ${ChatThreadSurface.EARLIER_RETRY} {
+    display: none;
+  }
+
   .chat-thread {
     flex: 1 1 auto;
     min-height: 0;
@@ -220,7 +228,7 @@ export class ChatThreadSurface extends AbstractSurface {
   /** @type {ReadonlyArray<Exchange>} the exchanges as last drawn, in order */ #exchanges = []
   /** @type {string|null} what the selection last fed named */ #fed = null
   /** @type {DrawnBlocks} the blocks every message drew, by id */ #drawn = new DrawnBlocks()
-  /** @type {MarkDelivery} the find result, delivered to #drawn, and the reader's place in it */ #find = new MarkDelivery(this.#drawn, FIND_FEATURE)
+  /** @type {MarkDelivery} the find result, delivered to #drawn, and the reader's place in it */ #find = new MarkDelivery(this.#drawn, Feature.FeatureFind)
 
   /** @param {ChatThreadHost} host the lens presenting the chat */
   constructor(host) {
@@ -252,7 +260,7 @@ export class ChatThreadSurface extends AbstractSurface {
    * @override @param {string} feature
    * @param {Readonly<import('../../contract/container-update-listener.js').MarkResult>} result */
   setMarkResult(feature, result) {
-    if (feature === FIND_FEATURE) this.#find.setResult(result)
+    if (feature === Feature.FeatureFind) this.#find.setResult(result)
   }
 
   /** @override @returns {{current: number, total: number}} */
@@ -634,23 +642,17 @@ export class ChatThreadSurface extends AbstractSurface {
   }
 
   /**
-   * The two messages of the exchange `exchangeId`; its answer is handed the
-   * BlockRetryPort bound to the exchange.
+   * The two messages of the exchange `exchangeId`.
    * @param {string} exchangeId @returns {Turn}
    */
   #turnFor(exchangeId) {
     const intents = {
       copy: (/** @type {string} */ text, /** @type {ReadonlyArray<import('../../renderers/question-list.js').QuestionElement>} */ blocks) => { this.#host.copy(text, blocks) },
       quote: (/** @type {MessageQuote} */ quote) => this.#host.onSurfaceEvent({ type: SurfaceIntent.QUOTE, blockId: quote.exchangeId, text: quote.text }),
-      retry: (/** @type {string} */ exchangeId) => this.#host.retry(exchangeId),
-      open: (/** @type {string} */ uri, /** @type {string|undefined} */ seek) => this.#host.onSurfaceEvent(
-        seek ? { type: SurfaceIntent.OPEN_CONTAINER, uri: uri, seek: seek } : { type: SurfaceIntent.OPEN_CONTAINER, uri: uri }),
-      openFile: (/** @type {string} */ uri) => this.#host.onSurfaceEvent({ type: SurfaceIntent.OPEN_FILE, uri: uri }),
     }
     return {
-      question: new ChatMessage(ChatMessage.Side.QUESTION, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages }),
-      answer: new ChatMessage(ChatMessage.Side.ANSWER, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages,
-        blockRetry: Object.freeze({ retry: (/** @type {string} */ blockId) => this.#host.retryHeld(exchangeId, blockId) }) }),
+      question: new ChatMessage(ChatMessage.Side.QUESTION, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages, lensHost: this.#host.lensHost }),
+      answer: new ChatMessage(ChatMessage.Side.ANSWER, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages, lensHost: this.#host.lensHost }),
     }
   }
 }

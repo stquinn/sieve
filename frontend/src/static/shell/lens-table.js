@@ -8,6 +8,7 @@
 // the rule the session applies to a tab saved without one.
 
 import { ContractViolation } from '../contract/sieve-block.js'
+import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /**
  * What one kind is mounted with.
@@ -15,11 +16,8 @@ import { ContractViolation } from '../contract/sieve-block.js'
  * @typedef {object} Mounting
  * @property {new (uuid: string, options?: object) => import('../lens/abstract-editor.js').AbstractEditor} lens
  *   the lens class, constructed with the container's uuid and the host's options
- * @property {new (model: any, documentService: any) => any} provider
+ * @property {new (model: any, documentService: any, services?: any) => any} provider
  *   the provider adapter the mount wraps around the container's model
- * @property {boolean} channel whether the container lives on a document channel;
- *   one without loads and saves over HTTP and hears of its changes only by
- *   invalidation
  * @property {boolean} document whether the container is a document, which is
  *   what has an export
  * @property {boolean} [pinsAskPanel] whether the workspace's Ask panel is
@@ -29,7 +27,7 @@ import { ContractViolation } from '../contract/sieve-block.js'
 
 export class LensTable {
   /** The kind a mount takes when none was stated. */
-  static DOCUMENT_KIND = 'note'
+  static DOCUMENT_KIND = ContainerKind.KindNote
 
   /** @type {Readonly<Record<string, Readonly<Mounting>>>} */ #entries
   /** @type {Readonly<Mounting>} */ #fallback

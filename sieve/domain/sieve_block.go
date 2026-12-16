@@ -17,13 +17,13 @@ import (
 // as Elements its kind reads (block.BlockParent), and each child is a block in
 // its own right, addressed by its own id.
 type SieveBlock struct {
-	ID    string
-	Kind  string
-	Attrs map[string]interface{}
+	ID    string                 `json:"id"`
+	Kind  string                 `json:"kind"`
+	Attrs map[string]interface{} `json:"attrs"`
 	// Aliases are additional handles this block answers to, accumulated when other
 	// blocks merge into it. ID is the primary handle; a ref resolves against ID or
 	// any alias.
-	Aliases []string
+	Aliases []string `json:"aliases,omitempty"`
 }
 
 // NewSieveBlock is the sole sanctioned way to construct a block: a block is
@@ -86,7 +86,7 @@ func (b SieveBlock) Source() string { return b.StringAttr("source") }
 func (b SieveBlock) Ref() string { return b.StringAttr("ref") }
 
 // Status is the job lifecycle state (Attrs["status"]): PENDING/DISPATCHED/…
-func (b SieveBlock) Status() string { return b.StringAttr("status") }
+func (b SieveBlock) Status() BlockStatus { return BlockStatus(b.StringAttr("status")) }
 
 // FaceAttr is the attrs-bag key a block's FACE lives under — the facts cached
 // from whatever the block points at (title, summary, mime, bytes, cachedAt).

@@ -8,9 +8,7 @@
   </p>
 
   <form
-    hx-post="/api/meta/restore?uuid={{.UUID}}&version={{.VersionID}}"
-    hx-swap="none"
-    hx-on::after-request="document.getElementById('restore-dialog').close()"
+    data-action="restore" data-uuid="{{.UUID}}" data-version="{{.VersionID}}"
     style="display: flex; justify-content: flex-end; gap: 1rem;"
   >
     <button 

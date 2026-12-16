@@ -12,11 +12,10 @@ import (
 // the inner fence is never split out). This is the core guarantee of the
 // segmentation work and must hold across the dispatch rewrite.
 func TestCodec_proseBlockContainingFence_roundTripsAsOneBlock(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(reg)
 	src := "<!--s:pr-1-->\nNotes.\n\n```mermaid\ngraph\n```\n\nMore.\n<!--/s:pr-1-->"
 	blocks, err := codec.Deserialize(src)
 	if err != nil {
@@ -37,11 +36,10 @@ func TestCodec_proseBlockContainingFence_roundTripsAsOneBlock(t *testing.T) {
 // prose), and the prose runs surround it — prose is the terminal acceptor, never
 // shadowing a structured recogniser.
 func TestCodec_structuredBlockBetweenProse_dispatchesByKind(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(reg)
 	src := "<!--s:pr-1-->\nbefore\n<!--/s:pr-1-->\n\n```ai-block\nid: ab-1\nresponse: hi\n```\n\n<!--s:pr-2-->\nafter\n<!--/s:pr-2-->"
 	blocks, err := codec.Deserialize(src)
 	if err != nil {

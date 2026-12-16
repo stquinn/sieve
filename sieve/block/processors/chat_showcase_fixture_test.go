@@ -32,13 +32,13 @@ const (
 
 // loadChatShowcase returns the showcase's content file and the exchanges the
 // chat codec reads out of it.
-func loadChatShowcase(t *testing.T) ([]byte, []domain.SieveBlock) {
+func loadChatShowcase(t *testing.T, reg *block.Registry) ([]byte, []domain.SieveBlock) {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join(chatShowcaseDir, chatShowcaseUUID+".chat"))
 	if err != nil {
 		t.Fatalf("read showcase chat: %v", err)
 	}
-	exchanges, err := block.NewChatCodec(block.GlobalRegistry()).Decode(body)
+	exchanges, err := block.NewChatCodec(reg).Decode(body)
 	if err != nil {
 		t.Fatalf("decode showcase chat: %v", err)
 	}
@@ -48,10 +48,10 @@ func loadChatShowcase(t *testing.T) ([]byte, []domain.SieveBlock) {
 // The chat is in canonical form, and holds the four exchanges the lens is judged
 // against, each with the question and the answer its part calls for.
 func TestChatShowcase_HoldsTheFourExchangesInCanonicalForm(t *testing.T) {
-	registerShowcaseKinds(t)
-	body, exchanges := loadChatShowcase(t)
+	reg := showcaseRegistry()
+	body, exchanges := loadChatShowcase(t, reg)
 
-	again, err := block.NewChatCodec(block.GlobalRegistry()).Encode(exchanges)
+	again, err := block.NewChatCodec(reg).Encode(exchanges)
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
@@ -66,11 +66,14 @@ func TestChatShowcase_HoldsTheFourExchangesInCanonicalForm(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	want := []struct{ status, question, answer string }{
-		{block.BlockStatusComplete, "prose", "prose"},
-		{block.BlockStatusComplete, "prose,code,reference", "prose,code,reference"},
+	want := []struct {
+		status           domain.BlockStatus
+		question, answer string
+	}{
+		{domain.BlockStatusComplete, "prose", "prose"},
+		{domain.BlockStatusComplete, "prose,code,reference", "prose,code,reference"},
 		{"ERROR", "prose", ""},
-		{block.BlockStatusPending, "prose", ""},
+		{domain.BlockStatusPending, "prose", ""},
 	}
 	if len(exchanges) != len(want) {
 		t.Fatalf("the chat holds %d exchanges, want %d", len(exchanges), len(want))
@@ -89,7 +92,7 @@ func TestChatShowcase_HoldsTheFourExchangesInCanonicalForm(t *testing.T) {
 		if x.StringAttr("createdAt") == "" {
 			t.Errorf("exchange %d carries no time it was asked", i)
 		}
-		if answered := x.StringAttr("completedAt") != ""; answered != (w.status == block.BlockStatusComplete) {
+		if answered := x.StringAttr("completedAt") != ""; answered != (w.status == domain.BlockStatusComplete) {
 			t.Errorf("exchange %d is %s and carries a completion time: %v", i, x.Status(), answered)
 		}
 	}
@@ -133,8 +136,8 @@ func TestChatShowcase_SeedsAStore(t *testing.T) {
 	if root == "" {
 		t.Skipf("%s is unset: no store to seed", chatShowcaseStoreEnv)
 	}
-	registerShowcaseKinds(t)
-	_, exchanges := loadChatShowcase(t)
+	reg := showcaseRegistry()
+	_, exchanges := loadChatShowcase(t, reg)
 
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatalf("store directory: %v", err)
@@ -147,14 +150,19 @@ func TestChatShowcase_SeedsAStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
+	chats, err := services.NewChatService(st, block.NewChatCodec(reg), nil)
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	chat, err := chats.Create(chatShowcaseTitle)
+	made, err := chats.New(domain.ChatKind)
 	if err != nil {
-		t.Fatalf("Create: %v", err)
+		t.Fatalf("New: %v", err)
 	}
+	renamed, err := chats.Rename(made.UUID(), chatShowcaseTitle)
+	if err != nil {
+		t.Fatalf("Rename: %v", err)
+	}
+	chat := renamed.(*domain.Chat)
 	chat.SetExchanges(exchanges)
 	saved, err := chats.Save(chat)
 	if err != nil {

@@ -46,6 +46,7 @@ import { LINK_OPTIONS } from '../src/static/lens/document-editor/surfaces/wysiwy
 import { NoteEditor } from '../src/static/lens/document-editor/note-editor.js'
 import { AbstractSurface } from '../src/static/lens/abstract-surface.js'
 import { LinkEditDialog } from '../src/static/ui/link-edit-dialog.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 // ── Harness ──────────────────────────────────────────────────────────────────
 
@@ -128,11 +129,11 @@ class PaneSurface extends AbstractSurface {
 const HELD = Object.freeze(['prose-1', 'blk-1', 'fence-1', 'group-1'])
 
 /**
- * An editor whose surface hands over `pane`, with a recording provider that
- * behaves like BlockProviderAdapter where it matters: it holds a set of block
- * ids, a verb naming any other id is dropped, and a flushed new block becomes
- * held only when Go's echo arrives, a round trip later, as an `onChanged`.
- * `echo: false` is a Go that never answers.
+ * An editor whose surface hands over `pane`, over a provider holding a set of
+ * block ids, under a host whose editor records each Extract it is sent (`sent`)
+ * and refuses one naming a block the container does not hold (`dropped`), as
+ * Go does. A flushed new block becomes held only when Go's echo arrives, a
+ * round trip later, as an `onChanged`. `echo: false` is a Go that never answers.
  * @param {any} pane @param {{echo?: boolean}} [opts]
  */
 function makeEditor(pane, { echo = true } = {}) {
@@ -147,12 +148,16 @@ function makeEditor(pane, { echo = true } = {}) {
     fresh.forEach((id) => held.add(id))
     listeners.forEach((l) => l.onChanged({ blockIds: fresh, orderChanged: true, replaced: [] }))
   }
+  const lensHost = new FakeLensHost()
+  lensHost.editor.Extract.mockImplementation((uuid, targetKind, entries, operation, blockId) => {
+    if (uuid !== 'doc-1' || !held.has(blockId)) {
+      dropped.push(blockId)
+      return Promise.reject(new Error('no block ' + blockId))
+    }
+    sent.push({ blockId, targetKind, operation, entries, flushedBefore: surface.flushCount })
+    return Promise.resolve({ changes: [] })
+  })
   const provider = {
-    requestAddBlock() {},
-    requestTransform: (blockId, targetKind, operation, entries) => {
-      if (!held.has(blockId)) return dropped.push(blockId)
-      sent.push({ blockId, targetKind, operation, entries, flushedBefore: surface.flushCount })
-    },
     subscribe(l) { listeners.add(l); l.onChanged({ blockIds: [...held], orderChanged: true, replaced: [] }) },
     unsubscribe(l) { listeners.delete(l) },
     getUuid: () => 'doc-1', getKind: () => 'note', getOrder: () => [...held],
@@ -161,7 +166,7 @@ function makeEditor(pane, { echo = true } = {}) {
   class TestEditor extends NoteEditor {
     _createSurface() { return new PaneSurface(pane, (ids) => { if (echo) setTimeout(() => arrive(ids), 0) }) }
   }
-  const ed = new TestEditor('doc-1', { provider })
+  const ed = new TestEditor('doc-1', { provider, lensHost })
   surface = ed.presentSurface('wysiwyg', document.createElement('div'), null)
   return { ed, sent, dropped, surface, listeners }
 }

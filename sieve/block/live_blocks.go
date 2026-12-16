@@ -19,7 +19,10 @@ import (
 type LiveBlocks struct {
 	// Blocks is the authoritative ordered block list, held directly.
 	Blocks []domain.SieveBlock
-	mu     tellingMutex
+	// registry is the processors of the container's library, by which a block's
+	// children are found. Set by the container's constructor.
+	registry *Registry
+	mu       tellingMutex
 	// changed is the owner's hook, set at construction, called under mu after
 	// PatchBlock and MergeBlock change the list and after no other method. Nil
 	// is a no-op. What it leaves with mu.tellOnUnlock is told once mu is
@@ -126,7 +129,7 @@ func (l *LiveBlocks) Requeue(id string) error {
 // requeued is the patch Requeue merges into the block id.
 func (l *LiveBlocks) requeued(id string) domain.SieveBlock {
 	return domain.SieveBlock{ID: id, Attrs: map[string]interface{}{
-		"status":    BlockStatusPending,
+		"status":    string(domain.BlockStatusPending),
 		"createdAt": time.Now().UTC().Format(time.RFC3339),
 		"error":     "",
 	}}
@@ -178,7 +181,7 @@ func (l *LiveBlocks) locate(blocks []domain.SieveBlock, id string) (found, top *
 			return &blocks[i], &blocks[i]
 		}
 	}
-	found, holders := GlobalRegistry().Find(blocks, id)
+	found, holders := l.registry.Find(blocks, id)
 	if found == nil {
 		return nil, nil
 	}
@@ -239,31 +242,46 @@ func (l *LiveBlocks) PendingHeld(id string) []string {
 		return nil
 	}
 	var pending []string
-	for held := range GlobalRegistry().Walk([]domain.SieveBlock{*b}) {
-		if held.Status() == BlockStatusPending {
+	for held := range l.registry.Walk([]domain.SieveBlock{*b}) {
+		if held.Status() == domain.BlockStatusPending {
 			pending = append(pending, held.ID)
 		}
 	}
 	return pending
 }
 
-// TryDispatch atomically transitions the block from PENDING to DISPATCHED and
-// returns a deep copy of the now-DISPATCHED block. Returns false (no change) if
-// the block is absent or not PENDING — so the caller dispatches a job exactly
-// once even under concurrent calls.
-func (l *LiveBlocks) TryDispatch(id string) (domain.SieveBlock, bool) {
+// JobDeadlineAttr is the attr stamping, RFC 3339, when a DISPATCHED block's job
+// is given up for lost if the jobs Go reports (services.JobsSnapshot) do not
+// hold it, active or queued: the block is then stale, and its job is offered to
+// be run again. A DISPATCHED block without it is stale whenever its job is not
+// reported. It is written by the claim (TryDispatch) and read by the page only.
+const JobDeadlineAttr = "jobDeadline"
+
+// JobAttr is the attr carrying the id of a block's job (services.Job) from its
+// claim (TryDispatch) until the job settles: how the job of a block is found
+// to stop it, and how the page finds the block's job among those Go reports.
+const JobAttr = "jobId"
+
+// TryDispatch atomically transitions the block from PENDING to DISPATCHED,
+// carrying job (JobAttr), stamped JobDeadlineAttr with deadline, and returns a deep copy of the
+// now-DISPATCHED block. Returns false (no change) if the block is absent or not
+// PENDING — so the caller dispatches a job exactly once even under concurrent
+// calls.
+func (l *LiveBlocks) TryDispatch(id, job string, deadline time.Time) (domain.SieveBlock, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.claim(id)
+	return l.claim(id, job, deadline)
 }
 
 // claim is TryDispatch with l.mu held by the caller.
-func (l *LiveBlocks) claim(id string) (domain.SieveBlock, bool) {
+func (l *LiveBlocks) claim(id, job string, deadline time.Time) (domain.SieveBlock, bool) {
 	b := l.findBlock(id)
-	if b == nil || b.Status() != BlockStatusPending {
+	if b == nil || b.Status() != domain.BlockStatusPending {
 		return domain.SieveBlock{}, false
 	}
-	b.Attrs["status"] = BlockStatusDispatched
+	b.Attrs["status"] = string(domain.BlockStatusDispatched)
+	b.Attrs[JobAttr] = job
+	b.Attrs[JobDeadlineAttr] = deadline.UTC().Format(time.RFC3339)
 	return b.Clone(), true
 }
 
@@ -284,7 +302,7 @@ func (l *LiveBlocks) appendElement(id, key string, el domain.SieveBlock, startOv
 	if b == nil {
 		return domain.SieveBlock{}, fmt.Errorf("block %q is not in this document", id)
 	}
-	if status := b.Status(); status != BlockStatusDispatched {
+	if status := b.Status(); status != domain.BlockStatusDispatched {
 		return domain.SieveBlock{}, fmt.Errorf("block %q is not being answered (status %s)", id, status)
 	}
 	var list domain.Elements
@@ -312,16 +330,15 @@ func (l *LiveBlocks) appendElement(id, key string, el domain.SieveBlock, startOv
 func (l *LiveBlocks) UpdateJobs(threshold time.Duration, running func(id string) bool) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	registry := GlobalRegistry()
 	var due []string
-	for blk := range registry.Walk(l.Blocks) {
+	for blk := range l.registry.Walk(l.Blocks) {
 		switch status := blk.Status(); {
 		case l.stuck(blk, threshold, running):
-			blk.Attrs["status"] = BlockStatusPending
-		case status != BlockStatusPending && status != BlockStatusDispatched && registry.OutOfDate(*blk):
+			blk.Attrs["status"] = string(domain.BlockStatusPending)
+		case !status.Running() && l.registry.OutOfDate(*blk):
 			blk.Merge(l.requeued(blk.ID))
 		}
-		if blk.Status() == BlockStatusPending {
+		if blk.Status() == domain.BlockStatusPending {
 			due = append(due, blk.ID)
 		}
 	}
@@ -332,9 +349,9 @@ func (l *LiveBlocks) UpdateJobs(threshold time.Duration, running func(id string)
 // element at any depth, PENDING again, and returns their ids. Caller holds l.mu.
 func (l *LiveBlocks) resetStuck(threshold time.Duration, running func(id string) bool) []string {
 	var reset []string
-	for blk := range GlobalRegistry().Walk(l.Blocks) {
+	for blk := range l.registry.Walk(l.Blocks) {
 		if l.stuck(blk, threshold, running) {
-			blk.Attrs["status"] = BlockStatusPending
+			blk.Attrs["status"] = string(domain.BlockStatusPending)
 			reset = append(reset, blk.ID)
 		}
 	}
@@ -342,12 +359,12 @@ func (l *LiveBlocks) resetStuck(threshold time.Duration, running func(id string)
 }
 
 // stuck reports whether blk is DISPATCHED with no run behind it: dispatched
-// longer ago than threshold, and not reported still running in this process by
-// running (which may be nil). A block is measured from its dispatchedAt when it
+// longer ago than threshold, and its job (JobAttr) not reported still running
+// in this process by running (which may be nil). A block is measured from its dispatchedAt when it
 // has one, so time spent queued does not count, otherwise from its createdAt; a
 // block with neither is stuck. Caller holds l.mu.
 func (l *LiveBlocks) stuck(blk *domain.SieveBlock, threshold time.Duration, running func(id string) bool) bool {
-	if blk.Status() != BlockStatusDispatched || (running != nil && running(blk.ID)) {
+	if blk.Status() != domain.BlockStatusDispatched || (running != nil && running(blk.StringAttr(JobAttr))) {
 		return false
 	}
 	since := blk.StringAttr(DispatchedAtAttr)
@@ -365,7 +382,7 @@ func (l *LiveBlocks) stuck(blk *domain.SieveBlock, threshold time.Duration, runn
 // container, through the job protocol, and the snapshot a job is described
 // from. Every method takes the holder's lock itself; a caller holds none.
 type JobHolder interface {
-	TryDispatch(id string) (domain.SieveBlock, bool)
+	TryDispatch(id, job string, deadline time.Time) (domain.SieveBlock, bool)
 	Requeue(id string) error
 	SnapshotBlock(id string) (domain.SieveBlock, bool)
 	SnapshotHolder(id string) (domain.SieveBlock, bool)
@@ -389,5 +406,5 @@ type JobHolder interface {
 func (l *LiveBlocks) TextPlaces() []TextPlace {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return GlobalRegistry().TextPlaces(l.Blocks)
+	return l.registry.TextPlaces(l.Blocks)
 }

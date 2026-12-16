@@ -37,7 +37,7 @@ func dropped(mimeType, filename, body string) block.ContentEntry {
 // would leave which of the two wins decided by registration order alone. This
 // refusal is what makes that impossible; see the paste-match tests below.
 func TestReferenceProcessor_IsSupportedContent_claimsADroppedFile(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	cases := []struct {
 		name  string
 		entry block.ContentEntry
@@ -95,13 +95,13 @@ func TestReferenceProcessor_IsSupportedContent_claimsADroppedFile(t *testing.T) 
 // bytes are in memory here, so the address, the format, the size and the first
 // line are all known at mint. Nothing is left for a job to discover.
 func TestReferenceProcessor_Transform_savesADroppedFile(t *testing.T) {
-	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	ds, fs := newTestDocumentService(t, newTestRegistry())
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
 	assets := services.NewAssetService(fs, "")
-	p := NewReferenceProcessor(block.BlockServices{Documents: ds, Assets: assets})
+	p := NewReferenceProcessor(block.BlockServices{Documents: ds, Assets: assets}, block.NewRegistry())
 
 	body := "openapi: 3.0.0\ninfo:\n  title: Payments API\n"
 	overrides := p.Transform(
@@ -156,12 +156,12 @@ func TestReferenceProcessor_Transform_savesADroppedFile(t *testing.T) {
 // A dropped file is born COMPLETE: its face is filled, so there is nothing to
 // resolve and no job to wait for. status and completedAt are stamped together.
 func TestReferenceProcessor_droppedFileIsBornCompleteAndFaced(t *testing.T) {
-	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	ds, fs := newTestDocumentService(t, newTestRegistry())
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
-	p := NewReferenceProcessor(block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, "")})
+	p := NewReferenceProcessor(block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, "")}, block.NewRegistry())
 
 	body := "openapi: 3.0.0\ninfo:\n  title: Payments API\n"
 	blockID := ident.New()
@@ -173,7 +173,7 @@ func TestReferenceProcessor_droppedFileIsBornCompleteAndFaced(t *testing.T) {
 	}
 
 	blk := &domain.SieveBlock{ID: blockID, Kind: "reference", Attrs: p.InitAttrs(blockID, overrides)}
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE — the face is filled at mint", blk.Attrs["status"])
 	}
 	if ts, _ := blk.Attrs["completedAt"].(string); ts == "" {
@@ -192,12 +192,12 @@ func TestReferenceProcessor_droppedFileIsBornCompleteAndFaced(t *testing.T) {
 // extension survives because the mime sniff reads it: magic bytes cannot tell
 // YAML from any other text.
 func TestReferenceProcessor_Transform_storedAssetIsNamedAfterTheDrop(t *testing.T) {
-	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	ds, fs := newTestDocumentService(t, newTestRegistry())
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
-	p := NewReferenceProcessor(block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, "")})
+	p := NewReferenceProcessor(block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, "")}, block.NewRegistry())
 
 	for _, want := range []string{"swagger.yml", "swagger-2.yml"} {
 		overrides := p.Transform(
@@ -220,12 +220,12 @@ func TestReferenceProcessor_Transform_storedAssetIsNamedAfterTheDrop(t *testing.
 // excerpt is withheld, because decoded rubbish under a chip would be worse than
 // an honest blank.
 func TestReferenceProcessor_Transform_binaryDropGetsNoSummary(t *testing.T) {
-	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	ds, fs := newTestDocumentService(t, newTestRegistry())
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
-	p := NewReferenceProcessor(block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, "")})
+	p := NewReferenceProcessor(block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, "")}, block.NewRegistry())
 
 	overrides := p.Transform(
 		[]block.ContentEntry{dropped("application/pdf", "spec.pdf", "%PDF-1.7\n\x00\x01\x02binary rubbish")},
@@ -243,7 +243,7 @@ func TestReferenceProcessor_Transform_binaryDropGetsNoSummary(t *testing.T) {
 }
 
 func TestReferenceProcessor_Transform_declinesADroppedImage(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	if o := p.Transform([]block.ContentEntry{dropped("image/png", "shot.png", "\x89PNG")}, "u", "at-1", block.ActionPaste); o != nil {
 		t.Errorf("Transform must decline a dropped image; got %v", o)
 	}
@@ -253,7 +253,7 @@ func TestReferenceProcessor_Transform_declinesADroppedImage(t *testing.T) {
 // addressless reference is born COMPLETE, so it would sit in the document as a
 // permanently blank chip nothing ever fills in.
 func TestReferenceProcessor_Transform_declinesWhenTheAssetCannotBeSaved(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	if o := p.Transform([]block.ContentEntry{dropped("text/yaml", "swagger.yml", "openapi: 3.0.0")}, "u", "at-1", block.ActionPaste); o != nil {
 		t.Errorf("Transform must decline when there is no asset service to save through; got %v", o)
 	}
@@ -263,12 +263,12 @@ func TestReferenceProcessor_Transform_declinesWhenTheAssetCannotBeSaved(t *testi
 // before it reads it and SAYS SO; this exists because a server must not trust a
 // client, so it refuses the same file and writes nothing to disk.
 func TestReferenceProcessor_Transform_refusesAFileOverTheSizeLimit(t *testing.T) {
-	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	ds, fs := newTestDocumentService(t, newTestRegistry())
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
-	p := NewReferenceProcessor(block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, "")})
+	p := NewReferenceProcessor(block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, "")}, block.NewRegistry())
 
 	over := dropped("application/pdf", "huge.pdf", strings.Repeat("x", domain.DefaultMaxAttachmentBytes+1))
 	if o := p.Transform([]block.ContentEntry{over}, doc.UUID(), ident.New(), block.ActionPaste); o != nil {
@@ -287,8 +287,8 @@ func TestReferenceProcessor_Transform_refusesAFileOverTheSizeLimit(t *testing.T)
 // property of the code, so max_attachment_bytes moves it. The setting is the
 // BACKSTOP's ceiling too: a client that ignores its own pre-check still meets it.
 func TestReferenceProcessor_Transform_honoursTheConfiguredCeiling(t *testing.T) {
-	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	ds, fs := newTestDocumentService(t, newTestRegistry())
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
@@ -298,7 +298,7 @@ func TestReferenceProcessor_Transform_honoursTheConfiguredCeiling(t *testing.T) 
 		Documents: ds,
 		Assets:    services.NewAssetService(fs, ""),
 		State:     fakeState{settings: settings},
-	})
+	}, block.NewRegistry())
 
 	over := dropped("application/pdf", "small-but-over.pdf", strings.Repeat("x", 65))
 	if o := p.Transform([]block.ContentEntry{over}, doc.UUID(), ident.New(), block.ActionPaste); o != nil {
@@ -313,13 +313,13 @@ func TestReferenceProcessor_Transform_honoursTheConfiguredCeiling(t *testing.T) 
 // A settings.json with no max_attachment_bytes — or a zero one — must not read as
 // "no files allowed"; the ceiling falls back to the default.
 func TestReferenceProcessor_UnsetCeilingFallsBackToTheDefault(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{State: fakeState{settings: domain.Settings{}}})
+	p := NewReferenceProcessor(block.BlockServices{State: fakeState{settings: domain.Settings{}}}, block.NewRegistry())
 	if got := p.maxHeldBytes(); got != domain.DefaultMaxAttachmentBytes {
 		t.Errorf("unset ceiling = %d, want the default %d", got, domain.DefaultMaxAttachmentBytes)
 	}
 	// A processor with no state port at all (bare test constructions) is the same
 	// case: a default ceiling, never an absent one.
-	bare := NewReferenceProcessor(block.BlockServices{})
+	bare := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	if got := bare.maxHeldBytes(); got != domain.DefaultMaxAttachmentBytes {
 		t.Errorf("state-less ceiling = %d, want the default %d", got, domain.DefaultMaxAttachmentBytes)
 	}
@@ -340,18 +340,14 @@ func TestPasteMatch_anImageNeverReachesReference(t *testing.T) {
 		{"placed address", []block.ContentEntry{{MIMEType: "text/uri-list", Content: "sieve://" + ident.New() + "/shot.png"}}, block.ActionPlace},
 	}
 	orders := map[string][]block.BlockProcessor{
-		"production order (smart-image first)": {NewSmartImageProcessor(svc), NewReferenceProcessor(svc)},
-		"reversed":                             {NewReferenceProcessor(svc), NewSmartImageProcessor(svc)},
+		"production order (smart-image first)": {NewSmartImageProcessor(svc), NewReferenceProcessor(svc, block.NewRegistry())},
+		"reversed":                             {NewReferenceProcessor(svc, block.NewRegistry()), NewSmartImageProcessor(svc)},
 	}
 	for name, order := range orders {
 		t.Run(name, func(t *testing.T) {
-			resetRegistry()
-			t.Cleanup(resetRegistry)
-			for _, proc := range order {
-				block.RegisterProcessor(proc)
-			}
+			reg := newTestRegistry(order...)
 			for _, image := range images {
-				kind, _, _, ok := block.FirstPasteMatch(image.entries, image.action)
+				kind, _, _, ok := reg.FirstPasteMatch(image.entries, image.action)
 				if !ok || kind != "smart-image" {
 					t.Errorf("%s image matched %q (ok=%v), want smart-image", image.name, kind, ok)
 				}
@@ -364,11 +360,8 @@ func TestPasteMatch_anImageNeverReachesReference(t *testing.T) {
 // else's, so reference gets it with both kinds registered as production registers
 // them. A pasted file address is nobody's: it stays text.
 func TestPasteMatch_aNonImageBecomesAReference(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 	svc := block.BlockServices{}
-	block.RegisterProcessor(NewSmartImageProcessor(svc))
-	block.RegisterProcessor(NewReferenceProcessor(svc))
+	reg := newTestRegistry(NewSmartImageProcessor(svc), NewReferenceProcessor(svc, block.NewRegistry()))
 
 	address := []block.ContentEntry{{MIMEType: "text/uri-list", Content: "sieve://" + ident.New() + "/spec.pdf"}}
 	for _, tc := range []struct {
@@ -381,7 +374,7 @@ func TestPasteMatch_aNonImageBecomesAReference(t *testing.T) {
 		{"placed pdf address", address, block.ActionPlace, "reference"},
 		{"pasted pdf address", address, block.ActionPaste, ""},
 	} {
-		if kind, _, _, _ := block.FirstPasteMatch(tc.entries, tc.action); kind != tc.want {
+		if kind, _, _, _ := reg.FirstPasteMatch(tc.entries, tc.action); kind != tc.want {
 			t.Errorf("%s matched %q, want %q", tc.name, kind, tc.want)
 		}
 	}
@@ -446,18 +439,18 @@ func TestReferenceProcessor_Transform_copiedOrPlacedReference(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ds, fs := newTestDocumentService(t)
+			ds, fs := newTestDocumentService(t, newTestRegistry())
 			assets := services.NewAssetService(fs, "")
 			svc := block.BlockServices{Documents: ds, Assets: assets}
-			src, err := ds.New()
+			src, err := ds.New(domain.KindBuffer)
 			if err != nil {
 				t.Fatalf("new document: %v", err)
 			}
-			dst, err := ds.New()
+			dst, err := ds.New(domain.KindBuffer)
 			if err != nil {
 				t.Fatalf("new document: %v", err)
 			}
-			held := NewReferenceProcessor(svc)
+			held := NewReferenceProcessor(svc, block.NewRegistry())
 			srcBlock := ident.New()
 			made := held.Transform([]block.ContentEntry{dropped("text/yaml", "swagger.yml", body)},
 				src.UUID(), srcBlock, block.ActionPaste)
@@ -480,7 +473,7 @@ func TestReferenceProcessor_Transform_copiedOrPlacedReference(t *testing.T) {
 				settings.MaxAttachmentBytes = tc.ceiling
 				svc.State = fakeState{settings: settings}
 			}
-			p := NewReferenceProcessor(svc)
+			p := NewReferenceProcessor(svc, block.NewRegistry())
 			wantUUID := dst.UUID()
 			if tc.sameDoc {
 				wantUUID = src.UUID()

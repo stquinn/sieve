@@ -17,8 +17,7 @@ type waitAllowance struct {
 
 // Reasons shared by several allowances.
 const (
-	httpReason    = "an httptest server answers over a real socket"
-	socketsReason = "socket suite, #357 step 3"
+	httpReason = "an httptest server answers over a real socket"
 
 	bubbledCallerReason = "runs only inside the bubble its caller opens, which a lexical check cannot see"
 )
@@ -26,13 +25,13 @@ const (
 // waitAllowances is every function in a test file that may wait on the wall clock or read an elapsed
 // time from it.
 var waitAllowances = []waitAllowance{
-	{"requesthandlers/item_crud_test.go", "TestTabStrip_ATabIsStampedViewedWhenItBecomesActive", socketsReason},
-	{"requesthandlers/ws_takeover_test.go", "awaitReading", "waits for the server to finish connecting a real socket"},
-	{"requesthandlers/ws_workspace_test.go", "waitFor", socketsReason},
+	{"requesthandlers/item_crud_test.go", "TestSession_ATabIsStampedViewedWhenItBecomesActive", "orders the LastViewed stamps WorkspaceService takes from the wall clock, across the session read through a running ServiceProvider"},
+	{"requesthandlers/testhelpers_test.go", "waitFor", "waits for what a job's goroutine or the store's watcher tells, which no bubble holds"},
 	{"sieve/editor/inspection_engine_test.go", "TestInspectionEngine_ADisableDuringADrainStillEndsCleared", "the disable waits on a mutex held across the parked push"},
-	{"sieve/ink/ink_service_test.go", "inkRig.stop", bubbledCallerReason},
+	{"sieve/ink/helpers_test.go", "inkRig.stop", bubbledCallerReason},
 	{"sieve/ink/radio/radio_test.go", "TestBlockingStream", bubbledCallerReason},
 	{"sieve/mcp/verbs_test.go", "TestFetchPage_RefusesOn403TimeoutNonHTMLAndEmpty", httpReason},
+	{"sieve/notebook/notebook_sync_test.go", "inkRig.stop", bubbledCallerReason},
 	{"sieve/services/link_preview_service_test.go", "TestFetchReadable_RefusesNonHTMLStatusTimeoutAndEmpty", httpReason},
 }
 

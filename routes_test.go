@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -9,10 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"sieve/requesthandlers"
 	"sieve/sieve"
 	"sieve/sieve/services"
-	"sieve/store/filestore"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -20,14 +19,20 @@ import (
 // walkRoutes returns every mounted route as "METHOD /path", sorted.
 func walkRoutes(t *testing.T) []string {
 	t.Helper()
-	broadcast := requesthandlers.NewWorkspaceBroadcast(nil, nil)
-	sp := &sieve.ServiceProvider{}
-	app := NewApp(t.TempDir(), themes, broadcast, sp, nil)
-	api, err := newAPIHandler(app, broadcast, sp)
+	return routesOf(t, newTestAPI(t, nil))
+}
+
+// newTestAPI is the app's handler, with the App, over the library current is the provider of; nil
+// is the no-library state.
+func newTestAPI(t *testing.T, current *sieve.ServiceProvider) *apiHandler {
+	t.Helper()
+	app := NewApp(nil)
+	app.orch = stubOrchestrator{current: current}
+	api, err := newAPIHandler(app)
 	if err != nil {
 		t.Fatalf("newAPIHandler: %v", err)
 	}
-	return routesOf(t, api)
+	return api
 }
 
 // routesOf returns every route api mounts as "METHOD /path", sorted.
@@ -54,36 +59,26 @@ func TestRouteTable(t *testing.T) {
 		"DELETE /api/document/{uuid}/asset/{key}",
 		"DELETE /api/folder/{id}",
 		"DELETE /api/ink/notes/{uuid}",
-		"DELETE /api/chat/{id}",
 		"DELETE /api/note/{id}",
 		"DELETE /mcp",
 		"GET /",
-		"GET /api/document/load",
-		"GET /api/ws/document/{uuid}",
-		"GET /api/ws/workspace",
 		"GET /mcp",
 		"GET /ui/assets/{uuid}/{filename}",
 		"GET /ui/files/*",
 		"GET /ui/image-proxy",
 		"GET /ui/static/*",
 		"GET /ui/theme.css",
-		"GET /ui/views/editor",
 		"GET /ui/views/help",
 		"GET /ui/views/library/current",
 		"GET /ui/views/licenses",
 		"GET /ui/views/meta",
 		"GET /ui/views/meta/dialog/delete-asset",
 		"GET /ui/views/meta/dialog/restore",
-		"GET /ui/views/prompts",
 		"GET /ui/views/search",
 		"GET /ui/views/search/dialog",
 		"GET /ui/views/session/layout",
 		"GET /ui/views/settings",
 		"GET /ui/views/settings/ink",
-		"GET /api/ink/notes/{uuid}/pages/{page}/export",
-		"GET /api/ink/notes/{uuid}/pages/{page}/image",
-		"GET /api/ink/live/note",
-		"GET /api/ink/diary/today",
 		"GET /ui/views/sidebar",
 		"GET /ui/views/sidebar/buffers",
 		"GET /ui/views/sidebar/chats",
@@ -91,33 +86,13 @@ func TestRouteTable(t *testing.T) {
 		"GET /ui/views/sidebar/dialog/{kind}",
 		"GET /ui/views/sidebar/ink",
 		"GET /ui/views/sidebar/search",
-		"GET /ui/views/tabs",
 		"PATCH /api/folder/{id}",
 		"PATCH /api/note/{id}",
-		"POST /api/chat",
-		"POST /api/chat/{id}/describe",
-		"POST /api/chat/{id}/rename",
-		"POST /api/container/open/{id}",
-		"POST /api/document/save",
 		"POST /api/folder",
-		"POST /api/meta/restore",
-		"POST /api/note",
-		"POST /api/session/layout",
-		"POST /api/session/toggle/{panel}",
 		"POST /api/ink/enabled",
 		"POST /api/ink/key",
-		"POST /api/ink/notes/{uuid}/describe",
-		"POST /api/ink/notes/{uuid}/open-on-tablet",
-		"POST /api/ink/notes/{uuid}/resync",
 		"POST /api/ink/notes/{uuid}/rename",
 		"POST /api/settings",
-		"POST /api/settings/editor-scale/step",
-		"POST /api/settings/panel",
-		"POST /api/sidebar/intent",
-		"POST /api/sidebar/move",
-		"POST /api/sidebar/revert-prompt",
-		"POST /api/tabs/close",
-		"POST /api/tabs/reorder",
 		"POST /mcp",
 	}
 	sort.Strings(want)
@@ -145,15 +120,15 @@ func TestRouteTable_OnlyKnownRoots(t *testing.T) {
 }
 
 // The loopback listener is reachable by the contained AI CLI (#83). Only the
-// MCP endpoint and the WebSocket wires may cross it; every other route the app
-// serves must be unreachable there.
+// MCP endpoint may cross it; every other route the app serves must be
+// unreachable there.
 func TestLocalhostBridge_AllowList(t *testing.T) {
 	var reached string
 	bridge := localhostBridge{api: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		reached = r.URL.Path
 	})}
 
-	allowed := []string{"/mcp", "/api/ws/workspace", "/api/ws/document/abc"}
+	allowed := []string{"/mcp"}
 	for _, path := range allowed {
 		reached = ""
 		bridge.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
@@ -162,13 +137,12 @@ func TestLocalhostBridge_AllowList(t *testing.T) {
 		}
 	}
 
-	// The last four are the ones a prefix match would wave through: each is
+	// The last three are the ones a prefix match would wave through: each is
 	// already-normalised, routes to nothing, and so reaches chi's NotFound —
 	// which is handleIndex, a 200 carrying the whole app shell.
 	refused := []string{"/", "/ui/views/sidebar", "/ui/static/app.js", "/ui/files/x.png",
 		"/api/note", "/api/settings", "/api/document/save", "/mcp/../api/settings",
-		"/mcp/", "/mcp/../mcp", "//api/ws/workspace",
-		"/api/ws/x", "/api/ws/", "/api/ws", "/api/ws/document", "/api/ws/document/"}
+		"/mcp/", "/mcp/../mcp"}
 	for _, path := range refused {
 		reached = ""
 		rec := httptest.NewRecorder()
@@ -197,18 +171,16 @@ func TestRouteTable_UIIsReadOnly(t *testing.T) {
 // showing its first answer. The header is required whatever the status: a view
 // asked without its parameters must not be cached either.
 func TestViews_AreNeverCached(t *testing.T) {
-	dir := t.TempDir()
-	store, err := filestore.NewFileStore(dir, "testhost")
+	lib, err := services.NewLibraryService(noRecents{}, nil).Open(t.TempDir())
 	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
+		t.Fatal(err)
 	}
-	broadcast := requesthandlers.NewWorkspaceBroadcast(nil, nil)
-	sp := &sieve.ServiceProvider{Jobs: services.NewJobTracker()}
-	sp.Init(store, dir, themes)
-	api, err := newAPIHandler(NewApp(dir, themes, broadcast, sp, nil), broadcast, sp)
+	sp, err := (&sieve.Wiring{Jobs: services.NewJobTracker(nil), Themes: themes}).NewServiceProvider(lib)
 	if err != nil {
-		t.Fatalf("newAPIHandler: %v", err)
+		t.Fatal(err)
 	}
+	t.Cleanup(sp.Close)
+	api := newTestAPI(t, sp)
 
 	param := regexp.MustCompile(`\{[^}]+\}`)
 	views := 0
@@ -233,13 +205,8 @@ func TestViews_AreNeverCached(t *testing.T) {
 // library on another goroutine: the shell is not answered until that is done,
 // or it is drawn for an app with no library.
 func TestIndex_WaitsForStartup(t *testing.T) {
-	broadcast := requesthandlers.NewWorkspaceBroadcast(nil, nil)
-	sp := &sieve.ServiceProvider{}
-	app := NewApp(t.TempDir(), themes, broadcast, sp, nil)
-	api, err := newAPIHandler(app, broadcast, sp)
-	if err != nil {
-		t.Fatalf("newAPIHandler: %v", err)
-	}
+	api := newTestAPI(t, nil)
+	app := api.app
 
 	rec := httptest.NewRecorder()
 	answered := make(chan struct{})
@@ -262,5 +229,34 @@ func TestIndex_WaitsForStartup(t *testing.T) {
 	}
 	if rec.Code != http.StatusOK {
 		t.Errorf("got %d, want 200", rec.Code)
+	}
+}
+
+// With no library open, the chooser says which library failed to open at startup and why, and
+// says nothing of a failure when none did.
+func TestIndex_TheChooserSaysWhyNoLibraryOpened(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		startErr error
+		want     string
+	}{
+		{"a library failed", errors.New("the library at /notes did not open: <locked>"),
+			`<p class="bootstrap-error" role="alert">the library at /notes did not open: &lt;locked&gt;</p>`},
+		{"none failed", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newTestAPI(t, nil)
+			api.app.orch = stubOrchestrator{startErr: tc.startErr}
+			api.app.markStarted()
+			rec := httptest.NewRecorder()
+			api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+			body := rec.Body.String()
+			if !strings.Contains(body, "Welcome to Sieve") {
+				t.Fatalf("no chooser in\n%s", body)
+			}
+			if got := strings.Contains(body, "bootstrap-error"); got != (tc.want != "") || !strings.Contains(body, tc.want) {
+				t.Errorf("the chooser's error: want %q in\n%s", tc.want, body)
+			}
+		})
 	}
 }

@@ -39,11 +39,6 @@ html, body {
     flex-direction: column;
 }
 
-#prompts-panel {
-    height: var(--prompts-h);
-    flex-shrink: 0;
-}
-
 #htmx-meta-panel { width: var(--meta-w); }
 
 #ask-panel { height: var(--ask-panel-h); }
@@ -62,8 +57,6 @@ html, body {
 #session-layout[data-sidebar="off"] ~ .sidebar-handle,
 #session-layout[data-meta="off"] ~ * #htmx-meta-panel,
 #session-layout[data-meta="off"] ~ * .meta-handle,
-#session-layout[data-prompts="off"] ~ * #prompts-panel,
-#session-layout[data-prompts="off"] ~ * .prompts-handle,
 #session-layout[data-toolbar="off"] ~ * #editor-toolbar,
 #session-layout[data-tier="dumb"] ~ * .tb-ai-query,
 #session-layout[data-tier="dumb"] ~ * .tb-ai-actions {
@@ -117,15 +110,7 @@ body.presenting #app-root .status-bar {
     z-index: 10;
 }
 
-.prompts-handle {
-    height: 4px;
-    cursor: row-resize;
-    background: transparent;
-    transition: background 0.2s;
-    z-index: 10;
-}
-
-.sidebar-handle:hover, .meta-handle:hover, .prompts-handle:hover {
+.sidebar-handle:hover, .meta-handle:hover {
     background: var(--theme-accentPrimary);
 }
 

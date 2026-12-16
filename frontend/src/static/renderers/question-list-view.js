@@ -25,15 +25,15 @@
 //
 // PM-free, host-blind, transport-blind: no ProseMirror, no nested editor, no
 // window.*. No composed renderer is given a provider, so every outbound verb but
-// retry is inert twice over, and retry reaches only the BlockRetryPort the view
-// was handed. It is told the CONTAINER, because an element's reference to
-// something processed server-side is only fetchable relative to the document
-// holding it.
+// retry is inert twice over, and retry runs an element's job only in a view told
+// `runsJob`, through its LensHost's editor. It is told the CONTAINER, because an
+// element's reference to something processed server-side is only fetchable
+// relative to the document holding it, and an element's job is named by it.
 //
 // AN ELEMENT HAS NO CONTROLS OF ITS OWN but one: drawing an ANSWER, the view is
-// handed a BlockRetryPort, and a failed element shows Retry (BlockRecordView). A
+// told `runsJob`, and a failed element shows Retry (BlockRecordView). A
 // QUESTION is a record of what was asked and is not run again, so a view drawing
-// one is handed none. No composed DOM presents a block identity — see
+// one is not. No composed DOM presents a block identity — see
 // BlockIdentity, which is what keeps a gesture inside a question resolving to
 // the block hosting it.
 
@@ -54,17 +54,16 @@ export class QuestionListView {
    * @param {string} [container] the uuid of the document the question is asked
    *   in — what an element's asset reference is resolved against
    * @param {import('./block-record-view.js').RecordOptions} [options]
-   *   `open` is told the address an element asks to open and the text it seeks
-   *   there, if any, and `openFile` the address of a file an element asks to
-   *   open (BlockRecordView). Each element is in `drawnBlocks` under
-   *   its own id while it is drawn; its DOM still carries no id. `inkPages` is
-   *   handed to each element's renderer, and so is `blockRetry`, which only a
-   *   view drawing an answer is given.
+   *   Each element is in `drawnBlocks` under its own id while it is drawn; its
+   *   DOM still carries no id. `inkPages` and `lensHost` are handed to each
+   *   element's renderer, and so is `runsJob`, which only a view drawing an
+   *   answer is told; what an element asks to open goes to the `lensHost`'s
+   *   desktop (BlockRecordView).
    */
   constructor(container, options = {}) {
     this.#container = String(container || '')
-    this.#options = Object.freeze({ open: options.open, openFile: options.openFile, drawnBlocks: options.drawnBlocks || null,
-      inkPages: options.inkPages || null, blockRetry: options.blockRetry || null })
+    this.#options = Object.freeze({ drawnBlocks: options.drawnBlocks || null,
+      inkPages: options.inkPages || null, runsJob: !!options.runsJob, lensHost: options.lensHost || null })
   }
 
   /**

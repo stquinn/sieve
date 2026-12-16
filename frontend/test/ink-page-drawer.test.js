@@ -1,9 +1,10 @@
 // @ts-check
-// InkPageDrawer — the workspace tenant that draws a page when the server asks.
+// InkPageDrawer — draws a page when the app asks, and answers through the bound
+// notebooks' PageDrawn.
 // The page is drawn by the real InkRenderer and rasterised through the real
 // ImageClipboard.svgToPng; the image decoder and the canvas are stubbed as
 // copy-image.test.js stubs them. What is pinned is the SVG handed to the decoder,
-// the canvas size, and the answer sent; that the engine draws the SVG to those
+// the canvas size, and the answer given; that the engine draws the SVG to those
 // pixels is not covered — happy-dom has no rasteriser.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -12,8 +13,8 @@ import path from 'node:path'
 import { getStroke } from 'perfect-freehand'
 import { InkPageDrawer, INK_PAGE_IMAGE } from '../src/static/shell/ink-page-drawer.js'
 import { InkRenderer, INK_RULES } from '../src/static/renderers/ink-renderer.js'
-import { WorkspaceFrame } from '../src/static/generated/protocol.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
+import { fakeServices, FakeEvents } from './helpers/service-rig.js'
 
 /** @param {string} fixture @returns {any} its export page */
 const fixturePage = (fixture) => JSON.parse(readFileSync(path.resolve(process.cwd(),
@@ -30,18 +31,11 @@ const whiteboard = (/** @type {number} */ far) => ({
   ],
 })
 
-/** A workspace that records what is sent and which tenant registers. */
-class FakeWorkspace {
-  /** @type {any[]} */ sent = []
-  /** @type {any} */ tenant = null
-  /** @param {any} frame */ send(frame) { this.sent.push(frame) }
-  /** @param {any} tenant */ registerTenant(tenant) { this.tenant = tenant; return () => {} }
-}
-
 describe('InkPageDrawer', () => {
   /** @type {Blob[]} */ let decoded
   /** @type {any[]} */ let canvases
-  /** @type {FakeWorkspace} */ let workspace
+  /** @type {FakeEvents} */ let events
+  /** @type {ReturnType<typeof fakeServices>['notebooks']} */ let notebooks
   /** @type {InkPageDrawer} */ let drawer
   let canvasFails = false
 
@@ -72,8 +66,9 @@ describe('InkPageDrawer', () => {
       canvases.push(canvas)
       return /** @type {any} */ (canvas)
     })
-    workspace = new FakeWorkspace()
-    drawer = new InkPageDrawer(/** @type {any} */ (workspace), { renderer: new InkRenderer({ getStroke }) })
+    events = new FakeEvents()
+    notebooks = fakeServices().notebooks
+    drawer = new InkPageDrawer(events, /** @type {any} */ (notebooks), { renderer: new InkRenderer({ getStroke }) })
   })
 
   afterEach(() => {
@@ -81,16 +76,21 @@ describe('InkPageDrawer', () => {
     vi.restoreAllMocks()
   })
 
-  /** @param {Record<string, any>} fields */
-  const ask = (fields) => drawer.onFrame({ type: WorkspaceFrame.INK_DRAW_PAGE, correlationId: 'c-1', ...fields })
+  /** Each answer given, as [request, drawing]. */
+  const answered = () => notebooks.PageDrawn.mock.calls
 
-  it('claims ink-draw-page on the workspace it is built with, and needs one', () => {
-    expect(workspace.tenant).toBe(drawer)
-    expect(drawer.frameTypes).toEqual([WorkspaceFrame.INK_DRAW_PAGE])
-    expect(() => new InkPageDrawer(/** @type {any} */ (null))).toThrow(ContractViolation)
+  /** @param {Record<string, any>} fields */
+  const ask = (fields) => drawer.draw(/** @type {any} */ ({ request: 'c-1', ...fields }))
+
+  it('hears the page draws the app asks for, and needs its events and the bound notebooks', async () => {
+    expect(events.on.mock.calls.map((c) => c[0])).toEqual(['notebook:draw-page'])
+    events.emit('notebook:draw-page', { request: 'c-1', bounds: 'fixed', page: PAGE })
+    await vi.waitFor(() => expect(answered()).toHaveLength(1))
+    expect(() => new InkPageDrawer(/** @type {any} */ (null), /** @type {any} */ (notebooks))).toThrow(ContractViolation)
+    expect(() => new InkPageDrawer(events, /** @type {any} */ ({}))).toThrow(ContractViolation)
   })
 
-  it('draws a fixed page whole, the grid wide, and answers with the PNG under the correlation id', async () => {
+  it('draws a fixed page whole, the grid wide, and answers with the PNG under the request id', async () => {
     await ask({ bounds: 'fixed', page: PAGE })
     const height = Math.round(INK_RULES.grid / PAGE.note.pageAspect)
     expect(canvases.map((c) => [c.width, c.height])).toEqual([[INK_RULES.grid, height]])
@@ -98,9 +98,7 @@ describe('InkPageDrawer', () => {
     const svg = await decoded[0].text()
     expect(svg).toBe(new InkRenderer({ getStroke }).renderPage(PAGE))
     expect(svg).toMatch(/<g data-ink="live"><\/g>/)
-    expect(workspace.sent).toEqual([{
-      type: WorkspaceFrame.INK_PAGE_DRAWN, correlationId: 'c-1', png: btoa(String.fromCharCode(...PNG_BYTES)),
-    }])
+    expect(answered()).toEqual([['c-1', { png: btoa(String.fromCharCode(...PNG_BYTES)) }]])
   })
 
   it('draws a diary page with the heading its export page gives it', () => {
@@ -123,7 +121,7 @@ describe('InkPageDrawer', () => {
     const [canvas] = canvases
     expect(Math.max(canvas.width, canvas.height)).toBe(capped ? INK_PAGE_IMAGE.maxSide : Math.round(w))
     expect(canvas.width / canvas.height).toBeCloseTo(w / h, 2)
-    expect(workspace.sent[0].png).toBeTruthy()
+    expect(answered()[0][1].png).toBeTruthy()
   })
 
   it('frames a whiteboard with no ink as a sheet at the origin', () => {
@@ -134,20 +132,18 @@ describe('InkPageDrawer', () => {
   it.each([
     ['a page it cannot draw', () => ask({ bounds: 'fixed', page: { note: {}, strokes: [] } }), /pageAspect/],
     ['a canvas that will not draw', () => { canvasFails = true; return ask({ bounds: 'fixed', page: PAGE }) }, /no 2d canvas context/],
-  ])('answers %s with the error, under the correlation id', async (_, run, says) => {
+  ])('answers %s with the error, under the request id', async (_, run, says) => {
     await run()
-    expect(workspace.sent).toHaveLength(1)
-    expect(workspace.sent[0]).toMatchObject({ type: WorkspaceFrame.INK_PAGE_DRAWN, correlationId: 'c-1' })
-    expect(workspace.sent[0].png).toBeUndefined()
-    expect(workspace.sent[0].error).toMatch(says)
+    expect(answered()).toHaveLength(1)
+    const [request, drawing] = answered()[0]
+    expect(request).toBe('c-1')
+    expect(drawing.png).toBeUndefined()
+    expect(drawing.error).toMatch(says)
   })
 
-  it.each([
-    ['another frame word', { type: WorkspaceFrame.INVALIDATE, correlationId: 'c-1', page: PAGE }],
-    ['no correlation id', { type: WorkspaceFrame.INK_DRAW_PAGE, bounds: 'fixed', page: PAGE }],
-  ])('draws nothing and answers nothing for %s', async (_, frame) => {
-    await drawer.onFrame(frame)
+  it('draws nothing and answers nothing for a request with no id', async () => {
+    await drawer.draw(/** @type {any} */ ({ bounds: 'fixed', page: PAGE }))
     expect(canvases).toHaveLength(0)
-    expect(workspace.sent).toEqual([])
+    expect(answered()).toEqual([])
   })
 })

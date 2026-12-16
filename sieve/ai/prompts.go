@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// PromptEntry represents a task in the Prompts dialog.
+// PromptEntry is a task as ListPrompts lists it.
 type PromptEntry struct {
 	ID          string `json:"id"`          // "prompt:" + Name — stable opaque ID for the frontend
 	Name        string `json:"name"`        // e.g. "file", "explain", "ask"
@@ -22,10 +22,10 @@ type PromptEntry struct {
 // is never read.
 type PromptService struct {
 	st    store.Store
-	tasks []Task // in the order the Prompts dialog lists them
+	tasks []Task // in the order ListPrompts lists them
 }
 
-// NewPromptService creates a PromptService backed by st and removes from the
+// NewPromptService creates a PromptService backed by st, and removes from the
 // Prompts category each {name}.md of a declared task, which no run reads.
 func NewPromptService(st store.Store) (*PromptService, error) {
 	if err := st.PrepareCategory(domain.Prompts); err != nil {
@@ -121,25 +121,29 @@ func (ps *PromptService) loadAddendum(name string) string {
 	return string(s.Body())
 }
 
-// Addendum returns the addendum of the task named name: empty text when the
-// task has none, never its brief.
-func (ps *PromptService) Addendum(name string) (string, error) {
-	if _, err := ps.Task(name); err != nil {
+// Addendum returns the addendum of the task whose PromptEntry.ID is id: empty
+// text when the task has none, never its brief. An id that names no task is
+// refused.
+func (ps *PromptService) Addendum(id string) (string, error) {
+	name, err := ps.taskName(id)
+	if err != nil {
 		return "", err
 	}
 	return ps.loadAddendum(name), nil
 }
 
-// SaveAddendum stores text as the addendum of the task named name. Empty or
-// whitespace-only text deletes it: no empty addendum is stored.
-func (ps *PromptService) SaveAddendum(name string, text string) error {
-	if _, err := ps.Task(name); err != nil {
+// SaveAddendum stores text as the addendum of the task whose PromptEntry.ID is
+// id. Empty or whitespace-only text deletes it: no empty addendum is stored. An
+// id that names no task is refused.
+func (ps *PromptService) SaveAddendum(id string, text string) error {
+	name, err := ps.taskName(id)
+	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(text) == "" {
 		return ps.DeleteAddendum(name)
 	}
-	_, err := ps.st.CreateText(domain.Prompts, ps.addendumKey(name), []byte(text))
+	_, err = ps.st.CreateText(domain.Prompts, ps.addendumKey(name), []byte(text))
 	return err
 }
 
@@ -151,6 +155,29 @@ func (ps *PromptService) DeleteAddendum(name string) error {
 		return nil
 	}
 	return ps.st.Delete(s)
+}
+
+// RemoveAddendum removes the addendum of the task whose PromptEntry.ID is id,
+// as DeleteAddendum removes it. An id that names no task is refused.
+func (ps *PromptService) RemoveAddendum(id string) error {
+	name, err := ps.taskName(id)
+	if err != nil {
+		return err
+	}
+	return ps.DeleteAddendum(name)
+}
+
+// taskName is the name of the task whose PromptEntry.ID is id; an id that is
+// no prompt's, or names no task, is refused.
+func (ps *PromptService) taskName(id string) (string, error) {
+	name, ok := strings.CutPrefix(id, "prompt:")
+	if !ok {
+		return "", fmt.Errorf("%q is not a prompt", id)
+	}
+	if _, err := ps.Task(name); err != nil {
+		return "", err
+	}
+	return name, nil
 }
 
 // ListPrompts returns every task's entry, with whether it has an addendum.

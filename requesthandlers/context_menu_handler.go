@@ -1,16 +1,13 @@
 package requesthandlers
 
 import (
-	"errors"
-	"fmt"
 	"html/template"
 	"net/http"
 	"sieve/logger"
 	"sieve/sieve"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -18,15 +15,9 @@ import (
 type ContextMenuHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	// EmitSessionChanged announces that the session's tabs changed.
-	EmitSessionChanged func()
-	// EmitFoldersChanged announces that a folder was made, renamed or deleted.
-	EmitFoldersChanged func()
-	EmitPromptsChanged func()
 }
 
-// RegisterPaths mounts the folder's lifecycle and the sidebar item actions that
-// are not a note's own (intent, move, revert). The three confirm/entry dialogs
+// RegisterPaths mounts the folder's lifecycle. The three confirm/entry dialogs
 // share ONE route: which dialog is a parameter, because they differ only in the
 // template they render.
 func (h *ContextMenuHandler) RegisterPaths(r chi.Router) {
@@ -34,46 +25,6 @@ func (h *ContextMenuHandler) RegisterPaths(r chi.Router) {
 	r.Post("/api/folder", h.handleFolderCreate)
 	r.Patch("/api/folder/{id}", h.handleFolderPatch)
 	r.Delete("/api/folder/{id}", h.handleFolderDelete)
-	r.Post("/api/sidebar/intent", h.handleIntent)
-	r.Post("/api/sidebar/revert-prompt", h.handleRevertPrompt)
-	r.Post("/api/sidebar/move", h.handleMoveItem)
-}
-
-// ── Actions → return refreshed sidebar ───────────────────────────────────────
-
-func (h *ContextMenuHandler) handleIntent(w http.ResponseWriter, r *http.Request) {
-
-	id := r.URL.Query().Get("id")
-	value := r.URL.Query().Get("value")
-
-	doc, err := h.ServiceProvider.Documents.SetUserIntent(id, value)
-	if errors.Is(err, domain.ErrNotContainer) || errors.Is(err, domain.ErrNotADocument) {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	status, name, intent := doc.Kind().FiledStatus(), doc.Meta().DisplayName(), ""
-	if doc.Meta().UserIntent() != nil {
-		intent = *doc.Meta().UserIntent()
-	}
-	if _, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
-		for i := range session.Tabs {
-			if session.Tabs[i].ID == id {
-				session.Tabs[i].Status = status
-				session.Tabs[i].DisplayName = name
-				session.Tabs[i].UserIntent = intent
-				break
-			}
-		}
-	}); err != nil {
-		logger.Error("intent: could not update the tab", "id", id, "err", err)
-	}
-
-	w.Header().Set("HX-Trigger", fmt.Sprintf(`{"intent:changed": {"uuid": "%s"}, "notes:changed": true}`, id))
-	SideBarHandler{h.ServiceProvider, h.Tmpl}.Render(w)
 }
 
 func (h *ContextMenuHandler) handleFolderCreate(w http.ResponseWriter, r *http.Request) {
@@ -120,37 +71,26 @@ func (h *ContextMenuHandler) handleFolderPatch(w http.ResponseWriter, r *http.Re
 }
 
 func (h *ContextMenuHandler) handleFolderDelete(w http.ResponseWriter, r *http.Request) {
-	deleted, err := h.ServiceProvider.Documents.DeleteFolder(chi.URLParam(r, "id"))
-	if err != nil {
+	if _, err := h.ServiceProvider.Documents.DeleteFolder(chi.URLParam(r, "id")); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if h.EmitFoldersChanged != nil {
-		h.EmitFoldersChanged()
-	}
+	h.ServiceProvider.Events.Publish(domain.Invalidation{Topic: domain.TopicFolders})
 
-	// A folder delete answers with the whole workspace, not just the tree it
-	// visibly changed, because those broadcasts have just told every client to
-	// destroy the editors behind the deleted documents. If the ACTIVE note was
-	// one of them, the sidebar alone would leave the window with a torn-down
-	// editor and no mount to replace it — a blank dead end. The note delete
-	// answers the same shape for the same reason, through the same seam.
-	h.deletionReconciler().reconcile(w, deleted...)
+	h.deletionReconciler().reconcile(w)
 }
 
 // deletionReconciler builds the shared second half of a deletion from this
 // handler's own dependencies — see NoteHandler.deletionReconciler.
 func (h *ContextMenuHandler) deletionReconciler() deletionReconciler {
-	return deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl, emitSessionChanged: h.EmitSessionChanged}
+	return deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl}
 }
 
 // foldersChanged announces a changed folder both ways: the header htmx reads
 // and the push every other client listens on. It must run before the fragment
 // is written, because a header set after the body is lost.
 func (h *ContextMenuHandler) foldersChanged(w http.ResponseWriter) {
-	if h.EmitFoldersChanged != nil {
-		h.EmitFoldersChanged()
-	}
+	h.ServiceProvider.Events.Publish(domain.Invalidation{Topic: domain.TopicFolders})
 	w.Header().Set("HX-Trigger", "notes:changed")
 }
 
@@ -202,55 +142,18 @@ func (h *ContextMenuHandler) handleDialog(w http.ResponseWriter, r *http.Request
 		}
 		data.Contents = contents
 	}
-	if name == "delete.html" && data.Type == "notebook" && h.ServiceProvider.Ink != nil {
-		deletion, err := h.ServiceProvider.Ink.Deletion(data.ID)
+	if name == "delete.html" && data.Type == "notebook" && h.ServiceProvider.Notebooks != nil {
+		deletion, err := h.ServiceProvider.Notebooks.Deletion(data.ID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		}
-		data.Last = deletion == ink.DeleteLast
-		if deletion == ink.DeleteRefused {
+		data.Last = deletion == notebook.DeleteLast
+		if deletion == notebook.DeleteRefused {
 			data.Refused = inkDeleteRefused
 		}
 	}
 	if err := h.Tmpl.ExecuteTemplate(w, name, data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
-}
-
-func (h *ContextMenuHandler) handleRevertPrompt(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-	logger.Info("revert prompt", "id", id)
-	if strings.HasPrefix(id, "prompt:") {
-		name := strings.TrimPrefix(id, "prompt:")
-		// A failed revert announces NOTHING — the same doctrine a failed save
-		// follows: the news is that something HAPPENED, so absence is the honest
-		// signal when it did not. Emitting anyway would have every client refetch
-		// a prompt library that still holds the addendum.
-		if err := h.ServiceProvider.Prompts.DeleteAddendum(name); err != nil {
-			logger.Warn("revert prompt failed", "id", id, "err", err)
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if h.EmitPromptsChanged != nil {
-			h.EmitPromptsChanged()
-		}
-	}
-
-	w.Header().Set("HX-Trigger", `{"prompts:changed": true, "notes:changed": true}`)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (h *ContextMenuHandler) handleMoveItem(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-	targetFolder := r.URL.Query().Get("target")
-
-	_, err := h.ServiceProvider.Documents.Move(id, targetFolder)
-	if err != nil && !errors.Is(err, domain.ErrNotContainer) && !errors.Is(err, domain.ErrNotADocument) {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("HX-Trigger", "notes:changed")
-	SideBarHandler{h.ServiceProvider, h.Tmpl}.Render(w)
 }

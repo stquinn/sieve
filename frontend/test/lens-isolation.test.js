@@ -1,20 +1,26 @@
 // @ts-check
-// The lens firewall, as a grep.
+// The package DAG and the lens firewall, as a grep.
+//
+// Each package under src/static may import only the packages its row of
+// PACKAGE_DAG names (docs/frontend-packages.md §1). The generated models and
+// events are a leaf every package may import; the generated service modules,
+// which call Go, are imported by ServiceContext alone.
 //
 // A lens may reach `contract/` (the wall), `renderers/` (PM-free block
-// look-and-feel), `ident/` and the two library leaves `vendor/`/`base/`, and
-// nothing else — no host data plane, no shell, no generated protocol. It is
-// checked TRANSITIVELY: a renderer that itself imports the model would smuggle
-// the whole host in behind a legal-looking first hop.
+// look-and-feel), the generated models, `ident/` and the two library leaves
+// `vendor/`/`base/`, and nothing else — no host data plane, no shell, no
+// service module. It is checked TRANSITIVELY: a renderer that itself imports
+// the model would smuggle the whole host in behind a legal-looking first hop.
 //
 // The edges lens/ still has into `shell/` and `ui/` are enumerated in QUARANTINE
 // below and asserted EXACTLY. The list is a ratchet — a new coupling fails the
 // suite, and a coupling that gets fixed fails it too — so DO NOT add to it to
 // make a change pass.
 //
-// Statement-form imports are what is policed. JSDoc `import('…')` type
-// references live inside comments, which are stripped before matching: a type
-// reference is not a module dependency.
+// Statement-form imports are what the lens closure polices. JSDoc `import('…')`
+// type references are no module dependency, but a package's types obey the same
+// DAG: the host's packages may name a bound service's module as a type, and
+// nothing else they may not import.
 
 import { describe, it, expect } from 'vitest'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -27,8 +33,23 @@ const STATIC = path.resolve(process.cwd(), 'src/static')
 const LENS_DIR = path.join(STATIC, 'lens')
 
 // base/ is the X-C globals quarantine (icons + window bag) and is sanctioned
-// here as debt; nothing in lens/ currently reaches it or vendor/.
+// here as debt.
 const ALLOWED_DIRS = Object.freeze(['lens', 'contract', 'renderers', 'ident', 'vendor', 'base'])
+
+/**
+ * The package a file under src/static belongs to: its first directory, except
+ * that under generated/ the modules that call Go (each bound service's module,
+ * their index, and the App's) are `bindings` and everything else, the models
+ * and the events, is `generated`.
+ * @param {string} rel a path relative to src/static
+ * @returns {string}
+ */
+const packageOf = (rel) => {
+  const parts = rel.split(path.sep)
+  if (parts[0] !== 'generated') return parts[0]
+  const callsGo = parts.includes('bound') || rel === path.join('generated', 'bindings', 'sieve', 'index.js')
+  return callsGo ? 'bindings' : 'generated'
+}
 
 // The couplings still outstanding. Each is a lens — or a renderer a lens paints
 // through — calling host chrome directly instead of asking through the wall:
@@ -40,10 +61,6 @@ const ALLOWED_DIRS = Object.freeze(['lens', 'contract', 'renderers', 'ident', 'v
 //     popover itself rather than exposing its CaretTriggerPort and letting the
 //     host attach one. Three edges, but the closure is the whole trigger family:
 //     the provider module reaches its layout and emoji tables too.
-//   • renderers/asset-urls.js → generated/protocol.js — the one non-lens entry:
-//     a renderer resolves asset URLs through the generated wire module, so the
-//     whole renderer package (and therefore any lens that paints with it) drags
-//     the protocol in.
 const QUARANTINE = Object.freeze([
   'lens/document-editor/interaction-policy.js → ../../ui/media-lightbox.js',
   'lens/document-editor/surfaces/node-views/smart-card-node-view.js → ../../../../ui/link-edit-dialog.js',
@@ -52,13 +69,11 @@ const QUARANTINE = Object.freeze([
   'lens/document-editor/surfaces/wysiwyg-surface.js → ../../../shell/trigger-host.js',
   'lens/document-editor/surfaces/wysiwyg-surface.js → ../../../shell/trigger-popover.js',
   'lens/document-editor/surfaces/wysiwyg-surface.js → ../../../shell/trigger-providers.js',
-  'renderers/asset-urls.js → ../generated/protocol.js',
   'renderers/block-renderer.js → ../ui/media-lightbox.js',
 ])
 
 // The modules those edges drag in, transitively — the closure's forbidden half.
 const QUARANTINED_MODULES = Object.freeze([
-  'generated/protocol.js',
   'shell/emoji-catalog.js',
   'shell/trigger-host.js',
   'shell/trigger-layout.js',
@@ -72,8 +87,9 @@ const QUARANTINED_MODULES = Object.freeze([
 class ImportGraph {
   /** @type {string[]} */ #roots
 
-  /** @param {string[]} allowedDirs absolute directories a reached file may live in;
-   *   empty means "follow everything", which is how the walker itself is tested */
+  /** @param {string[]} allowedDirs absolute directories a reached file may live in,
+   *   besides the generated leaf, which is reached and not walked; empty means
+   *   "follow everything", which is how the walker itself is tested */
   constructor(allowedDirs) { this.#roots = allowedDirs }
 
   /** Every .js file under a directory, recursively.
@@ -111,7 +127,8 @@ class ImportGraph {
       for (const specifier of this.#specifiersOf(readFileSync(file, 'utf8'))) {
         if (!specifier.startsWith('.')) { bare.push(`${this.#rel(file)} → ${specifier}`); continue }
         const resolved = path.resolve(path.dirname(file), specifier)
-        if (this.#allowed(resolved)) queue.push(resolved)
+        if (this.#roots.length && packageOf(this.#rel(resolved)) === 'generated') reached.add(resolved)
+        else if (this.#allowed(resolved)) queue.push(resolved)
         else violations.push(`${this.#rel(file)} → ${specifier}`)
       }
     }
@@ -126,6 +143,15 @@ class ImportGraph {
 
   /** @param {string} file @returns {string} */
   #rel(file) { return path.relative(STATIC, file) }
+
+  /** The import specifiers of one file. @param {string} file @returns {string[]} */
+  static specifiersOf(file) { return new ImportGraph([]).#specifiersOf(readFileSync(file, 'utf8')) }
+
+  /** The specifiers one file's JSDoc `import('…')` type references name.
+   *  @param {string} file @returns {string[]} */
+  static typeSpecifiersOf(file) {
+    return [...readFileSync(file, 'utf8').matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1])
+  }
 
   /**
    * Import specifiers in one source, comments removed first: JSDoc type
@@ -171,8 +197,7 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'document-editor', 'clipboard-text.js'),
       path.join('lens', 'document-editor', 'composer', 'composer-editor.js'),
       path.join('lens', 'document-editor', 'context-menu.js'),
-      path.join('lens', 'document-editor', 'editor-mode.js'),
-      path.join('lens', 'document-editor', 'editor-shell.js'),
+      path.join('lens', 'document-editor', 'insert-dialogs.js'),
       path.join('lens', 'document-editor', 'interaction-policy.js'),
       path.join('lens', 'document-editor', 'note-editor.js'),
       path.join('lens', 'document-editor', 'paste-context.js'),
@@ -233,7 +258,6 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'mark-cursor.js'),
       path.join('lens', 'mark-delivery.js'),
       path.join('lens', 'outline', 'outline-lens.js'),
-      path.join('lens', 'prompt', 'prompt-editor.js'),
     ])
   })
 
@@ -245,15 +269,15 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
     expect(result.bare).toEqual([])
   })
 
-  it('reaches no host, shell, generated or ui module but the quarantined ones', () => {
+  it('reaches no host, shell, service module or ui module but the quarantined ones', () => {
     // The allowlist walk above STOPS at a violation, so this one follows every
     // edge instead and names what the closure actually contains — the case it
     // catches that the allowlist alone would only report as a violating pair is
     // an allowed renderer that grows a forbidden import of its own.
     const reachable = new ImportGraph([]).walk(lensFiles).reached
     const forbidden = reachable.filter((file) => {
-      const pkg = file.split(path.sep)[0]
-      return pkg === 'container' || pkg === 'shell' || pkg === 'generated' || pkg === 'ui' || pkg === 'ai'
+      const pkg = packageOf(file)
+      return pkg === 'container' || pkg === 'shell' || pkg === 'bindings' || pkg === 'ui' || pkg === 'ai'
     })
     expect(forbidden).toEqual([...QUARANTINED_MODULES])
     // container/ — the host data plane — is the one the cutover DID finish:
@@ -263,13 +287,88 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
 
   it('walks transitively, not one hop deep', () => {
     // Proven against a chain that really is deep: BlockRenderer → its markdown
-    // engine → the asset-url helper → the generated protocol module. That
-    // asset-url chain is the quarantine's tenth entry, and the last thing keeping
-    // a lens from extending BlockRenderer.
+    // engine → the asset-url helper → the generated domain models.
     const open = new ImportGraph([])
     const reached = open.walk([path.join(STATIC, 'renderers', 'block-renderer.js')]).reached
     expect(reached).toContain(path.join('contract', 'sieve-block.js'))
-    expect(reached).toContain(path.join('generated', 'protocol.js'))
+    expect(reached).toContain(path.join('generated', 'bindings', 'sieve', 'sieve', 'domain', 'models.js'))
+  })
+})
+
+describe('each package imports only what the package DAG allows it', () => {
+  // A file's statement imports, one hop, by the package each resolves to. The
+  // quarantined edges are the lens firewall's, asserted exactly above.
+  /** @type {ReadonlyArray<[string, ReadonlyArray<string>]>} */
+  const PACKAGE_DAG = Object.freeze([
+    ['contract', ['contract', 'generated']],
+    ['renderers', ['renderers', 'contract', 'generated', 'ident', 'vendor', 'base']],
+    ['container', ['container', 'contract', 'generated', 'ident']],
+    ['lens', ['lens', 'contract', 'renderers', 'generated', 'ident', 'vendor', 'base']],
+    ['shell', ['shell', 'contract', 'container', 'lens', 'renderers', 'generated', 'ident', 'vendor', 'base', 'ui']],
+    ['ident', ['ident']],
+  ])
+  /** The one file that imports the modules that call Go. */
+  const SERVICE_CONTEXT = path.join('shell', 'service-context.js')
+
+  /** The packages that may name a bound service's module as a type. */
+  const BINDING_TYPES = Object.freeze(['contract', 'container', 'shell'])
+  // The type references still made across the DAG: the lens's into the shell's
+  // trigger family and mention service, and a renderer's into the lightbox, the
+  // couplings QUARANTINE names seen from their types. A ratchet like QUARANTINE:
+  // asserted exactly.
+  const TYPE_QUARANTINE = Object.freeze([
+    'lens/abstract-editor.js → ../shell/mention-service.js',
+    'lens/abstract-editor.js → ../shell/trigger-host.js',
+    'lens/document-editor/context-menu.js → ../../shell/trigger-host.js',
+    'lens/document-editor/context-menu.js → ../../shell/trigger-providers.js',
+    'lens/document-editor/surfaces/wysiwyg-surface.js → ../../../shell/trigger-providers.js',
+    'renderers/block-renderer.js → ../ui/media-lightbox.js',
+  ])
+
+  /**
+   * @param {string} file @param {(file: string) => string[]} [specifiersOf]
+   * @returns {string[]} `file → package` for each relative specifier
+   */
+  const edges = (file, specifiersOf = ImportGraph.specifiersOf) => specifiersOf(file)
+    .filter((specifier) => specifier.startsWith('.'))
+    .map((specifier) => `${path.relative(STATIC, file)} → ${specifier} ⇒ ${packageOf(path.relative(STATIC, path.resolve(path.dirname(file), specifier)))}`)
+
+  it.each(PACKAGE_DAG)('%s/ imports only %j, bar the quarantine', (pkg, allowed) => {
+    const files = ImportGraph.sources(path.join(STATIC, pkg))
+    expect(files.length).toBeGreaterThan(0)
+    const outside = files.flatMap((file) => edges(file)).filter((edge) => {
+      const [pair, target] = edge.split(' ⇒ ')
+      if (QUARANTINE.includes(pair)) return false
+      if (target === 'bindings' && pair.startsWith(SERVICE_CONTEXT + ' ')) return false
+      return !allowed.includes(target)
+    })
+    expect(outside).toEqual([])
+  })
+
+  /** @param {string} pkg @returns {string[]} `file → specifier` of each type reference outside pkg's row */
+  const typesOutside = (pkg) => {
+    const allowed = /** @type {string[]} */ (PACKAGE_DAG.find(([name]) => name === pkg)?.[1])
+    const named = [...allowed, ...(BINDING_TYPES.includes(pkg) ? ['bindings'] : [])]
+    return ImportGraph.sources(path.join(STATIC, pkg))
+      .flatMap((file) => edges(file, ImportGraph.typeSpecifiersOf))
+      .filter((edge) => !named.includes(edge.split(' ⇒ ')[1]))
+      .map((edge) => edge.split(' ⇒ ')[0])
+  }
+
+  it.each(PACKAGE_DAG)('%s/ names in its types only %j, bar the type quarantine', (pkg) => {
+    expect(typesOutside(pkg).filter((pair) => !TYPE_QUARANTINE.includes(pair))).toEqual([])
+  })
+
+  it('the type quarantine lists exactly the type references still made outside the DAG', () => {
+    expect([...new Set(PACKAGE_DAG.flatMap(([pkg]) => typesOutside(/** @type {string} */ (pkg))))].sort()).toEqual([...TYPE_QUARANTINE].sort())
+  })
+
+  it('only ServiceContext imports a module that calls Go', () => {
+    const importers = ImportGraph.sources(STATIC)
+      .filter((file) => packageOf(path.relative(STATIC, file)) !== 'bindings' && packageOf(path.relative(STATIC, file)) !== 'generated')
+      .filter((file) => edges(file).some((edge) => edge.endsWith(' ⇒ bindings')))
+      .map((file) => path.relative(STATIC, file))
+    expect(importers).toEqual([SERVICE_CONTEXT])
   })
 })
 
@@ -305,7 +404,7 @@ describe.each([
   // the look-and-feel, the two bases a lens is built on, and the cursor and the
   // delivery a surface walks and draws a feature's marks with.
   const BASES = Object.freeze([path.join('lens', 'abstract-editor.js'), path.join('lens', 'abstract-surface.js'), path.join('lens', 'mark-cursor.js'), path.join('lens', 'mark-delivery.js')])
-  const ALLOWED = Object.freeze(['contract', 'renderers', path.join('lens', dir)])
+  const ALLOWED = Object.freeze(['contract', 'renderers', path.join('generated', 'bindings'), path.join('lens', dir)])
   const files = ImportGraph.sources(path.join(LENS_DIR, dir))
 
   it.each(files.map((f) => [path.relative(STATIC, f), f]))('%s', (_rel, file) => {
@@ -327,7 +426,7 @@ describe('the workspace toolbar and its widgets name no lens and no ProseMirror'
   it.each([
     [path.join('renderers', 'toolbar-button.js'), [path.join('renderers', 'toolbar-button.js')]],
     [path.join('renderers', 'action-list.js'), [path.join('renderers', 'action-list.js'), path.join('renderers', 'toolbar-button.js')]],
-    [path.join('shell', 'workspace-toolbar.js'), [path.join('lens', 'abstract-surface.js'), path.join('renderers', 'toolbar-button.js'), path.join('shell', 'workspace-toolbar.js')]],
+    [path.join('shell', 'workspace-toolbar.js'), [path.join('generated', 'bindings', 'sieve', 'sieve', 'block', 'models.js'), path.join('lens', 'abstract-surface.js'), path.join('renderers', 'toolbar-button.js'), path.join('shell', 'workspace-toolbar.js')]],
   ])('%s reaches only %j', (entry, closure) => {
     expect(new ImportGraph([]).walk([path.join(STATIC, entry)]).reached).toEqual(closure)
   })

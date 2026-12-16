@@ -9,7 +9,7 @@
 //
 // AN ADDRESS IS ASKED ABOUT AT MOST ONCE, and every later redraw reads the
 // remembered verdict — a renderer redraws on every transaction that touches its
-// node, so asking per chip per redraw would put a frame on the wire per
+// node, so asking per chip per redraw would make a call to Go per
 // character typed. Its lifetime is the editor's, and that is the whole of the
 // cache-invalidation story: reopening a document asks again.
 //
@@ -34,10 +34,10 @@ export const AddressState = Object.freeze({
 
 /**
  * The one thing this class needs of a wire peer: ask where a coordinate opens.
- * Neither `found:false` (the address resolves to nothing) nor `null` (no answer
- * came) may reject.
+ * It answers the target, or null when the address resolves to nothing; a
+ * rejection is no answer.
  * @typedef {object} AddressResolver
- * @property {(uri: string) => Promise<{found: boolean}|null>} resolve
+ * @property {(uri: string) => Promise<object|null>} resolve
  */
 
 export class AddressStatus {
@@ -80,11 +80,10 @@ export class AddressStatus {
     const asked = this.#probes.get(address)
     if (asked) return asked
     const probe = Promise.resolve(this.#resolver.resolve(address)).then((target) => {
-      if (!target) return AddressState.UNKNOWN   // no answer is not an answer
-      const state = target.found ? AddressState.LIVE : AddressState.DANGLING
+      const state = target ? AddressState.LIVE : AddressState.DANGLING
       this.#verdicts.set(address, state)
       return state
-    })
+    }, () => AddressState.UNKNOWN)
     this.#probes.set(address, probe)
     return probe
   }

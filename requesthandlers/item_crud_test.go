@@ -1,7 +1,6 @@
 package requesthandlers
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,13 +18,11 @@ import (
 
 	"sieve/ident"
 	"sieve/sieve"
-	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
-	"sieve/sieve/ink"
-	"sieve/sieve/protocol"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -33,24 +30,23 @@ import (
 
 // newItemServer boots the sidebar's item handlers over a real store and the
 // real templates, so a CRUD round trip is proved against the bytes the app
-// serves rather than a stand-in. The workspace wire is mounted alongside them
-// and the announcements are wired exactly as Registry.Mount wires them, so a
-// test can watch the push a real client would receive.
+// serves rather than a stand-in. A test that watches what the page is told
+// hears the editor's container events (hearEvents).
 func newItemServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	t.Helper()
-	srv, sp, _ := newItemServerCountingSession(t)
+	srv, sp, _ := newItemServerCountingJobs(t)
 	return srv, sp
 }
 
 // drainAIJobs returns once every ai job submitted to engine before it has run to its end. engine
 // runs its ai jobs on one worker, in turn, so a job submitted now runs after them.
-func drainAIJobs(t *testing.T, engine *services.JobEngine) {
+func drainAIJobs(t *testing.T, engine services.JobEngine) {
 	t.Helper()
 	done := make(chan struct{})
-	engine.Submit(services.JobDescriptor{Category: block.CategoryAI, Meta: domain.JobInfo{JobID: "drain"}, Work: func() (any, error) {
+	engine.Submit(services.JobDescriptor{Category: block.CategoryAI, Meta: domain.JobInfo{JobID: "drain"}, Job: services.NewJob("job", func() (any, error) {
 		close(done)
 		return nil, nil
-	}})
+	})})
 	select {
 	case <-done:
 	case <-time.After(frameWait):
@@ -58,92 +54,80 @@ func drainAIJobs(t *testing.T, engine *services.JobEngine) {
 	}
 }
 
-// newItemServerCountingSession is newItemServer that also reports how many
-// times the session handler broadcast a session change.
-func newItemServerCountingSession(t *testing.T) (*httptest.Server, *sieve.ServiceProvider, *int) {
-	t.Helper()
-	srv, sp, sessionChanges, _ := newItemServerCountingJobs(t)
-	return srv, sp, sessionChanges
-}
-
-// newItemServerCountingJobs is newItemServerCountingSession that also counts the
+// newItemServerCountingJobs is newItemServer that also counts the
 // job tracker's transitions — what a close that files would move. Chats and
 // notebooks open beside documents, the tab strip and the asset route are
 // mounted, and the AI brain is absent, so a filing job that does run fails in
 // its worker without a CLI.
-func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServiceProvider, *int, *atomic.Int32) {
+func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServiceProvider, *atomic.Int32) {
 	t.Helper()
-	sessionChanges := 0
 	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	rig := newContainerRig(t, fs, 0)
-	ds, es, notebooks, chats, containers := rig.ds, rig.es, rig.notebooks, rig.chats, rig.containers
-	state, err := services.NewStateService(fs, "", nil)
-	if err != nil {
-		t.Fatalf("NewStateService: %v", err)
-	}
+	transitions := &countedJobs{}
+	jobs := services.NewJobTracker(transitions)
+	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
+	t.Cleanup(engine.Stop)
+	rig := newContainerRig(t, fs, 0, nil, func(w *editor.EditorWiring) {
+		w.Jobs, w.Engine = jobs, engine
+		w.Nodes = editor.NewRouter(editor.NewNotesSource(w.Documents, w.Registry), editor.NewChatSource(w.Chats, w.Registry), w.Notebooks.Source())
+	})
+	ds, notebooks, chats, containers, state, nodes := rig.ds, rig.notebooks, rig.chats, rig.containers, rig.state, rig.nodes
 	tmpl, err := NewTemplates(os.DirFS(".."))
 	if err != nil {
 		t.Fatalf("NewTemplates: %v", err)
 	}
-	jobs := services.NewJobTracker()
-	transitions := &atomic.Int32{}
-	jobs.Notify = func() { transitions.Add(1) }
-	es.SetJobs(jobs)
-	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
-	t.Cleanup(engine.Stop)
-	es.SetEngine(engine)
-	inkSvc := ink.NewInkService(state, notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(notebooks), nil, holdingRadio{}, nil)
-	t.Cleanup(inkSvc.Stop)
-	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), ink.NewNotebooks(inkSvc))
 	sp := &sieve.ServiceProvider{
-		Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Editor: es, Jobs: jobs, Engine: engine,
+		Registry: rig.registry, Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Events: rig.events,
+		Editor: rig.es, Workspace: rig.ws, Jobs: jobs, Engine: engine,
 		Nodes: nodes, Search: nodes,
-		Assets:    services.NewAssetService(fs, ""),
-		ChatNamer: editor.NewChatNamer(chats, &stubChatDescriber{tier: domain.TierSmart}, engine, jobs, state),
+		Assets: services.NewAssetService(fs, ""),
 	}
-	broadcast := NewWorkspaceBroadcast(nil, sp)
-	broadcast.hearContainers(sp)
-
 	r := chi.NewRouter()
 	(&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&ChatHandler{
-		ServiceProvider:    sp,
-		Tmpl:               tmpl,
-		EmitSessionChanged: func() { sessionChanges++ },
-	}).RegisterPaths(r)
-	(&NoteHandler{
-		ServiceProvider:    sp,
-		Tmpl:               tmpl,
-		EmitSessionChanged: func() { sessionChanges++ },
-	}).RegisterPaths(r)
-	(&ContextMenuHandler{
-		ServiceProvider:    sp,
-		Tmpl:               tmpl,
-		EmitFoldersChanged: broadcast.invalidator(protocol.TopicFolders),
-	}).RegisterPaths(r)
-	(&SessionHandler{ServiceProvider: sp, Tmpl: tmpl, EmitSessionChanged: func() { sessionChanges++ }}).RegisterPaths(r)
-	(&TabHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&MetaHandler{ServiceProvider: sp, Tmpl: tmpl, EmitAssetsChanged: broadcast.invalidator(protocol.TopicAssets)}).RegisterPaths(r)
+	(&NoteHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
+	(&ContextMenuHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
+	(&SessionHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
+	(&MetaHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	NewAssetHandler(sp, nil).RegisterPaths(r)
-	sockets := NewWsHandler(sp, broadcast, testWSToken)
-	sockets.RegisterPaths(r)
 	srv := httptest.NewServer(r)
-	serveSockets(srv, sockets)
 	t.Cleanup(srv.Close)
-	return srv, sp, &sessionChanges, transitions
+	return srv, sp, &transitions.Int32
 }
 
-// stubChatDescriber is the item server's chat describer: it answers every description with a
-// title that names the turns it was shown, at tier, and runs no CLI.
-type stubChatDescriber struct{ tier domain.Tier }
+// countedJobs counts the snapshots a job tracker publishes: one per transition.
+type countedJobs struct{ atomic.Int32 }
 
-func (d *stubChatDescriber) Tier() domain.Tier { return d.tier }
+func (c *countedJobs) Publish(e domain.Event) {
+	if _, ok := e.(services.JobsSnapshot); ok {
+		c.Add(1)
+	}
+}
 
-func (d *stubChatDescriber) DescribeChat(_ string, turns []string) (domain.NoteMetadata, error) {
-	return domain.NoteMetadata{Title: fmt.Sprintf("Described from %d turns", len(turns)), Summary: "A summary."}, nil
+// openTab opens a tab of id, as the page's bound workspace does, and answers the tab, active now,
+// as the page paints it.
+func openTab(t *testing.T, sp *sieve.ServiceProvider, id string) editor.PageTab {
+	t.Helper()
+	session, err := sp.Workspace.OpenTab(id)
+	if err != nil {
+		t.Fatalf("OpenTab(%s): %v", id, err)
+	}
+	for _, tab := range session.Tabs {
+		if tab.ID == session.Active {
+			return tab
+		}
+	}
+	t.Fatalf("OpenTab(%s) answered %+v, with no active tab", id, session)
+	return editor.PageTab{}
+}
+
+// closeTabs closes the tabs of ids, as the page's bound workspace does.
+func closeTabs(t *testing.T, sp *sieve.ServiceProvider, ids ...string) {
+	t.Helper()
+	if _, err := sp.Workspace.CloseTabs(ids); err != nil {
+		t.Fatalf("CloseTabs(%v): %v", ids, err)
+	}
 }
 
 // do sends one request and returns its status and body.
@@ -262,10 +246,7 @@ func TestNotePatch_RenamesFromEitherEncoding(t *testing.T) {
 		{"form", "application/x-www-form-urlencoded", "name=From+Form", "From Form"},
 	} {
 		t.Run(enc.name, func(t *testing.T) {
-			doc, err := sp.Documents.New()
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
+			doc := newBuffer(t, sp.Documents)
 			doc, _ = sp.Documents.Save(doc)
 
 			status, body := do(t, http.MethodPatch, srv.URL+"/api/note/"+doc.UUID(), enc.contentType, enc.body)
@@ -295,19 +276,15 @@ func TestNotePatch_RenamesFromEitherEncoding(t *testing.T) {
 // to get subtly wrong: the sidebar must ride back as a CONTENT swap (an
 // outerHTML replacement would strip the host's layout style and its whole
 // refresh-trigger set for the rest of the session), and the deletion must be
-// announced on the workspace wire, because no swap in this response reaches the
-// Tab of a note that was open in the BACKGROUND — nor any other window at all.
+// told to the page as an event, because no swap in this response reaches the
+// Tab of a note that was open in the BACKGROUND.
 func TestNoteDelete_KeepsTheSidebarHostAndAnnouncesTheDeletion(t *testing.T) {
 	srv, sp := newItemServer(t)
 
-	doc, err := sp.Documents.New()
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	doc := newBuffer(t, sp.Documents)
 	doc, _ = sp.Documents.Save(doc)
 
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
+	heard := hearEvents(sp.Editor)
 
 	req, err := http.NewRequest(http.MethodDelete, srv.URL+"/api/note/"+doc.UUID(), nil)
 	if err != nil {
@@ -338,15 +315,13 @@ func TestNoteDelete_KeepsTheSidebarHostAndAnnouncesTheDeletion(t *testing.T) {
 		t.Errorf("the OOB sidebar swap carries no tree: %q", body)
 	}
 
-	// The deletion is broadcast, not carried in a response header: a header
-	// reaches only the requester, and the clients that must reconcile are every
-	// other one — including the window that never made this request.
+	// The deletion is told as an event, not carried in a response header: a
+	// header reaches only the swap that made this request.
 	if got := resp.Header.Get("HX-Trigger-After-Settle"); got != "" {
-		t.Errorf("HX-Trigger-After-Settle = %q, want nothing — the wire carries this now", got)
+		t.Errorf("HX-Trigger-After-Settle = %q, want nothing — an event carries this", got)
 	}
-	news := readUntil(t, ws, protocol.TypeContainerDeleted, 2*time.Second)
-	if news["uuid"] != doc.UUID() {
-		t.Errorf("workspace frame = %v, want container-deleted naming %s", news, doc.UUID())
+	if news := heard.deleted(t); news.UUID != doc.UUID() || news.Kind != domain.KindBuffer {
+		t.Errorf("told %+v, want the deletion of %s", news, doc.UUID())
 	}
 
 	if _, err := sp.Documents.LoadByUUID(doc.UUID()); err == nil {
@@ -368,10 +343,8 @@ func seedNotesInFolder(t *testing.T, srv *httptest.Server, sp *sieve.ServiceProv
 
 	held := map[string]bool{}
 	for _, name := range titles {
-		doc, err := sp.Documents.New()
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
+		doc := newBuffer(t, sp.Documents)
+		var err error
 		if doc, err = sp.Documents.Save(doc); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -382,7 +355,7 @@ func seedNotesInFolder(t *testing.T, srv *httptest.Server, sp *sieve.ServiceProv
 		if doc, err = sp.Documents.File(doc.UUID()); err != nil {
 			t.Fatalf("File: %v", err)
 		}
-		if doc, err = sp.Documents.Rename(doc.UUID(), name); err != nil {
+		if _, err = sp.Documents.Rename(doc.UUID(), name); err != nil {
 			t.Fatalf("Rename: %v", err)
 		}
 		if _, err := sp.Documents.Move(doc.UUID(), folderName); err != nil {
@@ -393,27 +366,20 @@ func seedNotesInFolder(t *testing.T, srv *httptest.Server, sp *sieve.ServiceProv
 	return folder, held
 }
 
-// A folder delete answers with the SAME workspace fragment a note delete does,
-// and it has to: the announcement it just made tells every client to destroy the
-// editor behind each deleted uuid. Answer with the sidebar alone and the window
-// that had one of those notes open is left with a torn-down editor, a mount
-// still stamped with the dead uuid, and nothing to re-init it — a blank dead
-// end no further interaction recovers from.
-func TestFolderDelete_HandsBackAWorkspaceWhenItTookTheActiveNote(t *testing.T) {
+// A folder delete that took the active note leaves the session on a survivor, which the page
+// mounts on hearing the session written, and answers with the sidebar alone, on the same terms the
+// note delete answers: the sidebar as a CONTENT swap, so its host survives.
+func TestFolderDelete_LeavesTheSessionOnASurvivorWhenItTookTheActiveNote(t *testing.T) {
 	srv, sp := newItemServer(t)
 	folder, held := seedNotesInFolder(t, srv, sp, "Doomed", "First", "Second")
 
 	// Open a survivor first, then the doomed notes, so the active tab is one the
 	// folder takes and a tab that must SURVIVE sits ahead of them in the strip.
 	survivor := newSavedNote(t, sp)
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+survivor, "", ""); status != http.StatusOK {
-		t.Fatalf("open survivor status %d: %s", status, body)
-	}
+	openTab(t, sp, survivor)
 	var active string
 	for uuid := range held {
-		if status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+uuid, "", ""); status != http.StatusOK {
-			t.Fatalf("open doomed status %d: %s", status, body)
-		}
+		openTab(t, sp, uuid)
 		active = uuid
 	}
 	if session := sp.State.LoadSession(); session.Tabs[session.ActiveIdx].ID != active {
@@ -424,30 +390,14 @@ func TestFolderDelete_HandsBackAWorkspaceWhenItTookTheActiveNote(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("delete folder status %d: %s", status, body)
 	}
-
-	// The response carries a live editor mount for the tab that survived, which
-	// is the signal the client re-inits on.
-	if !strings.Contains(body, `id="tiptap-mount"`) {
-		t.Error("the answer carries no editor mount, so nothing re-mounts")
-	}
-	if !strings.Contains(body, `data-uuid="`+survivor+`"`) {
-		t.Errorf("the editor mount does not name the surviving note %s", survivor)
-	}
-	for uuid := range held {
-		if strings.Contains(body, `data-uuid="`+uuid+`"`) {
-			t.Errorf("the editor mount names the deleted note %s", uuid)
-		}
-	}
-	// …alongside the tab strip and the sidebar, on the same terms the note
-	// delete answers: the sidebar as a CONTENT swap, so its host survives.
-	if !strings.Contains(body, `id="tabs-area"`) {
-		t.Error("the answer is not the tab strip")
-	}
 	if !strings.Contains(body, `hx-swap-oob="innerHTML:#htmx-sidebar"`) {
 		t.Errorf("the sidebar must ride back as a content swap, got %q", body)
 	}
 	if strings.Contains(body, `id="htmx-sidebar"`) {
 		t.Errorf("the answer re-declares the sidebar host, which strips its triggers: %q", body)
+	}
+	if strings.Contains(body, `id="tiptap-mount"`) || strings.Contains(body, `id="tabs-area"`) {
+		t.Errorf("the answer carries what the page paints from the session: %q", body)
 	}
 
 	// The server session agrees with what it just sent: no tab names a document
@@ -463,6 +413,9 @@ func TestFolderDelete_HandsBackAWorkspaceWhenItTookTheActiveNote(t *testing.T) {
 	}
 	if session.Tabs[session.ActiveIdx].ID != survivor {
 		t.Errorf("active tab = %s, want the survivor %s", session.Tabs[session.ActiveIdx].ID, survivor)
+	}
+	if page := sp.Workspace.Session(); page.Active != survivor || len(page.Tabs) != 1 {
+		t.Errorf("the page is given %+v, want the survivor %s active", page, survivor)
 	}
 }
 
@@ -484,9 +437,7 @@ func TestFolderDelete_KeepsTheReaderOnTheNoteTheyWereReading(t *testing.T) {
 	reading := newSavedNote(t, sp)
 	trailing := newSavedNote(t, sp)
 	for _, uuid := range append(openUUIDs, reading, trailing, reading) {
-		if status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+uuid, "", ""); status != http.StatusOK {
-			t.Fatalf("open %s status %d: %s", uuid, status, body)
-		}
+		openTab(t, sp, uuid)
 	}
 	if session := sp.State.LoadSession(); session.Tabs[session.ActiveIdx].ID != reading {
 		t.Fatalf("setup: active tab is %s, want %s", session.Tabs[session.ActiveIdx].ID, reading)
@@ -505,11 +456,8 @@ func TestFolderDelete_KeepsTheReaderOnTheNoteTheyWereReading(t *testing.T) {
 // newSavedNote mints a buffer and persists it, returning its uuid.
 func newSavedNote(t *testing.T, sp *sieve.ServiceProvider) string {
 	t.Helper()
-	doc, err := sp.Documents.New()
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	doc, err = sp.Documents.Save(doc)
+	doc := newBuffer(t, sp.Documents)
+	doc, err := sp.Documents.Save(doc)
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -550,19 +498,13 @@ func TestFolderCRUD_LifecycleOverOnePath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("File: %v", err)
 	}
-	workspace := dialWorkspaceWS(t, srv)
-	defer workspace.Close()
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/sidebar/move?id="+note.UUID()+"&target=Ideas", "", ""); status != http.StatusOK {
-		t.Fatalf("move status %d: %s", status, body)
+	heard := hearEvents(sp.Editor)
+	if _, err := sp.Documents.Move(note.UUID(), "Ideas"); err != nil {
+		t.Fatalf("Move: %v", err)
 	}
-	heard := readThrough(t, workspace, protocol.TypeContainerUpdated)
-	if moved := heard[len(heard)-1]; moved["uuid"] != note.UUID() || moved["change"] != string(domain.ChangeLocation) {
-		t.Errorf("container-updated = %v, want the note's location", moved)
-	}
-	for _, frame := range append(heard, pingBarrier(t, workspace)...) {
-		if frame["type"] == protocol.TypeInvalidate && frame["topic"] == string(protocol.TopicFolders) {
-			t.Errorf("a move raised a folders invalidate: %v", frame)
-		}
+	if told := heard.drain(); len(told) != 1 || told[0].(editor.ContainerUpdated).UUID != note.UUID() ||
+		told[0].(editor.ContainerUpdated).Change != domain.ChangeLocation {
+		t.Errorf("told %+v, want the note's location alone", told)
 	}
 
 	if status, body := do(t, http.MethodDelete, srv.URL+"/api/folder/"+id, "", ""); status != http.StatusOK {
@@ -621,10 +563,11 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 	}
 
 	_, filed := seedNotesInFolder(t, srv, sp, "Work", "Filed plan")
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/note", "", ""); status != http.StatusOK {
-		t.Fatalf("new note: %d %s", status, body)
+	buffer, err := sp.Workspace.NewContainer(domain.KindBuffer)
+	if err != nil {
+		t.Fatal(err)
 	}
-	open := sp.State.LoadSession().ActiveID()
+	open := openTab(t, sp, buffer.UUID()).ID
 	closed := newSavedNote(t, sp)
 	var names []string
 	for _, id := range []string{open, closed} {
@@ -657,9 +600,9 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 	if strings.Contains(item, "Filed plan") || !strings.HasPrefix(names[0], "Untitled ") {
 		t.Errorf("the item lists %v as\n%s", names, item)
 	}
-	for _, intent := range []string{"trash", ""} {
-		if status, body := do(t, http.MethodPost, srv.URL+"/api/sidebar/intent?id="+open+"&value="+intent, "", ""); status != http.StatusOK {
-			t.Fatalf("intent %q: %d %s", intent, status, body)
+	for _, intent := range []domain.UserIntent{domain.IntentTrash, ""} {
+		if _, err := sp.Documents.SetUserIntent(open, intent); err != nil {
+			t.Fatalf("intent %q: %v", intent, err)
 		}
 		if marked := strings.Contains(get("/ui/views/sidebar/buffers"), `data-ctx-intent="trash"`); marked != (intent == "trash") {
 			t.Errorf("after the intent %q the open buffer's row is marked trash: %v", intent, marked)
@@ -667,9 +610,7 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 	}
 
 	for id := range filed {
-		if status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+id, "", ""); status != http.StatusOK {
-			t.Fatalf("open the filed note: %d %s", status, body)
-		}
+		openTab(t, sp, id)
 	}
 	for _, id := range []string{open, closed} {
 		if status, body := do(t, http.MethodDelete, srv.URL+"/api/note/"+id, "", ""); status != http.StatusOK {
@@ -678,58 +619,6 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 	}
 	if !strings.Contains(get("/ui/views/sidebar/buffers"), "No buffers") || !strings.Contains(get("/ui/views/sidebar"), "No buffers") {
 		t.Error("the item went with the last buffer, or forgot it was expanded")
-	}
-}
-
-// Every panel toggles through ONE route: the panel is a parameter, it flips the
-// panel's own flag, broadcasts the session change and answers with no body.
-func TestSessionToggle_EveryPanelFlipsItsOwnFlag(t *testing.T) {
-	srv, sp, sessionChanges := newItemServerCountingSession(t)
-
-	for _, panel := range []struct {
-		name string
-		flag func() bool
-	}{
-		{"sidebar", func() bool { return sp.State.LoadSession().ShowSidebar }},
-		{"meta", func() bool { return sp.State.LoadSession().ShowMeta }},
-		{"prompts", func() bool { return sp.State.LoadSession().ShowPrompts }},
-		{"toolbar", func() bool { return sp.State.LoadSession().ShowToolbar }},
-		{"linenumbers", func() bool { return sp.State.LoadSession().ShowLineNumbers }},
-		{"askpanel", func() bool { return sp.State.LoadSession().ShowAskPanel }},
-	} {
-		t.Run(panel.name, func(t *testing.T) {
-			before, changesBefore := panel.flag(), *sessionChanges
-			status, body := do(t, http.MethodPost, srv.URL+"/api/session/toggle/"+panel.name, "", "")
-			if status != http.StatusNoContent || body != "" {
-				t.Fatalf("want 204 with no body, got %d %q", status, body)
-			}
-			if panel.flag() == before {
-				t.Errorf("%s flag did not flip (still %v)", panel.name, before)
-			}
-			if got := *sessionChanges - changesBefore; got != 1 {
-				t.Errorf("session change broadcast %d times, want 1", got)
-			}
-		})
-	}
-
-	if status, _ := do(t, http.MethodPost, srv.URL+"/api/session/toggle/nonesuch", "", ""); status != http.StatusNotFound {
-		t.Errorf("unknown panel status = %d, want 404", status)
-	}
-}
-
-// The resize POST stores the sizes and broadcasts the session change.
-func TestSessionLayout_ResizeBroadcastsSessionChange(t *testing.T) {
-	srv, sp, sessionChanges := newItemServerCountingSession(t)
-
-	status, _ := do(t, http.MethodPost, srv.URL+"/api/session/layout", "application/x-www-form-urlencoded", "sidebarWidth=321")
-	if status != http.StatusNoContent {
-		t.Fatalf("status %d, want 204", status)
-	}
-	if w := sp.State.LoadSession().SidebarWidth; w != 321 {
-		t.Errorf("SidebarWidth = %d, want 321", w)
-	}
-	if *sessionChanges != 1 {
-		t.Errorf("session change broadcast %d times, want 1", *sessionChanges)
 	}
 }
 
@@ -744,7 +633,6 @@ func TestSessionLayoutView_RendersTheSessionFlags(t *testing.T) {
 	}{
 		{"data-sidebar", func(s *domain.Session, v bool) { s.ShowSidebar = v }},
 		{"data-meta", func(s *domain.Session, v bool) { s.ShowMeta = v }},
-		{"data-prompts", func(s *domain.Session, v bool) { s.ShowPrompts = v }},
 		{"data-toolbar", func(s *domain.Session, v bool) { s.ShowToolbar = v }},
 		{"data-line-numbers", func(s *domain.Session, v bool) { s.ShowLineNumbers = v }},
 		{"data-askpanel", func(s *domain.Session, v bool) { s.ShowAskPanel = v }},
@@ -804,11 +692,12 @@ func TestSessionLayoutView_RendersTheSessionFlags(t *testing.T) {
 func TestSidebarDialog_KindPicksTheTemplate(t *testing.T) {
 	srv, sp := newItemServer(t)
 	folder, _ := seedNotesInFolder(t, srv, sp, "Doomed", "First")
+	board := newStoredNotebook(t, sp.Store, sp.Notebooks, nil).UUID()
 
 	for _, dialog := range []struct{ kind, query, want string }{
 		{"rename", "?id=n1&name=Draft&type=note", "Rename Note"},
 		{"delete", "?id=" + folder + "&name=Doomed&type=folder", "Delete Folder"},
-		{"delete", "?id=n2&name=Board&type=notebook", "Delete Notebook"},
+		{"delete", "?id=" + board + "&name=Board&type=notebook", "Delete Notebook"},
 		{"create-folder", "?parentId=f1", "Create New Folder"},
 	} {
 		status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/"+dialog.kind+dialog.query, "", "")
@@ -825,127 +714,27 @@ func TestSidebarDialog_KindPicksTheTemplate(t *testing.T) {
 	}
 }
 
-// #92 — handleIntent used to ignore LoadByUUID's error and fall through, so an
-// unknown uuid wrote nothing and then got dereferenced by the tab loop. The
-// crash needed the uuid to also match an open tab id; the silent no-op needed
-// nothing at all. Both are the same missing check.
-func TestSidebarIntent_UnknownUUIDIs404NotACrash(t *testing.T) {
-	srv, sp := newItemServer(t)
-
-	// Park the unknown uuid in the session as an open tab — the arrangement that
-	// used to reach the nil dereference rather than merely doing nothing.
-	ghost := "019ff000-0000-7000-8000-00000000dead"
-	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs = append(session.Tabs, domain.Tab{ID: ghost, DisplayName: "Ghost"})
-	}); err != nil {
-		t.Fatalf("UpdateSession: %v", err)
-	}
-
-	status, body := do(t, http.MethodPost, srv.URL+"/api/sidebar/intent?id="+ghost+"&value=keep", "", "")
-	if status != http.StatusNotFound {
-		t.Errorf("status = %d, want 404 (body %q)", status, body)
-	}
-}
-
-// undeletableStore is a Store whose Delete always fails, so a test can drive the
-// failure branch of an operation that ends in one.
-type undeletableStore struct {
-	store.Store
-}
-
-func (undeletableStore) Delete(store.Storable) error {
-	return errors.New("store is read-only")
-}
-
-// newRevertPromptServer serves the context menu's revert-prompt route over a
-// PromptService on st, holding an addendum for the "file" task. announced
-// collects what the handler announces.
-func newRevertPromptServer(t *testing.T, wrap func(store.Store) store.Store) (srv *httptest.Server, prompts *ai.PromptService, announced *[]string) {
-	t.Helper()
-	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-	prompts, err = ai.NewPromptService(wrap(fs))
-	if err != nil {
-		t.Fatalf("NewPromptService: %v", err)
-	}
-	if err := prompts.SaveAddendum("file", "an addendum to revert"); err != nil {
-		t.Fatalf("SaveAddendum: %v", err)
-	}
-	announced = &[]string{}
-	h := &ContextMenuHandler{
-		ServiceProvider:    &sieve.ServiceProvider{Store: fs, Prompts: prompts},
-		EmitPromptsChanged: func() { *announced = append(*announced, "prompts") },
-	}
-	r := chi.NewRouter()
-	h.RegisterPaths(r)
-	srv = httptest.NewServer(r)
-	t.Cleanup(srv.Close)
-	return srv, prompts, announced
-}
-
-// A revert deletes the task's addendum, so its dialog opens empty, and
-// announces that the prompts changed.
-func TestRevertPrompt_DeletesTheAddendum(t *testing.T) {
-	srv, prompts, announced := newRevertPromptServer(t, func(st store.Store) store.Store { return st })
-
-	status, _ := do(t, http.MethodPost, srv.URL+"/api/sidebar/revert-prompt?id=prompt:file", "", "")
-	if status != http.StatusNoContent {
-		t.Errorf("status = %d, want 204", status)
-	}
-	if got, err := prompts.Addendum("file"); err != nil || got != "" {
-		t.Errorf("Addendum after revert = %q, %v; want empty", got, err)
-	}
-	if len(*announced) == 0 {
-		t.Error("a revert that happened announced nothing")
-	}
-}
-
-// A revert that did not happen announces nothing. The prompt addendum is still
-// on disk, so a prompts:changed — on the wire or in the header — would send
-// every client to refetch a library that still holds the thing they asked to
-// remove, and the requester would read 204 as success.
-func TestRevertPrompt_AnnouncesNothingWhenTheDeleteFails(t *testing.T) {
-	srv, _, announced := newRevertPromptServer(t, func(st store.Store) store.Store { return undeletableStore{st} })
-
-	status, _ := do(t, http.MethodPost, srv.URL+"/api/sidebar/revert-prompt?id=prompt:file", "", "")
-	if status != http.StatusInternalServerError {
-		t.Errorf("status = %d, want 500 — the revert did not happen", status)
-	}
-	if len(*announced) != 0 {
-		t.Errorf("announced %v, want nothing — the addendum is still on disk", *announced)
-	}
-}
-
 // A notebook opens in a tab of its own kind through the one open route, named
-// for the notebook, mounted with its kind; its asset is served; and closing the
-// tab removes it and nothing else — no write, no filing job — while closing a
-// buffer files it.
+// for the notebook; its asset is served; and closing the tab removes it and
+// nothing else — no write, no filing job — while closing a buffer files it.
 func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
-	srv, sp, _, transitions := newItemServerCountingJobs(t)
-	block.RegisterProcessor(ink.NewInkPageKind())
-	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
+	srv, sp, transitions := newItemServerCountingJobs(t)
+	sp.Registry.Register(notebook.NewInkPageKind(sp.Registry))
+	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
 	uuid := c.UUID()
-	if _, err := sp.Notebooks.SaveAsset(c, ink.StrokesKey, []byte("12345")); err != nil {
+	if _, err := (store.OwnedAssets{Store: sp.Store}).Save(c.Storable(), notebook.StrokesKey, []byte("12345")); err != nil {
 		t.Fatalf("SaveAsset: %v", err)
 	}
 
-	status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+uuid, "", "")
-	if status != http.StatusOK {
-		t.Fatalf("open: %d %s", status, body)
-	}
-	for _, want := range []string{`data-tab-kind="digital-note"`, `data-ctx-type="notebook"`, `data-ctx-name="Ideas"`, `data-uuid="` + uuid + `"`, `data-kind="digital-note"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("open response lacks %s", want)
-		}
+	if tab := openTab(t, sp, uuid); tab.Kind != domain.NotebookKind || tab.Name != "Ideas" {
+		t.Errorf("the notebook's tab is %+v", tab)
 	}
 	tabs := sp.State.LoadSession().Tabs
-	if len(tabs) != 1 || tabs[0].ID != uuid || tabs[0].Kind != string(domain.NotebookKind) || tabs[0].IsDocument() {
+	if len(tabs) != 1 || tabs[0].ID != uuid || tabs[0].Kind != domain.NotebookKind || tabs[0].IsDocument() {
 		t.Fatalf("session tabs = %+v, want the container's tab, saved with its kind", tabs)
 	}
-	if _, body := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", ""); !strings.Contains(body, `data-tab-kind="digital-note"`) {
-		t.Errorf("the tab strip refreshed the container's tab away: %s", body)
+	if page := sp.Workspace.Session(); len(page.Tabs) != 1 || page.Tabs[0].Kind != domain.NotebookKind {
+		t.Errorf("the session given the page refreshed the container's tab away: %+v", page)
 	}
 	if status, body := do(t, http.MethodGet, srv.URL+"/ui/assets/"+uuid+"/strokes.jsonl", "", ""); status != http.StatusOK || body != "12345" {
 		t.Errorf("asset = %d %q, want the container's bytes", status, body)
@@ -960,9 +749,7 @@ func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 	}
 
 	before := transitions.Load()
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/tabs/close", "application/json", `{"ids":["`+uuid+`"]}`); status != http.StatusOK {
-		t.Fatalf("close: %d %s", status, body)
-	}
+	closeTabs(t, sp, uuid)
 	sp.Editor.WaitForJobs()
 	if got := transitions.Load(); got != before {
 		t.Errorf("closing a notebook moved the job tracker %d time(s)", got-before)
@@ -977,15 +764,15 @@ func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 	}
 
 	buffer := sp.State.LoadSession().Tabs[0].ID // the fresh buffer an emptied strip mints
-	do(t, http.MethodPost, srv.URL+"/api/tabs/close", "application/json", `{"ids":["`+buffer+`"]}`)
+	closeTabs(t, sp, buffer)
 	waitFor(t, func() bool { return transitions.Load() > before }, "closing a buffer files it")
 }
 
-// A session written before tabs carried a kind renders exactly as it did: a
-// prompt id is a prompt, every other tab a document of its filed status.
-func TestTabStrip_ASessionWithoutKindsRendersAsBefore(t *testing.T) {
-	srv, sp, _, _ := newItemServerCountingJobs(t)
-	buf, err := sp.Documents.New()
+// A session written before tabs carried a kind is given the page as it was always read: every tab
+// a document of its filed status.
+func TestSession_ASessionWithoutKindsIsReadAsBefore(t *testing.T) {
+	_, sp, _ := newItemServerCountingJobs(t)
+	buf, err := sp.Documents.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -993,40 +780,28 @@ func TestTabStrip_ASessionWithoutKindsRendersAsBefore(t *testing.T) {
 		*s = domain.Session{Tabs: []domain.Tab{
 			{ID: buf.UUID(), Mode: "wysiwyg", Status: "unfiled"},
 			{ID: "01a1adb4-6ba7-752e-888e-a38846df8200", Mode: "wysiwyg", Status: "filed"},
-			{ID: "prompt:file", Mode: "markdown", Status: "filed"},
 		}}
 	}); err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
-	_, body := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", "")
-	for _, want := range []string{
-		`data-tab-id="` + buf.UUID() + `"
-     data-tab-idx="0"
-     data-tab-kind="buffer"`,
-		`data-tab-kind="note"
-     data-tab-viewed="0"
-     data-ctx-id="01a1adb4-6ba7-752e-888e-a38846df8200"
-     data-ctx-type="note"`,
-		`data-tab-kind="prompt"
-     data-tab-viewed="0"
-     data-ctx-id="prompt:file"
-     data-ctx-type="prompt"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("tab strip lacks %q", want)
-		}
+	var kinds []domain.ContainerKind
+	for _, tab := range sp.Workspace.Session().Tabs {
+		kinds = append(kinds, tab.Kind)
+	}
+	if want := []domain.ContainerKind{domain.KindBuffer, domain.KindNote}; !slices.Equal(kinds, want) {
+		t.Errorf("the tabs are given the page as %v, want %v", kinds, want)
 	}
 }
 
 // A tab is stamped as viewed when it becomes the active one — opened, opened again, made new, or
-// made active by the close of the tab before it — and at no other time: a reorder, a strip
-// rendered from the session and a close that leaves the active tab active stamp nothing. The
-// stamp is saved in the session and rendered on the tab.
-func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
-	srv, sp, _, _ := newItemServerCountingJobs(t)
+// made active by the close of the tab before it — and at no other time: a reorder, the session
+// read and a close that leaves the active tab active stamp nothing. The stamp is saved in the
+// session and given the page on the tab.
+func TestSession_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
+	_, sp, _ := newItemServerCountingJobs(t)
 	var docs []string
 	for i := 0; i < 3; i++ {
-		d, err := sp.Documents.New()
+		d, err := sp.Documents.New(domain.KindBuffer)
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
@@ -1039,32 +814,28 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 		}
 		return out
 	}
-	post := func(path, contentType, body string) {
-		t.Helper()
-		if status, out := do(t, http.MethodPost, srv.URL+path, contentType, body); status != http.StatusOK {
-			t.Fatalf("POST %s: %d %s", path, status, out)
-		}
-	}
 	tick := func() { time.Sleep(2 * time.Millisecond) }
 
 	for _, id := range docs {
-		post("/api/container/open/"+id, "", "")
+		openTab(t, sp, id)
 		tick()
 	}
 	first := viewed()
 	if !(first[docs[0]] > 0 && first[docs[0]] < first[docs[1]] && first[docs[1]] < first[docs[2]]) {
 		t.Fatalf("opening stamped %v", first)
 	}
-	post("/api/container/open/"+docs[0], "", "")
+	openTab(t, sp, docs[0])
 	tick()
 	if again := viewed(); again[docs[0]] <= first[docs[2]] || again[docs[1]] != first[docs[1]] {
 		t.Errorf("opening a tab again stamped %v", again)
 	}
 
 	before := viewed()
-	post("/api/tabs/reorder", "application/x-www-form-urlencoded", "from=2&to=0")
-	do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", "")
-	post("/api/tabs/close", "application/json", `{"ids":["`+docs[1]+`"]}`)
+	if _, err := sp.Workspace.MoveTab(2, 0); err != nil {
+		t.Fatalf("MoveTab: %v", err)
+	}
+	sp.Workspace.Session()
+	closeTabs(t, sp, docs[1])
 	if after := viewed(); !reflect.DeepEqual(after, map[string]int64{docs[0]: before[docs[0]], docs[2]: before[docs[2]]}) {
 		t.Errorf("a reorder, a render and a close of another tab stamped %v, want %v", after, before)
 	}
@@ -1074,55 +845,47 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 		t.Fatalf("the session is %+v", session)
 	}
 	tick()
-	post("/api/tabs/close", "application/json", `{"ids":["`+docs[0]+`"]}`)
+	closeTabs(t, sp, docs[0])
 	if after := viewed(); sp.State.LoadSession().ActiveID() != docs[2] || after[docs[2]] <= before[docs[0]] {
 		t.Errorf("the tab made active by a close is stamped %d, the closed one was %d", after[docs[2]], before[docs[0]])
 	}
 
 	tick()
-	post("/api/note", "", "")
+	fresh, err := sp.Workspace.NewContainer(domain.KindBuffer)
+	if err != nil {
+		t.Fatalf("NewContainer: %v", err)
+	}
+	openTab(t, sp, fresh.UUID())
 	session = sp.State.LoadSession()
 	if fresh := session.Tabs[session.ActiveIdx]; fresh.LastViewed <= viewed()[docs[2]] {
 		t.Errorf("a new note's tab is stamped %d", fresh.LastViewed)
 	}
-	_, body := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", "")
-	if want := fmt.Sprintf(`data-tab-viewed="%d"`, viewed()[docs[2]]); !strings.Contains(body, want) {
-		t.Errorf("the strip lacks %s:\n%s", want, body)
+	for _, tab := range sp.Workspace.Session().Tabs {
+		if tab.ID == docs[2] && tab.LastViewed != viewed()[docs[2]] {
+			t.Errorf("the page is given the tab viewed at %d, want %d", tab.LastViewed, viewed()[docs[2]])
+		}
 	}
 }
 
-// A synced notebook's tab and the Live view's carry their own menus, and a notebook with no name
-// and no title from its tablet reads as an untitled notebook, never as its kind.
-func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
-	srv, sp, _, _ := newItemServerCountingJobs(t)
-	block.RegisterProcessor(ink.NewInkPageKind())
-	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "" })
-	status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+c.UUID(), "", "")
-	if status != http.StatusOK {
-		t.Fatalf("open: %d %s", status, body)
-	}
-	if tab := sp.State.LoadSession().Tabs[0]; tab.DisplayName != "Untitled notebook" {
-		t.Errorf("an untitled notebook's tab reads %q", tab.DisplayName)
+// A synced notebook's tab and the Live view's are given the page with their own kinds, and a
+// notebook with no name and no title from its tablet reads as an untitled notebook, never as its
+// kind.
+func TestSession_NotebookTabsCarryTheirOwnKinds(t *testing.T) {
+	_, sp, _ := newItemServerCountingJobs(t)
+	sp.Registry.Register(notebook.NewInkPageKind(sp.Registry))
+	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "" })
+	if tab := openTab(t, sp, c.UUID()); tab.Name != "Untitled notebook" {
+		t.Errorf("an untitled notebook's tab reads %q", tab.Name)
 	}
 	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs = append(session.Tabs, domain.Tab{ID: "v-live", Kind: string(ink.KindLive), DisplayName: "Live"})
+		session.Tabs = append(session.Tabs, domain.Tab{ID: "v-live", Kind: domain.KindLive, DisplayName: "Live"})
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, body = do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", "")
-	for _, want := range []string{
-		`data-ctx-id="` + c.UUID() + `"
-     data-ctx-type="notebook"
-     data-ctx-name="Untitled notebook"`,
-		`data-ctx-id="v-live"
-     data-ctx-type="inkLive"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the strip lacks %q:\n%s", want, body)
-		}
-	}
-	if strings.Contains(body, ">digital-note<") {
-		t.Errorf("a tab reads its kind:\n%s", body)
+	tabs := sp.Workspace.Session().Tabs
+	if len(tabs) != 2 || tabs[0].Kind != domain.NotebookKind || tabs[0].Name != "Untitled notebook" ||
+		tabs[1].Kind != domain.KindLive || tabs[1].Name != "Live" {
+		t.Errorf("the tabs are given the page as %+v", tabs)
 	}
 }
 
@@ -1151,7 +914,7 @@ func TestChatsSidebar_IsAnItemOfTheTreeAndListsEveryChatNewestFirst(t *testing.T
 
 	var ids []string
 	for _, title := range []string{"Alpha", "Beta"} {
-		chat, err := sp.Chats.Create(title)
+		chat, err := sp.Chats.Rename(newChat(t, sp.Chats).UUID(), title)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1164,9 +927,7 @@ func TestChatsSidebar_IsAnItemOfTheTreeAndListsEveryChatNewestFirst(t *testing.T
 		!strings.Contains(body, "Alpha") || !strings.Contains(body, "No filed documents yet") {
 		t.Fatalf("expanding Chats: %d\n%s", status, body)
 	}
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+ids[0], "", ""); status != http.StatusOK {
-		t.Fatalf("open: %d %s", status, body)
-	}
+	openTab(t, sp, ids[0])
 	item := get("/ui/views/sidebar/chats")
 	beta, alpha := strings.Index(item, ">Beta<"), strings.Index(item, ">Alpha<")
 	if beta < 0 || alpha < beta {
@@ -1302,140 +1063,36 @@ func TestChatsSidebar_GroupsTheChatsByTheDayTheyLastChanged(t *testing.T) {
 // answeredChatExchange is an exchange of a chat with its answer: a completed ai-block whose
 // question and answer are each one prose element.
 func answeredChatExchange(question, answer string) domain.SieveBlock {
-	b := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{"status": block.BlockStatusComplete})
+	b := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{"status": string(domain.BlockStatusComplete)})
 	b.SetElements(block.QuestionAttr, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": question})})
 	b.SetElements(block.AnswerAttr, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": answer})})
 	return b
 }
 
-// Rename and Name now on a chat call its two routes. A name given by hand, from the dialog's form
-// or a typed client's JSON, is the chat's wherever it is shown and is told as the chat updated.
-// What is no chat is 404, and a chat with no answer yet cannot be named now, which is said in
-// words. What each naming keeps is the ChatNamer's.
-func TestChatRenameAndDescribe_NameTheChatWhereverItIsShown(t *testing.T) {
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	srv, sp := newItemServer(t)
-	chat, err := sp.Chats.Create("")
+// A chat opens in a tab of its own, made active and named by the chat, which the page was told
+// made. A chat is never a buffer: closing its tab files nothing and keeps the chat.
+func TestChatTab_OpensAsAChatAndIsNeverABuffer(t *testing.T) {
+	_, sp, transitions := newItemServerCountingJobs(t)
+	heard := hearEvents(sp.Editor)
+
+	chat, err := sp.Chats.New(domain.ChatKind)
 	if err != nil {
-		t.Fatal(err)
-	}
-	chat.SetExchanges([]domain.SieveBlock{answeredChatExchange("What errors can a parser raise?", "Three kinds.")})
-	if chat, err = sp.Chats.Save(chat); err != nil {
 		t.Fatal(err)
 	}
 	id := chat.UUID()
-	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs = append(session.Tabs, domain.Tab{ID: id, Kind: string(domain.ChatKind), DisplayName: chat.Name()})
-	}); err != nil {
-		t.Fatal(err)
+	if made := heard.updated(t, id); made.Kind != domain.ChatKind || !made.Created {
+		t.Errorf("told %+v, want the chat made", made)
 	}
-
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/chat/"+id+"/rename", "application/x-www-form-urlencoded", "name=+Mine+"); status != http.StatusNoContent {
-		t.Fatalf("rename: %d %s", status, body)
-	}
-	if updated := readUntil(t, ws, protocol.TypeContainerUpdated, 2*time.Second); updated["uuid"] != id || updated["name"] != "Mine" {
-		t.Errorf("container-updated = %v, want the chat named Mine", updated)
-	}
-	if got, err := sp.Chats.Load(id); err != nil || got.Name() != "Mine" {
-		t.Fatalf("the chat is named %q (%v), want Mine", got.Name(), err)
-	}
-	if status, tabs := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", ""); status != http.StatusOK || !strings.Contains(tabs, ">Mine<") {
-		t.Errorf("the tab is not named Mine:\n%s", tabs)
-	}
-
-	// Describe submits the namer's job, which keeps the description beside the name given by hand.
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/chat/"+id+"/describe", "", ""); status != http.StatusNoContent {
-		t.Fatalf("describe: %d %s", status, body)
-	}
-	drainAIJobs(t, sp.Engine)
-	described, err := sp.Chats.Load(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if of, _ := described.Description(); described.Name() != "Mine" || of.Summary != "A summary." {
-		t.Errorf("after describe the chat is %q described as %q, want Mine, described", described.Name(), of.Summary)
-	}
-
-	// A blank name hands naming back to a running namer, which reads the chat again at once and
-	// describes it: a rename that reached ChatService alone would leave it called by its question.
-	sp.ChatNamer.Start()
-	t.Cleanup(sp.ChatNamer.Stop)
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/chat/"+id+"/rename", "application/json", `{"name":""}`); status != http.StatusNoContent {
-		t.Fatalf("rename to blank: %d %s", status, body)
-	}
-	for named := ""; named != "Described from 1 turns"; {
-		if updated := readUntil(t, ws, protocol.TypeContainerUpdated, frameWait); updated["uuid"] == id {
-			named, _ = updated["name"].(string)
-		}
-	}
-
-	empty, err := sp.Chats.Create("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name, path string
-		status     int
-		says       string
-	}{
-		{"rename no chat", "/api/chat/" + ident.New() + "/rename", http.StatusNotFound, "No such chat"},
-		{"describe no chat", "/api/chat/" + ident.New() + "/describe", http.StatusNotFound, "not a chat"},
-		{"describe a chat with no answer", "/api/chat/" + empty.UUID() + "/describe", http.StatusConflict, "no answer"},
-	} {
-		if status, body := do(t, http.MethodPost, srv.URL+tc.path, "application/x-www-form-urlencoded", "name=x"); status != tc.status || !strings.Contains(body, tc.says) {
-			t.Errorf("%s: %d %q, want %d saying %q", tc.name, status, body, tc.status, tc.says)
-		}
-	}
-}
-
-// New Chat makes an untitled chat through the chat service and opens it in the active tab of the
-// workspace it answers with: a CHAT tab named by the chat and carrying a chat's menu, and the chat
-// is told made on the workspace wire. A chat is never a buffer: closing its tab files nothing and
-// keeps the chat.
-func TestChatCreate_MakesAChatAndATabThatIsNeverABuffer(t *testing.T) {
-	srv, sp, _, transitions := newItemServerCountingJobs(t)
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
-
-	status, body := do(t, http.MethodPost, srv.URL+"/api/chat", "", "")
-	if status != http.StatusOK {
-		t.Fatalf("new chat: %d %s", status, body)
+	if tab := openTab(t, sp, id); tab.ID != id || tab.Kind != domain.ChatKind || tab.Name != "Untitled chat" {
+		t.Errorf("the chat's tab is given the page as %+v", tab)
 	}
 	tabs := sp.State.LoadSession().Tabs
-	if len(tabs) != 1 || tabs[0].Kind != string(domain.ChatKind) || tabs[0].IsDocument() || tabs[0].DisplayName != "Untitled chat" {
+	if len(tabs) != 1 || tabs[0].ID != id || tabs[0].Kind != domain.ChatKind || tabs[0].IsDocument() || tabs[0].DisplayName != "Untitled chat" {
 		t.Fatalf("session tabs = %+v, want the chat's tab", tabs)
-	}
-	id := tabs[0].ID
-	if chat, err := sp.Chats.Load(id); err != nil || chat.Name() != "Untitled chat" {
-		t.Fatalf("the chat: %v, %v", chat, err)
-	}
-	for _, want := range []string{
-		`data-tab-kind="chat"`, `data-tab-active="true"`, `data-ctx-type="chat"`, `data-ctx-name="Untitled chat"`,
-		`data-tab-tag="chat">CHAT<`, `data-uuid="` + id + `"`, `data-kind="chat"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the answer lacks %s:\n%s", want, body)
-		}
-	}
-	// The kind tag is set before the name, small, mono and in the kind's colour, on no pill.
-	tag := strings.Index(body, `data-tab-tag="chat"`)
-	if name := strings.Index(body, ">Untitled chat<"); tag < 0 || name < tag {
-		t.Errorf("the CHAT tag does not come before the tab's name:\n%s", body)
-	}
-	if open := strings.LastIndex(body[:tag], "<span"); !strings.Contains(body[open:tag], "font-mono") ||
-		!strings.Contains(body[open:tag], "text-tn-teal") || strings.Contains(body[open:tag], "bg-") {
-		t.Errorf("the CHAT tag is drawn as %s", body[open:tag])
-	}
-	if made := readUntil(t, ws, protocol.TypeContainerUpdated, 2*time.Second); made["uuid"] != id || made["kind"] != string(domain.ChatKind) || made["created"] != true {
-		t.Errorf("container-updated = %v, want the chat made", made)
 	}
 
 	before := transitions.Load()
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/tabs/close", "application/json", `{"ids":["`+id+`"]}`); status != http.StatusOK {
-		t.Fatalf("close: %d %s", status, body)
-	}
+	closeTabs(t, sp, id)
 	sp.Editor.WaitForJobs()
 	if got := transitions.Load(); got != before {
 		t.Errorf("closing a chat's tab moved the job tracker %d time(s)", got-before)
@@ -1450,67 +1107,26 @@ func TestChatCreate_MakesAChatAndATabThatIsNeverABuffer(t *testing.T) {
 	}
 }
 
-// Deleting a chat asks first, in the chat's own words, then removes the chat, its history and the
-// files it keeps through the chat service, ends its open session and answers with the workspace,
-// its tab gone, announcing the deletion of a chat. What is no chat is 404 and nothing else is
-// touched.
-func TestChatDelete_RemovesTheChatItsFilesAndItsTab(t *testing.T) {
-	srv, sp := newItemServer(t)
-	chat, err := sp.Chats.Create("Doomed")
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := chat.UUID()
-	if _, err := sp.Chats.SaveAsset(chat, "notes.txt", []byte("kept")); err != nil {
-		t.Fatal(err)
-	}
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+id, "", ""); status != http.StatusOK {
-		t.Fatalf("open: %d %s", status, body)
-	}
-	if err := sp.Editor.Open(id); err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	if kind, open := sp.Editor.ContainerKind(id); !open || kind != string(domain.ChatKind) {
-		t.Fatalf("the chat is not open: %q, %v", kind, open)
-	}
-	note, err := sp.Documents.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	status, dialog := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/delete?type=chat&name=Doomed&id="+id, "", "")
-	if status != http.StatusOK || !strings.Contains(dialog, `hx-delete="/api/chat/`+id+`"`) || !strings.Contains(dialog, "Delete Chat") {
-		t.Fatalf("the dialog: %d\n%s", status, dialog)
-	}
-	if status, _ := do(t, http.MethodDelete, srv.URL+"/api/chat/"+note.UUID(), "", ""); status != http.StatusNotFound {
-		t.Errorf("deleting a note as a chat: %d, want 404", status)
-	}
-	if _, err := sp.Documents.LoadByUUID(note.UUID()); err != nil {
-		t.Errorf("the note was touched: %v", err)
-	}
-
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
-	status, body := do(t, http.MethodDelete, srv.URL+"/api/chat/"+id, "", "")
-	if status != http.StatusOK || !strings.Contains(body, `hx-swap-oob="innerHTML:#htmx-sidebar"`) || strings.Contains(body, `data-tab-id="`+id+`"`) {
-		t.Fatalf("delete: %d\n%s", status, body)
-	}
-	if _, err := sp.Chats.Load(id); !errors.Is(err, domain.ErrNotChat) {
-		t.Errorf("the chat survived: %v", err)
-	}
-	if _, err := sp.Store.LoadAsset(domain.Chats, id, "notes.txt"); err == nil {
-		t.Error("the chat's file survived")
-	}
-	if _, open := sp.Editor.ContainerKind(id); open {
-		t.Error("the chat's session survived")
-	}
-	for _, tab := range sp.State.LoadSession().Tabs {
-		if tab.ID == id {
-			t.Error("the chat's tab survived")
+// A chat's rename and delete dialogs ask in the chat's own words, and they and a document's restore
+// dialog declare what their form does to the container as data, which the page's ContainerActions
+// does through the bound editor; no form posts anywhere nor carries script.
+func TestContainerDialogs_FormsDeclareTheirAction(t *testing.T) {
+	srv, _ := newItemServer(t)
+	id := ident.New()
+	for _, tc := range []struct {
+		dialog, path, says, declares string
+	}{
+		{"delete", "/ui/views/sidebar/dialog/delete?type=chat&name=Doomed&id=" + id, "Delete Chat", `data-action="delete" data-uuid="` + id + `"`},
+		{"rename", "/ui/views/sidebar/dialog/rename?type=chat&name=Doomed&id=" + id, "Rename Chat", `data-action="rename" data-uuid="` + id + `"`},
+		{"restore", "/ui/views/meta/dialog/restore?uuid=" + id + "&version=3", "Restore Version", `data-action="restore" data-uuid="` + id + `" data-version="3"`},
+	} {
+		status, body := do(t, http.MethodGet, srv.URL+tc.path, "", "")
+		form := body[strings.Index(body, "<form"):]
+		form = form[:strings.Index(form, ">")]
+		if status != http.StatusOK || !strings.Contains(body, tc.says) || !strings.Contains(form, tc.declares) ||
+			strings.Contains(form, "hx-") || strings.Contains(form, "onsubmit") {
+			t.Errorf("the %s dialog: %d\n%s", tc.dialog, status, body)
 		}
-	}
-	if gone := readUntil(t, ws, protocol.TypeContainerDeleted, 2*time.Second); gone["uuid"] != id || gone["kind"] != string(domain.ChatKind) {
-		t.Errorf("container-deleted = %v, want the chat", gone)
 	}
 }
 
@@ -1521,8 +1137,8 @@ func TestChatDelete_RemovesTheChatItsFilesAndItsTab(t *testing.T) {
 // chat keeps assets, so the panel offers the Assets tab. A chat has no history to open, so the
 // panel offers no History tab, and asking for it shows Meta.
 func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	srv, sp := newItemServer(t)
+	sp.Registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, sp.Registry))
 	row := func(label, value string) string {
 		return label + `</span>
   <span class="text-tn-text text-base break-words flex-1">` + value + `</span>`
@@ -1555,10 +1171,8 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 		}, append(provenance("Mine", "—"), row("AI described", "—"), row("Display name", "Mine"), "name=Mine&type=chat"), []string{"Named by"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			chat, err := sp.Chats.Create("")
-			if err != nil {
-				t.Fatal(err)
-			}
+			chat := newChat(t, sp.Chats)
+			var err error
 			chat.SetExchanges([]domain.SieveBlock{answeredChatExchange("What errors can a parser raise?", "Three kinds.")})
 			if chat, err = sp.Chats.Save(chat); err != nil {
 				t.Fatal(err)
@@ -1566,19 +1180,19 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 			id := chat.UUID()
 			tc.shape(t, id)
 			if _, err := sp.State.UpdateSession(func(s *domain.Session) {
-				*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: string(domain.ChatKind), DisplayName: "x"}}}
+				*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: domain.ChatKind, DisplayName: "x"}}}
 			}); err != nil {
 				t.Fatal(err)
 			}
 			wants := append([]string{
 				id,
-				`hx-post="/api/chat/` + id + `/describe"`, ">Name now<", "data-meta-name-now-status",
+				`data-action="name-now" data-uuid="` + id + `"`, ">Name now<", "data-action-status",
 				`hx-get="/ui/views/sidebar/dialog/rename?id=` + id, ">Rename…<",
 				metaRefresh(id),
 				`data-active-tab="meta"`,
 				`hx-get="/ui/views/meta?uuid=` + id + `&tab=assets"`, ">Assets</button>",
 			}, tc.wants...)
-			absent := append([]string{"No meta", ">History<", "Focus count"}, tc.absent...)
+			absent := append([]string{"No meta", ">History<", "Focus count", "window.sieveWorkspace"}, tc.absent...)
 			for _, tab := range []string{"meta", "history"} {
 				status, body := do(t, http.MethodGet, srv.URL+"/ui/views/meta?uuid="+id+"&tab="+tab, "", "")
 				if status != http.StatusOK {
@@ -1599,15 +1213,13 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 	}
 }
 
-// A chat's Assets tab lists the files it keeps, as a note's does, and its session takes no writes
+// A chat's Assets tab lists the files it keeps, as a note's does, and it takes no writes
 // from a client, so a row offers Export but no Insert, no drag and no Delete.
 func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	srv, sp := newItemServer(t)
-	chat, err := sp.Chats.Create("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sp.Registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, sp.Registry))
+	chat := newChat(t, sp.Chats)
+	var err error
 	chat.SetExchanges([]domain.SieveBlock{answeredChatExchange("A file?", "Here.")})
 	if chat, err = sp.Chats.Save(chat); err != nil {
 		t.Fatal(err)
@@ -1618,7 +1230,7 @@ func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := sp.State.UpdateSession(func(s *domain.Session) {
-		*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: string(domain.ChatKind), DisplayName: "x"}}}
+		*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: domain.ChatKind, DisplayName: "x"}}}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1646,10 +1258,8 @@ func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
 // with versions has it, and asking for it where there are none shows Meta.
 func TestMetaPanel_OffersHistoryOnlyWhereThereIsSome(t *testing.T) {
 	srv, sp := newItemServer(t)
-	doc, err := sp.Documents.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	doc := newBuffer(t, sp.Documents)
+	var err error
 	for _, body := range []string{"First.", "Second."} {
 		doc.SetBody([]byte(body))
 		if doc, err = sp.Documents.Save(doc); err != nil {
@@ -1666,7 +1276,7 @@ func TestMetaPanel_OffersHistoryOnlyWhereThereIsSome(t *testing.T) {
 	}{
 		{"a note with versions, History asked", doc.UUID(), "history", true, "history"},
 		{"a note with versions, Meta asked", doc.UUID(), "meta", true, "meta"},
-		{"a prompt, History asked", "prompt:note-meta", "history", false, "meta"},
+		{"a uuid naming nothing, History asked", "01a1adb4-6ba7-752e-888e-a38846df8201", "history", false, "meta"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, body := do(t, http.MethodGet, srv.URL+"/ui/views/meta?uuid="+url.QueryEscape(tc.uuid)+"&tab="+tc.tab, "", "")
@@ -1680,40 +1290,5 @@ func TestMetaPanel_OffersHistoryOnlyWhereThereIsSome(t *testing.T) {
 				t.Errorf("panel lacks %s", want)
 			}
 		})
-	}
-}
-
-// Closing the last tab mints a fresh buffer, which its service tells as made.
-func TestTabsClose_LastTabMintsABufferToldAsMade(t *testing.T) {
-	srv, sp := newItemServer(t)
-
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/note", "", ""); status != http.StatusOK {
-		t.Fatalf("new note status %d: %s", status, body)
-	}
-
-	session := sp.State.LoadSession()
-	if len(session.Tabs) == 0 {
-		t.Fatal("expected session to have tabs")
-	}
-	tabID := session.Tabs[0].ID
-
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
-
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/tabs/close", "application/json", `{"ids":["`+tabID+`"]}`); status != http.StatusOK {
-		t.Fatalf("close tabs status %d: %s", status, body)
-	}
-
-	made := readUntil(t, ws, protocol.TypeContainerUpdated, 2*time.Second)
-
-	afterSession := sp.State.LoadSession()
-	if len(afterSession.Tabs) != 1 {
-		t.Fatalf("expected 1 minted buffer tab, got %d", len(afterSession.Tabs))
-	}
-	if afterSession.Tabs[0].ID == tabID {
-		t.Errorf("minted tab ID is same as closed tab ID %s", tabID)
-	}
-	if made["uuid"] != afterSession.Tabs[0].ID || made["kind"] != string(domain.KindBuffer) || made["created"] != true {
-		t.Errorf("container-updated = %v, want the minted buffer made", made)
 	}
 }

@@ -38,7 +38,7 @@ const WholeDocumentKind = "document"
 // A ref resolves iff its target is here.
 func (s *ShadowDocument) collectHandles() map[string]bool {
 	out := map[string]bool{}
-	for b := range GlobalRegistry().Walk(s.Blocks) {
+	for b := range s.registry.Walk(s.Blocks) {
 		for _, h := range b.AnswersTo() {
 			out[h] = true
 		}
@@ -52,7 +52,7 @@ func (s *ShadowDocument) collectHandles() map[string]bool {
 func (s *ShadowDocument) gcRefs(b domain.SieveBlock, resolvable map[string]bool) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, r := range GlobalRegistry().outgoingRefs(b, s.UUID) {
+	for _, r := range s.registry.outgoingRefs(b, s.UUID) {
 		if resolvable[r] && !seen[r] {
 			seen[r] = true
 			out = append(out, r)

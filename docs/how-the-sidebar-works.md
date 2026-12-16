@@ -21,7 +21,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 - A folder-like row with its own pen icon in `--theme-accentPrimary` and a live dot while
   collapsed. It has no menu of its own.
 - Expanded: the Live row (`data-ctx-type="inkLive"`), then the synced notebooks
-  (`data-ctx-type="notebook"`). Their menus — and their tabs' — are built by `context-menu.js`.
+  (`data-ctx-type="notebook"`). Their menus — and their tabs' — are built by `WorkspaceMenus` (`shell/workspace-menus.js`).
 - A notebook row (`ink_note_row`, shared with Diary) carries its state as badges: `data-ink-absent`
   with "not on tablet" (`.ink-tree__absent`) when its tablet no longer lists it, and
   `data-ink-unreadable` with "needs a newer Sieve" (`.ink-tree__unreadable`) when it holds records
@@ -41,7 +41,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   diary chunk's hit with (the hit says so in `domain.Candidate.Type`). Its chevron expands it; the
   rest of the row opens today.
 - Expanded: the chunks newest first, each named by its month (`November 2026`) and a notebook row
-  to `context-menu.js` (`ink_note_row`, shared with Notebooks). With several devices: a plain row
+  to `WorkspaceMenus` (`ink_note_row`, shared with Notebooks). With several devices: a plain row
   per device opening that device's today, its chunks beneath.
 - Data: `diarySidebarView.show` in `requesthandlers/ink.go`. What a diary is and where it opens on
   a day is `docs/how-ink-works.md` §10.
@@ -58,21 +58,26 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   `Modified` at the reader's now (a chat that does not say is Earlier). At its right a row says,
   quietly (`.chats-tree__when`), when its chat last changed: the time on the day it is read, the
   weekday on the six days before, the day and month before that (`chatsSidebarView.changedAt`).
-- Each row is a CHAT row to `context-menu.js` (`data-ctx-type="chat"`), opens the chat, and offers
+- Each row is a CHAT row to `WorkspaceMenus` (`data-ctx-type="chat"`), opens the chat, and offers
   Open, Name now, Rename… and Delete; the chat's tab offers the same but Open, then every tab's
-  verbs. Name now is `POST /api/chat/{id}/describe` and Rename… the rename dialog (`type=chat`)
-  posting to `POST /api/chat/{id}/rename`: both are `ChatHandler`'s, over `ChatNamer`
-  ("Naming a chat" below). Delete asks first, in the delete dialog's chat wording, then
-  `DELETE /api/chat/{id}` removes the chat and its files through `ChatService`, ends its open
-  session and closes its tab.
+  verbs. Each declares its action as data, which the shell's `ContainerActions` does through the
+  bound `Editor` (`EditorService`). Name now is the bound `Editor.NameNow`, which names a chat
+  through the `ChatNamer`, and Rename… the rename dialog (`type=chat`), whose form is
+  `data-action="rename"`: the bound `Editor.Rename`, which renames the chat (`ChatService.Rename`,
+  the chat's service) and its tabs; "Naming a chat" below. Delete asks first, in the delete
+  dialog's chat wording, and its form is `data-action="delete"`: the chat's tab is closed when it
+  has one, then the bound `Editor.Delete` removes the chat and its files (`ChatService.Delete`, the
+  chat's service) and ends its open instance. The bound services are `sieve/bound`'s,
+  reached through `ServiceContext` (`docs/frontend-packages.md`).
 - Its list is a listing, not a search: `ChatService.Recent`, every chat by its `.meta`, most
   recently modified first (a body is opened only for an untitled chat's name), so a change to
   search ranking never moves it. Data:
   `chatsSidebarView.show` in `requesthandlers/sidebar_handler.go`; `GET /ui/views/sidebar/chats`
   serves the item alone.
-- New Chat is `POST /api/chat` (`ChatHandler`, `requesthandlers/chat_handler.go`): it creates an
-  untitled chat through `ChatService` and opens it in a tab. It is also File › New Chat,
-  `Mod+Shift+N`, through `window.sieveWorkspace.newChat()`.
+- New Chat is `Workspace.newChat`: it creates an untitled chat through the bound
+  `Editor.NewContainer('chat')` (`ChatService.New`), which returns the chat, then opens it in a tab
+  (the bound `Workspace.OpenTab`). It is also File › New Chat, `Mod+Shift+N`, through
+  `window.sieveWorkspace.newChat()`.
 - It refetches ONLY itself, on a chat's container events, which `ChatService` raises at each
   write: a chat made, saved (a question asked, an answer written: what orders the list), named or
   described, deleted ("How each view refreshes" below).
@@ -94,15 +99,16 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 - **`ChatNamer`** (`sieve/editor/chat_namer.go`) describes a chat after its first answer, and again
   each time it settles having grown: no question asked and no job of it running for
   `chat.settle_seconds` (default five minutes, Settings › Chats), counted from the chat's
-  `modified`, across a restart alike. It hears a chat's job end from `EditorService`
-  (`ChatAnsweredListener`), reads every chat when it starts and whenever its one timer fires, and
+  `modified`, across a restart alike. It hears a chat's job end as the `editor.ChatAnswered`
+  `EditorService` publishes, reads every chat when it starts and whenever its one timer fires, and
   runs ONE AI-pool job, `AIService.DescribeChat` (task `chat-meta`), shown each answered exchange's
   question and answer (`block.ChatView.Answered`) and offered the library's top-level folders as
   categories. A chat that has not grown is not described again; one whose description failed
   waits until it grows.
-- **`ChatNamer.NameNow`** describes a chat at once; **`ChatNamer.Rename`** gives a name by hand,
-  which every later description keeps while describing the rest. A blank name hands naming back:
-  the chat counts as never described and is described at once.
+- **`ChatNamer.NameNow`** describes a chat at once, and refuses in `Refusal`'s words;
+  **`EditorService.Rename`** gives a name by hand (`ChatService.Rename`), which every later
+  description keeps while describing the rest. A blank name hands naming back: the chat counts as
+  never described, and the `ChatNamer`, hearing that `.meta` write, describes it at once.
 - `ChatService.Search` matches a chat's name, summary, and keywords and categories as its tags, as a
   notebook's search does, all read from its `.meta`, and its exchanges' text for a content search;
   the `search` MCP tool says so.
@@ -111,12 +117,12 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 
 - A folder-like row with a dashed-page icon, italic and in `--theme-muted`, a dashed rule above it
   and a count.
-- Expanded: every buffer, open in a tab or not. Each row is a NOTE row to `context-menu.js`
+- Expanded: every buffer, open in a tab or not. Each row is a NOTE row to `WorkspaceMenus`
   (`data-ctx-type="note"`) and is not draggable.
 - Its list is a listing, not a search: `DocumentService.Buffers`, oldest created first (one with no created time last), so a row
   does not move when its buffer is edited and a change to search ranking never moves it. Data:
   `buffersSidebarView.show` in
-  `requesthandlers/sidebar_handler.go`; a row's intent is read from its open tab.
+  `requesthandlers/sidebar_handler.go`; a row's intent is read from its document, and shown while a tab shows it.
 - It has no trigger of its own because every change to a buffer (creation, rename, intent, filing,
   deletion) is a document's `container-updated` or `container-deleted`, on which the whole tree
   already re-renders — a trigger of its own would fetch it twice. `GET /ui/views/sidebar/buffers`
@@ -125,43 +131,55 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 
 ## How each view refreshes
 
-A stored container (a document, a chat, a notebook) is announced to every workspace socket by the
-service that writes it (`services.ContainerEvents`, implemented by `WorkspaceBroadcast`), and by
-the editor session that holds it open, in two frames and nothing else: `container-updated` (the
-container whole, with `created` on the write that made it) and `container-deleted` (`uuid`,
-`kind`). An update carries two things a listener reads apart. `change` says what changed, so a
-listener can tell whether it cares: `content` (the open session holds an edit no save has written),
-`state` (what is stored moved, or a save settled what was owed), `meta` (its `.meta` changed, or it
-was made) and `location` (it was filed or moved). `edited` says whether a save is owed it now (for a document: the hash of what its open session would write is not the `content_hash` the store stamped in its `.meta` beside the version; nothing is counted or remembered), on
-every frame whatever its `change`, so the last frame heard is current; a socket that connects is
-told each edited container. A write to a container nobody holds open, and one the file watcher sees
-in the Library behind the app's back (`FileStore.Changes`, `Containers.Changed`), is told as
-`state`, `meta` or deleted. `InvalidationService` publishes each as a DOM event on
-`document`, the frame's fields its detail, and a view that lists one kind filters on it. What is
-not a container's write stays an `invalidate` topic: `session`, `prompts`, `library`, `folders`
-(a folder made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (the
-link, its numbers, what a tablet offers, a sync's progress, the Live view). On every connect each
-topic is declared stale and `sieve:containers-resync` is published, for a view on no topic.
+A stored container (a document, a chat, a notebook) is written by its service alone, which tells Go
+each write once it is on disk (`services.ContainerWritten`, `services.ContainerRemoved`: events only
+Go hears). `EditorService` hears them, has the instance holding the container open, if any, take the
+write in, and then tells the page: it is the one author of what the page hears of a container
+(`docs/go-packages.md`, container events). The page hears two typed Wails events for it:
+`container:updated` (an `editor.ContainerUpdated`: the container's report, with `created` on the
+write that made it) and `container:deleted` (`uuid`, `kind`). `change` says what changed, so a
+listener can tell whether it cares: `content` (its stored content was written: a save, a chat's
+exchange, a notebook's page, a file changed on disk), `meta` (its `.meta` changed, or it was made)
+and `location` (it was filed or moved). Whether a document is unsaved is not a container write:
+only a document is dirty, and its functions publish `document:save-state` (`uuid`, `dirty`) each time it
+changes (the hash of what its open shadow would write is not the `content_hash` the store stamped
+in its `.meta` beside the version; nothing is counted or remembered), and a page that begins to
+listen (the bound `Desktop.Listening`) is told each dirty document. A write the file watcher sees in the Library
+behind the app's back (`FileStore.Changes`, `Containers.Changed`, the owning service's
+`StoreChanged`) is told as `content`, `meta`, or deleted, an open container's
+included. `InvalidationService` publishes each as a DOM
+event on `document` (`sieve:document-save-state` for a document's dirtiness), the container's report and the update's fields flattened into its detail, and
+a view that lists one kind filters on it. What is not a container's write is a
+`workspace:invalidate` event naming a `Topic`: `settings`, `library`, `folders` (a folder
+made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (the link, its
+numbers, what a tablet offers, a sync's progress, the Live view). When the page begins to listen
+each topic is declared stale and `sieve:containers-resync` is published, for a view on no topic.
+A write of the session is a `session:updated` event, published as `sieve:session-updated` with `detail.parts`
+naming what it changed (`tabs`, `panels`, `layout`, `view`; `domain.Session.Changes`) and `detail.session`, the
+session whole as the page paints it (`editor.PageSession`); a view filters on the parts it shows, and the page
+publishes it naming every part, with no session, when it begins to listen. It is also published, naming `tabs`,
+when a write of a container a tab shows changes what the tab paints, and when a removed container's tabs close.
+Each session carries a `revision`, and the page takes none not newer than the one it holds.
 
 | View | Shows | Refetches on |
 |---|---|---|
 | The tree (`#htmx-sidebar`, `index.html`) | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`; `sieve:container-updated` (a `meta` or `location` change) and `sieve:container-deleted`, filtered `[detail.kind=='note'\|\|detail.kind=='buffer']` |
 | Notebooks, Diary, Settings → Ink | the link, the last session, companions, the unreadable count; each notebook's name, pages, badges | `sieve:invalidate-ink`; both container events filtered `[detail.kind=='digital-note']`, an update on every `change` but `content` |
 | Chats | each chat's name, newest saved first | `sieve:containers-resync`; both container events filtered `[detail.kind=='chat']`, an update on every `change` but `content` |
-| The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:invalidate-session`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
+| The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:session-updated` of the `tabs`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
 | The Meta panel's container (`meta_panel.html`, `[data-meta-refresh]`) | what it shows of the uuid shown | `sieve:container-updated[detail.uuid==…]` on every `change` but `content` |
-| The prompts (`#prompts-panel`) | the prompt library | `sieve:invalidate-prompts` |
-| The tab strip (`Workspace.startTabbar`) | the open tabs, each container's name, kind, filed state, intent | `sieve:invalidate-session`; a `meta` or `location` `sieve:container-updated` of a uuid a tab shows. Its edited marks and the status bar's save state are painted in place from `SaveStates` |
+| The tab strip (`TabStrip`, `shell/tab-strip.js`) | the open tabs, each container's name, kind, filed state, intent, mode | painted by the `Workspace` from each session it is given: the session of every `session:updated`, a session verb's answer, and the bound `Workspace.Session` it reads at boot. Its edited marks and the status bar's save state are painted in place from `SaveStates`, which hears `document:save-state` (`dirty`) |
 
 Every `sieve:container-updated` trigger names a `detail.change`: one that names none refetches on
-every burst of typing. Every trigger also names `from:document`, and the local `*:changed from:body` events a response's
+every save. Every trigger also names `from:document`, and the local `*:changed from:body` events a response's
 `HX-Trigger` raises stay as they are.
 
 ## How a new name reaches a tab
 
-A container's `container-updated` carries what it now is, read from the store by
-`WorkspaceBroadcast.ContainerUpdated`. `InvalidationService` publishes it as
+A container's `container:updated` carries what it now is, as `EditorService` read it once the
+write was taken in. `InvalidationService` publishes it as
 `sieve:container-updated`, and the `Workspace` hands it to the model mounted for that uuid
-(`ContainerModel.applyContainerUpdate`) and to `TabLabels` (`shell/tab-labels.js`), which sets the
-name on the tab `[data-tab-id]` holding that uuid: its `[data-tab-label]` text and its
-`data-ctx-name`, without waiting for the strip's refetch. An empty name leaves the tab as it is.
+(`ContainerModel.applyContainerUpdate`). When the session holds that uuid and the update is a
+`meta` or `location` change, or names the container other than the session does, the `Workspace`
+reads the session again (the bound `Workspace.Session`, which names each tab from its container)
+and the strip paints it: the tab's `[data-tab-label]` text and its `data-ctx-name`.

@@ -16,6 +16,8 @@
 // the formatted string is of text that is no longer there, and nothing is
 // written.
 
+import { SieveIcons } from '../../../base/icons.js'
+
 export class CodeFormatAction {
   /**
    * The Format menu item for one code node, or null when it is not on offer.
@@ -35,7 +37,7 @@ export class CodeFormatAction {
     const service = lens && lens.codeFormattingService
     if (!editable || !service || !service.supports(language)) return null
     return {
-      icon: (window.SieveIcons || {}).edit || null,
+      icon: SieveIcons.edit || null,
       label: 'Format',
       action: () => { void CodeFormatAction.run({ service, pane, node, getPos, language }) },
     }

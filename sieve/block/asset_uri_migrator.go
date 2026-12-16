@@ -16,13 +16,20 @@ import (
 // It MUST stay gated to Kind == "smart-image", Kind == "diagram" and
 // Kind == "web-clip" so it never collides with ReferenceMigrator or alters
 // kinds whose payload does not denote a Sieve asset.
-type AssetURIMigrator struct{}
+type AssetURIMigrator struct {
+	registry *Registry
+}
+
+// NewAssetURIMigrator makes the migrator over the blocks registry walks.
+func NewAssetURIMigrator(registry *Registry) AssetURIMigrator {
+	return AssetURIMigrator{registry: registry}
+}
 
 // Migrate returns the tree with smart-image, diagram and web-clip asset references
 // rewritten to absolute sieve addresses, plus whether anything changed. The input is never
 // mutated.
 func (m AssetURIMigrator) Migrate(blocks []domain.SieveBlock, documentUUID string) ([]domain.SieveBlock, bool) {
-	return GlobalRegistry().Rewrite(blocks, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
+	return m.registry.Rewrite(blocks, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
 		switch b.Kind {
 		case "smart-image":
 			return m.migrateAttr(b.Attrs, "src", documentUUID)

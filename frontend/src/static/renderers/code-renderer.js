@@ -21,7 +21,7 @@ import { TextHighlights } from './text-highlights.js'
 class CodeHeader extends AdvancedHeaderProvider {
   /** @param {CodeAttrs} attrs @returns {HTMLElement} */
   badge(attrs) {
-    const state         = StatusBadge.classify(attrs.status, attrs.createdAt, attrs.id)
+    const state         = StatusBadge.classify(attrs)
     const showDetecting = state === 'pending' && (!attrs.language || attrs.language === '')
     let text, cls
     if (showDetecting) { text = 'detecting…'; cls = 'sieve-block__badge--pending' }

@@ -88,7 +88,7 @@ environment (see the spec's Problem section — the fullscreen lightbox bug,
 
   Outbound effects flow through the **ContainerTransport** (constructed in the
   Workspace composition root, handed down — contract §service pair): the
-  base's `retry()`/`setContent()` and the protected `_pushAttrs`/`_pushContent`
+  base's `retry()`/`setContent()` and the protected `_pushAttrs`
   route `blockId`-addressed calls to the applier the kind's adapter registers.
   A renderer constructed WITHOUT a service (a scratch/authoring instance) is
   inert — it authors DOM, never effects.
@@ -385,18 +385,9 @@ hub.Broadcast("ai:job-ended",   mustJSON(map[string]string{"jobId": blkID}))
 
 `GET /api/ai/active-jobs` is served by `h.JobTracker.ServeActiveJobs` and returns all currently in-flight jobs — used by JS to restore state on tab switch.
 
-**JS-side:** `renderers/job-status.js` owns job tracking — a stateful `JobStatusTracker` singleton (seeded from `/api/jobs` on module load, kept current by the `sse:jobs:changed` full-snapshot listener). It exports `isJobActive(id)` / `isJobQueued(id)` / `isJobStale(createdAt, id)` / `isStaleByTime(createdAt)` — import and call them in every block extension's `isStale`:
+**JS-side:** `renderers/job-status.js` owns job tracking — a stateful `JobStatusTracker` singleton kept current by the `jobs:changed` full snapshot (`sieve:jobs-changed`). It exports `isJobActive(id)` / `isJobQueued(id)` / `isJobStale(attrs)`. Staleness is Go's answer, not the page's arithmetic: a claim stamps the block `jobDeadline` (`block.JobDeadlineAttr`: the longest CLI run the settings allow, per-prompt timeouts included, and a grace), and a block is stale when it is `DISPATCHED`, the snapshot holds its job (`jobId`, `block.JobAttr`, stamped at the claim) neither active nor queued, and that deadline has passed. A renderer asks `StatusBadge.classify(attrs)` (or `isJobStale(attrs)`) and never reads a timeout.
 
-```js
-import { isStaleByTime, isJobActive } from '../../../renderers/job-status.js'
-
-function isStale(createdAt, id) {
-  if (isJobActive(id)) return false
-  return isStaleByTime(createdAt)
-}
-```
-
-No manual `window.__sieve*` Set management in the extension. No `trackJob()` calls. The status bar is also driven automatically by the same SSE events via `ai-actions.js`.
+No manual `window.__sieve*` Set management in the extension. No `trackJob()` calls. The status bar is also driven automatically by the same jobs snapshot, via `shell/jobs-status.js`.
 
 ---
 
@@ -416,9 +407,9 @@ The in-place-patch + doSave pattern is only appropriate for blocks where JS **ow
 
 ---
 
-## Rule 9 — Status Bar Integration via SSE (No Manual trackJob Calls)
+## Rule 9 — Status Bar Integration via the Jobs Snapshot (No Manual trackJob Calls)
 
-The status bar spinner ("Evaluating…") is driven automatically by `ai:job-started` / `ai:job-ended` SSE events broadcast by Go. `ai-actions.js` listens and maintains the counter — **the extension JS does not call `trackJob()` manually**.
+The status bar spinner ("Evaluating…") is driven automatically by the `jobs:changed` event Go emits with every change to its jobs. `shell/jobs-status.js` hears it and keeps the count — **the extension JS does not call `trackJob()` manually**.
 
 What the extension must do: ensure Go emits the lifecycle events (see Rule 7). That is all. The status bar, the active-job map, and the tab spinner are all consequences of Go broadcasting correctly.
 
@@ -434,15 +425,14 @@ All fenced block extensions are loaded as `type="module"`. Import shared utiliti
 import { esc } from '../../../renderers/html-escape.js'
 import { renderSanctionedMarkdown } from '../../../renderers/sanctioned-markdown.js'
 import { applyHighlighting } from '../../../renderers/highlighting.js'
-import { isStaleByTime, isJobActive } from '../../../renderers/job-status.js'
+import { isJobStale } from '../../../renderers/job-status.js'
 ```
 
 | Export (module) | Purpose |
 |--------|---------|
 | `esc(str)` (`html-escape.js`) | HTML-escape a string for `data-*` attribute values |
 | `renderSanctionedMarkdown(text)` (`sanctioned-markdown.js`) | Render markdown via the SANCTIONED dedicated markdown-it instance (html:false — never the editor's own html:true one, DEFECT SEC-B / issue #48); plain-text fallback. |
-| `isStaleByTime(createdAt)` (`job-status.js`) | Time-based PENDING staleness — always the final fallback in `isStale` |
-| `isJobActive(id)` (`job-status.js`) | Returns true if the block's job ID is currently in-flight on the server — check this first in `isStale` |
+| `isJobStale(attrs)` (`job-status.js`) | Whether a block's job is stale, from its `status`, `jobId` and Go's `jobDeadline` and the jobs snapshot |
 | `applyHighlighting(container)` (`highlighting.js`) | Box styling + line numbers + syntax colours for rendered content (see Rule 11) |
 
 The IIFE wrapper in extension files is kept for compatibility; the `import` line goes before it.
@@ -485,15 +475,15 @@ dom.addEventListener('contextmenu', function (e) {
 })
 ```
 
-`context-menu.js` receives the event and builds the menu from the `context.type`. This keeps menu logic in one place and makes it easy to add new items (Ask AI, Explain, Retry, Delete…) without touching the extension.
+`ContextMenu` (`renderers/context-menu.js`) receives the event and has the builder registered for `context.type` build the menu. This keeps menu logic in one place and makes it easy to add new items (Ask AI, Explain, Retry, Delete…) without touching the extension.
 
-**Important:** When a context menu item triggers an AI action (Ask, Explain), re-assert the node selection before dispatching the AI event, otherwise `buildAiContext` may not find the right block:
+**Important:** When a context menu item triggers an AI action (Ask, Explain), re-assert the node selection before calling the lens's own verb (`ask()` or `explain()` on `editor.sieveHost`), otherwise `buildAiContext` may not find the right block:
 
 ```js
 { label: 'Ask AI...', action: function () {
   if (typeof getPos === 'function') editor.chain().focus().setNodeSelection(getPos()).run()
   else editor.commands.focus()
-  document.dispatchEvent(new CustomEvent('sieve:ai-ask'))
+  editor.sieveHost.ask()
 }}
 ```
 
@@ -651,7 +641,7 @@ ranged copy (`clipboard-slice.test.js`), undo and redo (`editor_blockop_test.go`
 - [ ] If a model may write the kind in an answer: `block.AnswerKind` (card + source), `Waits` when it has a job, a row in each kind table (see "Offering a Kind in an AI Answer")
 
 **JS side**
-- [ ] Extension file is `type="module"`; import shared utilities directly from `renderers/` (`esc` ← html-escape.js, `renderSanctionedMarkdown` ← sanctioned-markdown.js, `applyHighlighting` ← highlighting.js, `isStaleByTime`/`isJobActive` ← job-status.js — Rule 10)
+- [ ] Extension file is `type="module"`; import shared utilities directly from `renderers/` (`esc` ← html-escape.js, `renderSanctionedMarkdown` ← sanctioned-markdown.js, `applyHighlighting` ← highlighting.js, `isJobStale` ← job-status.js — Rule 10)
 - [ ] `flushSave().then(...)` wraps every `fetch` that causes Go to write the document
 - [ ] TipTap Node extension:
   - [ ] Fence hook replaces ` ```tag ``` ` → `<div data-type="...">` with `data-*` attributes including `data-raw-yaml`
@@ -661,7 +651,7 @@ ranged copy (`clipboard-slice.test.js`), undo and redo (`editor_blockop_test.go`
   - [ ] Markdown serialiser replays `node.attrs.rawYaml` verbatim
 - [ ] After `contentEl.innerHTML = renderMarkdown(...)` → call `applyHighlighting(contentEl)`
 - [ ] Block identity `data-*` (`data-id`/`data-kind`) is stamped by the renderer's own `render()` from the envelope — adapters never write renderer DOM
-- [ ] `isStale(createdAt, id)`: call `isJobActive(id)` first (from `renderers/job-status.js` — or just use its `isJobStale(createdAt, id)`), then `return isStaleByTime(createdAt)` — no manual Set management needed
+- [ ] Staleness: `StatusBadge.classify(attrs)` or `isJobStale(attrs)` from `renderers/job-status.js`; the block's attrs carry Go's `jobDeadline`, so no timeout and no manual Set management
 - [ ] Context menu dispatches `sieve:contextmenu`; sets node selection before opening
 - [ ] SSE/server completion arrives as a render-back op (insert-block / replace-block / block-attrs-updated) applied as a TRACKED transaction — never `softReloadContent` for an operation (that wipes undo; backend-is-source-of-truth rule)
 
@@ -671,7 +661,7 @@ ranged copy (`clipboard-slice.test.js`), undo and redo (`editor_blockop_test.go`
 
 **Renderer / NodeView split (see "JS Architecture" above; NORMATIVE: the Block Renderer Contract rev 2) — required for any new kind (every existing kind complies):**
 - [ ] Look-and-feel lives in a `BlockRenderer` subclass: base constructor `(block, blockService?, handleBuild?)` (typed `SieveBlock` envelope, never a raw attr map), `build*` region hooks + base `render()`, `update(block)` calling `super.update(block)` FIRST, `destroy()`; zero PM/editor/`window.*`-app-bus imports; state read from `this.block.payload` only (no shadow attr caches)
-- [ ] Outbound effects are SEMANTIC VERBS (core `setMode`/`setContent`/`retry`/`expand`, kind verbs on the subclass) mapping to schema privately via `_pushAttrs`/`_pushContent` — consumers never see an attr name
+- [ ] Outbound effects are SEMANTIC VERBS (core `setMode`/`setContent`/`retry`/`expand`, kind verbs on the subclass) mapping to schema privately via `_pushAttrs` — consumers never see an attr name
 - [ ] `static styles` carries the kind's CSS, using ONLY `--theme-*` vars for colour; moved out of `input.css` in the SAME change (never a separate pass)
 - [ ] NodeView is a thin adapter in `lens/document-editor/surfaces/node-views/`: constructs the renderer from `sieveBlockFor(node[, overlay])` + `ctx.blockService`, claims a live-PM body via `handleBuild` where the kind needs one, registers the v1 applier (unregistered in `destroy`), calls `renderer.update(sieveBlockFor(...))`/`renderer.destroy()`; owns `ignoreMutation`/`selectNode`/`stopEvent`/attr parsing/`buildPlugins` — no look-and-feel logic
 - [ ] Build hooks construct chrome DOM once; `update(block)` patches via `textContent`/`className`/`hidden`/property assignment — never rebuilds skeleton via `innerHTML`; no attrs-derived text is ever concatenated into an `innerHTML` string (injection hazard — see "Build-once/patch-on-update" above)

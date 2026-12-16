@@ -12,7 +12,10 @@ import (
 
 // fakeMCPEndpoint issues url and token to every run, and scratch as the
 // scratch directory of a run that writes.
-type fakeMCPEndpoint struct{ url, token, scratch string }
+type fakeMCPEndpoint struct {
+	MCPEndpoint
+	url, token, scratch string
+}
 
 func (f fakeMCPEndpoint) EndpointFor(_ domain.Exchange, writes bool) (string, string, []string, string) {
 	if !writes {
@@ -48,7 +51,7 @@ func TestProfile_RendersSavedUserAdditions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	state, err := services.NewStateService(fs, "", nil)
+	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
@@ -105,7 +108,7 @@ func TestProfile_DoesNotLeakBearerIntoCachedSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	state, err := services.NewStateService(fs, "", nil)
+	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
@@ -147,7 +150,7 @@ func TestProfile_GrantsTheRunsScratchDirectoryAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	state, err := services.NewStateService(fs, "", nil)
+	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
@@ -248,6 +251,7 @@ func TestFloorCwd_NeverEmpty(t *testing.T) {
 // captureRunner is a stub CLIRunner: it records the run and returns a canned
 // response instead of spawning a real CLI (CI has none installed).
 type captureRunner struct {
+	CLIRunner
 	run   Run
 	ret   string
 	err   error
@@ -270,7 +274,7 @@ func TestRefineLanguage_ThreadsProfileAndLibraryDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	state, err := services.NewStateService(fs, "", nil)
+	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
@@ -328,7 +332,7 @@ func TestRefineLanguage_CLIPathOverridesBinaryNotDialect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	state, err := services.NewStateService(fs, "", nil)
+	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}

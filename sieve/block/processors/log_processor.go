@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 	"strings"
 	"time"
 )
@@ -86,7 +87,7 @@ func (p *LogProcessor) AnswerSource(attrs block.AnswerAttrs) (block.AnswerSource
 func (p *LogProcessor) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
 	attrs := map[string]interface{}{
 		"id":                id,
-		"status":            block.BlockStatusPending,
+		"status":            string(domain.BlockStatusPending),
 		"source":            "",
 		"language":          "log",
 		"createdAt":         time.Now().UTC().Format(time.RFC3339),
@@ -101,7 +102,7 @@ func (p *LogProcessor) InitAttrs(id string, overrides map[string]interface{}) ma
 	// Complete-vs-pending predicate MUST mirror DescribeJob: no source ⇒ no parse
 	// job ⇒ born COMPLETE (never dispatched); a source present ⇒ PENDING.
 	if src, _ := attrs["source"].(string); strings.TrimSpace(src) == "" {
-		attrs["status"] = block.BlockStatusComplete
+		attrs["status"] = string(domain.BlockStatusComplete)
 	}
 	return attrs
 }
@@ -145,7 +146,7 @@ func (p *LogProcessor) Transform(entries []block.ContentEntry, uuid string, bloc
 	custom := p.customParsers()
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			return e.AsAttrsForNewBlock(p, uuid)
+			return e.AsAttrsForNewBlock(p)
 		}
 		if kind, attrs, ok := e.SieveAttrs(); ok && kind == "code" {
 			source, _ := attrs["source"].(string)
@@ -484,7 +485,7 @@ func (p *LogProcessor) DescribeJob(jctx block.JobContext) *block.ProcessorJob {
 	return &block.ProcessorJob{
 		Category: block.CategoryDefault,
 		Label:    "Parsing log…",
-		Work: func() (any, error) {
+		Job: services.NewJob(jctx.JobID, func() (any, error) {
 			settings := p.svc.State.LoadSettings()
 			parsedData := parseLogLines(source, settings.CustomLogParsers)
 
@@ -503,13 +504,13 @@ func (p *LogProcessor) DescribeJob(jctx block.JobContext) *block.ProcessorJob {
 				formatName: parsedData.Format,
 				formatRe:   parsedData.Pattern,
 			}, nil
-		},
+		}),
 		Apply: func(result any, b *domain.SieveBlock) {
 			r := result.(logParseResult)
 			b.Attrs["parsedAssetRef"] = r.assetRef
 			b.Attrs["logFormatName"] = r.formatName
 			b.Attrs["logFormatRegex"] = r.formatRe
-			b.Attrs["status"] = block.BlockStatusComplete
+			b.Attrs["status"] = string(domain.BlockStatusComplete)
 		},
 	}
 }

@@ -133,6 +133,18 @@ export class SidebarView {
   }
 
   /**
+   * Puts the caret in the Library search, selecting what it holds; the sidebar
+   * shows the search first when it shows the tree.
+   */
+  focusSearch() {
+    const sidebar = this.#sidebar()
+    const input = /** @type {HTMLInputElement|null} */ (sidebar && sidebar.querySelector(SidebarView.INPUT_SELECTOR))
+    if (input) { input.focus(); input.select(); return }
+    const htmx = /** @type {any} */ (window).htmx
+    if (htmx) htmx.ajax('GET', SidebarView.SEARCH_PATH + '?q=', { target: '#' + SidebarView.SIDEBAR_ID, swap: 'innerHTML' })
+  }
+
+  /**
    * Sets the active document highlight across all sidebar sections (.sidebar__file).
    * Directly sets `data-active` on matching .sidebar__file[data-ctx-id="${uuid}"] and removes
    * it from any other elements without triggering DOM re-render or modifying scroll.

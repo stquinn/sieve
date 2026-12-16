@@ -15,7 +15,7 @@
 // every keystroke.
 //
 // THE REAL STACK, AND THE SHIPPING NODES. A live Editor with tiptap-markdown, the
-// table node minted by `TableMarkdown.node` and the `SieveNativeCodeBlock` the app
+// table node minted by `TableMarkdown.node` and the `NativeCodeBlock` the app
 // registers — both read out of the modules that ship, so a change to either cannot
 // pass here and fail in the app. `element: null` (as link-mark-roundtrip.test.js
 // does) runs `onBeforeCreate` without a DOM mount.
@@ -27,8 +27,7 @@ import { Markdown } from 'tiptap-markdown'
 // real-vendor FIRST: it seeds the vendor bag with the real Table and
 // CodeBlockLowlight that the two modules below read.
 import './helpers/real-vendor.js'
-// Side-effect import: this is where `window.SieveNativeCodeBlock` is built.
-import '../src/static/lens/document-editor/surfaces/sieve-block-extension.js'
+import { NativeCodeBlock } from '../src/static/lens/document-editor/surfaces/sieve-block-extension.js'
 import { TableMarkdown } from '../src/static/lens/document-editor/surfaces/table-markdown.js'
 import { T } from '../src/static/lens/document-editor/surfaces/tiptap-vendor.js'
 
@@ -45,7 +44,7 @@ beforeAll(() => {
       T.TableRow,
       T.TableHeader,
       T.TableCell,
-      /** @type {any} */ (globalThis).window.SieveNativeCodeBlock,
+      NativeCodeBlock,
     ],
     content: '',
   })
@@ -242,7 +241,7 @@ const CASES = [
     },
   },
   {
-    name: 'a fence whose code contains a ``` run (SieveNativeCodeBlock lengthens the fence)',
+    name: 'a fence whose code contains a ``` run (NativeCodeBlock lengthens the fence)',
     markdown: [
       '<table>', '<tr><th>', '', 'Req', '', '</th></tr>',
       '<tr><td>', '', '````md', '```', 'x', '```', '````', '', '</td></tr>',

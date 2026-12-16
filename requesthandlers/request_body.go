@@ -5,12 +5,28 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-
-	"sieve/sieve/protocol"
 )
 
+// notePatchRequest changes a note's properties.
+type notePatchRequest struct {
+	Name string `json:"name"` // the new display name
+}
+
+// folderPatchRequest changes a folder's properties. Both fields are pointers
+// because this is a patch: absent must be distinguishable from empty-or-false,
+// or renaming a folder would silently collapse it.
+type folderPatchRequest struct {
+	Name *string `json:"name,omitempty"` // the new display name
+	Open *bool   `json:"open,omitempty"` // whether the folder is expanded in the tree
+}
+
+// folderCreateRequest makes a new folder.
+type folderCreateRequest struct {
+	Name string `json:"name"`
+}
+
 // requestBody reads one request's parameters in EITHER costume the same
-// resource is addressed in: the registered JSON body a typed client sends, and
+// resource is addressed in: the JSON body a typed client sends, and
 // the urlencoded body an HTMX dialog form sends under the same names. It is one
 // contract in two encodings, not two doors — refusing the form would mean a
 // second route for every dialog, which is the duplication this epic removes.
@@ -25,8 +41,8 @@ func (b requestBody) isJSON() bool {
 }
 
 // notePatch reads what a note PATCH changes.
-func (b requestBody) notePatch() (protocol.NotePatchRequest, error) {
-	var req protocol.NotePatchRequest
+func (b requestBody) notePatch() (notePatchRequest, error) {
+	var req notePatchRequest
 	if b.isJSON() {
 		err := json.NewDecoder(b.r.Body).Decode(&req)
 		return req, err
@@ -38,8 +54,8 @@ func (b requestBody) notePatch() (protocol.NotePatchRequest, error) {
 // folderPatch reads what a folder PATCH changes. Both fields are pointers
 // because absent must stay distinguishable from empty-or-false: a rename that
 // carried no `open` must not collapse the folder.
-func (b requestBody) folderPatch() (protocol.FolderPatchRequest, error) {
-	var req protocol.FolderPatchRequest
+func (b requestBody) folderPatch() (folderPatchRequest, error) {
+	var req folderPatchRequest
 	if b.isJSON() {
 		err := json.NewDecoder(b.r.Body).Decode(&req)
 		return req, err
@@ -61,20 +77,9 @@ func (b requestBody) folderPatch() (protocol.FolderPatchRequest, error) {
 	return req, nil
 }
 
-// chatRename reads a chat's new name.
-func (b requestBody) chatRename() (protocol.ChatRenameRequest, error) {
-	var req protocol.ChatRenameRequest
-	if b.isJSON() {
-		err := json.NewDecoder(b.r.Body).Decode(&req)
-		return req, err
-	}
-	req.Name = b.r.FormValue("name")
-	return req, nil
-}
-
 // folderCreate reads the new folder's name.
-func (b requestBody) folderCreate() (protocol.FolderCreateRequest, error) {
-	var req protocol.FolderCreateRequest
+func (b requestBody) folderCreate() (folderCreateRequest, error) {
+	var req folderCreateRequest
 	if b.isJSON() {
 		err := json.NewDecoder(b.r.Body).Decode(&req)
 		return req, err

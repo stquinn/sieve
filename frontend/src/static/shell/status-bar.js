@@ -4,13 +4,12 @@
 // editor. It owns the three JS-written slots of the static .status-bar DOM:
 // __save (+ the #meta-dirty-dot), __blockid, __stats, and REFLECTS the active
 // editor by subscribing to its `stats` stream, re-pointing on
-// ws.onActiveTabChanged. It is also the sole consumer of two DOM CustomEvents
-// whose producers are not migrated: editor:blockhover and sieve:status-message,
-// which it says in its __message slot for StatusBar.MESSAGE_MS.
+// ws.onActiveTabChanged. It also hears two DOM CustomEvents: editor:blockhover,
+// the hovered block it shows in __blockid, and sieve:status-message, which it
+// says in its __message slot for StatusBar.MESSAGE_MS.
 //
-// The save indicator says whether the active tab's container is edited: what
-// the workspace wire last said of it (SaveStates), and before the wire has
-// heard of an edit, that the tab's lens still holds one.
+// The save indicator says whether the active tab's container is edited, as
+// SaveStates says of it and the tab's lens.
 //
 // The META panel (#htmx-meta-panel) stays HTMX-owned: the server renders its dot
 // clean, so the bar paints the dot again each time the panel settles.
@@ -63,13 +62,15 @@ export class StatusBar {
   /**
    * Re-points the stats subscription at the new active tab's editor, then
    * PULL-seeds the current stats so a subscription that lands after the editor's
-   * initial-present emit still paints.
+   * initial-present emit still paints. The hovered block's readout is the last
+   * tab's, and is cleared.
    * @param {import('./tab.js').SieveTab|null} tab
    */
   #pointAt(tab) {
     if (this.#unsubEditor) { this.#unsubEditor(); this.#unsubEditor = null }
     if (this.#unsubHeld) { this.#unsubHeld(); this.#unsubHeld = null }
-    if (!tab) return
+    this.#clearBlockId()
+    if (!tab) { this.#paintSave(undefined); return }
     this.#paintSave(this.#edited(tab))
     this.#unsubHeld = tab.onHeldEdits(() => this.#paintSave(this.#edited(tab)))
     // Subscribe at the TAB level, not the editor: the tab-identity forward
@@ -128,15 +129,14 @@ export class StatusBar {
   }
 
   /**
-   * Whether tab's container is edited: true while its lens holds an edit it has
-   * not handed over, else what the workspace wire last said, and undefined when
-   * it has said nothing — a container nobody saves, or one not yet heard of.
+   * Whether tab's container is edited (SaveStates.edited); undefined when
+   * nothing has been said of it — a container nobody saves, or one not yet
+   * heard of.
    * @param {import('./tab.js').SieveTab|null} tab
    * @returns {boolean|undefined}
    */
   #edited(tab) {
-    if (!tab) return undefined
-    return tab.holdsEdits ? true : this.#saveStates.edited(tab.uuid)
+    return tab ? this.#saveStates.edited(tab.uuid, tab.holdsEdits) : undefined
   }
 
   /**
@@ -214,6 +214,15 @@ export class StatusBar {
     this.#blockIdSlot.textContent = (kind ? kind + '·' : '') + this.#idTail(id) + ' ⧉'
     this.#blockIdSlot.title = id + ' (click to copy)'
     this.#blockIdSlot.style.cursor = 'pointer'
+  }
+
+  /** Empties the __blockid slot: no block is the one last hovered. */
+  #clearBlockId() {
+    this.#hoveredBlockId = ''
+    if (!this.#blockIdSlot) return
+    this.#blockIdSlot.textContent = ''
+    this.#blockIdSlot.title = ''
+    this.#blockIdSlot.style.cursor = ''
   }
 
   /**

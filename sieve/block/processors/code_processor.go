@@ -7,6 +7,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	lheur "sieve/sieve/lang"
+	"sieve/sieve/services"
 	"strings"
 	"time"
 )
@@ -62,7 +63,7 @@ func (p *CodeBlockProcessor) AnswerSource(attrs block.AnswerAttrs) (block.Answer
 func (p *CodeBlockProcessor) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
 	attrs := map[string]interface{}{
 		"id":                id,
-		"status":            block.BlockStatusPending,
+		"status":            string(domain.BlockStatusPending),
 		"source":            "",
 		"language":          "",
 		"title":             "",
@@ -94,7 +95,7 @@ func (p *CodeBlockProcessor) InitAttrs(id string, overrides map[string]interface
 	// path used to do. A block whose language was named by hand is born COMPLETE
 	// too: a refine job's Apply would only settle its status.
 	if method, _ := attrs["detectionMethod"].(string); strings.TrimSpace(source) == "" || method == "manual" {
-		attrs["status"] = block.BlockStatusComplete
+		attrs["status"] = string(domain.BlockStatusComplete)
 		delete(attrs, "hint")
 	}
 	return attrs
@@ -143,13 +144,13 @@ func (p *CodeBlockProcessor) Transform(entries []block.ContentEntry, uuid string
 						"language":        "mermaid",
 						"source":          strings.TrimSpace(src),
 						"detectionMethod": "Converted from diagram block",
-						"status":          block.BlockStatusComplete,
+						"status":          string(domain.BlockStatusComplete),
 					}
 				}
 			}
 		}
 		if e.IsSieveType(p) {
-			return e.AsAttrsForNewBlock(p, uuid)
+			return e.AsAttrsForNewBlock(p)
 		}
 		m := codeFenceRe.FindStringSubmatch(e.Content)
 		if m != nil {
@@ -208,8 +209,8 @@ func unfencedCodeContent(entry block.ContentEntry) (string, bool) {
 }
 
 func (p *CodeBlockProcessor) OnChange(blk *domain.SieveBlock) {
-	status, _ := blk.Attrs["status"].(string)
-	if status == block.BlockStatusDispatched {
+	status := blk.Status()
+	if status == domain.BlockStatusDispatched {
 		return
 	}
 
@@ -251,11 +252,11 @@ func (p *CodeBlockProcessor) OnChange(blk *domain.SieveBlock) {
 		return
 	}
 
-	if status == block.BlockStatusPending {
+	if status == domain.BlockStatusPending {
 		return
 	}
 
-	blk.Attrs["status"] = block.BlockStatusPending
+	blk.Attrs["status"] = string(domain.BlockStatusPending)
 }
 
 func (p *CodeBlockProcessor) BuildContext(blk domain.SieveBlock, doc block.ContainerView, seen map[string]bool) block.AIContext {
@@ -291,7 +292,7 @@ func (p *CodeBlockProcessor) DescribeJob(jctx block.JobContext) *block.Processor
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    "Refining language...",
-		Work: func() (any, error) {
+		Job: services.NewJob(jctx.JobID, func() (any, error) {
 			if p.svc.AI == nil {
 				return nil, fmt.Errorf("AI detection failed: AI service unavailable")
 			}
@@ -300,7 +301,7 @@ func (p *CodeBlockProcessor) DescribeJob(jctx block.JobContext) *block.Processor
 				return nil, fmt.Errorf("AI detection failed: %w", err)
 			}
 			return lang, nil
-		},
+		}),
 		Apply: func(result any, b *domain.SieveBlock) {
 			lang, _ := result.(string)
 			// Read LIVE, not from the describe-time closure: a manual pick made
@@ -314,7 +315,7 @@ func (p *CodeBlockProcessor) DescribeJob(jctx block.JobContext) *block.Processor
 					b.Attrs["detectionMethod"] = "ai"
 				}
 			}
-			b.Attrs["status"] = block.BlockStatusComplete
+			b.Attrs["status"] = string(domain.BlockStatusComplete)
 			delete(b.Attrs, "hint")
 		},
 	}

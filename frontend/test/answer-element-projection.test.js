@@ -35,6 +35,7 @@ import { AiBlockRenderer } from '../src/static/renderers/ai-block-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
 import { computeBlockSync, seedBaseline } from '../src/static/lens/document-editor/block-sync.js'
 import { renderSanctionedMarkdown } from '../src/static/renderers/sanctioned-markdown.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 // The real markdown, spied so a row can hand the projection drawn HTML that
 // markdown-it itself never produces.
@@ -60,6 +61,12 @@ const SHOWCASE_ANSWER = Object.freeze([
 ])
 
 const AI_ID = '0198c1a0-0001-7000-8000-000000000020'
+
+/** The container the pane is mounted over. */
+const DOC = '0198c1a0-0001-7000-8000-0000000000d0'
+
+/** The provider of the container the pane is mounted over, holding nothing the tests read. */
+const mounted = () => ({ getUuid: () => DOC, getBlock: () => null })
 
 /** @type {any} */ let registry
 /** @type {import('@tiptap/pm/model').Schema} */ let schema
@@ -100,13 +107,14 @@ function posOf(doc, pick) {
 }
 
 /** A stand-in editor pane: real state, real transactions, no EditorView.
- *  @param {any} initial @param {any} [provider] */
-function fakePane(initial, provider) {
+ *  @param {any} initial @param {any} [provider] @param {FakeLensHost} [lensHost] */
+function fakePane(initial, provider, lensHost = new FakeLensHost()) {
   let state = initial
   /** @type {any} */
   const pane = {
     get state() { return state },
     blockProvider: provider || null,
+    lensHost: lensHost,
     sieveHost: null,
     /** @type {any[]} */ dispatched: [],
   }
@@ -288,9 +296,9 @@ describe('the answer projects as element-mode sieve nodes', () => {
   })
 
   it('an answer still being written projects its blocks so far and nothing after them', () => {
-    const now = new Date().toISOString()
+    const due = new Date(Date.now() + 60 * 1000).toISOString()
     const running = new AiBlockRenderer(
-      new SieveBlock('ai-block', { id: AI_ID, status: 'DISPATCHED', createdAt: now, answer: SHOWCASE_ANSWER.slice(0, 2) }),
+      new SieveBlock('ai-block', { id: AI_ID, status: 'DISPATCHED', jobDeadline: due, answer: SHOWCASE_ANSWER.slice(0, 2) }),
     ).bodyElements()
     const nodes = parseNodes(registry.elementsHTML(running))
     expect(nodes.map((n) => n.type.name)).toEqual(['paragraph', 'sieve-code'])
@@ -306,7 +314,7 @@ describe('the answer projects as element-mode sieve nodes', () => {
   it('a failure stays text: a job given up on, a failure', () => {
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
     for (const attrs of [
-      { status: 'DISPATCHED', createdAt: stale },
+      { status: 'DISPATCHED', jobDeadline: stale },
       { status: 'ERROR', error: 'the CLI timed out' },
     ]) {
       const r = new AiBlockRenderer(new SieveBlock('ai-block', { id: AI_ID, ...attrs }))
@@ -318,7 +326,7 @@ describe('the answer projects as element-mode sieve nodes', () => {
   it('an answer cut short projects the blocks that landed', () => {
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
     for (const attrs of [
-      { status: 'DISPATCHED', createdAt: stale, answer: SHOWCASE_ANSWER.slice(0, 2) },
+      { status: 'DISPATCHED', jobDeadline: stale, answer: SHOWCASE_ANSWER.slice(0, 2) },
       { status: 'ERROR', error: 'the CLI timed out', answer: SHOWCASE_ANSWER.slice(0, 2) },
       { status: 'TIMEOUT', error: 'cli timeout after 60 seconds', answer: SHOWCASE_ANSWER.slice(0, 2) },
     ]) {
@@ -379,7 +387,7 @@ describe('element mode: what the seam takes away, and from whom', () => {
   function twoPlaces() {
     const probe = (/** @type {string} */ id) => schema.nodes['sieve-probe'].create({ id, kind: 'probe' })
     const doc = docOf([probe('top-level-block'), aiBlock([], [probe('nested-element')])])
-    return fakePane(EditorState.create({ schema, doc }), { getBlock: () => null, requestSetBlock() {} })
+    return fakePane(EditorState.create({ schema, doc }), mounted())
   }
 
   it('a sieve node inside another sieve node is an ELEMENT; one at top level is not', () => {
@@ -400,16 +408,16 @@ describe('element mode: what the seam takes away, and from whom', () => {
     expect(Registry.isElementPosition(pane, null)).toBe(false)
   })
 
-  it('an element is handed NO provider and READ-ONLY; a document block is handed both', () => {
+  it('an element is handed NO provider and READ-ONLY but runs its job; a document block is handed both', () => {
     const pane = twoPlaces()
     probeContexts.length = 0
     nodeViewAt('sieve-probe', pane, posOf(pane.state.doc, (n) => n.attrs.id === 'nested-element'))
     nodeViewAt('sieve-probe', pane, posOf(pane.state.doc, (n) => n.attrs.id === 'top-level-block'))
     const [element, block] = probeContexts
     expect(element.provider).toBeNull()
-    expect(element.renderOptions.readOnly).toBe(true)
+    expect([element.renderOptions.readOnly, element.renderOptions.runsJob, element.renderOptions.container]).toEqual([true, true, DOC])
     expect(block.provider).toBe(pane.blockProvider)
-    expect(block.renderOptions.readOnly).toBe(false)
+    expect([block.renderOptions.readOnly, block.renderOptions.runsJob]).toEqual([false, false])
   })
 
   it('an element presents no document-block identity, anywhere in its DOM', () => {
@@ -503,18 +511,21 @@ describe('element mode: what the seam takes away, and from whom', () => {
      * kind's NodeView (a prose node as the <p> ProseMirror draws), on the target
      * `pick` chooses. A structured element hosting prose draws its first child as
      * a <p> in its contentDOM. Resolves the whole menu, appended sections included.
-     * `provider` is the mounted container's provider, `detect` the offers in
-     * place of detectExtractions, and `question` the exchange's question.
+     * `provider` is the mounted container's provider, `lensHost` the pane's,
+     * `detect` the offers its editor's DetectExtractions answers, and `question` the
+     * exchange's question.
      * @param {any} element
      * @param {(parts: {host: HTMLElement, element: HTMLElement, inner: HTMLElement|null}) => Element} pick
-     * @param {{provider?: any, detect?: typeof detectExtractions, question?: any[]}} [opts]
+     * @param {{provider?: any, lensHost?: FakeLensHost, detect?: typeof detectExtractions, question?: any[]}} [opts]
      */
     async function rightClick(element, pick, opts = {}) {
       const doc = docOf([schema.nodes['sieve-ai-block'].create(
         { id: AI_ID, kind: 'ai-block', status: 'COMPLETE', answer: [], question: opts.question || [] }, [element])])
-      const pane = fakePane(EditorState.create({ schema, doc }), opts.provider)
+      const pane = fakePane(EditorState.create({ schema, doc }), opts.provider || mounted(), opts.lensHost)
       const extract = vi.fn()
-      pane.sieveHost = { provider: { detectExtractions: opts.detect || detectExtractions }, extract }
+      const detect = opts.detect || detectExtractions
+      pane.lensHost.editor?.DetectExtractions.mockImplementation((/** @type {string} */ _uuid, /** @type {string} */ kind, /** @type {any[]} */ entries) => detect(kind, entries))
+      pane.sieveHost = { uuid: DOC, lensHost: pane.lensHost, extract, ask: vi.fn(), explain: vi.fn() }
       const host = nodeViewAt('sieve-ai-block', pane, 0)
       pane.view.dom.appendChild(host.dom)
       const sieve = element.type.name.indexOf('sieve-') === 0
@@ -532,19 +543,20 @@ describe('element mode: what the seam takes away, and from whom', () => {
 
       /** @type {any[]} */
       let items = []
-      const listen = (/** @type {any} */ e) => { items = e.detail.context.items }
-      const menu = /** @type {any} */ (window)
-      menu.SieveContextMenu = { appendItems: (/** @type {any[]} */ more) => { items = items.concat(more) } }
+      /** @type {Promise<any[]>|undefined} */
+      let more
+      const listen = (/** @type {any} */ e) => { items = e.detail.context.items; more = e.detail.context.more }
       document.addEventListener('sieve:contextmenu', listen)
       try {
         target.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
         await settle()
       } finally {
         document.removeEventListener('sieve:contextmenu', listen)
-        delete menu.SieveContextMenu
       }
+      const later = more ? await more : []
+      if (later.length) items = items.concat([{ type: 'divider' }], later)
       const labels = items.map((it) => it.type === 'header' ? '# ' + it.label : (it.label || '—'))
-      return { items, labels, extract }
+      return { items, labels, extract, editor: pane.lensHost.editor }
     }
 
     /** The exchange's own menu: its items, then its whole-block section alone. */
@@ -598,18 +610,17 @@ describe('element mode: what the seam takes away, and from whom', () => {
     // the exchange's own Replay stays and still names the exchange.
     describe('its run-again item', () => {
       const OLD = '2020-01-01T00:00:00Z'
-      const NOW = () => new Date().toISOString()
+      const DUE = () => new Date(Date.now() + 60 * 1000).toISOString()
       /** [status row, the item it is offered ('' for none), its attrs] */
       const BY_STATUS = /** @type {[string, string, () => Record<string, any>][]} */ ([
         ['failed', 'Retry', () => ({ status: 'ERROR' })],
         ['timed out', 'Retry', () => ({ status: 'TIMEOUT' })],
-        ['stale pending', 'Retry', () => ({ status: 'PENDING', createdAt: OLD })],
-        ['stale dispatched', 'Retry', () => ({ status: 'DISPATCHED', createdAt: OLD })],
+        ['stopped', 'Retry', () => ({ status: 'STOPPED' })],
+        ['stale dispatched', 'Retry', () => ({ status: 'DISPATCHED', jobDeadline: OLD })],
         ['complete', 'Replay', () => ({ status: 'COMPLETE' })],
-        ['running', '', () => ({ status: 'DISPATCHED', createdAt: NOW() })],
-        ['queued, not yet stale', '', () => ({ status: 'PENDING', createdAt: NOW() })],
+        ['running', '', () => ({ status: 'DISPATCHED', jobDeadline: DUE() })],
+        ['not yet claimed', '', () => ({ status: 'PENDING', jobDeadline: OLD })],
       ])
-      const retrying = () => ({ getUuid: () => '', getBlock: () => null, requestRetry: vi.fn(), requestRetryHeld: vi.fn() })
       const probe = (/** @type {Record<string, any>} */ attrs, kind = 'probe') =>
         schema.nodes['sieve-' + kind].create(Object.assign({ id: 'p-el', kind }, attrs))
       const onProbe = (/** @type {any} */ p) => p.element.querySelector('span')
@@ -618,25 +629,19 @@ describe('element mode: what the seam takes away, and from whom', () => {
       const sectionOf = (labels) => labels.slice(0, labels.indexOf('# Ask AI'))
 
       it.each(BY_STATUS)("a %s element of an answer ends its section with '%s', and its host keeps its own", async (_row, offered, attrs) => {
-        const provider = retrying()
-        const { items, labels } = await rightClick(probe(attrs()), onProbe, { provider })
+        const { items, labels, editor } = await rightClick(probe(attrs()), onProbe, { provider: mounted() })
         expect(sectionOf(labels)).toEqual(offered
           ? ['# FROM PROBE', 'Add to Document', '—', offered, '—']
           : ['# FROM PROBE', 'Add to Document', '—'])
         expect(labels.slice(labels.indexOf('# Ask AI'), labels.indexOf('# Ask AI') + HOST.length)).toEqual(HOST)
 
-        if (offered) {
-          items[3].action()
-          expect(provider.requestRetryHeld.mock.calls).toEqual([[AI_ID, 'p-el']])
-        }
+        if (offered) items[3].action()
         items[labels.lastIndexOf('Replay')].action()
-        expect(provider.requestRetry.mock.calls).toEqual([[AI_ID]])
-        expect(provider.requestRetryHeld.mock.calls.length).toBe(offered ? 1 : 0)
+        expect(editor.RetryBlockJob.mock.calls).toEqual(offered ? [[DOC, 'p-el'], [DOC, AI_ID]] : [[DOC, AI_ID]])
       })
 
       it.each(BY_STATUS)("a %s document block ends its menu with '%s', by the same rule", (_row, offered, attrs) => {
-        const provider = retrying()
-        const pane = fakePane(EditorState.create({ schema, doc: docOf([probe(Object.assign({}, attrs(), { id: 'top-level-block' }))]) }), provider)
+        const pane = fakePane(EditorState.create({ schema, doc: docOf([probe(Object.assign({}, attrs(), { id: 'top-level-block' }))]) }), mounted())
         const view = nodeViewAt('sieve-probe', pane, 0)
         /** @type {any[]} */
         let items = []
@@ -651,27 +656,26 @@ describe('element mode: what the seam takes away, and from whom', () => {
         expect(last.label).toBe(offered || 'Delete')
         if (offered) {
           last.action()
-          expect(provider.requestRetry.mock.calls).toEqual([['top-level-block']])
+          expect(pane.lensHost.editor.RetryBlockJob.mock.calls).toEqual([[DOC, 'top-level-block']])
         }
       })
 
       it('an element with no extraction offer still gets its section, holding its run-again item alone', async () => {
         const none = () => Promise.resolve([])
-        const failed = await rightClick(probe({ status: 'ERROR' }), onProbe, { provider: retrying(), detect: none })
+        const failed = await rightClick(probe({ status: 'ERROR' }), onProbe, { provider: mounted(), detect: none })
         expect(sectionOf(failed.labels)).toEqual(['# FROM PROBE', 'Retry', '—'])
-        const running = await rightClick(probe({ status: 'DISPATCHED', createdAt: NOW() }), onProbe, { provider: retrying(), detect: none })
+        const running = await rightClick(probe({ status: 'DISPATCHED', jobDeadline: DUE() }), onProbe, { provider: mounted(), detect: none })
         expect(running.labels).toEqual(HOST)
       })
 
-      it('a mount whose provider runs no held block again offers an element none, and its host keeps its own', async () => {
-        const provider = { getUuid: () => '', getBlock: () => null, requestRetry: vi.fn() }
-        const { labels } = await rightClick(probe({ status: 'ERROR' }), onProbe, { provider })
-        expect(sectionOf(labels)).toEqual(['# FROM PROBE', 'Add to Document', '—'])
-        expect(labels.filter((l) => l === 'Retry' || l === 'Replay')).toEqual(['Replay'])
+      it('a host with no editor, as a draft\'s is, offers an element neither a section nor its host a run-again item', async () => {
+        const { labels } = await rightClick(probe({ status: 'ERROR' }), onProbe, { provider: mounted(), lensHost: new FakeLensHost({ editor: false }) })
+        expect(sectionOf(labels)).toEqual([])
+        expect(labels.filter((l) => l === 'Retry' || l === 'Replay')).toEqual([])
       })
 
       it('a block of the question is a record of what was asked: a right-click on it names the exchange alone', async () => {
-        const provider = retrying()
+        const provider = mounted()
         const question = [{ kind: 'code', attrs: { id: 'q-el', language: 'go', source: 'x := 1', status: 'ERROR' } }]
         const { labels } = await rightClick(paragraph('An answer.'), (p) => {
           const drawn = p.host.querySelector('.ai-block__question [data-kind="code"] code')
@@ -686,12 +690,12 @@ describe('element mode: what the seam takes away, and from whom', () => {
         const act = vi.fn()
         ownRetryAnswer = { label: 'Again, its way', act }
         try {
-          const provider = retrying()
-          const { items, labels } = await rightClick(probe({ status: 'ERROR' }, 'probe-own'), onProbe, { provider })
+          const provider = mounted()
+          const { items, labels, editor } = await rightClick(probe({ status: 'ERROR' }, 'probe-own'), onProbe, { provider })
           expect(sectionOf(labels)).toEqual(['# FROM PROBE OWN', 'Add to Document', '—', 'Again, its way', '—'])
           expect(ownRetryAsked.map((a) => [a.node.attrs.id, a.dom.getAttribute('data-kind')])).toEqual([['p-el', 'probe-own']])
           items[3].action()
-          expect([act.mock.calls.length, provider.requestRetryHeld.mock.calls.length]).toEqual([1, 0])
+          expect([act.mock.calls.length, editor.RetryBlockJob.mock.calls.length]).toEqual([1, 0])
 
           ownRetryAnswer = null
           const declined = await rightClick(probe({ status: 'ERROR' }, 'probe-own'), onProbe, { provider })
@@ -800,9 +804,9 @@ describe('a web clip element draws its own body inside the answer', () => {
   const clip = (attrs) => ({ kind: 'web-clip', attrs: Object.assign({ id: 'w-el', source: SOURCE, mode: 'summarise' }, attrs) })
 
   /** A pane whose ai-block holds `el` projected, the clip's position, and its view
-   *  built where ProseMirror builds it. @param {any} el @param {any} [provider] */
-  function clipIn(el, provider) {
-    const pane = fakePane(EditorState.create({ schema, doc: docOf([aiBlock([el], parseNodes(registry.elementsHTML([el])))]) }), provider)
+   *  built where ProseMirror builds it. @param {any} el @param {FakeLensHost} [lensHost] */
+  function clipIn(el, lensHost) {
+    const pane = fakePane(EditorState.create({ schema, doc: docOf([aiBlock([el], parseNodes(registry.elementsHTML([el])))]) }), mounted(), lensHost)
     const pos = posOf(pane.state.doc, (n) => n.type.name === 'sieve-web-clip')
     return { pane, pos, view: nodeViewAt('sieve-web-clip', pane, pos) }
   }
@@ -814,7 +818,7 @@ describe('a web clip element draws its own body inside the answer', () => {
     const { view } = clipIn(clip({ status: 'PENDING', createdAt: new Date().toISOString() }))
     expect(part(view, '.web-clip-block__spinner').hidden).toBe(false)
     expect(part(view, '.web-clip-block__label').textContent).toBe('Summarising from ' + SOURCE + '…')
-    expect(view.dom.querySelector('.web-clip-block__retry')).toBeNull()
+    expect(part(view, '.web-clip-block__retry').hidden).toBe(true)
   })
 
   it('its job result merged, it draws its title and its summary as its own body, read-only', async () => {
@@ -849,16 +853,15 @@ describe('a web clip element draws its own body inside the answer', () => {
   })
 
   it('its job failed, it says so and offers its own Retry alone, which runs it through the block holding it', () => {
-    const provider = { getBlock: () => null, requestRetryHeld: vi.fn() }
-    const { view } = clipIn(clip({ status: 'ERROR', error: 'the page did not load' }), provider)
+    const { pane, view } = clipIn(clip({ status: 'ERROR', error: 'the page did not load' }))
     expect(part(view, '.web-clip-block__label').textContent).toBe('the page did not load')
     expect(view.dom.querySelectorAll('.web-clip-block__retry, .block-retry').length).toBe(1)
     part(view, '.web-clip-block__retry').click()
-    expect(provider.requestRetryHeld.mock.calls).toEqual([[AI_ID, 'w-el']])
+    expect(pane.lensHost.editor.RetryBlockJob.mock.calls).toEqual([[DOC, 'w-el']])
   })
 
-  it('its job failed in a mount whose provider retries no held block, it offers no Retry', () => {
-    const { view } = clipIn(clip({ status: 'ERROR', error: 'the page did not load' }), { getBlock: () => null })
+  it('its job failed in a host with no editor, as a draft\'s is, it offers no Retry', () => {
+    const { view } = clipIn(clip({ status: 'ERROR', error: 'the page did not load' }), new FakeLensHost({ editor: false }))
     expect(view.dom.querySelectorAll('.web-clip-block__retry, .block-retry').length).toBe(0)
   })
 })
@@ -867,42 +870,40 @@ describe('a web clip element draws its own body inside the answer', () => {
 
 describe('element mode: a failed element of an answer shows one Retry', () => {
   const probe = (/** @type {string} */ id, /** @type {string} */ status) => schema.nodes['sieve-probe'].create({ id, kind: 'probe', status })
-  const retrying = () => ({ getBlock: () => null, requestRetryHeld: vi.fn() })
-
-  /** The view of the element `id` in a pane holding `nodes`. @param {any[]} nodes @param {string} id @param {any} provider */
-  function viewOf(nodes, id, provider) {
-    const pane = fakePane(EditorState.create({ schema, doc: docOf(nodes) }), provider)
-    return nodeViewAt('sieve-probe', pane, posOf(pane.state.doc, (n) => n.attrs.id === id))
+  /** The view of the element `id` in a pane holding `nodes`, and the pane's editor. @param {any[]} nodes @param {string} id */
+  function viewOf(nodes, id) {
+    const pane = fakePane(EditorState.create({ schema, doc: docOf(nodes) }), mounted())
+    return Object.assign(nodeViewAt('sieve-probe', pane, posOf(pane.state.doc, (n) => n.attrs.id === id)), { editor: pane.lensHost.editor })
   }
 
   it.each([
     ['ERROR', 1, 'This block failed.'],
     ['TIMEOUT', 1, 'This block timed out.'],
+    ['STOPPED', 1, 'This block was stopped.'],
     ['COMPLETE', 0, undefined],
     ['PENDING', 0, undefined],
   ])('a %s element shows %i, whatever its kind', (status, count, said) => {
-    const view = viewOf([aiBlock([], [probe('nested-element', status)])], 'nested-element', retrying())
+    const view = viewOf([aiBlock([], [probe('nested-element', status)])], 'nested-element')
     expect(view.dom.querySelectorAll('.block-retry').length).toBe(count)
     expect(view.dom.querySelector('.block-retry__text')?.textContent).toBe(said)
   })
 
-  it('pressing it sends the element\'s own id through the verb bound to the block holding it, and presents no identity', () => {
-    const provider = retrying()
-    const view = viewOf([aiBlock([], [probe('nested-element', 'ERROR')])], 'nested-element', provider)
+  it('pressing it runs the element\'s own job in the container mounted, and presents no identity', () => {
+    const view = viewOf([aiBlock([], [probe('nested-element', 'ERROR')])], 'nested-element')
     const retry = /** @type {HTMLButtonElement} */ (view.dom.querySelector('.block-retry__button'))
     retry.click()
-    expect(provider.requestRetryHeld.mock.calls).toEqual([[AI_ID, 'nested-element']])
+    expect(view.editor.RetryBlockJob.mock.calls).toEqual([[DOC, 'nested-element']])
     expect(view.dom.querySelectorAll('[data-id], [data-block-id]').length).toBe(0)
   })
 
   it('a failed document block is no element and is given no such control: its Retry is its menu\'s', () => {
-    const view = viewOf([probe('top-level-block', 'ERROR')], 'top-level-block', retrying())
+    const view = viewOf([probe('top-level-block', 'ERROR')], 'top-level-block')
     expect(view.dom.querySelector('.block-retry')).toBeNull()
   })
 
   it('comes and goes with the element\'s status as its view is updated, and its own DOM is no mutation of the document', () => {
     const failed = { kind: 'diagram', attrs: { id: 'd-el', diagramType: 'mermaid', mode: 'render', source: 'graph TD; a-->b', status: 'ERROR' } }
-    const pane = fakePane(EditorState.create({ schema, doc: docOf([aiBlock([failed], parseNodes(registry.elementsHTML([failed])))]) }), retrying())
+    const pane = fakePane(EditorState.create({ schema, doc: docOf([aiBlock([failed], parseNodes(registry.elementsHTML([failed])))]) }), mounted())
     const pos = posOf(pane.state.doc, (n) => n.type.name === 'sieve-diagram')
     const node = pane.state.doc.nodeAt(pos)
     const view = nodeViewAt('sieve-diagram', pane, pos)

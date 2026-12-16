@@ -10,7 +10,7 @@
 // MARKS ARE PUSHED PER BLOCK AND REPLACE. Plugin state holds one entry per block
 // id, written through meta by `apply`. A push carrying no marks is the CLEAR for
 // that block. A block nobody has pushed for draws nothing, so a mount that never
-// hears from a producer — a prompt, a pinned version — is inert without a gate.
+// hears from a producer — a pinned version — is inert without a gate.
 //
 // ANCHORED BY QUOTE, NOT BY OFFSET. The offsets a mark carries are into the
 // block's stored text; the surface draws the parsed reading of it. Each mark is
@@ -127,8 +127,8 @@ export class TextMarkDecorations {
 
   /**
    * The marks this set draws that `[from, to]` sits on, each carrying the block
-   * it was pushed for and the FEATURE that drew it — the one field the wire mark
-   * lacks, because it rides the frame envelope rather than the mark. Only marks
+   * it was pushed for and the FEATURE that drew it — the one field the host's
+   * mark lacks, because Go tells it once beside the marks rather than on each. Only marks
    * that RESOLVE are in it, so a caller acts on text the reader can see.
    *
    * A collapsed caret touches a mark it sits anywhere within, its edges

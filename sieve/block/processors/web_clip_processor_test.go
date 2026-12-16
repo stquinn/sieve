@@ -13,6 +13,7 @@ import (
 )
 
 type stubWebClipRunner struct {
+	ai.CLIRunner
 	ret string
 	err error
 }
@@ -27,11 +28,11 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(newTestRegistry()), nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	state, err := services.NewStateService(fs, "", nil)
+	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
@@ -41,10 +42,11 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 	}
 	aiSvc := ai.NewAIService(state, prompts, ds, nil, root)
 
-	doc, err := ds.New()
+	made, err := ds.New(domain.KindBuffer)
 	if err != nil {
-		t.Fatalf("New doc: %v", err)
+		t.Fatal(err)
 	}
+	doc := made.(domain.Document)
 	doc, err = ds.Save(doc)
 	if err != nil {
 		t.Fatalf("Save doc: %v", err)
@@ -62,7 +64,7 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 		}
 		blk := &domain.SieveBlock{ID: id, Kind: "web-clip", Attrs: attrs}
 		job := p.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: uuid, Block: blk})
-		res, werr := job.Work()
+		res, werr := job.Job.Run()
 		if werr != nil {
 			return blk, werr
 		}
@@ -90,7 +92,7 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Work error: %v", err)
 		}
-		if blk.Attrs["status"] != block.BlockStatusComplete {
+		if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 			t.Errorf("status = %v, want COMPLETE", blk.Attrs["status"])
 		}
 		wantPage := "sieve://" + uuid + "/" + key
@@ -106,13 +108,11 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 // What a clip's reader sees is what it bears: the title, then the content with
 // its markdown read past. It accepts no edits.
 func TestWebClipProcessor_BearsItsTitleAndContentReadOnly(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 	p := NewWebClipBlockProcessor(block.BlockServices{})
-	block.RegisterProcessor(p)
+	reg := newTestRegistry(p)
 
 	blk := domain.SieveBlock{Kind: p.Kind(), Attrs: map[string]interface{}{
-		"status": block.BlockStatusComplete, "source": "https://example.com/ledger", "title": " *Ledgers* ", "content": "## Posting\n\na **bold** transaction\n",
+		"status": string(domain.BlockStatusComplete), "source": "https://example.com/ledger", "title": " *Ledgers* ", "content": "## Posting\n\na **bold** transaction\n",
 	}}
 	want := []domain.TextSegment{
 		{Locator: WebClipSourceLocator, Text: "https://example.com/ledger", Class: domain.TextClassKey},
@@ -122,11 +122,11 @@ func TestWebClipProcessor_BearsItsTitleAndContentReadOnly(t *testing.T) {
 	if got := p.NormalisedText(&blk); !reflect.DeepEqual(got, want) {
 		t.Errorf("segments = %#v, want %#v", got, want)
 	}
-	blk.Attrs["status"] = block.BlockStatusPending
+	blk.Attrs["status"] = string(domain.BlockStatusPending)
 	if got := p.NormalisedText(&blk); !reflect.DeepEqual(got, want[1:]) {
 		t.Errorf("a pending clip shows no address: segments = %#v, want %#v", got, want[1:])
 	}
-	if _, ok := block.TextUpdaterFor(p.Kind()); ok {
+	if _, ok := reg.TextUpdaterFor(p.Kind()); ok {
 		t.Error("a web clip must not be a TextUpdater: it records what a page said")
 	}
 }

@@ -22,7 +22,7 @@ import (
 type ContainerLeaves struct {
 	addr     domain.Address
 	owner    store.MetaStorable
-	registry Registry
+	registry *Registry
 	blocks   []domain.SieveBlock
 }
 
@@ -31,9 +31,10 @@ type ContainerLeaves struct {
 // top-level blocks, in its order, which with their children at any depth are the
 // blocks a leaf may name. blocks must be the content the
 // ADDRESS names — live, or the snapshot it pins — so a pinned leaf reads out of
-// the frozen content. A block is described through the global registry.
-func NewContainerLeaves(addr domain.Address, owner store.MetaStorable, blocks []domain.SieveBlock) *ContainerLeaves {
-	return &ContainerLeaves{addr: addr, owner: owner, registry: GlobalRegistry(), blocks: blocks}
+// the frozen content. A block is described through its kind's processor in
+// registry.
+func NewContainerLeaves(addr domain.Address, owner store.MetaStorable, blocks []domain.SieveBlock, registry *Registry) *ContainerLeaves {
+	return &ContainerLeaves{addr: addr, owner: owner, registry: registry, blocks: blocks}
 }
 
 // Resolve dereferences the address's leaf against the three indexes, in order:

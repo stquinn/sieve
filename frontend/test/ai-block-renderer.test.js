@@ -6,6 +6,7 @@
 // (The note lens swaps an empty PM-managed body via buildBody.)
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
 import { FakeHighlights } from './helpers/fake-highlights.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 import MarkdownIt from 'markdown-it'
 import { AiBlockRenderer } from '../src/static/renderers/ai-block-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
@@ -154,9 +155,9 @@ describe('AiBlockRenderer (Phase 3 — bare-page DoD)', () => {
     expect(badge?.textContent).toBe('EXPLAIN')
   })
 
-  it('badge state machine: a stale PENDING job (long past createdAt) reports the error state, not thinking', () => {
+  it('badge state machine: a stale DISPATCHED job (past its deadline) reports the error state, not thinking', () => {
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
-    const { dom } = mount({ id: 'ai-c3d4', ref: 'doc', type: 'ASK', status: 'PENDING', createdAt: stale })
+    const { dom } = mount({ id: 'ai-c3d4', ref: 'doc', type: 'ASK', status: 'DISPATCHED', jobDeadline: stale })
     const badge = dom.querySelector('.ai-block__badge')
     expect(badge?.className).toBe('ai-block__badge ai-block__badge--error')
   })
@@ -165,6 +166,11 @@ describe('AiBlockRenderer (Phase 3 — bare-page DoD)', () => {
     const { dom } = mount(REPRESENTATIVE_ATTRS)
     const badge = dom.querySelector('.ai-block__badge')
     expect(badge?.className).toBe('ai-block__badge')
+  })
+
+  it('badge state machine: STOPPED, which is no failure, carries no state modifier class', () => {
+    const { dom } = mount({ id: 'ai-d4e6', ref: 'doc', type: 'ASK', status: 'STOPPED' })
+    expect(dom.querySelector('.ai-block__badge')?.className).toBe('ai-block__badge')
   })
 
   it('badge state machine: a non-COMPLETE, non-PENDING/DISPATCHED status (ERROR) reports the error state', () => {
@@ -307,17 +313,19 @@ describe('AiBlockRenderer — the answer the body shows', () => {
   // awaiting, which empties the body out of the way of the status line.
   it('the body is the answer or a failure, and the footer says the exchange is thinking, still thinking or was cut short', () => {
     const answer = prose('an answer arriving')
-    const now = new Date().toISOString()
+    const due = new Date(Date.now() + 10 * 60 * 1000).toISOString()
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
     for (const [name, attrs, wantBody, wantStatus] of /** @type {[string, any, string, string][]} */ ([
       ['complete', { status: 'COMPLETE', answer }, 'an answer arriving', ''],
-      ['running, nothing written', { status: 'PENDING', createdAt: now }, '', 'thinking'],
-      ['running, blocks written', { status: 'DISPATCHED', createdAt: now, answer }, 'an answer arriving', 'still thinking'],
-      ['given up on, nothing written', { status: 'DISPATCHED', createdAt: stale }, 'Request timed out. (Right-click to Retry)', ''],
+      ['running, nothing written', { status: 'PENDING' }, '', 'thinking'],
+      ['running, blocks written', { status: 'DISPATCHED', jobDeadline: due, answer }, 'an answer arriving', 'still thinking'],
+      ['given up on, nothing written', { status: 'DISPATCHED', jobDeadline: stale }, 'Request timed out. (Right-click to Retry)', ''],
       ['failed, nothing written', { status: 'ERROR', error: 'the CLI timed out' }, 'the CLI timed out', ''],
-      ['given up on, blocks written', { status: 'DISPATCHED', createdAt: stale, answer }, 'an answer arriving', AiBlockRenderer.CUT_SHORT],
+      ['given up on, blocks written', { status: 'DISPATCHED', jobDeadline: stale, answer }, 'an answer arriving', AiBlockRenderer.CUT_SHORT],
       ['failed, blocks written', { status: 'ERROR', error: 'the CLI failed', answer }, 'an answer arriving', AiBlockRenderer.CUT_SHORT],
       ['timed out, blocks written', { status: 'TIMEOUT', error: 'cli timeout', answer }, 'an answer arriving', AiBlockRenderer.CUT_SHORT],
+      ['stopped, nothing written', { status: 'STOPPED' }, AiBlockRenderer.STOPPED_BODY, ''],
+      ['stopped, blocks written', { status: 'STOPPED', answer }, 'an answer arriving', AiBlockRenderer.STOPPED],
     ])) {
       const { renderer, dom } = mount({ id: 'ai-a1b2', ...attrs })
       expect(renderer.bodyMarkdown(), name).toBe(wantBody)
@@ -330,9 +338,44 @@ describe('AiBlockRenderer — the answer the body shows', () => {
     }
   })
 
+  // Stop shows beside the status while the job runs, and only to a renderer that
+  // can stop the block: one drawn to work on, from its container, under a host
+  // with an editor.
+  it.each([
+    ['running', { status: 'DISPATCHED' }, 'writable', true],
+    ['running, read-only', { status: 'DISPATCHED' }, 'read-only', false],
+    ['running, with no provider', { status: 'DISPATCHED' }, 'none', false],
+    ['running, under a host with no editor', { status: 'DISPATCHED' }, 'no editor', false],
+    ['waiting to run', { status: 'PENDING' }, 'writable', false],
+    ['given up on', { status: 'DISPATCHED', jobDeadline: new Date(Date.now() - 10 * 60 * 1000).toISOString() }, 'writable', false],
+    ['stopped', { status: 'STOPPED' }, 'writable', false],
+    ['complete', { status: 'COMPLETE' }, 'writable', false],
+  ])('Stop, %s: offered %s', (_name, attrs, provided, offered) => {
+    const provider = provided === 'none' ? undefined : /** @type {any} */ ({ getUuid: () => DOC })
+    const host = new FakeLensHost({ editor: provided !== 'no editor' })
+    const renderer = new AiBlockRenderer(blk({ id: 'ai-s1', jobDeadline: new Date(Date.now() + 60 * 1000).toISOString(), ...attrs }), provider, null, { readOnly: provided === 'read-only', lensHost: host })
+    const dom = renderer.render()
+    const stop = /** @type {HTMLElement} */ (dom.querySelector('.sieve-block__footer .ai-block__stop'))
+    expect(stop.hidden).toBe(!offered)
+    if (!offered) return
+    const button = /** @type {HTMLButtonElement} */ (stop.querySelector('button'))
+    expect([button.title, button.getAttribute('aria-label'), button.textContent, !!button.querySelector('svg rect')]).toEqual(['Stop', 'Stop', '', true])
+    button.click()
+    expect(host.editor?.StopBlockJob.mock.calls).toEqual([[DOC, 'ai-s1']])
+  })
+
+  it('Stop goes once the job stops', () => {
+    const provider = /** @type {any} */ ({ getUuid: () => DOC })
+    const due = new Date(Date.now() + 60 * 1000).toISOString()
+    const renderer = new AiBlockRenderer(blk({ id: 'ai-s2', status: 'DISPATCHED', jobDeadline: due }), provider, null, { lensHost: new FakeLensHost() })
+    const dom = renderer.render()
+    renderer.update(blk({ id: 'ai-s2', status: 'STOPPED', jobDeadline: due }))
+    expect(/** @type {HTMLElement} */ (dom.querySelector('.ai-block__stop')).hidden).toBe(true)
+  })
+
   it('the status line goes when the answer settles', () => {
     const answer = prose('an answer arriving')
-    const { renderer, dom } = mount({ id: 'ai-a1b2', status: 'DISPATCHED', createdAt: new Date().toISOString(), answer })
+    const { renderer, dom } = mount({ id: 'ai-a1b2', status: 'DISPATCHED', jobDeadline: new Date(Date.now() + 60 * 1000).toISOString(), answer })
     renderer.update(blk({ id: 'ai-a1b2', status: 'COMPLETE', answer }))
     expect(/** @type {HTMLElement} */ (dom.querySelector('.ai-block__status')).style.display).toBe('none')
   })
@@ -451,7 +494,7 @@ describe('AiBlockRenderer — the attachment chip row', () => {
 // nothing", keeping the title readable: orphaned but readable, never an error.
 //
 // The renderer stays transport-blind — it holds an oracle with a remembered
-// verdict and an ask, and never learns there is a socket behind one.
+// verdict and an ask, and never learns there is an app behind one.
 
 describe('AiBlockRenderer — a chip whose target is gone', () => {
   /** @type {HTMLStyleElement} */ let rootVars

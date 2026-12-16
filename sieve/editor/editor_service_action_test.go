@@ -11,19 +11,18 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
+	"sieve/sieve/domain"
 	"sieve/sieve/services"
 	"sieve/store/filestore"
 )
 
 func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	es.SetLifecycleListener(&mockLifecycleListener{})
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(""))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -33,9 +32,9 @@ func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
 	t.Cleanup(func() { waitJobs(t, es, uuid) })
 
 	// Pass-2 detection: fenced code text (no sieve view) → tagged.
-	res := es.HandlePaste(uuid, []block.ContentEntry{
+	res := es.Paste(uuid, block.Anchor{}, []block.ContentEntry{
 		{MIMEType: "text/plain", Content: "```python\nx = 1\ny = 2\n```"},
-	}, -1)
+	}).Result
 	if !res.IsBlock() {
 		t.Fatalf("expected detection paste to create a block, got %q", res.Outcome)
 	}
@@ -48,9 +47,9 @@ func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
 	}
 
 	// Pass-1 round-trip: a copied code block's own sieve view → NOT tagged.
-	res2 := es.HandlePaste(uuid, []block.ContentEntry{
+	res2 := es.Paste(uuid, block.Anchor{}, []block.ContentEntry{
 		{MIMEType: "sieve/code", Content: `{"source":"x = 1\ny = 2","language":"python"}`},
-	}, -1)
+	}).Result
 	if !res2.IsBlock() {
 		t.Fatalf("expected round-trip paste to create a block, got %q", res2.Outcome)
 	}
@@ -63,9 +62,9 @@ func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
 	}
 
 	// A placement of the same detected content → NOT tagged.
-	res3 := es.HandlePlacement(uuid, []block.ContentEntry{
+	res3 := es.Place(uuid, block.Anchor{}, []block.ContentEntry{
 		{MIMEType: "text/plain", Content: "```python\nx = 1\ny = 2\n```"},
-	}, -1)
+	}).Result
 	if !res3.IsBlock() {
 		t.Fatalf("expected placement to create a block, got %q", res3.Outcome)
 	}
@@ -77,18 +76,16 @@ func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
 // newTestEditorServiceWithProseBlock creates an EditorService with an open document
 // containing a single prose block with id "pr-1" holding a native code fence.
 // Modelled on editor_service_promote_test.go's setup.
-func newTestEditorServiceWithProseBlock(t *testing.T) (*EditorService, string) {
+func newTestEditorServiceWithProseBlock(t *testing.T) (*editorService, string) {
 	t.Helper()
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	es.SetLifecycleListener(&mockLifecycleListener{})
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
 	// A prose block wrapping a native code fence — the classic TRANSFORM source.
 	body := "<!--s:pr-1-->\n```go\nx := 0\n```\n<!--/s:pr-1-->"
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(body))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -106,7 +103,7 @@ func TestCreateBlockFromEntries_transform_replacesInPlace(t *testing.T) {
 	es, uuid := newTestEditorServiceWithProseBlock(t)
 	// TRANSFORM the prose block "pr-1" into a code block.
 	entries := []block.ContentEntry{{MIMEType: "text/plain", Content: "```go\nx := 1\n```"}}
-	id, _, err := es.CreateBlockFromEntries(uuid, "code", entries, block.ActionTransform, "pr-1")
+	id, err := idOf(es.Extract(uuid, "code", entries, block.ActionTransform, "pr-1"))
 	if err != nil {
 		t.Fatalf("transform failed: %v", err)
 	}
@@ -123,7 +120,7 @@ func TestCreateBlockFromEntries_extract_isAdditive(t *testing.T) {
 	es, uuid := newTestEditorServiceWithProseBlock(t)
 	before := len(es.shadowFor(uuid).SnapshotBlocks())
 	entries := []block.ContentEntry{{MIMEType: "text/plain", Content: "```go\nx := 1\n```"}}
-	_, _, err := es.CreateBlockFromEntries(uuid, "code", entries, block.ActionExtract, "")
+	_, err := es.Extract(uuid, "code", entries, block.ActionExtract, "")
 	if err != nil {
 		t.Fatalf("extract failed: %v", err)
 	}
@@ -139,15 +136,10 @@ func TestCreateBlockFromEntries_extract_isAdditive(t *testing.T) {
 // is no block here, is copied after the block it is anchored to. An image's copy
 // holds a copy of its file.
 func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewLogProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewSmartCardProcessor(block.BlockServices{LinkPreview: fakeLinkPreview{}}))
-	block.RegisterProcessor(processors.NewWebClipBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}), processors.NewDiagramProcessor(block.BlockServices{}), processors.NewReferenceProcessor(block.BlockServices{}, block.NewRegistry()), processors.NewLogProcessor(block.BlockServices{}))
+	reg.Register(processors.NewSmartCardProcessor(block.BlockServices{LinkPreview: fakeLinkPreview{}}))
+	reg.Register(processors.NewWebClipBlockProcessor(block.BlockServices{}))
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	for _, tc := range []struct {
 		kind  string
@@ -160,30 +152,29 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 		fresh  string
 	}{
 		{kind: block.KindProse, attrs: map[string]interface{}{"content": "It is **this**."}, key: "content"},
-		{kind: "code", attrs: map[string]interface{}{"language": "go", "source": "x := 1", "status": block.BlockStatusComplete}, key: "source"},
-		{kind: "diagram", attrs: map[string]interface{}{"diagramType": "mermaid", "source": "graph TD\n  A --> B", "status": block.BlockStatusComplete}, key: "source"},
-		{kind: "reference", attrs: map[string]interface{}{"uri": "sieve://0198c1a0-0001-7000-8000-000000000001", "status": block.BlockStatusComplete,
+		{kind: "code", attrs: map[string]interface{}{"language": "go", "source": "x := 1", "status": string(domain.BlockStatusComplete)}, key: "source"},
+		{kind: "diagram", attrs: map[string]interface{}{"diagramType": "mermaid", "source": "graph TD\n  A --> B", "status": string(domain.BlockStatusComplete)}, key: "source"},
+		{kind: "reference", attrs: map[string]interface{}{"uri": "sieve://0198c1a0-0001-7000-8000-000000000001", "status": string(domain.BlockStatusComplete),
 			"cache": map[string]interface{}{"title": "Auth design", "mime": "sieve/note", "cachedAt": "2026-11-26T10:00:00Z"}}, key: "uri"},
-		{kind: "log", attrs: map[string]interface{}{"source": "2026-11-26T10:00:02Z ERROR pool exhausted", "parsedAssetRef": "sieve://0198c1a0-0001-7000-8000-0000000000aa/log-parsed", "logFormatName": "ISO", "status": block.BlockStatusComplete}, key: "parsedAssetRef"},
-		{kind: "smart-card", attrs: map[string]interface{}{"href": "https://go.dev/doc/effective_go", "title": "Effective Go", "siteName": "go.dev", "status": block.BlockStatusComplete}, key: "title"},
-		{kind: "web-clip", attrs: map[string]interface{}{"source": "https://go.dev/blog/go1.22", "mode": "summarise", "title": "Go 1.22 is released", "content": "## Go 1.22\n\nLoop variables are per-iteration.", "page": "sieve://0198c1a0-0001-7000-8000-0000000000aa/page-go1.22.html", "status": block.BlockStatusComplete}, key: "content"},
+		{kind: "log", attrs: map[string]interface{}{"source": "2026-11-26T10:00:02Z ERROR pool exhausted", "parsedAssetRef": "sieve://0198c1a0-0001-7000-8000-0000000000aa/log-parsed", "logFormatName": "ISO", "status": string(domain.BlockStatusComplete)}, key: "parsedAssetRef"},
+		{kind: "smart-card", attrs: map[string]interface{}{"href": "https://go.dev/doc/effective_go", "title": "Effective Go", "siteName": "go.dev", "status": string(domain.BlockStatusComplete)}, key: "title"},
+		{kind: "web-clip", attrs: map[string]interface{}{"source": "https://go.dev/blog/go1.22", "mode": "summarise", "title": "Go 1.22 is released", "content": "## Go 1.22\n\nLoop variables are per-iteration.", "page": "sieve://0198c1a0-0001-7000-8000-0000000000aa/page-go1.22.html", "status": string(domain.BlockStatusComplete)}, key: "content"},
 		{kind: "smart-image", key: "summary", fresh: "src", stored: func(t *testing.T, ds *services.DocumentService, fs *filestore.FileStore, uuid string) map[string]interface{} {
 			p := processors.NewSmartImageProcessor(block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, "")})
-			block.RegisterProcessor(p)
+			reg.Register(p)
 			var chart bytes.Buffer
 			_ = png.Encode(&chart, image.NewRGBA(image.Rect(0, 0, 4, 3)))
 			attrs := p.Transform([]block.ContentEntry{{MIMEType: "image/png", Content: "data:image/png;base64," + base64.StdEncoding.EncodeToString(chart.Bytes())}}, uuid, fixtureID("element"), block.ActionPaste)
 			if attrs == nil {
 				t.Fatal("the image was not stored")
 			}
-			attrs["summary"], attrs["alt"], attrs["status"] = "A bar chart of pool use.", "bar chart", block.BlockStatusComplete
+			attrs["summary"], attrs["alt"], attrs["status"] = "A bar chart of pool use.", "bar chart", string(domain.BlockStatusComplete)
 			return attrs
 		}},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
-			ds, fs := newTestDocumentService(t)
-			es := newTestEditor(t, ds, fs, 0)
-			es.SetLifecycleListener(&mockLifecycleListener{})
+			ds, fs := newTestDocumentService(t, reg)
+			es := newTestEditor(t, reg, ds, fs, 0)
 			uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-3"))
 			if tc.stored != nil {
 				tc.attrs = tc.stored(t, ds, fs, uuid)
@@ -194,10 +185,10 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 				element[k] = v
 			}
 			host := fixtureID("host")
-			if err := es.HandleBlockOp(uuid, block.BlockOp{
+			if _, err := es.ApplyOp(uuid, block.BlockOp{
 				Type: "create-block", Kind: "ai-block", BlockID: host,
 				Attrs: map[string]interface{}{
-					"status":         block.BlockStatusComplete,
+					"status":         string(domain.BlockStatusComplete),
 					block.AnswerAttr: []interface{}{map[string]interface{}{"kind": tc.kind, "attrs": element}},
 				},
 				Anchor: block.Anchor{AfterBlockID: fixtureID("pr-1")},
@@ -232,7 +223,7 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 				}
 			}
 
-			id, _, err := es.CreateBlockFromEntries(uuid, tc.kind, entries, block.ActionExtract, host)
+			id, err := idOf(es.Extract(uuid, tc.kind, entries, block.ActionExtract, host))
 			if err != nil {
 				t.Fatalf("extract: %v", err)
 			}
@@ -253,7 +244,7 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 				t.Errorf("the host changed:\n%v\nwant\n%v", hostAfter.Attrs, hostBefore.Attrs)
 			}
 
-			if err := es.HandleBlockOp(uuid, block.BlockOp{Type: "delete-block", BlockID: id}); err != nil {
+			if _, err := es.ApplyOp(uuid, block.BlockOp{Type: "delete-block", BlockID: id}); err != nil {
 				t.Fatalf("delete the copy: %v", err)
 			}
 			if got := stored(); got != before {
@@ -263,7 +254,7 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 			// The same element held by a popup command, which no block of the
 			// document is, lands after the block the caller anchors it to.
 			held := []block.ContentEntry{{MIMEType: entries[0].MIMEType, Content: entries[0].Content, Context: map[string]interface{}{"parentId": fixtureID("command")}}}
-			popupCopy, _, err := es.CreateBlockFromEntries(uuid, tc.kind, held, block.ActionExtract, fixtureID("pr-3"))
+			popupCopy, err := idOf(es.Extract(uuid, tc.kind, held, block.ActionExtract, fixtureID("pr-3")))
 			if err != nil {
 				t.Fatalf("extract from a popup answer: %v", err)
 			}
@@ -280,25 +271,22 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 // Embed in Document, in place. Content nested in an answer is not the exchange,
 // so its offers are those of any nested source, each a copy.
 func TestDetectExtractions_onlyProseTakesAWholeExchange(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewSmartCardProcessor(block.BlockServices{LinkPreview: fakeLinkPreview{}}))
-	block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewWebClipBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewLogProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry(processors.NewDiagramProcessor(block.BlockServices{}), processors.NewSmartImageProcessor(block.BlockServices{}))
+	reg.Register(processors.NewSmartCardProcessor(block.BlockServices{LinkPreview: fakeLinkPreview{}}))
+	reg.Register(processors.NewReferenceProcessor(block.BlockServices{}, reg))
+	reg.Register(processors.NewWebClipBlockProcessor(block.BlockServices{}))
+	reg.Register(processors.NewLogProcessor(block.BlockServices{}))
+	reg.Register(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	// An answer of one code block, whose markdown — the exchange's text/plain
 	// view — is that block fenced.
 	const fence = "```go\nx := 1\n```"
-	code := map[string]interface{}{"language": "go", "source": "x := 1", "status": block.BlockStatusComplete}
-	diagram := map[string]interface{}{"diagramType": "mermaid", "source": "graph TD\n  A --> B", "status": block.BlockStatusComplete}
+	code := map[string]interface{}{"language": "go", "source": "x := 1", "status": string(domain.BlockStatusComplete)}
+	diagram := map[string]interface{}{"diagramType": "mermaid", "source": "graph TD\n  A --> B", "status": string(domain.BlockStatusComplete)}
 	host := fixtureID("host")
 	exchange := map[string]interface{}{
-		"id": host, "status": block.BlockStatusComplete, block.QuestionAttr: "what is it?",
+		"id": host, "status": string(domain.BlockStatusComplete), block.QuestionAttr: "what is it?",
 		block.AnswerAttr: []interface{}{map[string]interface{}{"kind": "code", "attrs": code}},
 	}
 	view := func(kind string, attrs map[string]interface{}, ctx map[string]interface{}) block.ContentEntry {
@@ -349,7 +337,7 @@ func TestDetectExtractions_onlyProseTakesAWholeExchange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := map[string][]block.Action{}
-			for _, o := range block.DetectExtractions(tc.sourceKind, tc.entries) {
+			for _, o := range reg.DetectExtractions(tc.sourceKind, tc.entries) {
 				for _, a := range o.Actions {
 					if a != block.ActionPaste {
 						got[o.Kind] = append(got[o.Kind], a)
@@ -363,11 +351,10 @@ func TestDetectExtractions_onlyProseTakesAWholeExchange(t *testing.T) {
 	}
 
 	t.Run("Embed in Document replaces the exchange in place", func(t *testing.T) {
-		ds, st := newTestDocumentService(t)
-		es := newTestEditor(t, ds, st, 0)
-		es.SetLifecycleListener(&mockLifecycleListener{})
+		ds, st := newTestDocumentService(t, reg)
+		es := newTestEditor(t, reg, ds, st, 0)
 		uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-3"))
-		if err := es.HandleBlockOp(uuid, block.BlockOp{
+		if _, err := es.ApplyOp(uuid, block.BlockOp{
 			Type: "create-block", Kind: block.KindAIBlock, BlockID: host, Attrs: exchange,
 			Anchor: block.Anchor{AfterBlockID: fixtureID("pr-1")},
 		}); err != nil {
@@ -375,7 +362,7 @@ func TestDetectExtractions_onlyProseTakesAWholeExchange(t *testing.T) {
 		}
 		blk, _ := es.shadowFor(uuid).SnapshotBlock(host)
 		entries := []block.ContentEntry{{MIMEType: "text/plain", Content: fence}, view(block.KindAIBlock, blk.Attrs, nil)}
-		id, _, err := es.CreateBlockFromEntries(uuid, block.KindProse, entries, block.ActionTransform, host)
+		id, err := idOf(es.Extract(uuid, block.KindProse, entries, block.ActionTransform, host))
 		if err != nil {
 			t.Fatalf("embed: %v", err)
 		}

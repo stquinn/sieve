@@ -25,24 +25,24 @@ const (
 // so it lives on that document's channel and dies with it, and one reader
 // searching is not every reader searching.
 type FindInspector struct {
-	documents *EditorService
+	documents openContainers
 }
 
 // NewFindInspector binds find to the service that owns the open documents.
 // Reading a document is what an inspector is handed segments for; the service
 // comes in because replace-all is not an inspection — it walks the whole open
 // document itself and writes to it.
-func NewFindInspector(documents *EditorService) *FindInspector {
+func NewFindInspector(documents openContainers) *FindInspector {
 	return &FindInspector{documents: documents}
 }
 
 // Feature implements Inspector.
-func (f *FindInspector) Feature() string { return domain.FeatureFind }
+func (f *FindInspector) Feature() domain.Feature { return domain.FeatureFind }
 
 // Abilities implements Inspector: find reads any text; replace writes it, so it
 // is offered only where the text can be written.
 func (f *FindInspector) Abilities() []domain.Ability {
-	return []domain.Ability{{Name: domain.FeatureFind}, {Name: domain.AbilityReplace, NeedsWritable: true}}
+	return []domain.Ability{{Name: domain.AbilityFind}, {Name: domain.AbilityReplace, NeedsWritable: true}}
 }
 
 // Delivery implements Inspector: find's count and order are the whole result's,
@@ -79,24 +79,25 @@ func (f *FindInspector) Inspect(segments []domain.TextSegment, parameters map[st
 //
 // replaceAll replaces every match the document holds RIGHT NOW. Nothing is
 // spent and no mark is consulted: the search and the writes read one live
-// shadow inside one frame's handling, so there is no window in which a match
-// could go stale. The ordinary op observer re-queues each rewritten block, so
-// the refreshed marks arrive by themselves.
+// shadow inside one call, so there is no window in which a match could go
+// stale. Each rewritten block is re-queued for inspection, so the refreshed
+// marks arrive by themselves, and is returned as a replacement of itself.
 //
 // What is returned is the search alone. BOTH halves of the imperative are
-// stripped, whether or not this frame carried the flag: a replacement is what to
+// stripped, whether or not this call carried the flag: a replacement is what to
 // write when told to write, and remembering one would leave the feature holding
 // an instruction nobody has given. Stripping is also what makes a second Replace
 // All act a second time rather than read as a restatement of what is already
 // true.
-func (f *FindInspector) Control(uuid string, enabled bool, parameters map[string]any) map[string]any {
+func (f *FindInspector) Control(uuid string, enabled bool, parameters map[string]any) (map[string]any, Changes) {
 	if !enabled {
-		return parameters
+		return parameters, nil
 	}
+	var changes Changes
 	if f.flag(parameters, findReplaceAll) {
-		f.replaceAll(uuid, parameters)
+		changes = f.replaceAll(uuid, parameters)
 	}
-	return f.searchOnly(parameters)
+	return f.searchOnly(parameters), changes
 }
 
 // marksIn is one segment's matches as marks. Each match is numbered among ALL
@@ -129,7 +130,7 @@ func (f *FindInspector) marksIn(segment domain.TextSegment, term string, caseSen
 			End:        match.End,
 			Class:      segment.Class,
 			// Find offers no alternatives: the reader has already said what
-			// belongs there. The empty list travels because the frame promises an
+			// belongs there. The empty list travels because the marks event promises an
 			// array, and null is not one.
 			Suggestions: []string{},
 		})
@@ -139,7 +140,7 @@ func (f *FindInspector) marksIn(segment domain.TextSegment, term string, caseSen
 
 // replaceAll rewrites every current match in every block of uuid whose text can
 // be written, at any depth, one batch per block. It does nothing where the
-// session does not offer replace.
+// container does not offer replace. It returns each block it rewrote.
 //
 // ONE BATCH PER BLOCK, never a loop of single edits: the first write moves the
 // text every later anchor was read against, so a loop would stale itself after
@@ -150,29 +151,30 @@ func (f *FindInspector) marksIn(segment domain.TextSegment, term string, caseSen
 // kind that bears text but accepts no edits — a captured log, which came from
 // somewhere and would be falsified by editing — and an element of a block that
 // passes no edits down are searched and highlighted and silently skipped here.
-func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) {
+func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) Changes {
 	term, caseSensitive := f.query(parameters)
 	if term == "" {
-		return
+		return nil
 	}
-	s := f.documents.sessionFor(uuid)
-	if s == nil || !s.traits().Offers(f.ability(domain.AbilityReplace)) {
-		return
+	inst := f.documents.instanceFor(uuid)
+	if inst == nil || !inst.functions.traits(inst).Offers(f.ability(domain.AbilityReplace)) {
+		return nil
 	}
 	replacement, _ := parameters[findReplacement].(string)
 	// Only a top-level block holding writable text is copied and read.
 	var roots []string
-	for _, place := range s.textPlaces() {
+	for _, place := range inst.shadow.TextPlaces() {
 		if place.Writable && (len(roots) == 0 || roots[len(roots)-1] != place.Root) {
 			roots = append(roots, place.Root)
 		}
 	}
 	var writable []block.TextBearing
 	for _, root := range roots {
-		if blk, ok := s.holder(root); ok {
-			writable = append(writable, block.GlobalRegistry().TextBearers([]domain.SieveBlock{blk})...)
+		if blk, ok := inst.shadow.SnapshotHolder(root); ok {
+			writable = append(writable, f.documents.textBearers([]domain.SieveBlock{blk})...)
 		}
 	}
+	var changes Changes
 	for _, bearer := range writable {
 		if !bearer.Writable {
 			continue
@@ -181,14 +183,22 @@ func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) {
 		if len(edits) == 0 {
 			continue
 		}
-		if err := f.documents.ReplaceTextBatch(uuid, bearer.Block.ID, edits); err != nil {
+		replaced, err := f.documents.ReplaceTextBatch(uuid, bearer.Block.ID, edits)
+		if err != nil {
 			logger.Warn("find: replace-all left a block untouched", "uuid", uuid, "block", bearer.Block.ID, "err", err)
+			continue
 		}
+		if replaced.Refused != "" {
+			logger.Warn("find: replace-all left a block untouched", "uuid", uuid, "block", bearer.Block.ID, "refused", replaced.Refused)
+			continue
+		}
+		changes = append(changes, replaced.Changes...)
 	}
+	return changes
 }
 
 // ability is find's ability called name.
-func (f *FindInspector) ability(name string) domain.Ability {
+func (f *FindInspector) ability(name domain.AbilityWord) domain.Ability {
 	for _, a := range f.Abilities() {
 		if a.Name == name {
 			return a

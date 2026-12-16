@@ -12,6 +12,7 @@ import { BlockRenderer } from './block-renderer.js'
 import { commandResultStyles } from './command-result-renderer.styles.js'
 import { StatusBadge } from './status-badge.js'
 import { registerBlockRenderer } from './block-kinds.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {{ id?: string, cmd?: string, status?: string, title?: string, response?: string|null, primary?: string|null, error?: string|null, createdAt?: string|null, completedAt?: string|null }} CommandResultAttrs */
 
@@ -57,14 +58,16 @@ export class CommandResultRenderer extends BlockRenderer {
   }
 
   /**
-   * The markdown the BODY shows — response when complete, else the error line.
+   * The markdown the BODY shows — response when complete, what was written of it
+   * or that it was stopped when stopped, else the error line.
    * @returns {string}
    */
   bodyMarkdown() {
     const attrs = /** @type {CommandResultAttrs} */ (this.block.payload)
-    const status = attrs.status || 'COMPLETE'
-    if (status === 'COMPLETE') return (attrs.response || '').trim()
-    if (status === 'PENDING' || status === 'DISPATCHED') return '*(working…)*'
+    const status = attrs.status || BlockStatus.BlockStatusComplete
+    if (status === BlockStatus.BlockStatusComplete) return (attrs.response || '').trim()
+    if (status === BlockStatus.BlockStatusPending || status === BlockStatus.BlockStatusDispatched) return '*(working…)*'
+    if (status === BlockStatus.BlockStatusStopped) return (attrs.response || '').trim() || 'Stopped.'
     return (attrs.error || 'Command failed.').trim()
   }
 
@@ -94,18 +97,19 @@ export class CommandResultRenderer extends BlockRenderer {
   #renderBadge(attrs) {
     const badge = this.#badge
     if (!badge) return
-    const state = StatusBadge.classify(attrs.status, attrs.createdAt, attrs.id)
+    const state = StatusBadge.classify(attrs)
     badge.className = 'command-result__badge command-result__badge--' + state
     badge.textContent = CommandResultRenderer.#BADGE_TEXT[state] || state.toUpperCase()
   }
 
-  /** State → badge label (StatusBadge's five buckets). @type {Readonly<Record<string, string>>} */
+  /** State → badge label (StatusBadge's six buckets). @type {Readonly<Record<string, string>>} */
   static #BADGE_TEXT = Object.freeze({
     pending: 'RUNNING',
-    stale: 'TIMEOUT',
+    stale: BlockStatus.BlockStatusTimeout,
     complete: 'DONE',
-    timeout: 'TIMEOUT',
-    error: 'ERROR',
+    stopped: BlockStatus.BlockStatusStopped,
+    timeout: BlockStatus.BlockStatusTimeout,
+    error: BlockStatus.BlockStatusError,
   })
 
   // destroy(): base no-op is correct — this class owns no timers/observers.

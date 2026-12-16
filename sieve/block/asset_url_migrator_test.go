@@ -14,7 +14,7 @@ func TestAssetURLMigrator_RewritesSrcAttr(t *testing.T) {
 	in := []domain.SieveBlock{
 		{ID: "im-1", Kind: "smart-image", Attrs: map[string]interface{}{"id": "im-1", "src": "/sieve/" + testAssetUUID + "/im-1.png"}},
 	}
-	out, changed := AssetURLMigrator{}.Migrate(in)
+	out, changed := NewAssetURLMigrator(NewRegistry()).Migrate(in)
 	if !changed {
 		t.Fatal("changed = false for a legacy-route src")
 	}
@@ -30,7 +30,7 @@ func TestAssetURLMigrator_RewritesEmbeddedProseMarkdown(t *testing.T) {
 			"content": "see ![alt](/sieve/" + testAssetUUID + "/im-1.png) inline",
 		}},
 	}
-	out, changed := AssetURLMigrator{}.Migrate(in)
+	out, changed := NewAssetURLMigrator(NewRegistry()).Migrate(in)
 	if !changed {
 		t.Fatal("changed = false for prose content carrying a legacy-route image")
 	}
@@ -46,7 +46,7 @@ func TestAssetURLMigrator_RewritesAnyAttrKeyUniformly(t *testing.T) {
 	in := []domain.SieveBlock{
 		{ID: "di-1", Kind: "diagram", Attrs: map[string]interface{}{"id": "di-1", "svgAsset": "/sieve/" + testAssetUUID + "/di-1.svg"}},
 	}
-	out, changed := AssetURLMigrator{}.Migrate(in)
+	out, changed := NewAssetURLMigrator(NewRegistry()).Migrate(in)
 	if !changed {
 		t.Fatal("changed = false for a legacy-route svgAsset")
 	}
@@ -70,7 +70,7 @@ func TestAssetURLMigrator_NonStringAttrsIgnored(t *testing.T) {
 			"supportsEmbed": true,
 		}},
 	}
-	out, changed := AssetURLMigrator{}.Migrate(in)
+	out, changed := NewAssetURLMigrator(NewRegistry()).Migrate(in)
 	if changed {
 		t.Fatal("a block with no legacy URL anywhere reported changed = true")
 	}
@@ -83,14 +83,14 @@ func TestAssetURLMigrator_DoesNotMutateInput(t *testing.T) {
 	in := []domain.SieveBlock{
 		{ID: "im-1", Kind: "smart-image", Attrs: map[string]interface{}{"id": "im-1", "src": "/sieve/" + testAssetUUID + "/im-1.png"}},
 	}
-	AssetURLMigrator{}.Migrate(in)
+	NewAssetURLMigrator(NewRegistry()).Migrate(in)
 	if in[0].Attrs["src"] != "/sieve/"+testAssetUUID+"/im-1.png" {
 		t.Fatal("Migrate mutated its input — undo and the caller's snapshot depend on it not doing that")
 	}
 }
 
 func TestAssetURLMigrator_EmptyAndNil(t *testing.T) {
-	m := AssetURLMigrator{}
+	m := NewAssetURLMigrator(NewRegistry())
 	if out, changed := m.Migrate(nil); out != nil || changed {
 		t.Fatalf("nil input: got %v, %v", out, changed)
 	}

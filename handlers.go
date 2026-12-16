@@ -1,10 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"html/template"
 	"io/fs"
 	"net/http"
+	"sync"
+
 	"sieve/logger"
 	"sieve/requesthandlers"
 	"sieve/sieve"
@@ -13,19 +14,26 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// apiHandler owns the chi router, templates and static files. It is bound to
-// *App (composition root) because handleIndex reads live store state, so it
-// stays in package main; the per-concern request handlers it mounts live in the
-// requesthandlers package (see requesthandlers.Registry).
+// apiHandler owns the templates, the static files and the route table, which
+// it mounts over the provider of the library open now: on the first request
+// after the library changes, it mounts the route table again over the new
+// provider. It stays in package main because handleIndex reads the App.
 type apiHandler struct {
 	app    *App
 	tmpl   *template.Template
 	index  *template.Template
 	static http.Handler
-	routes *chi.Mux
+
+	mu sync.Mutex
+	// routes is the route table mounted over mountedFor.
+	routes     *chi.Mux
+	mountedFor *sieve.ServiceProvider
+	// noLibrary is the provider the route table is mounted over while no
+	// library is open: one of no services.
+	noLibrary *sieve.ServiceProvider
 }
 
-func newAPIHandler(app *App, broadcast *requesthandlers.WorkspaceBroadcast, sp *sieve.ServiceProvider) (*apiHandler, error) {
+func newAPIHandler(app *App) (*apiHandler, error) {
 	tmpl, err := requesthandlers.NewTemplates(uiTemplates)
 	if err != nil {
 		return nil, err
@@ -47,48 +55,46 @@ func newAPIHandler(app *App, broadcast *requesthandlers.WorkspaceBroadcast, sp *
 	}
 
 	h := &apiHandler{
-		app:    app,
-		tmpl:   tmpl,
-		index:  index,
-		static: http.FileServer(http.FS(staticFS)),
+		app:       app,
+		tmpl:      tmpl,
+		index:     index,
+		static:    http.FileServer(http.FS(staticFS)),
+		noLibrary: &sieve.ServiceProvider{},
 	}
-	// The job tracker and its wiring into broadcast (constructor-injected, so it
-	// is set exactly once before any socket can dial in) live in main(), which
-	// builds both before this function runs — sp.Jobs already carries it here.
-	// A write to a stored container is a workspace-wide fact its service tells:
-	// the port lives below this package and the concrete above it. Init reads it.
-	sp.ContainerEvents = broadcast
-	sp.InkInvalidator = broadcast
-	sp.InkDrawer = requesthandlers.NewInkPageDrawer(broadcast.Requests())
-	// NOTE: the JobEngine and the Editor's SetJobs/SetEngine/SetAI wiring live in
-	// ServiceProvider.Init (runs at Wails startup, AFTER this) — that is where
-	// State/AI/Editor exist. Doing it here nil-derefs: sp is an empty struct until
-	// Init. Init consumes sp.Jobs (the tracker set just above).
+	h.routesFor(app.orch.Current())
+	return h, nil
+}
+
+// routesFor is the route table mounted over sp, the provider of the library
+// open now (nil for none), mounted now when the table was mounted over another.
+func (h *apiHandler) routesFor(sp *sieve.ServiceProvider) *chi.Mux {
+	if sp == nil {
+		sp = h.noLibrary
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.routes != nil && h.mountedFor == sp {
+		return h.routes
+	}
 	r := chi.NewRouter()
 	requesthandlers.Registry{
 		ServiceProvider: sp,
-		Tmpl:            tmpl,
-		Broadcast:       broadcast,
+		Tmpl:            h.tmpl,
 		Version:         version,
 		Credits:         thirdPartyLicenses,
-		Themes:          app.getThemesFS(),
-		WSToken:         app.WSToken,
+		Themes:          themes,
 		MCP:             mcpRoute{sp: sp},
 		Static:          http.StripPrefix("/ui/static", h.static),
 		Index:           http.HandlerFunc(h.handleIndex),
 	}.Mount(r)
-
 	r.NotFound(h.handleIndex)
-	h.routes = r
-
-	return h, nil
+	h.routes, h.mountedFor = r, sp
+	return r
 }
 
-// mcpRoute serves the internal Sieve MCP (read-only knowledge base). The server
-// is built at ServiceProvider.Init, after routing is assembled, so sp.MCP is
-// dereferenced live at request time — the same pattern the sp-holding request
-// handlers use. The MCP server itself authenticates the per-run bearer token
-// before answering.
+// mcpRoute serves the internal Sieve MCP (read-only knowledge base) of sp's
+// library. The MCP server itself authenticates the per-run bearer token before
+// answering.
 type mcpRoute struct{ sp *sieve.ServiceProvider }
 
 func (m mcpRoute) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -100,92 +106,50 @@ func (m mcpRoute) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *apiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.routes.ServeHTTP(w, r)
+	h.routesFor(h.app.orch.Current()).ServeHTTP(w, r)
 }
 
 func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 	h.app.awaitStartup(r.Context())
-	info := h.app.getStoreInfo()
+	current := h.app.orch.Current()
 
-	var session domain.Session
-	if h.app.ServiceProvider.State != nil {
-		session = h.app.ServiceProvider.State.LoadSession()
-	} else {
-		// Sensible defaults for bootstrap screen
-		session = domain.Session{
-			SidebarWidth:  260,
-			MetaWidth:     280,
-			PromptsHeight: 180,
-			ShowSidebar:   true,
-		}
+	// Sensible defaults for the bootstrap screen, which no library's session
+	// or settings say.
+	session := domain.Session{
+		SidebarWidth: 260,
+		MetaWidth:    280,
+		ShowSidebar:  true,
 	}
-
-	// Which shape a reader left a container in is session state, so the shell
-	// mounts the active tab in its own mode — the same field editor.html carries
-	// on every other mount.
-	activeUUID := ""
-	activeMode := "wysiwyg"
-	activeKind := ""
-	if session.ActiveIdx >= 0 && session.ActiveIdx < len(session.Tabs) {
-		activeUUID = session.Tabs[session.ActiveIdx].ID
-		activeKind = string(session.Tabs[session.ActiveIdx].ContainerKind())
-		if m := session.Tabs[session.ActiveIdx].Mode; m != "" {
-			activeMode = m
-		}
+	var settings domain.Settings
+	var tier domain.Tier
+	storeRoot, startError := "", ""
+	if err := h.app.orch.StartError(); current == nil && err != nil {
+		startError = err.Error()
 	}
-
-	commandsJSON := []byte("[]")
-	if h.app.ServiceProvider != nil && h.app.ServiceProvider.Commands != nil {
-		if b, err := json.Marshal(h.app.ServiceProvider.Commands.List()); err == nil {
-			commandsJSON = b
-		}
+	if current != nil {
+		session = current.State.LoadSession()
+		settings = current.State.LoadSettings()
+		tier = settings.Tier()
+		storeRoot = current.Library.Ref
 	}
 
 	data := struct {
 		StoreRoot string
-		ThemeName string
+		// StartError is why no library is open, when one failed to open at startup.
+		StartError string
+		ThemeName  string
 		requesthandlers.SessionLayoutView
-		SidebarWidth     int
-		MetaWidth        int
-		PromptsHeight    int
-		AskPanelHeight   int
-		ActiveUUID       string
-		ActiveMode       string
-		ActiveKind       string
-		AutosaveDebounce int
-		CLITimeoutLong   int
-		// MaxAttachmentBytes is the user's attachment ceiling (#84). The client
-		// enforces it before it reads a file at all, so it has to know the number
-		// Go would enforce — not a constant of its own that can drift from it.
-		MaxAttachmentBytes int
-		// SpellcheckEnabled seeds the toolbar toggle's pressed state. It is a
-		// persisted global, so the page has to be told it at boot — the wire only
-		// carries a CHANGE.
-		SpellcheckEnabled bool
-		DevServerPort     int
-		// WSToken is this run's WebSocket upgrade credential (#83). The shell is
-		// where the page learns it, because the shell is the one thing only the app
-		// is served — a local process that dials the wires cannot ask for it.
-		WSToken  string
-		Commands template.JS
+		SidebarWidth   int
+		MetaWidth      int
+		AskPanelHeight int
 	}{
-		StoreRoot:          info.Root,
-		ThemeName:          info.ThemeName,
-		SessionLayoutView:  requesthandlers.NewSessionLayoutView(session, info.Tier),
-		SidebarWidth:       session.SidebarWidth,
-		MetaWidth:          session.MetaWidth,
-		PromptsHeight:      session.PromptsHeight,
-		AskPanelHeight:     session.AskPanelHeight,
-		ActiveUUID:         activeUUID,
-		ActiveMode:         activeMode,
-		ActiveKind:         activeKind,
-		AutosaveDebounce:   info.AutosaveDebounce,
-		CLITimeoutLong:     info.CLITimeoutLong,
-		MaxAttachmentBytes: info.MaxAttachmentBytes,
-		SpellcheckEnabled:  info.SpellcheckEnabled,
-		DevServerPort:      h.app.DevServerPort,
-		WSToken:            h.app.WSToken,
-		Commands:           template.JS(commandsJSON),
+		StoreRoot:         storeRoot,
+		StartError:        startError,
+		ThemeName:         settings.Theme,
+		SessionLayoutView: requesthandlers.NewSessionLayoutView(session, tier),
+		SidebarWidth:      session.SidebarWidth,
+		MetaWidth:         session.MetaWidth,
+		AskPanelHeight:    session.AskPanelHeight,
 	}
 
 	if data.ThemeName == "" {

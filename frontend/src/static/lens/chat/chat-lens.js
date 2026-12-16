@@ -6,7 +6,7 @@
 // and what was asked of it is its exchanges' questions, in order.
 // Its selection is the chat and one exchange of it (ChatThreadSurface). Of what
 // a message offers it answers Retry, which asks the chat to run an unanswered
-// exchange again, and Copy, which puts what the message hands over on the
+// exchange again, Stop, which asks the chat to stop the job answering one, and Copy, which puts what the message hands over on the
 // clipboard; Quote and an open are the surface's to report.
 //
 // What acts on the whole chat is in the workspace toolbar, at the end of the
@@ -16,6 +16,7 @@
 // chat, a blank name handing naming back, and Escape leaves it as it was.
 
 import { AbstractEditor } from '../abstract-editor.js'
+import { EditorCall } from '../../contract/lens-host.js'
 import { SurfaceEvent } from '../abstract-surface.js'
 import { LensCapability } from '../../contract/lens-capabilities.js'
 import { ContractViolation } from '../../contract/sieve-block.js'
@@ -66,8 +67,7 @@ export class ChatLens extends AbstractEditor {
    */
   constructor(uuid, options = {}) {
     super(uuid, options)
-    if (typeof this.provider.getExchanges !== 'function' || typeof this.provider.requestRetry !== 'function' ||
-      typeof this.provider.requestRetryHeld !== 'function' ||
+    if (typeof this.provider.getExchanges !== 'function' ||
       typeof this.provider.nameNow !== 'function' || typeof this.provider.rename !== 'function') {
       throw new ContractViolation('ChatLens: construct with a ChatContainerProvider')
     }
@@ -239,7 +239,10 @@ export class ChatLens extends AbstractEditor {
    */
   askAi({ type, question }) {
     if (type !== 'ask' || !Array.isArray(question) || question.length === 0) return Promise.resolve()
-    this.provider.requestAsk(question)
+    const editor = this.lensHost.editor
+    if (typeof editor?.AppendExchange === 'function') {
+      EditorCall.settle(editor.AppendExchange(this.provider.getUuid(), /** @type {any[]} */ (question)), 'question asked')
+    }
     return Promise.resolve()
   }
 
@@ -253,20 +256,6 @@ export class ChatLens extends AbstractEditor {
       .map((/** @type {any} */ exchange) => QuestionList.written(exchange && exchange.attrs && exchange.attrs.question))
       .filter((question) => question.length > 0))
   }
-
-  /**
-   * Asks the chat to run this exchange's job again. The chat declines, silently,
-   * an exchange that has an answer or is being answered.
-   * @param {string} exchangeId
-   */
-  retry(exchangeId) { this.provider.requestRetry(exchangeId) }
-
-  /**
-   * Asks the chat to run again the job of `blockId`, a block of the answer of
-   * the exchange `exchangeId`.
-   * @param {string} exchangeId @param {string} blockId
-   */
-  retryHeld(exchangeId, blockId) { this.provider.requestRetryHeld(exchangeId, blockId) }
 
   /**
    * Puts `text` on the clipboard, and with it the blocks it is the text of: a

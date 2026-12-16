@@ -50,16 +50,19 @@ const chatNamingJob = "name-chat:"
 // time, and ChatService.Describe keeps what it answers. A chat that settles without having grown
 // is not described again.
 //
-// The namer hears that a job in a chat ended (ChatAnsweredListener), and finds what else is due
+// The namer hears that a job in a chat ended (ChatAnswered), and finds what else is due
 // when it starts and whenever its one timer fires; the timer is set for the earliest moment a due
-// chat can settle. NameNow describes a chat at once, due or not. Rename gives a name by hand,
-// which a description keeps; a blank one hands naming back, the chat then due at once. A
-// description that fails leaves the chat undescribed until it grows again. Nothing is described
-// while the AI's tier is dumb. It is safe for concurrent use.
+// chat can settle. NameNow describes a chat at once, due or not. A name given by hand
+// (ChatService.Rename) is kept by a description. The namer hears every write of a chat's .meta
+// (services.ContainerWritten): one that leaves the chat neither named by hand nor described, as a
+// blank name does, hands its naming back, and the chat is due at once (handedBack). A description
+// that fails leaves the chat undescribed until it grows again or its naming is handed back.
+// Nothing is described while the AI's tier is dumb. It is safe for concurrent use.
 type ChatNamer struct {
 	chats     *services.ChatService
+	registry  *block.Registry // the processors of the library, through which an exchange is read
 	describer ChatDescriber
-	engine    *services.JobEngine
+	engine    services.JobEngine
 	jobs      *services.JobTracker // nil is no job of any chat running
 	settings  ChatSettings
 	now       func() time.Time
@@ -79,28 +82,37 @@ type ChatNamer struct {
 	wakes     uint64
 }
 
-var _ ChatAnsweredListener = (*ChatNamer)(nil)
+var (
+	_ domain.Lifecycle = (*ChatNamer)(nil)
+)
 
 // NewChatNamer is the namer of the chats chats holds, which describes them through describer,
 // runs its jobs on engine, reads whether a chat has a job running from jobs, reads the settle
-// time from settings. ChatService tells each name it keeps. It names nothing until Start.
-func NewChatNamer(chats *services.ChatService, describer ChatDescriber, engine *services.JobEngine, jobs *services.JobTracker, settings ChatSettings) *ChatNamer {
-	return &ChatNamer{
-		chats: chats, describer: describer, engine: engine, jobs: jobs, settings: settings,
+// time from settings, and hears each ChatAnswered and each write of a chat on events (nil hears
+// none). ChatService tells each name it keeps. It names nothing until Start.
+func NewChatNamer(chats *services.ChatService, registry *block.Registry, describer ChatDescriber, engine services.JobEngine, jobs *services.JobTracker, settings ChatSettings, events domain.EventBus) *ChatNamer {
+	n := &ChatNamer{
+		chats: chats, registry: registry, describer: describer, engine: engine, jobs: jobs, settings: settings,
 		now: time.Now, naming: map[string]bool{}, failed: map[string]int{},
 		afterFunc: func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 	}
+	if events != nil {
+		events.Subscribe(domain.Hears[ChatAnswered](n.Answered))
+		events.Subscribe(domain.Hears[services.ContainerWritten](n.written))
+	}
+	return n
 }
 
 // Start begins naming: the chats held are read at once. It does nothing while the namer runs.
-func (n *ChatNamer) Start() {
+func (n *ChatNamer) Start() error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.running {
-		return
+		return nil
 	}
 	n.running = true
 	n.setTimer(n.now())
+	return nil
 }
 
 // Stop ends naming; a job already running finishes and its description is kept.
@@ -115,9 +127,9 @@ func (n *ChatNamer) Stop() {
 	n.wakes++
 }
 
-// ChatAnswered is a job in chat uuid having ended: the chat is read again at once, and named when
+// Answered is a job in a chat having ended: the chats are read again at once, and each named when
 // it is due.
-func (n *ChatNamer) ChatAnswered(string) {
+func (n *ChatNamer) Answered(ChatAnswered) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.running {
@@ -152,22 +164,27 @@ func (n *ChatNamer) NameNow(ctx context.Context, uuid string) error {
 	return nil
 }
 
-// Rename gives chat uuid name, trimmed, by hand (ChatService.Rename). A blank name hands naming
-// back: the chat is read again at once, and described when it has an answered exchange. A uuid
-// naming no chat is domain.ErrNotChat.
-func (n *ChatNamer) Rename(uuid, name string) error {
-	if _, err := n.chats.Rename(uuid, name); err != nil {
-		return err
+// written hears a write of a container: a chat's .meta written, the chat neither named by hand
+// nor described after it, hands its naming back (handedBack).
+func (n *ChatNamer) written(w services.ContainerWritten) {
+	chat, ok := w.Container.(*domain.Chat)
+	if !ok || w.Change != domain.ChangeMeta || w.Created || chat.NamedByHand() {
+		return
 	}
-	if strings.TrimSpace(name) == "" {
-		n.mu.Lock()
-		delete(n.failed, uuid)
-		if n.running {
-			n.setTimer(n.now())
-		}
-		n.mu.Unlock()
+	if _, described := chat.Description(); described == 0 {
+		n.handedBack(chat.UUID())
 	}
-	return nil
+}
+
+// handedBack is chat uuid's naming handed back: its last failed description is forgotten, and
+// the chats are read again at once, so it is described when it has an answered exchange.
+func (n *ChatNamer) handedBack(uuid string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.failed, uuid)
+	if n.running {
+		n.setTimer(n.now())
+	}
 }
 
 // Refusal is what a person asking NameNow is told of err, the error it returned.
@@ -251,8 +268,8 @@ func (n *ChatNamer) submit(uuid, name string) {
 	}
 	n.engine.Submit(services.JobDescriptor{
 		Category: block.CategoryAI,
-		Meta:     domain.JobInfo{JobID: chatNamingJob + uuid, Label: "Naming " + name, DocID: uuid},
-		Work: func() (any, error) {
+		Meta:     domain.JobInfo{Label: "Naming " + name, DocID: uuid},
+		Job: services.NewJob(chatNamingJob+uuid, func() (any, error) {
 			chat, err := n.chats.Load(uuid)
 			if err != nil {
 				return nil, err
@@ -263,7 +280,7 @@ func (n *ChatNamer) submit(uuid, name string) {
 				return nil, failedDescription{answered: len(turns), err: err}
 			}
 			return described{d: d, answered: len(turns)}, nil
-		},
+		}),
 		OnFinished: func(result any) {
 			r := result.(described)
 			if _, err := n.chats.Describe(uuid, r.d, r.answered); err != nil {
@@ -304,7 +321,7 @@ func (n *ChatNamer) finished(uuid string, answered int, kept bool) {
 
 // answered is chat's answered exchanges, as the describer is shown them.
 func (n *ChatNamer) answered(chat *domain.Chat) []string {
-	return block.NewChatView(chat.UUID(), chat.Exchanges()).Answered()
+	return block.NewChatView(chat.UUID(), chat.Exchanges(), n.registry).Answered()
 }
 
 // busyChats is the chats a job other than the namer's own is queued or running for.

@@ -16,8 +16,11 @@ import path from 'node:path'
 import { Schema } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
-import { SPELL_FEATURE } from '../src/static/lens/document-editor/surfaces/spell-decoration.js'
-import { FIND_FEATURE } from '../src/static/contract/container-update-listener.js'
+import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
+import { fakeServices } from './helpers/service-rig.js'
+import { ContextMenu } from '../src/static/renderers/context-menu.js'
+import { WorkspaceMenus } from '../src/static/shell/workspace-menus.js'
+import { SieveIcons } from '../src/static/base/icons.js'
 
 const REGISTERED = ['python', 'go', 'javascript']
 
@@ -29,7 +32,7 @@ vi.mock('../src/static/renderers/highlighting.js', () => ({
 }))
 vi.mock('../src/static/lens/document-editor/surfaces/sieve-block-extension.js', () => ({
   NodeViewRegistry: { extractContentEntryFromEditor: vi.fn(() => null) },
-  detectAndAppendExtractions: vi.fn(),
+  extractionItems: vi.fn(() => Promise.resolve([])),
   serializeNode: vi.fn(() => ''),
 }))
 vi.mock('../src/static/lens/document-editor/surfaces/prose-link.js', () => ({
@@ -63,8 +66,22 @@ beforeAll(async () => {
   const stubs = {}
   for (const name of STUBBED_VENDOR_MEMBERS) stubs[name] = makeProxy()
   Object.assign(globalThis.TipTap, stubs)
-  await import('../src/static/lens/document-editor/context-menu.js')
+  const { EditorContextMenu } = await import('../src/static/lens/document-editor/context-menu.js')
+  const menu = new ContextMenu(document).attach()
+  new EditorContextMenu(spell, SieveIcons).register(menu)
+  new WorkspaceMenus(services, workspace).register(menu)
 })
+
+/** The workspace's spelling verbs the editor menu is built with, recording each word. */
+const spell = { ignored: /** @type {string[]} */ ([]), learned: /** @type {string[]} */ ([]),
+  ignore(/** @type {string} */ w) { this.ignored.push(w) },
+  learn(/** @type {string} */ w) { this.learned.push(w) } }
+
+/** The bound services and Workspace verbs the workspace menus are built with; each
+ *  suite fills them in. @type {any} */
+const services = {}
+/** @type {any} */
+const workspace = {}
 
 afterAll(() => {
   for (const name of STUBBED_VENDOR_MEMBERS) delete globalThis.TipTap[name]
@@ -369,14 +386,14 @@ function spellingLens(marks) {
 }
 
 /** @param {string} quote @param {string[]} suggestions @param {string} [feature] */
-const markUnderCaret = (quote, suggestions, feature = SPELL_FEATURE) => ({
+const markUnderCaret = (quote, suggestions, feature = Feature.FeatureSpellCheck) => ({
   blockId: 'b1', feature: feature, locator: 'content', quote: quote, occurrence: 0,
   start: 0, end: quote.length, class: 'prose', suggestions: suggestions,
 })
 /** @param {string} quote @param {string[]} suggestions */
 const spellMark = (quote, suggestions) => markUnderCaret(quote, suggestions)
 /** A find highlight sitting on the very same word. @param {string} quote */
-const findMark = (quote) => markUnderCaret(quote, [], FIND_FEATURE)
+const findMark = (quote) => markUnderCaret(quote, [], Feature.FeatureFind)
 
 describe('the spelling section', () => {
   it('LEADS the menu, one entry per correction, closed by a separator', () => {
@@ -460,18 +477,13 @@ describe('the spelling section', () => {
   // accepted here is accepted in every document open beside this one. The host
   // is reached the way every other workspace verb in this menu reaches it.
   it('offers Ignore and Add to dictionary, and hands the WORD to the workspace', () => {
-    const spell = { ignored: /** @type {string[]} */ ([]), learned: /** @type {string[]} */ ([]),
-      ignore(/** @type {string} */ w) { this.ignored.push(w) },
-      learn(/** @type {string} */ w) { this.learned.push(w) } }
-    const prevWs = window.sieveWorkspace
-    window.sieveWorkspace = /** @type {any} */ ({ spell })
-    try {
-      const pane = paneOver(caretInProse(), spellingLens([spellMark('teh', ['the'])]))
-      itemNamed(openMenu(pane), 'Ignore').click()
-      itemNamed(openMenu(pane), 'Add to dictionary').click()
-      expect(spell.ignored).toEqual(['teh'])
-      expect(spell.learned).toEqual(['teh'])
-    } finally { window.sieveWorkspace = prevWs }
+    spell.ignored.length = 0
+    spell.learned.length = 0
+    const pane = paneOver(caretInProse(), spellingLens([spellMark('teh', ['the'])]))
+    itemNamed(openMenu(pane), 'Ignore').click()
+    itemNamed(openMenu(pane), 'Add to dictionary').click()
+    expect(spell.ignored).toEqual(['teh'])
+    expect(spell.learned).toEqual(['teh'])
   })
 
   // The mark nothing was close to is exactly the one a reader has an answer
@@ -844,7 +856,8 @@ describe('the notebook and Live menus', () => {
     document.addEventListener('sieve:status-message', say)
     fetched = vi.fn()
     vi.stubGlobal('fetch', fetched)
-    ;/** @type {any} */ (window).sieveWorkspace = { open: vi.fn(), close: vi.fn(), closeOthers: vi.fn(), closeAll: vi.fn() }
+    Object.assign(services, fakeServices())
+    Object.assign(workspace, { open: vi.fn(), close: vi.fn(), closeOthers: vi.fn(), closeAll: vi.fn() })
   })
   afterEach(() => {
     document.removeEventListener('sieve:status-message', say)
@@ -876,16 +889,13 @@ describe('the notebook and Live menus', () => {
     ['folder', 'Delete Folder...'],
     ['notebook', 'Delete Notebook...'],
   ])('a %s offers every library item\'s Show in Files and Delete, in that order with a divider between', (type, del) => {
-    const shown = vi.fn()
-    ;/** @type {any} */ (window).sieveShowInFiles = shown
     const labels = labelsOf(openOn({ type, id: 'x1', name: 'Item', isTab: false }))
     expect(labels.indexOf(del)).toBe(labels.indexOf('Show in Files') + 1)
     const shownItem = itemNamed(openOn({ type, id: 'x1', name: 'Item', isTab: false }), 'Show in Files')
     expect(shownItem.nextElementSibling?.classList.contains('ctx-separator')).toBe(true)
     expect(labelOf(/** @type {Element} */ (shownItem.nextElementSibling?.nextElementSibling))).toBe(del)
     itemNamed(openOn({ type, id: 'x1', name: 'Item', isTab: false }), 'Show in Files').click()
-    expect(shown).toHaveBeenCalledWith('x1')
-    delete (/** @type {any} */ (window)).sieveShowInFiles
+    expect(services.desktop.ShowInFiles.mock.calls).toEqual([['x1']])
   })
 
   it('a tab of a notebook its tablet names offers no Rename..., as the Notebooks item\'s marker says', () => {
@@ -918,60 +928,104 @@ describe('the notebook and Live menus', () => {
   })
 
   it.each([
-    ['Refresh name and summary', 'describe', 'Naming Ideas…', 'No AI is configured in Settings, so nothing can name this notebook.'],
-    ['Resync', 'resync', 'Resyncing Ideas from the tablet…', 'The tablet this notebook came from is not connected, or does not share it now.'],
-  ])('%s posts the %s route and says it has begun, or the route\'s words', async (label, route, begun, refused) => {
-    fetched.mockResolvedValueOnce({ ok: true, status: 204 })
-    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: false }), label).click()
-    await settle()
-    expect(fetched).toHaveBeenCalledWith('/api/ink/notes/n1/' + route, { method: 'POST' })
-    expect(said.at(-1)?.detail).toEqual({ text: begun, error: false })
-
-    fetched.mockResolvedValueOnce({ ok: false, status: 409, text: () => Promise.resolve(refused + '\n') })
-    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: true }), label).click()
-    await settle()
-    expect(said.at(-1)?.detail).toEqual({ text: refused, error: true })
-  })
-
-  it.each([
-    ['row', false],
-    ['tab', true],
-  ])('Rename... on a notebook %s opens the rename dialog for a notebook, with its name', async (_, isTab) => {
-    const dialog = Object.assign(document.createElement('dialog'), { id: 'rename-dialog' })
+    ['Rename...', 'rename', 'row', false],
+    ['Rename...', 'rename', 'tab', true],
+    ['Delete Notebook...', 'delete', 'row', false],
+  ])('%s on a notebook opens the %s dialog for a notebook, with its name: %s', async (label, which, _, isTab) => {
+    const dialog = Object.assign(document.createElement('dialog'), { id: which + '-dialog' })
     dialog.showModal = vi.fn()
     document.body.appendChild(dialog)
     const ajax = vi.fn(() => Promise.resolve())
     ;/** @type {any} */ (window).htmx = { ajax }
-    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas & plans', isTab }), 'Rename...').click()
+    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas & plans', isTab }), label).click()
     await settle()
-    expect(ajax).toHaveBeenCalledWith('GET', '/ui/views/sidebar/dialog/rename?id=n1&name=Ideas%20%26%20plans&type=notebook',
-      { target: '#rename-dialog-content', swap: 'innerHTML' })
+    expect(ajax).toHaveBeenCalledWith('GET', '/ui/views/sidebar/dialog/' + which + '?id=n1&name=Ideas%20%26%20plans&type=notebook',
+      { target: '#' + which + '-dialog-content', swap: 'innerHTML' })
     expect(dialog.showModal).toHaveBeenCalled()
     dialog.remove()
     delete (/** @type {any} */ (window)).htmx
   })
 
-  it('Open on device posts the open-on-tablet route and says what came of it', async () => {
-    fetched.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ outcome: 'no-tablet', reason: '', message: 'No tablet connected' }) })
+  it.each([
+    ['what came of it', () => Promise.resolve({ outcome: 'no-tablet', reason: '', message: 'No tablet connected' }), { text: 'No tablet connected', error: true }],
+    ['that it opened', () => Promise.resolve({ outcome: 'opened', reason: '', message: 'Opened on Note Air' }), { text: 'Opened on Note Air', error: false }],
+    ['why it was refused', () => Promise.reject(new Error('n1 is not a held Digital Note')), { text: 'n1 is not a held Digital Note', error: true }],
+  ])('Open on device asks the bound notebooks to open the note and says %s', async (_name, answer, want) => {
+    const ws = { ...services, ...workspace }
+    ws.notebooks.OpenOnTablet.mockImplementationOnce(answer)
     itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: true }), 'Open on device').click()
     await settle()
-    expect(fetched).toHaveBeenCalledWith('/api/ink/notes/n1/open-on-tablet', { method: 'POST' })
-    expect(said.at(-1)?.detail).toEqual({ text: 'No tablet connected', error: true })
+    expect(ws.notebooks.OpenOnTablet.mock.calls).toEqual([['n1', '']])
+    expect(said.at(-1)?.detail).toEqual(want)
+  })
+
+  it.each([
+    ['Resync syncs the note again through the bound notebooks', 'Resync', 'notebooks', 'Resync', 'Resyncing Ideas from the tablet…'],
+    ['Refresh name and summary names the note now through the bound workspace', 'Refresh name and summary', 'workspace', 'NameNow', 'Naming Ideas…'],
+  ])('%s and says it has begun', async (_name, label, service, method, says) => {
+    const ws = { ...services, ...workspace }
+    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: false }), label).click()
+    await settle()
+    expect(ws[service][method].mock.calls).toEqual([['n1']])
+    expect(said.at(-1)?.detail).toEqual({ text: says, error: false })
+  })
+
+  it('a Resync refused says why', async () => {
+    const ws = { ...services, ...workspace }
+    ws.notebooks.Resync.mockRejectedValueOnce(new Error('the tablet is not connected'))
+    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: false }), 'Resync').click()
+    await settle()
+    expect(said.at(-1)?.detail).toEqual({ text: 'Could not resync Ideas: the tablet is not connected', error: true })
   })
 
   it('Open this note opens the notebook the Live view mirrors, and says when there is none', async () => {
-    const ws = /** @type {any} */ (window).sieveWorkspace
-    fetched.mockResolvedValueOnce({ json: () => Promise.resolve({ note: 'n1' }) })
+    const ws = { ...services, ...workspace }
+    ws.notebooks.LiveNote.mockResolvedValueOnce('n1')
     itemNamed(openOn({ type: 'inkLive', id: 'v1', name: 'Live', isTab: true }), 'Open this note').click()
     await settle()
-    expect(fetched).toHaveBeenCalledWith('/api/ink/live/note')
+    expect(ws.notebooks.LiveNote).toHaveBeenCalled()
     expect(ws.open).toHaveBeenCalledWith('n1')
 
-    fetched.mockResolvedValueOnce({ json: () => Promise.resolve({ note: '' }) })
+    ws.notebooks.LiveNote.mockResolvedValueOnce('')
     itemNamed(openOn({ type: 'inkLive', id: 'v1', name: 'Live', isTab: false }), 'Open this note').click()
     await settle()
     expect(ws.open).toHaveBeenCalledTimes(1)
     expect(said.at(-1)?.detail.error).toBe(true)
+  })
+})
+
+describe('the note menu', () => {
+  /** @type {CustomEvent[]} */ let said
+  const say = (/** @type {Event} */ e) => said.push(/** @type {CustomEvent} */ (e))
+  beforeEach(() => {
+    said = []
+    document.addEventListener('sieve:status-message', say)
+    Object.assign(services, fakeServices())
+    Object.assign(workspace, { open: vi.fn() })
+  })
+  afterEach(() => { document.removeEventListener('sieve:status-message', say) })
+
+  /** @param {object} context @returns {HTMLElement} */
+  function openOn(context) {
+    document.dispatchEvent(new CustomEvent('sieve:contextmenu', { detail: { x: 10, y: 10, context } }))
+    return /** @type {HTMLElement} */ (document.getElementById('sieve-context-menu'))
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0))
+
+  it.each([
+    ['Mark as Keep', '', 'keep'],
+    ['Mark as Trash', 'keep', 'trash'],
+    ['Clear Intent', 'trash', ''],
+  ])('%s declares the intent through the bound workspace', (label, intent, declared) => {
+    itemNamed(openOn({ type: 'note', id: 'n1', name: 'Plans', intent }), label).click()
+    expect(services.workspace.SetUserIntent.mock.calls).toEqual([['n1', declared]])
+  })
+
+  it('an intent the session refuses is said in the status bar', async () => {
+    services.workspace.SetUserIntent.mockRejectedValueOnce(new Error('no document n1'))
+    itemNamed(openOn({ type: 'note', id: 'n1', name: 'Plans', intent: '' }), 'Mark as Keep').click()
+    await settle()
+    expect(said.at(-1)?.detail).toEqual({ text: 'Could not mark the note: no document n1', error: true })
   })
 })
 

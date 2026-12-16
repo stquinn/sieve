@@ -3,12 +3,11 @@
 // for by the page's address and answered over one connection per notebook,
 // shared by every page shown of it in the window.
 //
-// A connection is a notebook's document channel and the provider over it.
-// For a notebook mounted in a tab (adopt) it is that mount's: its channel and
-// its provider answer, and nothing here opens or closes them. For any other it
-// is opened here when the first page of the notebook is asked for — the channel,
-// the follower model and its load — and closed when the last link to it is
-// released, lost or let go.
+// A connection is a notebook's model and the provider over it. For a notebook
+// mounted in a tab (adopt) it is that mount's, and nothing here opens or closes
+// it. For any other it is opened here when the first page of the notebook is
+// asked for — the follower model and its load — and closed when the last link
+// to it is released, lost or let go.
 //
 // An address is opaque here. A page of a mounted notebook is known at once by
 // the page whose `origin` is that address; any other address is resolved by
@@ -16,6 +15,7 @@
 
 import { ContractViolation } from '../contract/sieve-block.js'
 import { InkProviderAdapter } from './ink-provider-adapter.js'
+import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {import('../contract/ink-container-provider.js').InkContainerProvider} InkContainerProvider */
 /** @typedef {import('../contract/ink-container-provider.js').InkPageAnswer} InkPageAnswer */
@@ -23,15 +23,9 @@ import { InkProviderAdapter } from './ink-provider-adapter.js'
 /** @typedef {import('../contract/ink-container-provider.js').NotebookPage} NotebookPage */
 
 /**
- * Where an address opens, as the resolver answers it: whether it names
- * something, the container, and the leaf in it.
- * @typedef {{found: boolean, uuid: string, blockId: string}} AddressTarget
- */
-
-/**
- * What resolves an address for the host; it never rejects, and answers null
- * when it cannot.
- * @typedef {{resolve: (uri: string) => Promise<AddressTarget|null>}} AddressResolver
+ * What resolves an address for the host: where it opens, its container and the
+ * leaf in it, or null when it names nothing. It never rejects.
+ * @typedef {{resolve: (uri: string) => Promise<import('../generated/bindings/sieve/sieve/domain/models.js').OpenTarget|null>}} AddressResolver
  */
 
 /**
@@ -42,7 +36,7 @@ import { InkProviderAdapter } from './ink-provider-adapter.js'
 class NotebookConnection {
   /** @type {string} */ uuid
   /** @type {InkContainerProvider} */ provider
-  /** @type {boolean} whether its channel and model were opened here, and so are closed here */ owned
+  /** @type {boolean} whether its model was opened here, and so is closed here */ owned
   /** @type {Promise<void>} resolves once the provider answers for the notebook; rejects when it never will */ ready
   /** @type {Set<NotebookPageLink>} */ links = new Set()
   /** @type {string} */ #name = ''
@@ -203,11 +197,6 @@ class NotebookPageLink {
     return !!connection && connection.provider.canTranscribe()
   }
 
-  transcribe() {
-    const connection = this.#bound()
-    if (connection && this.#pageId !== null) connection.provider.requestRetry(this.#pageId)
-  }
-
   /** @returns {NotebookConnection|null} the connection answering; null before bind and once ended */
   #bound() { return this.#connection && !this.#ended ? this.#connection : null }
 
@@ -296,7 +285,7 @@ class NotebookPageLink {
   /** @returns {Promise<boolean>} */
   noteSyncing() {
     const provider = this.#answering()
-    return provider ? provider.noteSyncing() : Promise.reject(new Error('the page cannot be answered'))
+    return provider ? provider.noteSyncing() : Promise.resolve(false)
   }
 
   /** @param {string} pageId @param {string} key @param {string} drawing */
@@ -314,9 +303,10 @@ class NotebookPageLink {
 
 export class InkConnections {
   /** The kind word a notebook's follower model is opened with. */
-  static NOTEBOOK_KIND = 'digital-note'
+  static NOTEBOOK_KIND = ContainerKind.NotebookKind
 
   /** @type {import('./document-service.js').DocumentService} */ #documents
+  /** @type {import('./ink-provider-adapter.js').InkServices} */ #services
   /** @type {import('./container-model-feed.js').ContainerModelFeed} */ #feed
   /** @type {AddressResolver} */ #addresses
   /** @type {Map<string, NotebookConnection>} the connections links are on, by notebook */ #connections = new Map()
@@ -327,9 +317,10 @@ export class InkConnections {
    * @param {import('./container-model-feed.js').ContainerModelFeed} feed the workspace's
    *   follower models, one per open container
    * @param {AddressResolver} addresses
+   * @param {import('./ink-provider-adapter.js').InkServices} services the bound services a notebook opened here is reached through
    */
-  constructor(documents, feed, addresses) {
-    if (!documents || typeof documents.open !== 'function' || typeof documents.close !== 'function' || typeof documents.load !== 'function') {
+  constructor(documents, feed, addresses, services) {
+    if (!documents || typeof documents.load !== 'function') {
       throw new ContractViolation('InkConnections: construct over the DocumentService')
     }
     if (!feed || typeof feed.open !== 'function' || typeof feed.close !== 'function') {
@@ -337,6 +328,7 @@ export class InkConnections {
     }
     if (!addresses || typeof addresses.resolve !== 'function') throw new ContractViolation('InkConnections: construct with an address resolver')
     this.#documents = documents
+    this.#services = services
     this.#feed = feed
     this.#addresses = addresses
   }
@@ -359,7 +351,7 @@ export class InkConnections {
     }
     this.#addresses.resolve(origin).then((target) => {
       if (link.ended) return
-      if (!target || !target.found || !target.uuid || !target.blockId) {
+      if (!target || !target.uuid || !target.blockId) {
         link.lose()
         return
       }
@@ -370,8 +362,8 @@ export class InkConnections {
 
   /**
    * A notebook is mounted in a tab: its pages are answered over its mount's
-   * provider and channel from now on. A connection opened here to the notebook
-   * becomes the mount's, whose channel has taken its place. A provider that is
+   * provider from now on. A connection opened here to the notebook becomes the
+   * mount's, whose model has taken its place. A provider that is
    * no ink provider is ignored.
    * @param {any} provider the mount's provider
    */
@@ -384,7 +376,7 @@ export class InkConnections {
   }
 
   /**
-   * The mount of `provider` is closing, and its channel with it: every link
+   * The mount of `provider` is closing, and its model with it: every link
    * answered over it is lost.
    * @param {any} provider
    */
@@ -405,6 +397,12 @@ export class InkConnections {
   deleted(uuid) {
     const connection = this.#connections.get(uuid)
     if (connection) this.#end(connection)
+  }
+
+  /** Every link is lost and every connection closed, mounted or opened here: nothing follows a notebook from now. */
+  stop() {
+    for (const connection of [...this.#connections.values()]) this.#end(connection)
+    this.#mounted.clear()
   }
 
   /** @param {any} provider @returns {boolean} whether it answers a notebook's pages and feed */
@@ -444,14 +442,13 @@ export class InkConnections {
   }
 
   /**
-   * Opens a connection to the notebook `uuid`: its follower model, its channel,
-   * and its load, which the connection is ready on.
+   * Opens a connection to the notebook `uuid`: its follower model and its load,
+   * which the connection is ready on.
    * @param {string} uuid @returns {NotebookConnection}
    */
   #open(uuid) {
     const model = this.#feed.open(uuid, InkConnections.NOTEBOOK_KIND)
-    const provider = /** @type {InkContainerProvider} */ (/** @type {unknown} */ (new InkProviderAdapter(model, this.#documents)))
-    this.#documents.open(uuid, { onMessage: () => {} })
+    const provider = /** @type {InkContainerProvider} */ (/** @type {unknown} */ (new InkProviderAdapter(model, this.#documents, this.#services)))
     const connection = new NotebookConnection(uuid, provider, true, this.#documents.load(uuid).then(() => {}))
     connection.ready.catch((err) => {
       console.warn('[ink] the notebook of a page could not be reached', uuid, err)
@@ -496,14 +493,13 @@ export class InkConnections {
     for (const link of links) link.lose()
   }
 
-  /** Forgets `connection`, which stops following its notebook, closing its channel and model when they were opened here.
+  /** Forgets `connection`, which stops following its notebook, closing its model when it was opened here.
    *  @param {NotebookConnection} connection */
   #close(connection) {
     if (this.#connections.get(connection.uuid) === connection) this.#connections.delete(connection.uuid)
     connection.unfollow()
     if (!connection.owned) return
     connection.owned = false
-    this.#documents.close(connection.uuid)
     this.#feed.close(connection.uuid)
   }
 }

@@ -27,10 +27,12 @@
 
 import { InMemoryContainerProvider } from '../container/in-memory-container-provider.js'
 import { ComposerEditor } from '../lens/document-editor/composer/composer-editor.js'
-import { EditorMode } from '../lens/document-editor/editor-mode.js'
+import { EditorMode } from '../generated/bindings/sieve/sieve/domain/models.js'
 import { QuestionList } from '../renderers/question-list.js'
 import { Ident } from '../ident/ident.js'
 import { PanelPlacement } from './trigger-host.js'
+import { INERT_LENS_HOST, EditorCall } from '../contract/lens-host.js'
+import { OpType } from '../generated/bindings/sieve/sieve/block/models.js'
 
 /**
  * A fenced code block, written on its own: the whole of a draft block, opening
@@ -48,6 +50,9 @@ const WHOLE_FENCE = /^```([^\s`]*)[ \t]*\r?\n([\s\S]*?)\r?\n?```$/
  * @property {object|null} [mentionService]  the `@` typeahead's peer
  * @property {object|null} [macroCatalog]    what the `{` picker offers
  * @property {object|null} [commandService]  the `/` picker's peer
+ * @property {import('../contract/lens-host.js').LensHost|null} [lensHost]  the host's own verbs and redraw signal;
+ *   a draft's lens is handed it with the draft's own editor in place of the host's, since a draft is no
+ *   container Go holds
  */
 
 /**
@@ -150,7 +155,21 @@ export class ComposerMount {
    */
   constructor(el, deps = {}) {
     this.#el = el || null
-    this.#deps = deps || {}
+    const given = deps || {}
+    this.#deps = Object.assign({}, given)
+  }
+
+  /**
+   * The LensHost the lens of `draft` is handed: `host`, the inert host when
+   * there is none, with the draft's own editor (InMemoryContainerProvider.editor)
+   * as its editor.
+   * @param {import('../contract/lens-host.js').LensHost|null|undefined} host
+   * @param {InMemoryContainerProvider} draft
+   * @returns {import('../contract/lens-host.js').LensHost}
+   */
+  static #draftHost(host, draft) {
+    const h = host || INERT_LENS_HOST
+    return Object.freeze({ desktop: h.desktop, editor: /** @type {any} */ (draft.editor), tabs: h.tabs, look: h.look, ask: h.ask, help: h.help })
   }
 
   /** @returns {ComposerEditor|null} the live lens, or null before the first open */
@@ -223,8 +242,10 @@ export class ComposerMount {
     if (!this.#el) return null
     // The picker is the panel's: pinned above its top edge at its full width,
     // not hung off a caret that sits at the bottom of the screen.
+    const draft = this.#placeNow().draft
     const editor = new ComposerEditor(Ident.mint(), Object.assign({}, this.#deps, {
-      provider: this.#placeNow().draft,
+      provider: draft,
+      lensHost: ComposerMount.#draftHost(this.#deps.lensHost, draft),
       triggerPlacement: new PanelPlacement(),
       recall: (/** @type {-1|1} */ step) => this.#recall(step),
       draftPaste: this.#draftPaste,
@@ -236,7 +257,7 @@ export class ComposerMount {
       editor.onClearRequest(() => this.#notify(this.#clearListeners)),
       editor.onEvent((e) => { if (e.type === 'doc-changed') this.#notify(this.#changeListeners) }),
     ]
-    editor.presentSurface(EditorMode.WYSIWYG, this.#el, null)
+    editor.presentSurface(EditorMode.ModeWysiwyg, this.#el, null)
     this.#editor = editor
     return editor
   }
@@ -393,7 +414,9 @@ export class ComposerMount {
     let anchor = this.#anchorFor(draft, caret)
     for (const element of elements) {
       const id = Ident.mint()
-      draft.requestAddBlock(element.kind, Object.assign({}, element.attrs, { id: id }), anchor)
+      EditorCall.settle(draft.editor.ApplyOp(draft.getUuid(), Object.assign({
+        type: OpType.OpCreateBlock, blockId: id, kind: element.kind, attrs: Object.assign({}, element.attrs, { id: id }),
+      }, EditorCall.anchor(anchor))), 'insert of a ' + element.kind)
       if (anchor !== undefined) anchor = id
     }
     if (elements.length) this.#notify(this.#changeListeners)

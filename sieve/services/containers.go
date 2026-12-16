@@ -8,70 +8,68 @@ import (
 )
 
 // Containers answers which container a uuid names, whatever its kind: it reads
-// the storable once and opens it through the service that owns its type. It
-// writes nothing; each container is written by its own service. It tells its
-// ContainerEvents what a write made behind the app's back is (Changed).
+// the storable once and opens it through the ContainerService that owns its
+// store type (ContainerService.OpenStored). It
+// writes nothing, and knows nothing of whether a container is open. A change
+// the store reads off the disk it hands to the service that owns the container
+// (Changed).
 type Containers struct {
-	store     store.Store
-	documents *DocumentService
-	chats     *ChatService
-	notebooks *NotebookService
-	events    ContainerEvents
+	store  store.Store
+	owners map[string]ContainerService
 }
 
-// NewContainers builds the answer over st and the services that own each kind
-// of container st holds.
-func NewContainers(st store.Store, documents *DocumentService, chats *ChatService, notebooks *NotebookService) *Containers {
-	return &Containers{store: st, documents: documents, chats: chats, notebooks: notebooks, events: silentEvents{}}
+// NewContainers builds the answer over st and owners, the service that owns
+// each kind of container st holds keyed by its store type (store.TypeDocument,
+// store.TypeChat, store.TypeNotebook). A storable of a type owners does not
+// name is no container.
+func NewContainers(st store.Store, owners map[string]ContainerService) *Containers {
+	return &Containers{store: st, owners: owners}
 }
 
-// SetEvents registers who hears what Changed reads; nil hears nothing. It must
-// be called before the service is shared: the field is read without a lock.
-func (c *Containers) SetEvents(events ContainerEvents) {
-	if events == nil {
-		events = silentEvents{}
-	}
-	c.events = events
-}
-
-// Changed tells the events what each of changes, read off the disk by the
-// store, is to the container it names: content written is its saved state
-// changed; .meta written, or the container moved, is its .meta changed; a
-// container the store did not hold is its .meta changed, created; one gone is
-// deleted. A change to a folder or to a container's assets, or naming no
-// container, is not a container's write and is told nothing.
+// Changed hands each of changes, read off the disk by the store, to the service
+// that owns the container it names (ContainerService.StoreChanged), with that
+// container as the store holds it now; one gone is handed over by the type it
+// was. A change to a folder or to a container's assets, one naming no container,
+// and one whose container does not open are handed to nobody.
 func (c *Containers) Changed(changes []store.Change) {
 	for _, change := range changes {
 		switch change.Part {
 		case store.ChangedContent, store.ChangedMeta, store.ChangedCreated:
-			if _, kind := c.stored(change.UUID); kind != "" {
-				what := domain.ChangeMeta
-				if change.Part == store.ChangedContent {
-					what = domain.ChangeState
-				}
-				c.events.ContainerUpdated(change.UUID, what, change.Part == store.ChangedCreated)
+			ms, err := c.stored(change.UUID)
+			if err != nil {
+				continue
 			}
+			owner, ok := c.owners[ms.Type()]
+			if !ok {
+				continue
+			}
+			container, err := owner.OpenStored(ms)
+			if err != nil {
+				continue
+			}
+			owner.StoreChanged(change, container)
 		case store.ChangedRemoved:
-			if change.Was != nil {
-				if kind := (storedContainer{}).kind(change.Was); kind != "" {
-					c.events.ContainerDeleted(change.UUID, kind)
-				}
+			if change.Was == nil {
+				continue
+			}
+			if owner, ok := c.owners[change.Was.Type()]; ok {
+				owner.StoreChanged(change, nil)
 			}
 		}
 	}
 }
 
-// stored is the storable uuid names and its kind; "" when it names no container.
-func (c *Containers) stored(uuid string) (store.MetaStorable, domain.ContainerKind) {
+// stored is the storable uuid names, when it is one with a .meta.
+func (c *Containers) stored(uuid string) (store.MetaStorable, error) {
 	storable, err := c.store.LoadByUUID(uuid)
 	if err != nil {
-		return nil, ""
+		return nil, fmt.Errorf("%w: %s: %v", domain.ErrNotContainer, uuid, err)
 	}
 	ms, ok := storable.(store.MetaStorable)
 	if !ok {
-		return nil, ""
+		return nil, fmt.Errorf("%w: %s", domain.ErrNotContainer, uuid)
 	}
-	return ms, storedContainer{}.kind(ms)
+	return ms, nil
 }
 
 // Load returns the container uuid names: a document (domain.Document), a chat
@@ -80,30 +78,15 @@ func (c *Containers) stored(uuid string) (store.MetaStorable, domain.ContainerKi
 // never reads as a missing one; a document's body is parsed only when its Blocks
 // are asked for.
 func (c *Containers) Load(uuid string) (domain.Container, error) {
-	storable, err := c.store.LoadByUUID(uuid)
+	ms, err := c.stored(uuid)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", domain.ErrNotContainer, uuid, err)
+		return nil, err
 	}
-	ms, ok := storable.(store.MetaStorable)
-	switch {
-	case !ok:
-		return nil, fmt.Errorf("%w: %s", domain.ErrNotContainer, uuid)
-	case ms.Type() == store.TypeDocument:
-		return c.documents.open(ms)
-	case ms.Type() == store.TypeChat:
-		chat, err := c.chats.open(ms)
-		if err != nil {
-			return nil, err
-		}
-		return chat, nil
-	case ms.Type() == store.TypeNotebook:
-		nb, err := c.notebooks.open(ms)
-		if err != nil {
-			return nil, err
-		}
-		return nb, nil
+	owner, ok := c.owners[ms.Type()]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s is a %s", domain.ErrNotContainer, uuid, ms.Type())
 	}
-	return nil, fmt.Errorf("%w: %s is a %s", domain.ErrNotContainer, uuid, ms.Type())
+	return owner.OpenStored(ms)
 }
 
 // RefreshTabs is tabs, each tab that shows a stored container

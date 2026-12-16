@@ -17,82 +17,81 @@ import (
 	"sieve/sieve/ink"
 	"sieve/sieve/ink/radio"
 	"sieve/sieve/mcp"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
+	"sieve/watcher"
+	"sync"
 	"time"
 )
 
+// ServiceProvider is the services of one open library, wired: it is built over the library
+// (Wiring.NewServiceProvider), started once (Start) and closed once (Close), and never built
+// again over another. Its Lifecycle services run between Start and Close.
 type ServiceProvider struct {
+	// Library is the open library the provider is built over.
+	Library services.Library
+	// Events is where the library's services publish what happened, and Go hears
+	// it, before it is sent to the page (Wiring.Page).
+	Events domain.EventBus
+	// Registry is the processor of each block kind, built over the provider's services: everything
+	// of the provider that reads a block reads it through this.
+	Registry    *block.Registry
 	Store       store.Store
-	Library     services.LibraryService
 	Documents   *services.DocumentService
-	Notebooks   *services.NotebookService
+	Notebooks   notebook.NotebookService
 	Chats       *services.ChatService
 	Containers  *services.Containers // which container a uuid names, whatever its kind
 	Nodes       *editor.Router
 	Search      domain.SearchService // what every consumer that finds things is handed: the Router, as the port
 	Assets      *services.AssetService
-	State       *services.StateService
+	State       services.StateService
 	Prompts     *ai.PromptService
 	AI          *ai.AIService
-	Editor      *editor.EditorService
+	Editor      editor.EditorService
+	Workspace   editor.WorkspaceService
 	Inspection  *editor.InspectionEngine
 	Spell       *editor.SpellInspector
 	Find        *editor.FindInspector
 	Jobs        *services.JobTracker
-	Engine      *services.JobEngine
+	Engine      services.JobEngine
 	Commands    *command.Registry
 	LinkPreview *services.LinkPreviewService
 	Plantuml    *services.PlantumlService
 	MCP         *mcp.Server
-	Ink         *ink.InkService
-	// ContainerEvents hears every write to a stored container, from the service
-	// that writes it. It is set by the composition root before Init, because the
-	// push side lives above this package; Init registers it on every container's
-	// service.
-	ContainerEvents services.ContainerEvents
-	// InkInvalidator hears every change Settings → Ink shows that no notebook's write says. Set by
-	// the composition root before Init, for the reason ContainerEvents is.
-	InkInvalidator ink.Invalidator
-	// InkDrawer draws a note's page as a PNG. Set by the composition root before Init, for the
-	// reason ContainerEvents is; nil is nothing that can draw.
-	InkDrawer ink.PageDrawer
-	// InkLogs keeps the log of each synced note's page.
-	InkLogs *ink.PageLogs
-	// InkImages keeps the images of synced notes' pages.
-	InkImages *ink.PageImages
-	// InkTranscripts keeps the transcripts of synced notes' pages.
-	InkTranscripts *ink.PageTranscripts
-	// InkNamer names the synced notes.
-	InkNamer *ink.NoteNamer
 	// ChatNamer names the chats.
 	ChatNamer *editor.ChatNamer
+	// Watcher tells what changes on the library's disk.
+	Watcher *watcher.NotesWatcher
+
+	// lifecycles are the services Start starts, in order; started counts those started.
+	lifecycles []domain.Lifecycle
+	started    int
+	closeOnce  sync.Once
 }
 
-// Container is the container uuid names in the library open now
-// (services.Containers.Load); domain.ErrNotContainer while no library is open.
-func (s *ServiceProvider) Container(uuid string) (domain.Container, error) {
-	containers := s.Containers
-	if containers == nil {
-		return nil, fmt.Errorf("%w: %s: no library is open", domain.ErrNotContainer, uuid)
-	}
-	return containers.Load(uuid)
+// Wiring is what a ServiceProvider is built with from outside its library: the collaborators that
+// outlive every library a run opens. Its fields are set before the first provider is built.
+type Wiring struct {
+	// Jobs is the run's job tracker.
+	Jobs *services.JobTracker
+	// Page is sent every event a library's services publish that has a name, once Go has heard it
+	// (ServiceProvider.Events); nil is sent nothing.
+	Page domain.EventPublisher
+	// Drawer draws a note's page as a PNG; nil is nothing that can draw.
+	Drawer notebook.PageDrawer
+	// Themes is the built-in themes.
+	Themes fs.FS
+	// MCPOrigin is the origin the AI CLI reaches Sieve's MCP on, its loopback listener; "" when
+	// there is none.
+	MCPOrigin string
 }
 
-// OwesSave reports whether the session holding container uuid open has content
-// no save has written (editor.EditorService.OwesSave); false while no library
-// is open.
-func (s *ServiceProvider) OwesSave(uuid string) bool {
-	return s.Editor != nil && s.Editor.OwesSave(uuid)
-}
-
-// Owing is the uuid of every open container a save is owed
-// (editor.EditorService.Owing).
-func (s *ServiceProvider) Owing() []string {
-	if s.Editor == nil {
-		return nil
-	}
-	return s.Editor.Owing()
+// ProviderFactory builds the provider of an open library. Wiring is the one implementation.
+type ProviderFactory interface {
+	// NewServiceProvider builds the services of lib, which must be open, wired and not started.
+	// lib stays open whether or not it succeeds.
+	NewServiceProvider(lib services.Library) (*ServiceProvider, error)
 }
 
 // InkRadio is the radio Ink dials: the TCP companion at settings.TCP when one is set, otherwise
@@ -104,26 +103,47 @@ func (s *ServiceProvider) InkRadio(settings domain.InkSettings) radio.Radio {
 	return radio.NewBluetooth()
 }
 
+// InkChanged publishes the ink topic gone stale (domain.TopicInk): the ink link's state, its
+// session's numbers, what a companion offers, or whether the radio is supported changed. It is how
+// the provider hears its InkService (ink.Listener).
+func (s *ServiceProvider) InkChanged() {
+	s.Events.Publish(domain.Invalidation{Topic: domain.TopicInk})
+}
+
+// LibraryChanged publishes what of changes, read off the disk by the store, is no container's
+// write: a folder changed puts the folders topic stale, a container's assets changed the assets
+// topic, each published once.
+func (s *ServiceProvider) LibraryChanged(changes []store.Change) {
+	topics := map[store.ChangedPart]domain.Topic{store.ChangedFolder: domain.TopicFolders, store.ChangedAsset: domain.TopicAssets}
+	told := map[domain.Topic]bool{}
+	for _, change := range changes {
+		if topic, ok := topics[change.Part]; ok && !told[topic] {
+			told[topic] = true
+			s.Events.Publish(domain.Invalidation{Topic: topic})
+		}
+	}
+}
+
 // RegisterNodeSources registers with the Router, in offer order, every source it federates: the
 // documents, the chats, the notebooks and the Live view. Registering a source is the one line that
 // makes a container kind addressable and found. The documents come first so that a document's
 // address is read from the store once.
 func (s *ServiceProvider) RegisterNodeSources() {
-	s.Nodes.Register(editor.NewNotesSource(s.Documents))
-	s.Nodes.Register(editor.NewChatSource(s.Chats))
-	s.Nodes.Register(ink.NewNotebooks(s.Ink))
-	s.Nodes.Register(s.Ink.LiveView())
+	s.Nodes.Register(editor.NewNotesSource(s.Documents, s.Registry))
+	s.Nodes.Register(editor.NewChatSource(s.Chats, s.Registry))
+	s.Nodes.Register(s.Notebooks.Source())
+	s.Nodes.Register(s.Notebooks.LiveView())
 }
 
 // RegisterInspectors admits every text-service producer to the inspection
-// engine, under the channel that controls it: spelling has one answer for the
-// whole app and is switched from the workspace wire, find belongs to the dialog
-// that is asking and is switched from that document's own channel.
+// engine, under the scope that controls it: spelling has one answer for the
+// whole app and is switched for the workspace, find belongs to the dialog that
+// is asking and is switched for that document.
 //
 // It is the ONE registration site, so a harness that stands the engine up
-// without Init still gets exactly the producers the app has — and the wire's
+// without NewServiceProvider still gets exactly the producers the app has — and the wire's
 // published feature vocabulary is checkable against the producers that exist,
-// since a word nothing here registers is a switch that refuses every frame.
+// since a word nothing here registers is a switch that refuses every call.
 //
 // Requires Inspection and Editor; the dictionary comes in because parsing one
 // is expensive enough that a caller decides when it happens.
@@ -151,27 +171,8 @@ func (s *ServiceProvider) BlockServices() block.BlockServices {
 	}
 }
 
-// ContainerNamers returns the namer registered for each container node kind.
-func (s *ServiceProvider) ContainerNamers() map[domain.ContainerKind]domain.ContainerNamer {
-	if s == nil {
-		return nil
-	}
-	namers := map[domain.ContainerKind]domain.ContainerNamer{}
-	if s.Editor != nil {
-		namers[domain.KindNote] = s.Editor
-		namers[domain.KindBuffer] = s.Editor
-	}
-	if s.ChatNamer != nil {
-		namers[domain.ChatKind] = s.ChatNamer
-	}
-	if s.InkNamer != nil {
-		namers[ink.KindDigitalNote] = s.InkNamer
-	}
-	return namers
-}
-
 // CommandSet returns every slash command the app registers, in registration
-// order. It is the ONE list: Init registers what this returns, and the protocol
+// order. It is the ONE list: NewServiceProvider registers what this returns, and the protocol
 // generator enumerates the same call to publish the verbs — so a command added
 // here reaches the app and the generated artifacts together, or neither. A
 // command registered anywhere else exists on the wire and in no document.
@@ -183,10 +184,13 @@ func (s *ServiceProvider) ContainerNamers() map[domain.ContainerKind]domain.Cont
 // never calls.
 func (s *ServiceProvider) CommandSet() []command.Command {
 	var nodes domain.NodeResolver
+	var namer domain.ContainerNamer
 	if s != nil {
 		nodes = s.Nodes
+		if s.Workspace != nil {
+			namer = s.Workspace
+		}
 	}
-	namers := s.ContainerNamers()
 	return []command.Command{
 		ai.NewBtwCommand(s.AI, nodes),
 		command.NewNowCommand(),
@@ -195,7 +199,7 @@ func (s *ServiceProvider) CommandSet() []command.Command {
 		// The sweeper lives in editor/ because only that package sees both the block
 		// codec and the document service; command/ cannot import block/ at all.
 		command.NewMigrateIDsCommand(
-			editor.NewIdentitySweeper(s.Documents, block.NewDocumentCodec(block.GlobalRegistry()))),
+			editor.NewIdentitySweeper(s.Documents, s.Registry)),
 		command.NewHashCommand(nodes),
 		command.NewBase64Command(nodes),
 		command.NewEnvCommand(),
@@ -206,7 +210,7 @@ func (s *ServiceProvider) CommandSet() []command.Command {
 		// the reason the sweeper goes in as IdentitySweeper: command/ cannot import
 		// editor/, so the port is declared where it is driven and satisfied here.
 		command.NewFileCommand(s.Editor, s.Documents),
-		command.NewMetadataCommand(namers, nodes),
+		command.NewMetadataCommand(namer, nodes),
 		command.NewKeepAndFileCommand(s.Editor, s.Documents),
 	}
 }
@@ -215,172 +219,220 @@ func (s *ServiceProvider) CommandSet() []command.Command {
 // declare. Lives at the composition root — the only place that knows both the
 // ports and the concretes.
 var (
-	_ block.DocumentsPort              = (*services.DocumentService)(nil)
-	_ block.AssetsPort                 = (*services.AssetService)(nil)
-	_ block.StatePort                  = (*services.StateService)(nil)
-	_ block.LinkPreviewPort            = (*services.LinkPreviewService)(nil)
-	_ block.PlantumlPort               = (*services.PlantumlService)(nil)
-	_ services.DocumentFormat          = (*block.DocumentCodec)(nil)
-	_ services.ChatFormat              = (*block.ChatCodec)(nil)
-	_ services.NotebookFormat          = (*block.NotebookCodec)(nil)
-	_ services.ContainerChangeListener = (*editor.EditorService)(nil)
-	_ editor.NodeSource                = (*ink.LiveView)(nil)
-	_ editor.NodeSource                = (*ink.Notebooks)(nil)
-	_ domain.NodeResolver              = (*editor.Router)(nil)
-	_ domain.SearchService             = (*editor.Router)(nil)
-	_ domain.ContainerNamer            = (*editor.ChatNamer)(nil)
-	_ domain.ContainerNamer            = (*ink.NoteNamer)(nil)
-	_ domain.ContainerNamer            = (*editor.EditorService)(nil)
-	_ command.DocumentFiler            = (*editor.EditorService)(nil)
-	_ ai.MCPEndpoint                   = (*mcp.Server)(nil)
-	_ mcp.AnswerVocabulary             = block.Registry{}
-	_ mcp.AnswerWriter                 = (*editor.EditorService)(nil)
-	_ mcp.AnswerWriter                 = (*command.Registry)(nil)
-	_ ink.NoteDescriber                = (*ai.AIService)(nil)
-	_ editor.ChatDescriber             = (*ai.AIService)(nil)
-	_ ink.PageTranscriber              = (*ai.AIService)(nil)
-	_ ink.DiagramDrawer                = (*services.PlantumlService)(nil)
+	_ block.DocumentsPort      = (*services.DocumentService)(nil)
+	_ block.AssetsPort         = (*services.AssetService)(nil)
+	_ block.StatePort          = services.StateService(nil)
+	_ block.LinkPreviewPort    = (*services.LinkPreviewService)(nil)
+	_ block.PlantumlPort       = (*services.PlantumlService)(nil)
+	_ services.DocumentFormat  = (*block.DocumentCodec)(nil)
+	_ services.ChatFormat      = (*block.ChatCodec)(nil)
+	_ editor.NodeSource        = (*notebook.LiveView)(nil)
+	_ editor.NodeSource        = (*notebook.Notebooks)(nil)
+	_ domain.NodeResolver      = (*editor.Router)(nil)
+	_ domain.SearchService     = (*editor.Router)(nil)
+	_ domain.ContainerNamer    = (*editor.ChatNamer)(nil)
+	_ domain.ContainerNamer    = (*notebook.NoteNamer)(nil)
+	_ ai.MCPEndpoint           = (*mcp.Server)(nil)
+	_ mcp.AnswerVocabulary     = (*block.Registry)(nil)
+	_ mcp.AnswerWriter         = editor.EditorService(nil)
+	_ mcp.AnswerWriter         = (*command.Registry)(nil)
+	_ notebook.NoteDescriber   = (*ai.AIService)(nil)
+	_ editor.ChatDescriber     = (*ai.AIService)(nil)
+	_ notebook.PageTranscriber = (*ai.AIService)(nil)
+	_ notebook.DiagramDrawer   = (*services.PlantumlService)(nil)
+	_ domain.Lifecycle         = services.JobEngine(nil)
+	_ domain.Lifecycle         = (*editor.ChatNamer)(nil)
+	_ domain.Lifecycle         = (*watcher.NotesWatcher)(nil)
+	_ ProviderFactory          = (*Wiring)(nil)
+	_ ink.Listener             = (*ServiceProvider)(nil)
 )
 
-func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.FS) {
-	// The engine built over the store being left ends before its services are
-	// replaced: a job it is running finishes against them, one not yet begun is
-	// settled unrun, and its workers exit.
-	if s.Engine != nil {
-		s.Engine.Stop()
+func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, error) {
+	st := lib.Store()
+	if st == nil {
+		return nil, fmt.Errorf("sieve: the library %s is not open", lib.Ref)
 	}
-	s.Store = store
+	storePath := lib.Ref
+	s := &ServiceProvider{Library: lib, Registry: block.NewRegistry(), Store: st, Jobs: w.Jobs,
+		Events: services.NewEventBus(w.Page)}
 	var err error
 
-	s.Documents, err = services.NewDocumentService(store, block.NewDocumentCodec(block.GlobalRegistry()))
+	s.Documents, err = services.NewDocumentService(st, block.NewDocumentCodec(s.Registry), s.Events)
 	if err != nil {
-		logger.Error("buffers init failed", "err", err)
-		return
+		return nil, fmt.Errorf("sieve: documents: %w", err)
 	}
-	s.Notebooks, err = services.NewNotebookService(store, block.NewNotebookCodec())
+	s.State, err = services.NewStateService(st, storePath, w.Themes, s.Events)
 	if err != nil {
-		logger.Error("notebooks init failed", "err", err)
-		return
+		return nil, fmt.Errorf("sieve: state: %w", err)
 	}
-	if migrated := s.Notebooks.MigrateStored(); migrated > 0 {
-		logger.Info("notebooks: migrated to the shape they are read in", "notebooks", migrated)
-	}
-	s.Chats, err = services.NewChatService(store, block.NewChatCodec(block.GlobalRegistry()))
+	settings := s.State.LoadSettings()
+	logger.SetDebug(settings.Debug)
+	s.Chats, err = services.NewChatService(st, block.NewChatCodec(s.Registry), s.Events)
 	if err != nil {
-		logger.Error("chats init failed", "err", err)
-		return
+		return nil, fmt.Errorf("sieve: chats: %w", err)
 	}
-	s.Containers = services.NewContainers(store, s.Documents, s.Chats, s.Notebooks)
-	s.Documents.SetEvents(s.ContainerEvents)
-	s.Chats.SetEvents(s.ContainerEvents)
-	s.Notebooks.SetEvents(s.ContainerEvents)
-	s.Containers.SetEvents(s.ContainerEvents)
 	// The Router: address → NodeDescriptor, and the one search. MCP get_by_uri
-	// reaches through this same Router. Its sources are registered once the ink
-	// service exists (RegisterNodeSources).
+	// reaches through this same Router. Its sources are registered once the
+	// notebook service exists (RegisterNodeSources).
 	s.Nodes = editor.NewRouter()
 	s.Search = s.Nodes
-	s.Assets = services.NewAssetService(store, storePath)
-	s.State, err = services.NewStateService(store, storePath, themesFS)
+	s.Assets = services.NewAssetService(st, storePath)
+	s.Prompts, err = ai.NewPromptService(st)
 	if err != nil {
-		logger.Error("state init failed", "err", err)
-		return
-	}
-	s.Prompts, err = ai.NewPromptService(store)
-	if err != nil {
-		logger.Error("prompts init failed", "err", err)
-		return
+		return nil, fmt.Errorf("sieve: prompts: %w", err)
 	}
 	s.AI = ai.NewAIService(s.State, s.Prompts, s.Documents, s.Nodes, storePath)
 	s.LinkPreview = services.NewLinkPreviewService()
 	// Internal Sieve MCP: the knowledge-base surface mounted at /mcp,
-	// injected into contained CLI calls. Its runtime URL (the localhost listener
-	// port) is set from main once the listener binds; the AI service pulls the
-	// URL + a per-call bearer token from it at profile-render time.
+	// injected into contained CLI calls at the loopback listener's origin; the
+	// AI service pulls the URL + a per-call bearer token from it at
+	// profile-render time.
 	//
 	// The Router goes in as mcp.NodeResolver and mcp.SearchService — the
 	// interfaces the MCP package declares for itself — so get_by_uri dereferences
 	// addresses through the same registry the @ picker offers them from, and
 	// search finds through the same search.
 	s.MCP = mcp.NewServer(s.Documents, s.Assets, s.Nodes, s.Search, s.LinkPreview)
+	if w.MCPOrigin != "" {
+		s.MCP.SetBaseURL(w.MCPOrigin)
+	}
 	s.AI.SetMCPEndpoint(s.MCP)
 	s.Commands = command.NewRegistry()
 	s.Plantuml = services.NewPlantumlService(s.State)
-	settings := s.State.LoadSettings()
 	s.MCP.SweepScratch(settings.LongestCLITimeout())
-	s.InkLogs = ink.NewPageLogs(s.Notebooks)
-	s.Ink = ink.NewInkService(s.State, s.Notebooks, ink.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")), s.InkLogs, s.Jobs, s.InkRadio(settings.Ink), s.InkInvalidator)
+	s.Engine = services.NewJobEngine(s.workerPools(settings), defaultWorkers, s.Jobs)
+	s.Notebooks, err = notebook.NewNotebookService(st, notebook.Wiring{
+		Format:      block.NewNotebookCodec(),
+		Registry:    s.Registry,
+		Ink:         ink.NewInkService(s.InkRadio(settings.Ink), s),
+		Settings:    s.State,
+		Jobs:        s.Jobs,
+		Staging:     notebook.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")),
+		Events:      s.Events,
+		Drawer:      w.Drawer,
+		Describer:   s.AI,
+		Engine:      s.Engine,
+		Transcriber: s.AI,
+		Diagrams:    s.Plantuml,
+		Assets:      s.Assets,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sieve: notebooks: %w", err)
+	}
+	if migrated := s.Notebooks.MigrateStored(); migrated > 0 {
+		logger.Info("notebooks: migrated to the shape they are read in", "notebooks", migrated)
+	}
+	s.Containers = services.NewContainers(st, map[string]services.ContainerService{
+		store.TypeDocument: s.Documents, store.TypeChat: s.Chats, store.TypeNotebook: s.Notebooks,
+	})
 	s.RegisterNodeSources()
-	s.InkImages = ink.NewPageImages(s.Ink, s.InkDrawer)
 	// A Live view's uuid is minted per run, so a tab of one saved by an earlier run names nothing.
-	if _, err := s.State.CloseTabs(func(t domain.Tab) bool { return t.ContainerKind() == ink.KindLive }); err != nil {
+	if _, err := s.State.CloseTabs(func(t domain.Tab) bool { return t.ContainerKind() == domain.KindLive }); err != nil {
 		logger.Error("sieve: could not close an earlier run's Live tabs", "err", err)
 	}
 	s.ApplyRetention(settings.MaxHistoryVersions)
 	autosave := time.Duration(settings.AutosaveDebounce) * time.Second
-	s.Editor = editor.NewEditorService(s.Documents, block.NewDocumentCodec(block.GlobalRegistry()), autosave)
-	s.Editor.SetServices(s.BlockServices())
-	s.Editor.SetChats(s.Chats)
-	s.Editor.SetNotebooks(s.Notebooks)
-	s.Editor.SetContainers(s.Containers)
-	s.Editor.SetNodes(s.Nodes)
-	s.Notebooks.SetChangeListener(s.Editor)
-	s.Ink.SetChangeListener(s.Editor)
-	// The OS clipboard, read outside the webview. On a cgo-off build this is the
-	// package's no-op half, so a native-clipboard paste answers "nothing" rather
-	// than failing.
-	s.Editor.SetNativeClipboard(clipboard.New())
-	s.Editor.SetPendingDrops(nativedrop.Default)
-	s.Editor.SetContainerEvents(s.ContainerEvents)
-	s.Editor.SetJobs(s.Jobs) // s.Jobs is the tracker main() builds and wires into the broadcast before startup — no hub exists
+	// The chat namer hears a chat's jobs end from the Editor. The Workspace names every container
+	// on demand: a document through the Editor, a chat and a notebook through their namers.
+	s.ChatNamer = editor.NewChatNamer(s.Chats, s.Registry, s.AI, s.Engine, s.Jobs, s.State, s.Events)
+	s.Editor = editor.NewEditorService(editor.EditorWiring{
+		Documents: s.Documents, State: s.State, Registry: s.Registry, Debounce: autosave,
+		Chats: s.Chats, Notebooks: s.Notebooks, Containers: s.Containers, Nodes: s.Nodes,
+		Services: s.BlockServices(), Jobs: s.Jobs, Engine: s.Engine, AI: s.AI, Tier: s.AI.Tier,
+		// The OS clipboard, read outside the webview. On a cgo-off build this is the package's
+		// no-op half, so a native-clipboard paste answers "nothing" rather than failing.
+		Clipboard: clipboard.New(), PendingDrops: nativedrop.Default, Events: s.Events,
+	})
+	s.Notebooks.SetNodeListener(s.Editor)
+	s.Notebooks.SetPageJobs(s.Editor)
 	// Inspection reads the open documents the Editor owns, so it is built with it
 	// and after it. The dictionary parse happens here, once.
-	s.Inspection = editor.NewInspectionEngine(s.Editor)
+	s.Inspection = editor.NewInspectionEngine(s.Editor, s.Events)
 	s.RegisterInspectors(services.NewSpellService(s.State))
-	// The persisted setting is applied through the SAME path a control frame
+	// The persisted setting is applied through the SAME path the page's switch
 	// takes, so a run that starts checking and a run that is switched on midway
 	// arrive at their state one way.
 	if err := s.Inspection.SetWorkspaceFeature(s.Spell.Feature(), settings.SpellcheckEnabled(), nil); err != nil {
 		logger.Error("sieve: could not apply the spellcheck setting", "err", err)
 	}
 	// The Editor observes the engine back so a live op enqueues a recheck the
-	// same way the open-time seed does — one drain path for both — and a focus
-	// change re-checks what the reader is now looking at.
+	// same way the open-time seed does — one drain path for both.
 	s.Editor.SetInspectionEngine(s.Inspection)
-	s.Editor.SetFocusListener(s.Inspection)
-	// Communal JobEngine + Editor wiring. Built HERE (not in newAPIHandler) because
-	// it needs settings (State) and the Editor, which only exist after Init.
-	s.Engine = services.NewJobEngine(s.workerPools(settings), defaultWorkers, s.Jobs)
-	s.Editor.SetEngine(s.Engine)
-	s.Editor.SetAI(s.AI)
-	s.Editor.SetTier(s.AI.Tier)
 	s.Commands.SetEngine(s.Engine)
-	s.InkNamer = ink.NewNoteNamer(s.Ink, s.InkImages, s.AI, s.Engine)
-	// The chat namer hears a chat's jobs end from the Editor; the chat service tells each name it
-	// keeps.
-	s.ChatNamer = editor.NewChatNamer(s.Chats, s.AI, s.Engine, s.Jobs, s.State)
-	s.Editor.SetChatAnsweredListener(s.ChatNamer)
-	s.InkTranscripts = ink.NewPageTranscripts(s.Ink, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Editor,
-		s.Assets)
-	s.InkNamer.OnSettled(s.InkTranscripts)
+	s.Workspace = editor.NewWorkspaceService(editor.WorkspaceWiring{
+		Editor: s.Editor, Documents: s.Documents, State: s.State, Chats: s.Chats, Notebooks: s.Notebooks,
+		Containers: s.Containers, Nodes: s.Nodes, Router: s.Nodes,
+		Spell: s.Spell, Inspection: s.Inspection, Commands: s.Commands, Events: s.Events,
+		Namers: map[domain.ContainerKind]domain.ContainerNamer{
+			domain.ChatKind: s.ChatNamer, domain.NotebookKind: s.Notebooks.Namer(),
+		},
+	})
 	for _, cmd := range s.CommandSet() {
 		s.Commands.Register(cmd)
 	}
 	svc := s.BlockServices()
-	block.RegisterProcessor(processors.NewDiagramProcessor(svc))
-	block.RegisterProcessor(processors.NewSmartImageProcessor(svc))
-	block.RegisterProcessor(processors.NewSmartCardProcessor(svc))
-	block.RegisterProcessor(processors.NewReferenceProcessor(svc))
-	block.RegisterProcessor(processors.NewWebClipBlockProcessor(svc))
-	block.RegisterProcessor(processors.NewLogProcessor(svc))
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(svc))
-	block.RegisterProcessor(ink.NewInkPageKind().TranscribedBy(s.InkTranscripts))
-
-	block.RegisterProcessor(processors.NewAIBlockProcessor(svc))
-	s.MCP.OpenAnswers(block.GlobalRegistry(), map[domain.AnswerHolder]mcp.AnswerWriter{
+	for _, p := range []block.BlockProcessor{
+		processors.NewProseProcessor(s.Registry),
+		processors.NewDiagramProcessor(svc),
+		processors.NewSmartImageProcessor(svc),
+		processors.NewSmartCardProcessor(svc),
+		processors.NewReferenceProcessor(svc, s.Registry),
+		processors.NewWebClipBlockProcessor(svc),
+		processors.NewLogProcessor(svc),
+		processors.NewCodeBlockProcessor(svc),
+		s.Notebooks.PageKind(),
+		processors.NewAIBlockProcessor(svc, s.Registry),
+	} {
+		s.Registry.Register(p)
+	}
+	s.MCP.OpenAnswers(s.Registry, map[domain.AnswerHolder]mcp.AnswerWriter{
 		domain.HeldInContainer: s.Editor,
 		domain.HeldByCommand:   s.Commands,
 	})
+	// What changed on disk, read by the store, is handed to the service that owns
+	// the container it names, which publishes it as it publishes its own writes,
+	// and the rest is published as the topics it puts stale (LibraryChanged).
+	s.Watcher = watcher.New(filepath.Join(storePath, "store"), func(paths []string) {
+		changes := st.Changes(paths)
+		logger.Debug("notes changed on disk", "paths", len(paths), "changes", len(changes))
+		s.Containers.Changed(changes)
+		s.LibraryChanged(changes)
+	})
+	s.lifecycles = []domain.Lifecycle{s.Engine, s.Editor, s.Workspace, s.Notebooks, s.ChatNamer, s.Watcher}
+	return s, nil
+}
+
+// Start starts the provider's Lifecycle services in order, then submits the notebooks' reconciles
+// (ReconcileNotebooks). When one fails to start, those started before it are stopped again, in
+// reverse, and its error is returned; Close still closes the library.
+func (s *ServiceProvider) Start() error {
+	for _, l := range s.lifecycles {
+		if err := l.Start(); err != nil {
+			s.stopStarted()
+			return fmt.Errorf("sieve: start %T: %w", l, err)
+		}
+		s.started++
+	}
+	s.ReconcileNotebooks()
+	return nil
+}
+
+// Close stops the provider's started Lifecycle services in reverse order, then closes its
+// library's store, so every call that reaches a service of the provider afterwards and would read
+// or write the library fails with filestore.ErrClosed. Only the first call does anything.
+func (s *ServiceProvider) Close() {
+	s.closeOnce.Do(func() {
+		s.stopStarted()
+		s.Library.Close()
+		logger.Info("library closed", "root", s.Library.Ref)
+	})
+}
+
+// stopStarted stops every started Lifecycle service, the last started first.
+func (s *ServiceProvider) stopStarted() {
+	for ; s.started > 0; s.started-- {
+		s.lifecycles[s.started-1].Stop()
+	}
 }
 
 // defaultWorkers is the size of the pool of a job category workerPools does not size.
@@ -391,9 +443,9 @@ const defaultWorkers = 4
 // from running beside each other.
 func (s *ServiceProvider) workerPools(settings domain.Settings) map[string]int {
 	sizes := map[string]int{
-		block.CategoryAI:         3,
-		command.Category:         2,
-		ink.ReconcileJobCategory: 1,
+		block.CategoryAI:              3,
+		command.Category:              2,
+		notebook.ReconcileJobCategory: 1,
 	}
 	for k, v := range settings.WorkerPools {
 		sizes[k] = v
@@ -402,17 +454,18 @@ func (s *ServiceProvider) workerPools(settings domain.Settings) map[string]int {
 }
 
 // ReconcileNotebooks submits the jobs that bring every notebook of the library open now up to what
-// is stored: its page logs' (ink.PageLogs.ReconcileJob), then its transcripts'
-// (ink.PageTranscripts.ReconcileJob), one after the other.
+// is stored: its page logs' (notebook.PageLogs.ReconcileJob), then its transcripts'
+// (notebook.PageTranscripts.ReconcileJob), one after the other.
 func (s *ServiceProvider) ReconcileNotebooks() {
 	if s.Engine == nil {
 		return
 	}
-	if s.InkLogs != nil {
-		s.Engine.Submit(s.InkLogs.ReconcileJob())
+	if s.Notebooks == nil {
+		return
 	}
-	if s.InkTranscripts != nil {
-		s.Engine.Submit(s.InkTranscripts.ReconcileJob())
+	s.Engine.Submit(s.Notebooks.ReconcileJob())
+	if transcripts := s.Notebooks.Transcripts(); transcripts != nil {
+		s.Engine.Submit(transcripts.ReconcileJob())
 	}
 }
 
@@ -432,32 +485,6 @@ func (s *ServiceProvider) UpdateSettings(edit func(*domain.Settings)) (domain.Se
 		s.Editor.UpdateOpenJobs()
 	}
 	return settings, nil
-}
-
-// FillEmptySession gives a session left with no tabs a fresh buffer as its one,
-// active tab, and answers the session as stored. The buffer is made before the
-// session is changed, so a session that gained a tab meanwhile is left as it is
-// and the buffer is not opened.
-func (s *ServiceProvider) FillEmptySession() (domain.Session, error) {
-	note, err := s.Documents.New()
-	if err != nil {
-		return domain.Session{}, err
-	}
-	tab := domain.Tab{
-		ID:          note.UUID(),
-		Kind:        string(note.Kind()),
-		Mode:        "wysiwyg",
-		DisplayName: note.Meta().DisplayName(),
-		Status:      "unfiled",
-	}
-	now := time.Now()
-	return s.State.UpdateSession(func(session *domain.Session) {
-		if len(session.Tabs) > 0 {
-			return
-		}
-		session.Tabs = []domain.Tab{tab}
-		session.Activate(0, now)
-	})
 }
 
 // ApplyRetention pushes the history-retention limit into the concrete store so

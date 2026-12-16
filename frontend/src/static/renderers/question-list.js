@@ -42,7 +42,7 @@ import { ReferenceRenderer } from './reference-renderer.js'
 
 /** An attachment as the composer holds it — the address is the truth, the title
  *  is the echo that labels it.
- * @typedef {{ uri: string, title?: string }} AttachmentEntry */
+ * @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').Attachment} AttachmentEntry */
 
 /** The roles a composer gesture declares. `target` is material the question is
  *  ABOUT; `attach` is material the turn was HANDED. */

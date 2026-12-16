@@ -6,18 +6,13 @@
 // open intent.
 //
 // THE OPEN GESTURE. The renderer fans out "the user opened this reference" with
-// the block's target and names no mechanism. Here that becomes:
-//
-//   points (uri, not held) → the container, via window.sieveWorkspace.openAddress,
-//     which asks Go to resolve the address, handed the text the target seeks
-//     there (a quote's text) when it carries one. The uri is OPAQUE on this
-//     side: no scheme test, no split, no pin rule.
-//
-//   a file (one this block holds, or an asset it points at) → the file, via
-//     window.sieveWorkspace.openFile, which hands its address to Go to open
-//     with the system's application for it. Go decides which types may be
-//     handed over and reveals any other in the file manager. For any file,
-//     the context menu also offers Show in Files, which reveals the file.
+// the block's target and names no mechanism. Here that becomes the lens host's
+// tabs' `open`, handed the target's address and the text it seeks there (a
+// quote's text) when it carries one. The address is OPAQUE on this side: no
+// scheme test, no split, no pin rule; what opening it means (the container, or
+// a file handed to the system) is the host's to decide. For a file (one this
+// block holds, or an asset it points at) the context menu also offers Show in
+// Files and Export, the desktop's `RevealAsset` and `ExportAsset`.
 //
 // `kind` IS RESERVED. BASE_ATTRS declares `kind` on every sieve-* node as the
 // BLOCK's kind, so no processor may name an attr that: the collision would be
@@ -28,16 +23,11 @@
 import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.js'
 import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
 import { SummaryEditDialog } from '../../summary-edit-dialog.js'
+import { SieveIcons } from '../../../../base/icons.js'
+import { INERT_LENS_HOST } from '../../../../contract/lens-host.js'
 
 ;(function () {
   'use strict'
-
-  /** The ONE place a target becomes an action. @param {{uri: string, title: string, held: boolean, file: boolean, seek?: string}} target */
-  function openTarget(target) {
-    if (!target || !window.sieveWorkspace) return
-    if (target.file) window.sieveWorkspace.openFile(target.uri)
-    else window.sieveWorkspace.openAddress(target.uri, target.seek)
-  }
 
   function fromChrome(e) {
     return e.target && e.target.closest && e.target.closest('.block-chrome-host')
@@ -52,7 +42,8 @@ import { SummaryEditDialog } from '../../summary-edit-dialog.js'
 
     var dom = renderer.render()
 
-    renderer.onOpen(openTarget)
+    var lensHost = (ctx && ctx.renderOptions && ctx.renderOptions.lensHost) || INERT_LENS_HOST
+    renderer.onOpen(function (target) { if (target) lensHost.tabs.open(target.uri, target.seek) })
 
     // The block-chrome host (gutter line number + drag handle) is injected as the
     // block's first child, so its events bubble here. A handle drag is a reorder;
@@ -84,7 +75,7 @@ import { SummaryEditDialog } from '../../summary-edit-dialog.js'
 
   var ReferenceNodeView = {
 
-    getIcon: function () { return window.SieveIcons && window.SieveIcons.smartFile },
+    getIcon: function () { return SieveIcons.smartFile },
     getFriendlyName: function () { return 'Reference' },
 
     // A chip has no editable text, so the arrows select it as ONE stop — joining
@@ -137,7 +128,8 @@ import { SummaryEditDialog } from '../../summary-edit-dialog.js'
 
     buildContextMenuItems: function (opts) {
       var node = opts.node
-      var IC = window.SieveIcons || {}
+      var IC = SieveIcons
+      var lensHost = opts.lensHost || INERT_LENS_HOST
       var target = ReferenceRenderer.targetFor(node.attrs)
       var items = [{ type: 'header', label: 'Reference' }]
       if (!target) return items
@@ -146,31 +138,27 @@ import { SummaryEditDialog } from '../../summary-edit-dialog.js'
         items.push({
           icon: IC.externalLink,
           label: 'Open File',
-          action: function () { openTarget(target) },
+          action: function () { lensHost.tabs.open(target.uri, target.seek) },
         })
         items.push({
           icon: IC.folder,
           label: 'Show in Files',
           action: function () {
-            if (window.sieveWorkspace && typeof window.sieveWorkspace.revealFile === 'function') {
-              window.sieveWorkspace.revealFile(target.uri)
-            }
+            if (target.uri) lensHost.desktop.RevealAsset(target.uri).catch(function (err) { console.warn('[reference] the file reveals nothing:', target.uri, err) })
           },
         })
         items.push({
           icon: IC.promote || IC.externalLink,
           label: 'Export…',
           action: function () {
-            if (window.sieveWorkspace && typeof window.sieveWorkspace.exportFile === 'function') {
-              window.sieveWorkspace.exportFile(target.uri)
-            }
+            if (target.uri) lensHost.desktop.ExportAsset(target.uri).catch(function (err) { console.warn('[reference] the file exports nothing:', target.uri, err) })
           },
         })
       } else {
         items.push({
           icon: IC.externalLink,
           label: 'Open Reference',
-          action: function () { openTarget(target) },
+          action: function () { lensHost.tabs.open(target.uri, target.seek) },
         })
       }
       items.push({
@@ -184,8 +172,8 @@ import { SummaryEditDialog } from '../../summary-edit-dialog.js'
       // A held file only: a pointer's summary is rewritten by every resolve. Go
       // keeps the line and refills the excerpt when it is cleared; its echo
       // redraws the chevron.
-      var provider = opts.provider
-      if (target.held && provider && typeof provider.requestSetBlock === 'function') {
+      var updateAttributes = opts.updateAttributes
+      if (target.held && updateAttributes) {
         items.push({
           icon: IC.edit,
           label: 'Set Summary…',
@@ -194,7 +182,7 @@ import { SummaryEditDialog } from '../../summary-edit-dialog.js'
             SummaryEditDialog.shared().open({
               summary: face.summary || '',
               onSave: function (summary) {
-                provider.requestSetBlock(node.attrs.id, { cache: Object.assign({}, face, { summary: summary }) })
+                updateAttributes({ cache: Object.assign({}, face, { summary: summary }) })
               },
             })
           },

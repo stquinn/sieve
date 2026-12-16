@@ -26,6 +26,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { AskPanel } from '../src/static/shell/ask-panel.js'
+import { fakeServices, op } from './helpers/service-rig.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 import { CommandService } from '../src/static/shell/command-service.js'
 import { ComposerMount } from '../src/static/shell/composer-mount.js'
 import { InMemoryContainerProvider } from '../src/static/container/in-memory-container-provider.js'
@@ -123,7 +125,7 @@ function fakeComposer() {
     insert(...elements) {
       for (const element of elements) {
         this.inserted.push(element)
-        draft().provider.requestAddBlock(element.kind, Object.assign({}, element.attrs))
+        op.edit(draft().provider, op.create(element.kind, Object.assign({}, element.attrs)))
       }
       changes.forEach((f) => f())
     },
@@ -201,6 +203,7 @@ function fakeWorkspace(editor) {
   const subs = []
   return {
     _editor: editor,
+    workspace: fakeServices().workspace,
     /** The mount the active tab holds — the host end of the container facade. */
     _mount: null,
     get activeTab() {
@@ -290,30 +293,20 @@ describe('AskPanel — DOM wiring + open/close/toggle', () => {
     expect(el.classList.contains('is-open')).toBe(true)
   })
 
-  it('Escape while pinned untoggles through the persisted endpoint (no ✕ — the panel has no header)', () => {
-    const ajax = vi.fn(() => Promise.resolve())
-    window.htmx = { ajax }
-    try {
-      mountPanelDom({ open: true, pinned: true })
-      build(fakeWorkspace(fakeEditor()))
-      escape()
-      expect(ajax).toHaveBeenCalledWith('POST', '/api/session/toggle/askpanel', { swap: 'none' })
-    } finally {
-      window.htmx = undefined
-    }
+  it('Escape while pinned untoggles through the bound workspace (no ✕ — the panel has no header)', () => {
+    mountPanelDom({ open: true, pinned: true })
+    const ws = fakeWorkspace(fakeEditor())
+    build(ws)
+    escape()
+    expect(ws.workspace.TogglePanel.mock.calls).toEqual([['askpanel']])
   })
 
-  it('a Ctrl+Shift+A jump-out (close) while pinned does NOT touch the persisted endpoint', () => {
-    const ajax = vi.fn(() => Promise.resolve())
-    window.htmx = { ajax }
-    try {
-      mountPanelDom({ open: true, pinned: true })
-      const { panel } = build(fakeWorkspace(fakeEditor()))
-      panel.close()                        // jump-out, not dismiss
-      expect(ajax).not.toHaveBeenCalled()  // pin state untouched
-    } finally {
-      window.htmx = undefined
-    }
+  it('a Ctrl+Shift+A jump-out (close) while pinned does NOT touch the persisted pin', () => {
+    mountPanelDom({ open: true, pinned: true })
+    const ws = fakeWorkspace(fakeEditor())
+    const { panel } = build(ws)
+    panel.close()                                     // jump-out, not dismiss
+    expect(ws.workspace.TogglePanel).not.toHaveBeenCalled() // pin state untouched
   })
 
   it('toggle() opens when closed', () => {
@@ -549,31 +542,6 @@ describe('AskPanel — the draft marks the @Titles it has attached (#118 item 5)
   })
 })
 
-describe('AskPanel — transitional sieve:ai-* consumers (moved OUT of editor.js)', () => {
-  it('sieve:ai-ask opens the panel', () => {
-    const el = mountPanelDom()
-    build(fakeWorkspace(fakeEditor()))
-    document.dispatchEvent(new window.CustomEvent('sieve:ai-ask'))
-    expect(el.classList.contains('is-open')).toBe(true)
-  })
-
-  it('sieve:ai-explain asks with type explain + the current context (no target-prep step)', () => {
-    mountPanelDom()
-    const editor = fakeEditor({ kind: 'selection', ref: 'pr-1', label: 'Paragraph' }, 'wysiwyg')
-    build(fakeWorkspace(editor))
-    document.dispatchEvent(new window.CustomEvent('sieve:ai-explain'))
-    expect(editor.askAi).toHaveBeenCalledWith({ type: 'explain', context: editor._context })
-  })
-
-  it('sieve:ai-explain STILL calls askAi in markdown — the editor owns the abort, not the panel', () => {
-    mountPanelDom()
-    const editor = fakeEditor({ kind: 'document', ref: '', label: 'Document' }, 'markdown')
-    build(fakeWorkspace(editor))
-    document.dispatchEvent(new window.CustomEvent('sieve:ai-explain'))
-    expect(editor.askAi).toHaveBeenCalledWith({ type: 'explain', context: editor._context })
-  })
-})
-
 describe('AskPanel — GLOW DROPPED (P4.B)', () => {
   it('a selection-update while the draft is focused does NOT paint a glow', () => {
     mountPanelDom({ open: true })
@@ -705,7 +673,7 @@ describe('AskPanel — @ attachments (#74 P4, re-sourced onto the draft in #118)
     const commands = {
       list: () => [{ name: 'btw', description: 'by the way' }],
       resolve: vi.fn(() => ({ cmd: { name: 'btw' }, args: 'about @Auth Design' })),
-      dispatch: vi.fn(() => ({ correlationId: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
+      dispatch: vi.fn(() => ({ onResult: vi.fn(), cancel: vi.fn() })),
     }
     const { composer } = build(fakeWorkspace(fakeEditor()), { commands })
     composer.mention(AUTH, '/btw about @Auth Design')
@@ -923,7 +891,7 @@ describe('AskPanel — Slash command routing (#55)', () => {
       resolve: vi.fn((input) => input.startsWith('/btw')
         ? { cmd: { name: 'btw', description: 'Ask btw' }, args: 'what is X' } : null),
       // Returns a dispatch handle; the badge (not the panel) wires onResult.
-      dispatch: vi.fn(() => ({ correlationId: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
+      dispatch: vi.fn(() => ({ onResult: vi.fn(), cancel: vi.fn() })),
     }
     const { composer } = build(fakeWorkspace(editor), { commands })
     composer.type('/btw what is X')
@@ -945,7 +913,7 @@ describe('AskPanel — Slash command routing (#55)', () => {
     const commands = {
       list: () => [{ name: 'btw', description: 'Ask btw' }],
       resolve: vi.fn(() => ({ cmd: { name: 'btw', description: 'Ask btw' }, args: 'x' })),
-      dispatch: vi.fn(() => ({ correlationId: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
+      dispatch: vi.fn(() => ({ onResult: vi.fn(), cancel: vi.fn() })),
     }
     const { composer } = build(fakeWorkspace(fakeEditor()), { commands })
     composer.type('/btw x')
@@ -983,8 +951,8 @@ describe('AskPanel — Slash command routing (#55)', () => {
 //
 // THE REGISTRY IS THE REAL ONE. `/usr/bin/thing` is a path rather than a verb
 // only because a real resolve says so, so these run against a real
-// CommandService over a stub plane rather than a hand-written resolve that could
-// be made to say anything.
+// CommandService over stub bindings rather than a hand-written resolve that
+// could be made to say anything.
 describe('AskPanel — command mode is derived from the draft (#126)', () => {
   const VERBS = [
     { name: 'btw', description: 'By the way', family: 'ai' },
@@ -992,14 +960,16 @@ describe('AskPanel — command mode is derived from the draft (#126)', () => {
   ]
   const AUTH = { uri: 'container:9f2b', title: 'Auth Design', kind: 'note' }
 
-  /** The real command tenant over a stub plane: real `resolve`, real frames. */
+  /** The real CommandService over stub bindings: real `resolve`, and `frames`
+   *  the invocations it ran, in order. */
   function commandPlane(commands = VERBS) {
     /** @type {any[]} */ const frames = []
-    const service = new CommandService(/** @type {any} */ ({
-      send: (/** @type {any} */ frame) => frames.push(frame),
-      registerTenant: () => {},
-      newCorrelationId: () => 'c-1',
-    }), { commands })
+    const services = fakeServices()
+    services.workspace.RunCommand.mockImplementation((/** @type {any} */ inv) => {
+      frames.push(inv)
+      return Promise.resolve({ id: 'run-' + frames.length, cmd: inv.cmd, status: 'PENDING' })
+    })
+    const service = new CommandService(/** @type {any} */ (services), { commands })
     return { service, frames }
   }
 
@@ -1074,10 +1044,10 @@ describe('AskPanel — command mode is derived from the draft (#126)', () => {
     expect(editor.askAi).not.toHaveBeenCalled()
     expect(frames.length).toBe(1)
     expect(frames[0].cmd).toBe('btw')
-    // TWO PROJECTIONS of the one message, verb removed from both: args.text is
+    // TWO PROJECTIONS of the one message, verb removed from both: text is
     // the composer's raw plaintext, body the blocks — the verb element replaced
     // in place by its remainder, keeping its authored id.
-    expect(frames[0].args.text).toBe('what is this\n\nx := 1\n\nand this?')
+    expect(frames[0].text).toBe('what is this\n\nx := 1\n\nand this?')
     expect(frames[0].body).toEqual(
       [prose('what is this'), fence, prose('and this?', 'b2')])
   })
@@ -1090,7 +1060,7 @@ describe('AskPanel — command mode is derived from the draft (#126)', () => {
     expect(sendLabel()).toBe('Run /uuid')
     send()
     expect(frames[0].cmd).toBe('uuid')
-    expect(frames[0].args.text).toBe('')
+    expect(frames[0].text).toBe('')
     expect(frames[0].body).toEqual([])
   })
 
@@ -1226,9 +1196,10 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     const provider = {
       getUuid: () => CHAT, getKind: () => 'chat', getOrder: () => [], getBlock: () => null,
       subscribe: vi.fn(), unsubscribe: vi.fn(),
-      getExchanges: () => [], requestRetry: vi.fn(), requestRetryHeld: vi.fn(), requestAsk: vi.fn(), nameNow: vi.fn(), rename: vi.fn(),
+      getExchanges: () => [], nameNow: vi.fn(), rename: vi.fn(),
     }
-    return { lens: new ChatLens(CHAT, { provider }), provider }
+    const lensHost = new FakeLensHost()
+    return { lens: new ChatLens(CHAT, { provider, lensHost }), provider, appended: lensHost.editor.AppendExchange }
   }
 
   /** A command plane that resolves `/btw` and records what it dispatched. */
@@ -1236,7 +1207,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     return {
       list: () => [{ name: 'btw', description: 'Ask btw' }],
       resolve: vi.fn((input) => input.startsWith('/btw') ? { cmd: { name: 'btw', description: 'Ask btw' }, args: '' } : null),
-      dispatch: vi.fn(() => ({ correlationId: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
+      dispatch: vi.fn(() => ({ onResult: vi.fn(), cancel: vi.fn() })),
     }
   }
 
@@ -1400,13 +1371,13 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
 
   it('over a chat, send asks the chat the harvested draft, verbatim, through the lens, and clears the draft', () => {
     mountPanelDom()
-    const { lens, provider } = chat()
+    const { lens, appended } = chat()
     const { panel, composer } = build(fakeWorkspace(lens))
     panel.pinFor(CHAT)
     const written = [prose('why does this fail?', 'b0'), { kind: 'code', attrs: { id: 'b1', source: 'panic()', language: 'go' } }]
     composer.compose(written)
     send()
-    expect(provider.requestAsk.mock.calls).toEqual([[written]])
+    expect(appended.mock.calls).toEqual([[CHAT, written]])
     expect(composer.resets).toBe(1)
   })
 
@@ -1418,7 +1389,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
 
   it('a quote mints the reference it is handed into the draft, and the question asked carries it in place', () => {
     mountPanelDom()
-    const { lens, provider } = chat()
+    const { lens, appended } = chat()
     const { panel, composer } = build(fakeWorkspace(lens))
     panel.pinFor(CHAT)
     panel.insertQuote(CHAT, X, 'the scanner trims')
@@ -1427,7 +1398,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     expect(quote?.attrs.uri).toBe('sieve://' + CHAT + '/' + X)
     composer.type('why?')
     send()
-    const [[asked]] = provider.requestAsk.mock.calls
+    const [[, asked]] = appended.mock.calls
     expect(asked.map((/** @type {any} */ el) => el.kind)).toEqual(['prose', 'reference'])
     expect(asked[1].attrs).toMatchObject(/** @type {any} */ (quote).attrs)
   })
@@ -1503,7 +1474,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     [', after a quote, still its ordinary one', true],
   ])('over a chat, a draft that resolves to a command dispatches it with the chat as its context%s', (_name, quoted) => {
     mountPanelDom()
-    const { lens, provider } = chat()
+    const { lens, appended } = chat()
     const commands = btwPlane()
     const { panel, composer } = build(fakeWorkspace(lens), { commands })
     panel.pinFor(CHAT)
@@ -1514,7 +1485,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     const context = /** @type {any} */ (commands.dispatch.mock.calls[0])[2]
     expect(context).toBe(lens.getSelectionContext())
     expect([context.docUuid, context.selectedText]).toEqual([CHAT, null])
-    expect(provider.requestAsk).not.toHaveBeenCalled()
+    expect(appended).not.toHaveBeenCalled()
   })
 })
 
@@ -1529,7 +1500,6 @@ describe('AskPanel — Up recalls what the current editor says was asked of it (
   const X = '0198c1a0-0000-7000-8000-0000000000e1'
 
   beforeEach(() => {
-    window.isMod = (e) => !!(e.ctrlKey || e.metaKey)
     vi.spyOn(ComposerEditor.prototype, 'presentSurface').mockImplementation(() => /** @type {any} */ (null))
   })
   afterEach(() => { vi.restoreAllMocks() })
@@ -1542,9 +1512,9 @@ describe('AskPanel — Up recalls what the current editor says was asked of it (
     const provider = {
       getUuid: () => uuid, getKind: () => 'chat', getOrder: () => exchanges.map((x) => x.id), getBlock: () => null,
       subscribe: vi.fn(), unsubscribe: vi.fn(),
-      getExchanges: () => exchanges.slice(), requestRetry: vi.fn(), requestRetryHeld: vi.fn(), requestAsk: vi.fn(), nameNow: vi.fn(), rename: vi.fn(),
+      getExchanges: () => exchanges.slice(), nameNow: vi.fn(), rename: vi.fn(),
     }
-    return { lens: new ChatLens(uuid, { provider }), exchanges }
+    return { lens: new ChatLens(uuid, { provider, lensHost: new FakeLensHost() }), exchanges }
   }
 
   /** @param {string} content */
@@ -1602,7 +1572,7 @@ describe('AskPanel — Up recalls what the current editor says was asked of it (
     const read = vi.spyOn(lens, 'questionsAsked')
     const { mount } = panelOver(lens, CHAT)
     const provider = /** @type {any} */ (mount.provider)
-    provider.requestAddBlock('prose', { content: 'half a question' })
+    op.edit(provider, op.create('prose', { content: 'half a question' }))
     expect(press(mount, 'ArrowUp')).toBe(false)
     expect(read).not.toHaveBeenCalled()
     expect(draft(mount)).toBe('half a question')

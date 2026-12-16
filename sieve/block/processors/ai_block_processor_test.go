@@ -10,12 +10,12 @@ import (
 // The envelope a new ai-block is born with: the id it was given, PENDING, a
 // creation stamp, and the answer fields the turn will fill.
 func TestAIBlockInitAttrs(t *testing.T) {
-	p := &AIBlockProcessor{}
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	attrs := p.InitAttrs("ai-ab12", map[string]interface{}{"id": "not-this-one", "type": "EXPLAIN"})
 	if attrs["id"] != "ai-ab12" {
 		t.Errorf("expected id=ai-ab12, got %v", attrs["id"])
 	}
-	if attrs["status"] != block.BlockStatusPending {
+	if attrs["status"] != string(domain.BlockStatusPending) {
 		t.Errorf("expected status=PENDING, got %v", attrs["status"])
 	}
 	if attrs["type"] != "EXPLAIN" {
@@ -31,7 +31,7 @@ func TestAIBlockInitAttrs(t *testing.T) {
 // with no question is the detached class rather than a question about nothing in
 // particular.
 func TestAIBlockInitAttrs_SeedsNoQuestion(t *testing.T) {
-	attrs := (&AIBlockProcessor{}).InitAttrs("ai-ab12", nil)
+	attrs := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).InitAttrs("ai-ab12", nil)
 	for _, key := range []string{"ref", block.QuestionAttr, domain.AttachmentsAttr} {
 		if v, seeded := attrs[key]; seeded {
 			t.Errorf("creation seeded %q = %v", key, v)
@@ -43,7 +43,7 @@ func TestAIBlockInitAttrs_SeedsNoQuestion(t *testing.T) {
 // the list is the payload, and nothing here re-reads or rewrites it.
 func TestAIBlockInitAttrs_CarriesTheComposedQuestion(t *testing.T) {
 	minted := domain.Elements{foldTarget(foldLeafID), foldProse("why?")}
-	attrs := (&AIBlockProcessor{}).InitAttrs("ai-ab12", map[string]interface{}{block.QuestionAttr: minted})
+	attrs := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).InitAttrs("ai-ab12", map[string]interface{}{block.QuestionAttr: minted})
 
 	els := domain.SieveBlock{Attrs: attrs}.Elements(block.QuestionAttr)
 	if len(els) != 2 || els[0].Kind != block.KindReference || els[1].Kind != block.KindProse {
@@ -58,35 +58,33 @@ func TestAIBlockInitAttrs_CarriesTheComposedQuestion(t *testing.T) {
 }
 
 func TestAIBlockMode(t *testing.T) {
-	if (&AIBlockProcessor{}).Mode() != block.BlockModeBlock {
+	if NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).Mode() != block.BlockModeBlock {
 		t.Error("expected BlockModeBlock")
 	}
 }
 
 func TestAIBlockJobLabel(t *testing.T) {
-	p := &AIBlockProcessor{}
-	ask := p.DescribeJob(block.JobContext{Doc: block.DocView{}, Block: &domain.SieveBlock{ID: "ai-ask", Attrs: map[string]interface{}{"type": "ASK"}}})
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
+	ask := p.DescribeJob(block.JobContext{Doc: block.NewDocView("", nil, newTestRegistry()), Block: &domain.SieveBlock{ID: "ai-ask", Attrs: map[string]interface{}{"type": "ASK"}}})
 	if ask.Label == "" {
 		t.Error("expected non-empty label for ASK")
 	}
 	if ask.Category != block.CategoryAI {
 		t.Errorf("expected CategoryAI, got %q", ask.Category)
 	}
-	explain := p.DescribeJob(block.JobContext{Doc: block.DocView{}, Block: &domain.SieveBlock{ID: "ai-exp", Attrs: map[string]interface{}{"type": "EXPLAIN"}}})
+	explain := p.DescribeJob(block.JobContext{Doc: block.NewDocView("", nil, newTestRegistry()), Block: &domain.SieveBlock{ID: "ai-exp", Attrs: map[string]interface{}{"type": "EXPLAIN"}}})
 	if explain.Label == "" {
 		t.Error("expected non-empty label for EXPLAIN")
 	}
 }
 
 func TestAIBlockBuildContext(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 
-	p := &AIBlockProcessor{}
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	blk := domain.NewSieveBlock("ai-block", "ai-ab12", map[string]interface{}{block.AnswerAttr: "A compiled language."})
 	blk.SetElements(block.QuestionAttr, domain.Elements{foldProse("What is Go?")})
 
-	ctx := p.BuildContext(blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: foldDocUUID}}, map[string]bool{})
+	ctx := p.BuildContext(blk, block.NewDocView(foldDocUUID, nil, newTestRegistry()), map[string]bool{})
 	if !strings.Contains(ctx.String(), "What is Go?") || !strings.Contains(ctx.String(), "A compiled language.") {
 		t.Errorf("unexpected context: %q", ctx)
 	}
@@ -99,10 +97,8 @@ func TestAIBlockBuildContext(t *testing.T) {
 // Contrast: BuildContext (used by THREAD / ref-chain / target callers) STILL appends
 // the answer — the conversation history must keep prior answers.
 func TestAIBlock_qaHeader_ASK_omitsOwnAnswer(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 
-	p := &AIBlockProcessor{}
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	doc := foldDoc()
 	blk := domain.NewSieveBlock("ai-block", "ai-retry", map[string]interface{}{
 		block.AnswerAttr: "STALE-PRIOR-ANSWER-a-compiled-language",
@@ -131,10 +127,8 @@ func TestAIBlock_qaHeader_ASK_omitsOwnAnswer(t *testing.T) {
 }
 
 func TestAIBlock_qaHeader_EXPLAIN_omitsOwnAnswer(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 
-	p := &AIBlockProcessor{}
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	doc := foldDoc()
 	blk := domain.NewSieveBlock("ai-block", "ai-exp", map[string]interface{}{
 		block.AnswerAttr: "STALE-EXPLANATION-do-not-reuse",
@@ -159,17 +153,15 @@ func TestAIBlock_qaHeader_EXPLAIN_omitsOwnAnswer(t *testing.T) {
 // exclude the block's own answer. We prove it via the seam DescribeJob uses: the
 // ACTION is qaHeader wrapped in an AIContext with the block's own ADDRESS header.
 func TestAIBlock_actionContext_hasAddressHeaderButNoOwnAnswer(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 
-	p := &AIBlockProcessor{}
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	blk := domain.NewSieveBlock("ai-block", "ai-act", map[string]interface{}{
 		block.AnswerAttr: "STALE-ACTION-ANSWER",
 		"type":           "ASK",
 	})
 	blk.SetElements(block.QuestionAttr, domain.Elements{foldTarget(foldLeafID), foldProse("Follow up?")})
 
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: foldDocUUID}}
+	doc := block.NewDocView(foldDocUUID, nil, newTestRegistry())
 	actionCtx := doc.NodeContext(blk.ID, p.qaHeader(blk, doc)).String()
 	if !strings.HasPrefix(actionCtx, addressHeader(foldDocUUID, "ai-act")) {
 		t.Errorf("ACTION lost its ADDRESS header; got %q", actionCtx)

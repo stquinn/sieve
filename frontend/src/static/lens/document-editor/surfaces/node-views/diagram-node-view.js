@@ -21,6 +21,7 @@ import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.j
 import { CODE_TEXT_POLICY } from '../../interaction-policy.js'
 import { MODE } from '../../../../contract/sieve-block.js'
 import { DiagramRenderer } from '../../../../renderers/diagram-renderer.js'
+import { SieveIcons } from '../../../../base/icons.js'
 
 // Re-exported for cross-file consumers (smart-image-node-view.js statically,
 // prose-block.js dynamically); both delegate to DiagramRenderer's statics, so
@@ -124,7 +125,7 @@ export function renderDiagramSvgEntry(sourceNode, entries, containerUuid) { retu
     },
 
     getFriendlyName: function() { return 'Diagram' },
-    getIcon: function() { return window.SieveIcons && window.SieveIcons.diagram },
+    getIcon: function() { return SieveIcons.diagram },
 
     // The source alone. A diagram's RENDERED svg is acquired on demand, by
     // DiagramRenderer.renderDiagramSvgEntry, because it costs a mermaid render or
@@ -354,7 +355,7 @@ export function renderDiagramSvgEntry(sourceNode, entries, containerUuid) { retu
 
   DiagramNodeView.buildContextMenuItems = function (ctx) {
     var n = ctx.node, editorPane = ctx.editorPane, getPos = ctx.getPos
-    var IC = window.SieveIcons || {}
+    var IC = SieveIcons
 
     function toggleMode() {
       DiagramNodeView.flipMode(n.attrs)

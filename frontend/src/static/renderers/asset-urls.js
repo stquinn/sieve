@@ -3,12 +3,18 @@
 // renderer, node-view and surface that needs one asks here rather than
 // concatenating the shape itself: a route spelled in four places moves in three,
 // and the fourth fails as a broken image rather than an error. The document
-// asset prefix is NOT declared here — it comes from generated/protocol.js, whose
+// asset prefix is NOT declared here — it is the generated `AssetRoute`, whose
 // other half is the Go constant that mints the references written into
 // documents, so what a document says an asset is and what the browser asks for
 // cannot drift apart.
 
-import { assetUrl, ASSET_URL_PREFIX } from '../generated/protocol.js'
+import { AssetRoute } from '../generated/bindings/sieve/sieve/domain/models.js'
+
+const ASSET_URL_PREFIX = AssetRoute.AssetURLPrefix
+
+/** The served URL of the asset `key` of container `uuid`.
+ *  @param {string} uuid @param {string} key @returns {string} */
+const assetUrl = (uuid, key) => ASSET_URL_PREFIX + uuid + '/' + key
 
 /** Where a remote image is fetched through, so the page never hits the network itself. */
 const IMAGE_PROXY_PATH = '/ui/image-proxy'

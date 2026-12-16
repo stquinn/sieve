@@ -16,11 +16,10 @@ import (
 // The DocView is built via the real markdown -> shadow -> snapshot path (no
 // cross-package construction seam).
 func TestAIBlock_DocTarget_ExcludesPriorAnswerButThreadKeepsIt(t *testing.T) {
-	resetRegistry() // registers ProseProcessor
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 
 	const proseText = "the grass is green"
 	const priorAnswer = "PRIOR-ANSWER-the-sky-is-blue"
@@ -35,17 +34,17 @@ func TestAIBlock_DocTarget_ExcludesPriorAnswerButThreadKeepsIt(t *testing.T) {
 		followID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a03"
 	)
 
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(reg)
 	seedBlocks := []domain.SieveBlock{
 		domain.NewSieveBlock(block.KindProse, proseID, map[string]interface{}{"content": proseText}),
 		// Completed prior ask, asked about the whole doc.
 		domain.NewSieveBlock("ai-block", priorID, map[string]interface{}{
-			"id": priorID, "ref": "doc", "type": "ASK", "status": block.BlockStatusComplete,
+			"id": priorID, "ref": "doc", "type": "ASK", "status": string(domain.BlockStatusComplete),
 			"question": "what colour is the sky?", "response": priorAnswer,
 		}),
 		// The follow-up (ACTION) block: threads off the prior ask.
 		domain.NewSieveBlock("ai-block", followID, map[string]interface{}{
-			"id": followID, "ref": priorID, "type": "ASK", "status": block.BlockStatusPending,
+			"id": followID, "ref": priorID, "type": "ASK", "status": string(domain.BlockStatusPending),
 			"question": "expand on that",
 		}),
 	}
@@ -84,7 +83,7 @@ func TestAIBlock_DocTarget_ExcludesPriorAnswerButThreadKeepsIt(t *testing.T) {
 	var history []string
 	seen := map[string]bool{followID: true}
 	for _, id := range threadIDs {
-		if c := block.BuildContextForID(id, doc, seen, nil); !c.IsEmpty() {
+		if c := reg.BuildContextForID(id, doc, seen, nil); !c.IsEmpty() {
 			history = append(history, c.String())
 		}
 	}

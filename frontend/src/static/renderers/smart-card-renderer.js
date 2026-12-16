@@ -67,7 +67,7 @@ export class SmartCardRenderer extends BlockRenderer {
     renderEl.innerHTML = ''
     dom.setAttribute('data-smart-card-id', payload.id || '')
 
-    const isPending = StatusBadge.classify(payload.status, payload.createdAt, payload.id) === 'pending'
+    const isPending = StatusBadge.classify(payload) === 'pending'
     dom.classList.toggle('smart-card-card--pending', isPending)
 
     // Row 1: link icon + site name

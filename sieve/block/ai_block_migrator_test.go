@@ -29,7 +29,7 @@ func aiBlock(attrs map[string]interface{}) domain.SieveBlock {
 // elements, failing the test when the record was not converted.
 func migratedElements(t *testing.T, attrs map[string]interface{}) domain.Elements {
 	t.Helper()
-	out, changed := AIBlockMigrator{}.Migrate([]domain.SieveBlock{aiBlock(attrs)}, aiDocUUID)
+	out, changed := NewAIBlockMigrator(NewRegistry()).Migrate([]domain.SieveBlock{aiBlock(attrs)}, aiDocUUID)
 	if !changed {
 		t.Fatalf("changed = false for a legacy record: %+v", attrs)
 	}
@@ -167,7 +167,7 @@ func TestAIBlockMigrator_AttachmentsBecomeReferenceElements(t *testing.T) {
 // Conversion consumes what it reads: the list is the record now, and the attrs
 // it was built from must not survive to be read again.
 func TestAIBlockMigrator_ConsumedAttrsAreRemoved(t *testing.T) {
-	out, _ := AIBlockMigrator{}.Migrate([]domain.SieveBlock{aiBlock(map[string]interface{}{
+	out, _ := NewAIBlockMigrator(NewRegistry()).Migrate([]domain.SieveBlock{aiBlock(map[string]interface{}{
 		"question":    "Why?",
 		"ref":         aiTargetID,
 		"attachments": []interface{}{map[string]interface{}{"uri": "sieve://" + testAssetUUID}},
@@ -186,7 +186,7 @@ func TestAIBlockMigrator_ConsumedAttrsAreRemoved(t *testing.T) {
 // The input tree is never mutated: undo and the caller's snapshot depend on it.
 func TestAIBlockMigrator_DoesNotMutateInput(t *testing.T) {
 	in := []domain.SieveBlock{aiBlock(map[string]interface{}{"question": "Why?", "ref": aiTargetID})}
-	AIBlockMigrator{}.Migrate(in, aiDocUUID)
+	NewAIBlockMigrator(NewRegistry()).Migrate(in, aiDocUUID)
 	if in[0].Attrs["question"] != "Why?" || in[0].Attrs["ref"] != aiTargetID {
 		t.Errorf("the input record was rewritten in place: %+v", in[0].Attrs)
 	}
@@ -199,7 +199,7 @@ func TestAIBlockMigrator_BothFormsAreLeftAsStored(t *testing.T) {
 	in := aiBlock(map[string]interface{}{"ref": aiTargetID})
 	in.SetElements(QuestionAttr, elements)
 
-	out, changed := AIBlockMigrator{}.Migrate([]domain.SieveBlock{in}, aiDocUUID)
+	out, changed := NewAIBlockMigrator(NewRegistry()).Migrate([]domain.SieveBlock{in}, aiDocUUID)
 	if changed {
 		t.Fatal("changed = true for an incoherent record")
 	}
@@ -215,7 +215,7 @@ func TestAIBlockMigrator_BothFormsAreLeftAsStored(t *testing.T) {
 // invented for it.
 func TestAIBlockMigrator_NeitherFormIsLeftAsStored(t *testing.T) {
 	in := []domain.SieveBlock{aiBlock(map[string]interface{}{"question": "", "ref": "", "type": "ASK"})}
-	out, changed := AIBlockMigrator{}.Migrate(in, aiDocUUID)
+	out, changed := NewAIBlockMigrator(NewRegistry()).Migrate(in, aiDocUUID)
 	if changed {
 		t.Fatal("changed = true for a record with no question at all")
 	}
@@ -227,10 +227,10 @@ func TestAIBlockMigrator_NeitherFormIsLeftAsStored(t *testing.T) {
 // A record already in the current form is clean: a second load must not report a
 // change, or every open would rewrite the document.
 func TestAIBlockMigrator_CurrentFormIsUnchanged(t *testing.T) {
-	out, _ := AIBlockMigrator{}.Migrate([]domain.SieveBlock{aiBlock(map[string]interface{}{
+	out, _ := NewAIBlockMigrator(NewRegistry()).Migrate([]domain.SieveBlock{aiBlock(map[string]interface{}{
 		"question": "Why?", "ref": aiTargetID,
 	})}, aiDocUUID)
-	if _, changed := (AIBlockMigrator{}).Migrate(out, aiDocUUID); changed {
+	if _, changed := (NewAIBlockMigrator(NewRegistry())).Migrate(out, aiDocUUID); changed {
 		t.Fatal("a converted record reported changed = true on the next load")
 	}
 }
@@ -241,7 +241,7 @@ func TestAIBlockMigrator_LeavesOtherKindsAlone(t *testing.T) {
 	in := []domain.SieveBlock{{ID: "wc-1", Kind: "web-clip", Attrs: map[string]interface{}{
 		"id": "wc-1", "ref": aiTargetID, "question": "Why?",
 	}}}
-	out, changed := AIBlockMigrator{}.Migrate(in, aiDocUUID)
+	out, changed := NewAIBlockMigrator(NewRegistry()).Migrate(in, aiDocUUID)
 	if changed {
 		t.Fatal("changed = true for a tree with no ai-block in it")
 	}
@@ -262,7 +262,7 @@ func TestDocumentMigrator_RunsAIBlockStepAfterTheReferenceStep(t *testing.T) {
 			"attachments": []interface{}{map[string]interface{}{"uri": "container:" + testAssetUUID}},
 		}),
 	}
-	out, changed := DocumentMigrator{}.Migrate(in, aiDocUUID)
+	out, changed := NewDocumentMigrator(NewRegistry(), false).Migrate(in, aiDocUUID)
 	if !changed {
 		t.Fatal("changed = false")
 	}
@@ -282,7 +282,7 @@ func TestDocumentMigrator_RunsAIBlockStepAfterTheReferenceStep(t *testing.T) {
 // elements, failing the test when the record was not converted.
 func migratedAnswer(t *testing.T, attrs map[string]interface{}) domain.Elements {
 	t.Helper()
-	out, changed := AIBlockMigrator{}.Migrate([]domain.SieveBlock{aiBlock(attrs)}, aiDocUUID)
+	out, changed := NewAIBlockMigrator(NewRegistry()).Migrate([]domain.SieveBlock{aiBlock(attrs)}, aiDocUUID)
 	if !changed {
 		t.Fatalf("changed = false for a legacy record: %+v", attrs)
 	}
@@ -322,7 +322,7 @@ func TestAIBlockMigrator_ResponseIsCarriedVerbatim(t *testing.T) {
 
 // Conversion consumes what it reads on the answer side too.
 func TestAIBlockMigrator_ConsumedResponseIsRemoved(t *testing.T) {
-	out, _ := AIBlockMigrator{}.Migrate([]domain.SieveBlock{aiBlock(map[string]interface{}{
+	out, _ := NewAIBlockMigrator(NewRegistry()).Migrate([]domain.SieveBlock{aiBlock(map[string]interface{}{
 		"response": "an answer",
 	})}, aiDocUUID)
 	if v, ok := out[0].Attrs["response"]; ok {
@@ -335,7 +335,7 @@ func TestAIBlockMigrator_ConsumedResponseIsRemoved(t *testing.T) {
 func TestAIBlockMigrator_EmptyResponseConvertsNothing(t *testing.T) {
 	for _, response := range []string{"", "   \n "} {
 		in := []domain.SieveBlock{aiBlock(map[string]interface{}{"response": response, "type": "ASK"})}
-		out, changed := AIBlockMigrator{}.Migrate(in, aiDocUUID)
+		out, changed := NewAIBlockMigrator(NewRegistry()).Migrate(in, aiDocUUID)
 		if changed {
 			t.Fatalf("changed = true for response %q", response)
 		}
@@ -351,7 +351,7 @@ func TestAIBlockMigrator_BothAnswerFormsAreLeftAsStored(t *testing.T) {
 	in := aiBlock(map[string]interface{}{"response": "the legacy one"})
 	in.SetElements(AnswerAttr, domain.Elements{domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": "current"})})
 
-	out, changed := AIBlockMigrator{}.Migrate([]domain.SieveBlock{in}, aiDocUUID)
+	out, changed := NewAIBlockMigrator(NewRegistry()).Migrate([]domain.SieveBlock{in}, aiDocUUID)
 	if changed {
 		t.Fatal("changed = true for an incoherent record")
 	}
@@ -370,7 +370,7 @@ func TestAIBlockMigrator_ASlotAlreadyConvertedDoesNotBlockTheOther(t *testing.T)
 	in := aiBlock(map[string]interface{}{"response": "an answer"})
 	in.SetElements(QuestionAttr, domain.Elements{domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": "why?"})})
 
-	out, changed := AIBlockMigrator{}.Migrate([]domain.SieveBlock{in}, aiDocUUID)
+	out, changed := NewAIBlockMigrator(NewRegistry()).Migrate([]domain.SieveBlock{in}, aiDocUUID)
 	if !changed {
 		t.Fatal("changed = false: the legacy answer was not converted")
 	}
@@ -385,10 +385,10 @@ func TestAIBlockMigrator_ASlotAlreadyConvertedDoesNotBlockTheOther(t *testing.T)
 // A converted record is clean: a second load must not report a change, or every
 // open would rewrite the document.
 func TestAIBlockMigrator_ConvertedAnswerIsUnchangedOnTheNextLoad(t *testing.T) {
-	out, _ := AIBlockMigrator{}.Migrate([]domain.SieveBlock{aiBlock(map[string]interface{}{
+	out, _ := NewAIBlockMigrator(NewRegistry()).Migrate([]domain.SieveBlock{aiBlock(map[string]interface{}{
 		"question": "Why?", "ref": aiTargetID, "response": "because",
 	})}, aiDocUUID)
-	if _, changed := (AIBlockMigrator{}).Migrate(out, aiDocUUID); changed {
+	if _, changed := (NewAIBlockMigrator(NewRegistry())).Migrate(out, aiDocUUID); changed {
 		t.Fatal("a converted record reported changed = true on the next load")
 	}
 }
@@ -396,7 +396,7 @@ func TestAIBlockMigrator_ConvertedAnswerIsUnchangedOnTheNextLoad(t *testing.T) {
 // The input tree is never mutated on the answer side either.
 func TestAIBlockMigrator_DoesNotMutateInputOnTheAnswerSide(t *testing.T) {
 	in := []domain.SieveBlock{aiBlock(map[string]interface{}{"response": "an answer"})}
-	AIBlockMigrator{}.Migrate(in, aiDocUUID)
+	NewAIBlockMigrator(NewRegistry()).Migrate(in, aiDocUUID)
 	if in[0].Attrs["response"] != "an answer" {
 		t.Errorf("the input record was rewritten in place: %+v", in[0].Attrs)
 	}

@@ -166,12 +166,10 @@ func TestLogProcessor_BracketedLevelIsLog(t *testing.T) {
 // predicates are asked separately (block.TextUpdaterFor, not a feature/kind
 // list), and this is the one row that pins log's answer.
 func TestLogProcessor_IsNotATextUpdater(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 	p := NewLogProcessor(block.BlockServices{})
-	block.RegisterProcessor(p)
+	reg := newTestRegistry(p)
 
-	if _, ok := block.TextUpdaterFor(p.Kind()); ok {
+	if _, ok := reg.TextUpdaterFor(p.Kind()); ok {
 		t.Error("log must not be a TextUpdater: editing a captured log falsifies a record")
 	}
 }

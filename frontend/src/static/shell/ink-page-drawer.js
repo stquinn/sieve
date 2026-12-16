@@ -1,14 +1,14 @@
 // @ts-check
-// InkPageDrawer: the workspace channel's tenant that draws a Digital Note's page
-// when the server asks. It claims `ink-draw-page`, draws the page the frame
-// carries with InkRenderer, rasterises that SVG to a PNG and answers
-// `ink-page-drawn` under the request's correlation id: the PNG in base64, or why
-// there is none. It needs no tab open.
+// InkPageDrawer: draws a Digital Note's page when the app asks (the desktop
+// app's page-draw event). It draws the page the request carries with
+// InkRenderer, rasterises that SVG to a PNG and answers through the bound
+// notebooks' PageDrawn under the request's id: the PNG in base64, or why there
+// is none. It needs no tab open.
 
 import { ContractViolation } from '../contract/sieve-block.js'
-import { WorkspaceFrame } from '../generated/protocol.js'
 import { InkRenderer, INK_RULES } from '../renderers/ink-renderer.js'
 import { ImageClipboard } from '../renderers/copy-image.js'
+import * as AppEvent from '../generated/bindings/events/index.js'
 
 /** @typedef {import('../renderers/ink-renderer.js').InkPage} InkPage */
 /** @typedef {import('../renderers/ink-renderer.js').InkWindow} InkWindow */
@@ -19,8 +19,6 @@ import { ImageClipboard } from '../renderers/copy-image.js'
  */
 export const INK_PAGE_IMAGE = Object.freeze({ margin: 0.05, maxSide: 4096 })
 
-const DRAW_FRAMES = Object.freeze([WorkspaceFrame.INK_DRAW_PAGE])
-
 /**
  * @typedef {object} InkPageDrawerOptions
  * @property {InkRenderer} [renderer] defaults to a fresh InkRenderer
@@ -28,46 +26,60 @@ const DRAW_FRAMES = Object.freeze([WorkspaceFrame.INK_DRAW_PAGE])
  *   defaults to an ImageClipboard
  */
 
+/**
+ * What InkPageDrawer answers through: the bound notebooks' PageDrawn.
+ * @typedef {object} PageDrawnNotebooks
+ * @property {(request: string, drawing: {png?: string, error?: string}) => Promise<void>} PageDrawn
+ */
+
 export class InkPageDrawer {
-  /** @type {import('./workspace-service.js').WorkspaceService} */ #workspace
+  /** @type {PageDrawnNotebooks} */ #notebooks
   /** @type {InkRenderer} */ #renderer
   /** @type {NonNullable<InkPageDrawerOptions['rasteriser']>} */ #rasteriser
+  /** @type {() => void} stops hearing the app's asks */ #unhear
 
   /**
-   * @param {import('./workspace-service.js').WorkspaceService} workspace
+   * Draws each page the app asks for from now on.
+   * @param {Pick<import('./desktop-bridge.js').DesktopBridge, 'on'>} events what the desktop app tells the page
+   * @param {PageDrawnNotebooks} notebooks the bound notebooks it answers through
    * @param {InkPageDrawerOptions} [options]
    */
-  constructor(workspace, options = {}) {
-    if (!workspace || typeof workspace.send !== 'function' || typeof workspace.registerTenant !== 'function') {
-      throw new ContractViolation('InkPageDrawer requires a WorkspaceService')
+  constructor(events, notebooks, options = {}) {
+    if (!events || typeof events.on !== 'function') {
+      throw new ContractViolation('InkPageDrawer requires the desktop app\'s events')
     }
-    this.#workspace = workspace
+    if (!notebooks || typeof notebooks.PageDrawn !== 'function') {
+      throw new ContractViolation('InkPageDrawer requires the bound notebooks')
+    }
+    this.#notebooks = notebooks
     this.#renderer = options.renderer || new InkRenderer()
     this.#rasteriser = options.rasteriser || new ImageClipboard()
-    this.#workspace.registerTenant(this)
+    this.#unhear = events.on(AppEvent.NotebookDrawPage, (request) => { this.draw(request) })
   }
 
-  /** @returns {readonly string[]} */
-  get frameTypes() { return DRAW_FRAMES }
+  /** Draws no page the app asks for from now on; a drawing already under way is still answered. */
+  stop() {
+    this.#unhear()
+  }
 
   /**
-   * Draws the page an `ink-draw-page` carries and answers it; a frame with no
-   * correlation id has nowhere to be answered and is dropped.
-   * @param {Record<string, any>} msg
-   * @returns {Promise<void>} settles once the answer is sent
+   * Draws the page `request` carries and answers it; a request with no id has
+   * nowhere to be answered and is dropped.
+   * @param {import('../generated/bindings/sieve/sieve/notebook/models.js').PageDrawRequest} request
+   * @returns {Promise<void>} settles once the answer is sent; never rejects
    */
-  onFrame(msg) {
-    const correlationId = msg && msg.type === WorkspaceFrame.INK_DRAW_PAGE ? msg.correlationId : ''
-    if (!correlationId) return Promise.resolve()
+  draw(request) {
+    const id = request?.request || ''
+    if (!id) return Promise.resolve()
     return Promise.resolve()
       .then(() => {
-        const { svg, width, height } = this.imageOf(msg.page, msg.bounds)
+        const { svg, width, height } = this.imageOf(request.page, request.bounds)
         return this.#rasteriser.svgToPng(svg, width, height)
       })
       .then((png) => png.arrayBuffer())
       .then(
-        (bytes) => this.#answer({ correlationId, png: InkPageDrawer.#base64(new Uint8Array(bytes)) }),
-        (err) => this.#answer({ correlationId, error: String((err && err.message) || err) }),
+        (bytes) => this.#answer(id, { png: InkPageDrawer.#base64(new Uint8Array(bytes)) }),
+        (err) => this.#answer(id, { error: String((err && err.message) || err) }),
       )
   }
 
@@ -116,9 +128,13 @@ export class InkPageDrawer {
     return Object.freeze({ x0: x0 - m, y0: y0 - m, x1: x1 + m, y1: y1 + m })
   }
 
-  /** @param {{correlationId: string, png?: string, error?: string}} answer */
-  #answer(answer) {
-    this.#workspace.send({ type: WorkspaceFrame.INK_PAGE_DRAWN, ...answer })
+  /**
+   * @param {string} request @param {{png?: string, error?: string}} drawing
+   * @returns {Promise<void>}
+   */
+  #answer(request, drawing) {
+    return this.#notebooks.PageDrawn(request, drawing)
+      .catch((err) => console.warn('[ink] page drawn', request, err))
   }
 
   /** @param {Uint8Array} bytes @returns {string} */

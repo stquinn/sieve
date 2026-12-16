@@ -15,19 +15,19 @@ func NewSummaryCommand(aiSvc *AIService, nodes domain.NodeResolver) *SummaryComm
 	return &SummaryCommand{popupAnswer: newPopupAnswer(aiSvc, nodes)}
 }
 
-func (c *SummaryCommand) Name() string { return "summary" }
+func (c *SummaryCommand) Name() command.Word { return command.WordSummary }
 func (c *SummaryCommand) Description() string {
 	return "3-bullet summary of the open note, chat or selection"
 }
-func (c *SummaryCommand) Family() string     { return command.FamilyAI }
-func (c *SummaryCommand) ResultKind() string { return "ai-block" }
+func (c *SummaryCommand) Family() command.Family { return command.FamilyAI }
+func (c *SummaryCommand) ResultKind() string     { return "ai-block" }
 
 func (c *SummaryCommand) Build(text string, ctx command.Context) (command.Job, error) {
 	if err := c.available(); err != nil {
 		return command.Job{}, err
 	}
 	inv := command.NewInvocationContext(text, ctx, c.nodes)
-	content, err := inv.PromptContent(c.Name())
+	content, err := inv.PromptContent(string(c.Name()))
 	if err != nil {
 		return command.Job{}, err
 	}

@@ -15,11 +15,11 @@ func NewNowCommand() *NowCommand {
 	return &NowCommand{}
 }
 
-func (c *NowCommand) Name() string { return "now" }
+func (c *NowCommand) Name() Word { return WordNow }
 func (c *NowCommand) Description() string {
 	return "Display current timestamp & date in all standard formats"
 }
-func (c *NowCommand) Family() string     { return FamilyUtil }
+func (c *NowCommand) Family() Family     { return FamilyUtil }
 func (c *NowCommand) ResultKind() string { return "command-result" }
 
 func (c *NowCommand) Build(text string, ctx Context) (Job, error) {
@@ -49,7 +49,7 @@ func (c *NowCommand) Build(text string, ctx Context) (Job, error) {
 
 			return Block{Kind: "command-result", Attrs: map[string]interface{}{
 				"cmd":         "now",
-				"status":      "COMPLETE",
+				"status":      string(domain.BlockStatusComplete),
 				"title":       "🕒 Current Date & Time",
 				"response":    resp,
 				"primary":     utc.Format(time.RFC3339),
@@ -69,11 +69,11 @@ func NewStatsCommand(resolver domain.NodeResolver) *StatsCommand {
 	return &StatsCommand{resolver: resolver}
 }
 
-func (c *StatsCommand) Name() string { return "stats" }
+func (c *StatsCommand) Name() Word { return WordStats }
 func (c *StatsCommand) Description() string {
 	return "Word count, character count, reading time & metrics of the open note, chat or selection"
 }
-func (c *StatsCommand) Family() string     { return FamilyUtil }
+func (c *StatsCommand) Family() Family     { return FamilyUtil }
 func (c *StatsCommand) ResultKind() string { return "command-result" }
 
 func (c *StatsCommand) Build(text string, ctx Context) (Job, error) {
@@ -121,7 +121,7 @@ func (c *StatsCommand) Build(text string, ctx Context) (Job, error) {
 			// falls back to the rendered markdown metrics table.
 			return Block{Kind: "command-result", Attrs: map[string]interface{}{
 				"cmd":         "stats",
-				"status":      "COMPLETE",
+				"status":      string(domain.BlockStatusComplete),
 				"title":       title,
 				"response":    resp,
 				"createdAt":   createdAt,

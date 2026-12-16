@@ -176,14 +176,14 @@ func TestFindInspector_ReplaceAllLeavesTextNobodyCanWrite(t *testing.T) {
 	for _, asChat := range []bool{true, false} {
 		t.Run(map[bool]string{true: "chat", false: "document"}[asChat], func(t *testing.T) {
 			c := openInspected(t, asChat, "the lead", "the tail", ex)
-			block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
+			c.es.registry.Register(processors.NewDiagramProcessor(block.BlockServices{}))
 			if !asChat {
 				d := drawn(placed)
-				if err := c.es.HandleBlockOp(c.uuid, block.BlockOp{Type: "create-block", BlockID: d.ID, Kind: d.Kind, Attrs: d.Attrs}); err != nil {
+				if _, err := c.es.ApplyOp(c.uuid, block.BlockOp{Type: "create-block", BlockID: d.ID, Kind: d.Kind, Attrs: d.Attrs}); err != nil {
 					t.Fatalf("place a diagram: %v", err)
 				}
 			}
-			if err := c.engine.SetDocumentFeature(c.uuid, domain.FeatureFind, true,
+			if _, err := c.engine.SetDocumentFeature(c.uuid, domain.FeatureFind, true,
 				map[string]any{findTerm: "the", findReplacement: "a", findReplaceAll: true}); err != nil {
 				t.Fatalf("replace-all: %v", err)
 			}
@@ -191,7 +191,7 @@ func TestFindInspector_ReplaceAllLeavesTextNobodyCanWrite(t *testing.T) {
 			if !asChat {
 				want[proseA], want[proseB], want[placed] = "a lead", "a tail", "a --> B"
 			}
-			for _, bearer := range block.GlobalRegistry().TextBearers(c.es.sessionFor(c.uuid).blocks()) {
+			for _, bearer := range c.es.registry.TextBearers(c.es.instanceFor(c.uuid).shadow.SnapshotBlocks()) {
 				if text, named := want[bearer.Block.ID]; named && bearer.Segments[0].Text != text {
 					t.Errorf("block %s reads %q, want %q", bearer.Block.ID, bearer.Segments[0].Text, text)
 				}
@@ -208,7 +208,7 @@ func TestFindInspector_ReplaceAllLeavesTextNobodyCanWrite(t *testing.T) {
 // the ai-block passes no text edits down to what it holds.
 func TestEditorService_ReplaceTextRefusesAnElementNobodyWrites(t *testing.T) {
 	c := openInspected(t, false, "lead", "tail", answeredExchange("the question", "the answer"))
-	err := c.es.ReplaceText(c.uuid, domain.TextEdit{
+	_, err := c.es.ReplaceText(c.uuid, domain.TextEdit{
 		BlockID: c.answers[0], Quote: "the", Grain: domain.GrainLiteral, Replacement: "a",
 	})
 	if err == nil || !strings.Contains(err.Error(), "cannot be written") {

@@ -14,14 +14,15 @@ import { ContractViolation } from '../src/static/contract/sieve-block.js'
 /**
  * A stubbed MentionService: it answers from a map and counts what it was asked.
  * NO SOCKET — the wire is MentionService's business and it has its own suite.
- * @param {Record<string, {found: boolean}|null>} answers
+ * @param {Record<string, object|null|Error>} answers  an Error is no answer
  */
 function fakeResolver(answers) {
   return {
     asked: /** @type {string[]} */ ([]),
     resolve: vi.fn(function (uri) {
       this.asked.push(uri)
-      return Promise.resolve(uri in answers ? answers[uri] : { found: true })
+      const answer = uri in answers ? answers[uri] : { uuid: uri }
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)
     }),
   }
 }
@@ -37,22 +38,22 @@ describe('AddressStatus — what is known about a coordinate', () => {
     expect(status.stateOf('container:9f2b')).toBe(AddressState.UNKNOWN)
   })
 
-  it('found:false is an ANSWER — the address is DANGLING, not merely unresolved', async () => {
-    const resolver = fakeResolver({ 'container:gone': { found: false } })
+  it('null is an ANSWER — the address names nothing, so it is DANGLING, not merely unresolved', async () => {
+    const resolver = fakeResolver({ 'container:gone': null })
     const status = new AddressStatus(resolver)
 
     expect(await status.check('container:gone')).toBe(AddressState.DANGLING)
     expect(status.stateOf('container:gone')).toBe(AddressState.DANGLING)
   })
 
-  it('found:true settles LIVE', async () => {
-    const status = new AddressStatus(fakeResolver({ 'container:9f2b': { found: true } }))
+  it('a target settles LIVE', async () => {
+    const status = new AddressStatus(fakeResolver({ 'container:9f2b': { uuid: '9f2b' } }))
     expect(await status.check('container:9f2b')).toBe(AddressState.LIVE)
     expect(status.stateOf('container:9f2b')).toBe(AddressState.LIVE)
   })
 
   it('asks ONCE per address however many times it is checked — the traffic ceiling', async () => {
-    const resolver = fakeResolver({ 'container:gone': { found: false } })
+    const resolver = fakeResolver({ 'container:gone': null })
     const status = new AddressStatus(resolver)
 
     await Promise.all([
@@ -80,13 +81,13 @@ describe('AddressStatus — what is known about a coordinate', () => {
     const b = status.check('container:gone')
     expect(resolver.calls).toBe(1)
 
-    release({ found: false })
+    release(null)
     expect(await a).toBe(AddressState.DANGLING)
     expect(await b).toBe(AddressState.DANGLING)
   })
 
   it('distinct addresses are asked about separately', async () => {
-    const resolver = fakeResolver({ 'container:gone': { found: false }, 'container:live': { found: true } })
+    const resolver = fakeResolver({ 'container:gone': null, 'container:live': { uuid: '9f2b' } })
     const status = new AddressStatus(resolver)
 
     await Promise.all([status.check('container:gone'), status.check('container:live')])
@@ -97,10 +98,10 @@ describe('AddressStatus — what is known about a coordinate', () => {
   })
 
   it('NO ANSWER is not a verdict: the address stays UNKNOWN and is never re-asked', async () => {
-    // null is what MentionService.resolve settles with on a timeout. Greying a
-    // document that is merely unreachable would be a lie; re-asking on every
-    // redraw would be the chatter this class exists to prevent.
-    const resolver = fakeResolver({ 'container:silent': null })
+    // A rejection is no answer. Greying a document that is merely unreachable
+    // would be a lie; re-asking on every redraw would be the chatter this class
+    // exists to prevent.
+    const resolver = fakeResolver({ 'container:silent': new Error('timed out') })
     const status = new AddressStatus(resolver)
 
     expect(await status.check('container:silent')).toBe(AddressState.UNKNOWN)
@@ -120,7 +121,7 @@ describe('AddressStatus — what is known about a coordinate', () => {
   })
 
   it('an address is trimmed on both faces, so padding cannot split one in two', async () => {
-    const resolver = fakeResolver({ 'container:gone': { found: false } })
+    const resolver = fakeResolver({ 'container:gone': null })
     const status = new AddressStatus(resolver)
 
     await status.check('  container:gone  ')

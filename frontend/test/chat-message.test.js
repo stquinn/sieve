@@ -2,8 +2,9 @@
 // chat-message.test.js — one message of a chat's thread, either side of an
 // exchange: my question in the speaker surface, the answer open at the column's
 // width, the time under each, the actions in the row with it and what each
-// reports, the pending slot while an answer is written, and Retry only where
-// the job ended unfinished.
+// reports, the pending slot while an answer is written, Stop while its job runs
+// and Retry only where the job ended unfinished, each run through the lens
+// host's editor.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
 import MarkdownIt from 'markdown-it'
@@ -13,6 +14,7 @@ import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { ChatShowcase } from './helpers/chat-showcase.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 import { closeLightbox } from '../src/static/ui/media-lightbox.js'
 import { getStroke } from 'perfect-freehand'
 import { FakeInkProvider, exportPage, inkPagesOver, noteAttrs, pen, settle, strokeEls } from './helpers/ink-lens-rig.js'
@@ -42,18 +44,20 @@ const ASKED = '2026-11-27T13:58:09Z'
 const COMPLETED = '2026-11-27T13:58:40Z'
 
 function intents() {
-  return { copy: vi.fn(), quote: vi.fn(), retry: vi.fn(), open: vi.fn() }
+  return { copy: vi.fn(), quote: vi.fn() }
 }
 
-/** Draws one side of one exchange, placed in the page.
+/** Draws one side of one exchange, placed in the page, under a FakeLensHost
+ *  unless `options` names its own.
  *  @param {'question'|'answer'} side @param {Record<string, any>} attrs
- *  @param {{drawnBlocks?: DrawnBlocks|null, inkPages?: any, blockRetry?: any}} [options] */
+ *  @param {{drawnBlocks?: DrawnBlocks|null, inkPages?: any, lensHost?: any}} [options] */
 function drawn(side, attrs, options = {}) {
   const spies = intents()
-  const message = new ChatMessage(side, CHAT, spies, options)
+  const lensHost = new FakeLensHost()
+  const message = new ChatMessage(side, CHAT, spies, Object.assign({ lensHost }, options))
   message.draw({ id: EXCHANGE, attrs: Object.assign({ question: QUESTION, createdAt: ASKED }, attrs) })
   document.body.appendChild(message.element)
-  return { message, spies, el: message.element }
+  return { message, spies, lensHost, el: message.element }
 }
 
 /** @param {Element} el */
@@ -61,6 +65,12 @@ const kindsIn = (el) => Array.from(el.querySelectorAll('.chat-message__body > .a
 
 /** @param {Element} el @param {string} intent */
 const control = (el, intent) => /** @type {HTMLButtonElement} */ (el.querySelector('[data-intent="' + intent + '"]'))
+
+/** The answer's Retry. @param {Element} el @returns {HTMLButtonElement|null} */
+const retryOf = (el) => el.querySelector('.' + ChatMessage.RETRY_CLASS)
+
+/** The answer's Stop, beside its pending slot. @param {Element} el @returns {HTMLButtonElement|null} */
+const stopOf = (el) => el.querySelector('.chat-message__answering .block-retry__button')
 
 /** @param {Element} el */
 const intentsIn = (el) => Array.from(el.querySelectorAll('[data-intent]')).map((b) => b.getAttribute('data-intent'))
@@ -82,10 +92,6 @@ describe('ChatMessage — the two sides', () => {
   it.each([
     ['a question without copy', Q, { copy: undefined }, true],
     ['a question without quote', Q, { quote: undefined }, true],
-    ['a question without retry', Q, { retry: undefined }, false],
-    ['an answer without retry', A, { retry: undefined }, true],
-    ['an answer with an open that is no function', A, { open: 'x' }, true],
-    ['an answer without open', A, { open: undefined }, false],
     ['a side that is neither', 'both', {}, true],
   ])('constructed as %s, it throws: %s', (_name, side, change, throws) => {
     const make = () => new ChatMessage(/** @type {any} */ (side), CHAT, /** @type {any} */ (Object.assign(intents(), change)))
@@ -354,7 +360,7 @@ describe('ChatMessage — while the answer is written, and once it ended unfinis
     const answer = drawn(A, { status: 'FOLDED', answeredBy: 'sieve://' + CHAT + '/' + EXCHANGE, answer: [] })
     expect(answer.el.hidden).toBe(true)
     expect(answer.el.querySelector('.pending-slot')).toBeNull()
-    expect(intentsIn(answer.el).filter((i) => i === 'retry')).toEqual([])
+    expect(retryOf(answer.el)).toBeNull()
     expect(answer.message.answering).toBe(false)
     const question = drawn(Q, { status: 'FOLDED' })
     expect(question.el.hidden).toBe(false)
@@ -380,14 +386,50 @@ describe('ChatMessage — while the answer is written, and once it ended unfinis
     ['COMPLETE', false],
     ['ERROR', true],
     ['TIMEOUT', true],
+    ['STOPPED', true],
   ])('a %s answer offers Retry: %s', (status, offered) => {
     const { el } = drawn(A, { status, answer: status === 'COMPLETE' ? ANSWER : [] })
-    expect(!!control(el, 'retry')).toBe(offered)
+    expect(!!retryOf(el)).toBe(offered)
+  })
+
+  it.each([
+    ['running', { status: 'DISPATCHED', jobDeadline: new Date(Date.now() + 60 * 1000).toISOString() }],
+    ['failed', { status: 'ERROR' }],
+  ])('a %s answer under a host with no editor, as a draft\'s is, offers neither Stop nor Retry', (_name, attrs) => {
+    const { el } = drawn(A, attrs, { lensHost: new FakeLensHost({ editor: false }) })
+    expect([stopOf(el), retryOf(el)]).toEqual([null, null])
+  })
+
+  // Stop sits beside the pending slot while the exchange's job runs: DISPATCHED,
+  // and not given up on. A queued exchange has no job yet.
+  it.each([
+    ['running', { status: 'DISPATCHED', jobDeadline: new Date(Date.now() + 60 * 1000).toISOString() }, true],
+    ['given up on', { status: 'DISPATCHED', jobDeadline: new Date(Date.now() - 60 * 1000).toISOString() }, false],
+    ['queued', { status: 'PENDING' }, false],
+    ['stopped', { status: 'STOPPED' }, false],
+    ['complete', { status: 'COMPLETE', answer: ANSWER }, false],
+  ])('a %s answer offers Stop: %s', (_name, attrs, offered) => {
+    const { el, spies, lensHost } = drawn(A, attrs)
+    const stop = stopOf(el)
+    expect(!!stop).toBe(offered)
+    if (!stop) return
+    expect(stop.closest('.chat-message__answering')?.querySelector('.pending-slot')).not.toBeNull()
+    expect([stop.title, stop.getAttribute('aria-label'), stop.textContent, !!stop.querySelector('svg rect')]).toEqual(['Stop', 'Stop', '', true])
+    stop.click()
+    expect(lensHost.editor?.StopBlockJob.mock.calls).toEqual([[CHAT, EXCHANGE]])
+    for (const spy of Object.values(spies)) expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('a stopped answer keeps what was written, says it was stopped, and is no failure', () => {
+    const { el } = drawn(A, { status: 'STOPPED', answer: ANSWER.slice(0, 1), error: 'context canceled' })
+    expect(kindsIn(el)).toEqual(['prose'])
+    expect(el.querySelector('.chat-message__failure-text')?.textContent).toBe('Stopped.')
+    expect(el.querySelector('.pending-slot')).toBeNull()
   })
 
   it('a question offers no Retry and shows no pending slot, whatever its answer is doing', () => {
     const { el } = drawn(Q, { status: 'ERROR' })
-    expect(control(el, 'retry')).toBeNull()
+    expect(retryOf(el)).toBeNull()
     expect(el.querySelector('.pending-slot')).toBeNull()
   })
 
@@ -398,27 +440,24 @@ describe('ChatMessage — while the answer is written, and once it ended unfinis
     /** @param {Element} el */
     const blockRetries = (el) => el.querySelectorAll('.chat-message__body .block-retry__button')
 
-    it('in an answer shows one Retry, and pressing it hands the port the block\'s own id, not the exchange\'s', () => {
-      const port = { retry: vi.fn() }
-      const { el, spies } = drawn(A, { status: 'COMPLETE', answer: [prose('first'), listing('ERROR')] }, { blockRetry: port })
+    it('in an answer shows one Retry, and pressing it runs the block\'s own job in the chat, not the exchange\'s', () => {
+      const { el, lensHost } = drawn(A, { status: 'COMPLETE', answer: [prose('first'), listing('ERROR')] })
       expect(blockRetries(el).length).toBe(1)
-      expect(control(el, 'retry')).toBeNull()
+      expect(retryOf(el)).toBeNull()
       const retry = /** @type {HTMLButtonElement} */ (blockRetries(el)[0])
       retry.click()
-      expect(port.retry.mock.calls).toEqual([[CHILD]])
-      expect(spies.retry).not.toHaveBeenCalled()
+      expect(lensHost.editor?.RetryBlockJob.mock.calls).toEqual([[CHAT, CHILD]])
     })
 
     it('in an answer shows none once it is no longer failed', () => {
-      const port = { retry: vi.fn() }
-      const { message, el } = drawn(A, { status: 'COMPLETE', answer: [listing('TIMEOUT')] }, { blockRetry: port })
+      const { message, el } = drawn(A, { status: 'COMPLETE', answer: [listing('TIMEOUT')] })
       expect(blockRetries(el).length).toBe(1)
       message.draw({ id: EXCHANGE, attrs: { question: QUESTION, status: 'COMPLETE', answer: [listing('PENDING')] } })
       expect(blockRetries(el).length).toBe(0)
     })
 
-    it('in a question shows none, even handed a port', () => {
-      const { el } = drawn(Q, { question: [prose('look'), listing('ERROR')] }, { blockRetry: { retry: vi.fn() } })
+    it('in a question shows none, even under a host with an editor', () => {
+      const { el } = drawn(Q, { question: [prose('look'), listing('ERROR')] })
       expect(el.querySelectorAll('.block-retry').length).toBe(0)
     })
   })
@@ -545,34 +584,34 @@ describe('ChatMessage — its actions', () => {
     expect(/** @type {HTMLElement} */ (pending.querySelector('.chat-message__meta')).hidden).toBe(true)
   })
 
-  it('Retry reports retry, naming the exchange, and nothing else', () => {
-    const { el, spies } = drawn(A, { status: 'ERROR', answer: [] })
-    control(el, 'retry').click()
-    expect(spies.retry.mock.calls).toEqual([[EXCHANGE]])
-    for (const [name, spy] of Object.entries(spies)) if (name !== 'retry') expect(spy).not.toHaveBeenCalled()
+  it('Retry runs the exchange\'s job again in its chat, and reports no intent', () => {
+    const { el, spies, lensHost } = drawn(A, { status: 'ERROR', answer: [] })
+    retryOf(el)?.click()
+    expect(lensHost.editor?.RetryBlockJob.mock.calls).toEqual([[CHAT, EXCHANGE]])
+    for (const spy of Object.values(spies)) expect(spy).not.toHaveBeenCalled()
   })
 
-  it('an attachment chip reports open with its address', () => {
-    const { el, spies } = drawn(Q, {})
+  it('an attachment chip opens its address through the lens host\'s desktop', () => {
+    const { el, lensHost } = drawn(Q, {})
     const chip = /** @type {HTMLElement} */ (el.querySelector('.chat-message__attachments .sieve-reference-chip'))
     chip.click()
-    expect(spies.open.mock.calls).toEqual([['sieve://0198c1a0-0000-7000-8000-00000000d0c1']])
+    expect(lensHost.tabs.open.mock.calls).toEqual([['sieve://0198c1a0-0000-7000-8000-00000000d0c1']])
   })
 
   it.each([
-    ['a reference, with an open intent, reports open with its address', A, { cache: { title: 'scanner.go' } }, true, [[CITED]]],
-    ['a reference, without one, reports nothing', A, { cache: { title: 'scanner.go' } }, false, []],
-    ['a quote, with an open intent, reports open with its address and the text it seeks there', A, { displayAs: 'quote', cache: { quote: 'classify the line' } }, true, [[CITED, 'classify the line']]],
-    ['a quote in my question reports the same', Q, { displayAs: 'quote', cache: { quote: 'classify the line' } }, true, [[CITED, 'classify the line']]],
-  ])('a double-click on %s', (_name, side, attrs, withOpen, calls) => {
-    const spies = intents()
-    const message = new ChatMessage(side, CHAT, withOpen ? spies : { copy: spies.copy, quote: spies.quote, retry: spies.retry })
+    ['a reference opens its address through the lens host\'s desktop', A, { cache: { title: 'scanner.go' } }, true, [[CITED]]],
+    ['a reference, drawn with no lens host, opens nothing', A, { cache: { title: 'scanner.go' } }, false, []],
+    ['a quote opens its address, and the text it seeks there, through the lens host\'s desktop', A, { displayAs: 'quote', cache: { quote: 'classify the line' } }, true, [[CITED, 'classify the line']]],
+    ['a quote in my question does the same', Q, { displayAs: 'quote', cache: { quote: 'classify the line' } }, true, [[CITED, 'classify the line']]],
+  ])('a double-click on %s', (_name, side, attrs, withHost, calls) => {
+    const lensHost = new FakeLensHost()
+    const message = new ChatMessage(side, CHAT, intents(), withHost ? { lensHost } : {})
     const blocks = [prose('See'), { kind: 'reference', attrs: Object.assign({ uri: CITED }, attrs) }]
     message.draw({ id: EXCHANGE, attrs: { question: side === Q ? blocks : QUESTION, status: 'COMPLETE', answer: side === A ? blocks : ANSWER } })
     document.body.appendChild(message.element)
     const body = /** @type {HTMLElement} */ (message.element.querySelector('.chat-message__body .reference-block__body'))
     body.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(spies.open.mock.calls).toEqual(calls)
+    expect(lensHost.tabs.open.mock.calls).toEqual(calls)
   })
 
   it('Quote is a plain action: every press reports, and nothing about the message is pressed or toggled', () => {
@@ -621,7 +660,7 @@ describe('ChatMessage — its actions', () => {
 
   it.each([
     ['COMPLETE', ANSWER, ['copy', 'quote', 'block-copy', 'block-copy']],
-    ['ERROR', ANSWER.slice(0, 1), ['retry', 'copy', 'quote', 'block-copy']],
+    ['ERROR', ANSWER.slice(0, 1), ['copy', 'quote', 'block-copy']],
   ])('a %s answer offers its read actions and nothing that edits, removes or files', (status, answer, offered) => {
     const { el } = drawn(A, { status, answer })
     expect(intentsIn(el).sort()).toEqual(offered.slice().sort())
@@ -752,7 +791,7 @@ describe('ChatMessage — the showcase chat', () => {
   it.each([
     ['plain', ChatShowcase.PART.PLAIN, ['prose'], [], ['prose'], ['block-copy', 'copy', 'quote'], true],
     ['rich', ChatShowcase.PART.RICH, ['prose', 'code'], ['scanner.go'], ['prose', 'code', 'reference'], ['block-copy', 'block-copy', 'block-copy', 'copy', 'quote'], true],
-    ['failed', ChatShowcase.PART.FAILED, ['prose'], [], [], ['retry', 'copy', 'quote'], false],
+    ['failed', ChatShowcase.PART.FAILED, ['prose'], [], [], ['copy', 'quote'], false],
     ['pending', ChatShowcase.PART.PENDING, ['prose'], [], [], ['copy', 'quote'], false],
   ])('the %s exchange draws its question, its attachments, its answer, their actions and their times', (_name, part, question, chips, answer, answerIntents, answered) => {
     const asked = showcase(Q, part)

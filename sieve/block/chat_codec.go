@@ -39,12 +39,12 @@ const (
 //	          kind: prose
 //	      status: COMPLETE
 type ChatCodec struct {
-	registry Registry
+	registry *Registry
 }
 
 // NewChatCodec builds the codec over the registry whose map writer and reader
 // each exchange goes through.
-func NewChatCodec(registry Registry) *ChatCodec {
+func NewChatCodec(registry *Registry) *ChatCodec {
 	return &ChatCodec{registry: registry}
 }
 

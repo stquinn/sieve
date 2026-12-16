@@ -3,10 +3,9 @@
 // (issue #96 P3).
 //
 // Everything here runs on a ContainerModel, a ProviderAdapter and a plain
-// element: no ProseMirror, no shell, no workspace, no socket. The frames are
-// the recorded fixtures the model's own suites replay, so the lens follows real
-// wire traffic — including the two mutation echoes P2 added (remove-block,
-// order-changed), which are exactly the folds an outline cannot fake.
+// element: no ProseMirror, no shell, no workspace, no service. The changes are
+// recorded sequences of what Go's calls return — including a removal and a new
+// order, which are exactly the folds an outline cannot fake.
 
 import { describe, it, expect } from 'vitest'
 import { FakeHost } from './helpers/fake-host.js'
@@ -14,8 +13,8 @@ import { OutlineLens } from '../src/static/lens/outline/outline-lens.js'
 import { Lens } from '../src/static/lens/lens.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 
-import seq2 from './fixtures/container-frames/seq-2-paste-inserts.json'
-import seq3 from './fixtures/container-frames/seq-3-transform-and-reseed.json'
+import seq2 from './fixtures/container-changes/seq-2-paste-inserts.json'
+import seq3 from './fixtures/container-changes/seq-3-transform-and-reseed.json'
 
 /** The painted cards, as [kind, excerpt] pairs in document order.
  *  @param {HTMLElement} element @returns {string[][]} */
@@ -38,7 +37,7 @@ function card(element, id) {
 }
 
 /** A host with seq-2's load answer applied and the lens mounted, ready for the
- *  remaining frames — the ordinary case: a container that already exists when a
+ *  remaining changes — the ordinary case: a container that already exists when a
  *  lens arrives.
  *  @returns {{host: FakeHost, lens: OutlineLens, element: HTMLElement, rest: any[]}} */
 function mountedOnSeq2() {
@@ -173,28 +172,28 @@ describe('OutlineLens follows the container', () => {
   it('follows inserts, in-place attr changes, removals and reorders', () => {
     const { host, element, rest } = mountedOnSeq2()
 
-    // insert-block at a caret-derived index
+    // inserted at a caret-derived index
     host.play(rest[0])
     expect(ids(element)).toEqual(['p1', 'img-1', 'p2'])
 
-    // insert-block with index -1 (Go's append), then index 0
+    // inserted at index -1 (Go's append), then index 0
     host.play(rest[1])
     host.play(rest[2])
     expect(ids(element)).toEqual(['unk-1', 'p1', 'img-1', 'p2', 'clip-1'])
-    // a frame with no kind is a WYSIWYG block, and the model's default is code
+    // a block of no kind is a WYSIWYG block, and the model's default is code
     expect(card(element, 'unk-1').dataset.blockKind).toBe('code')
 
-    // block-attrs-updated: the card is rewritten in place, not replaced
+    // updated: the card is rewritten in place, not replaced
     const imgCard = card(element, 'img-1')
     host.play(rest[3])
     expect(card(element, 'img-1')).toBe(imgCard)
     expect(ids(element)).toEqual(['unk-1', 'p1', 'img-1', 'p2', 'clip-1'])
 
-    // remove-block: the echo P2 added — the card leaves
+    // removed: the card leaves
     host.play(rest[4])
     expect(ids(element)).toEqual(['unk-1', 'p1', 'img-1', 'clip-1'])
 
-    // order-changed: the other P2 echo — cards move, elements survive
+    // order: cards move, elements survive
     host.play(rest[5])
     expect(ids(element)).toEqual(['clip-1', 'unk-1', 'img-1', 'p1'])
     expect(card(element, 'img-1')).toBe(imgCard)
@@ -214,7 +213,7 @@ describe('OutlineLens follows the container', () => {
     const element = host.mount(lens)
     expect(ids(element)).toEqual(['p1', 'c1', 'l1'])
 
-    // insert, then replace-block: a transform mints a fresh identity in place
+    // inserted, then replaced: a transform mints a fresh identity in place
     host.play(seq3.steps[1])
     host.play(seq3.steps[2])
     expect(ids(element)).toEqual(['p1', 'd1', 'r1', 'l1'])
@@ -282,7 +281,7 @@ describe('OutlineLens unmount', () => {
     expect(element.innerHTML).toBe('')
 
     rest.forEach((step) => host.play(step))
-    expect(witness.length).toBe(rest.length) // the frames really were folded
+    expect(witness.length).toBe(rest.length) // the changes really were folded
     expect(element.innerHTML).toBe('')
   })
 

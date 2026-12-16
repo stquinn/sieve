@@ -12,6 +12,8 @@ import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.j
 import { MODE } from '../../../../contract/sieve-block.js'
 import { LogRenderer } from '../../../../renderers/log-renderer.js'
 import { documentAssetUrl } from '../../../../renderers/asset-urls.js'
+import { SieveIcons } from '../../../../base/icons.js'
+import { BlockStatus } from '../../../../generated/bindings/sieve/sieve/domain/models.js'
 
 ;(function () {
   'use strict'
@@ -42,7 +44,7 @@ import { documentAssetUrl } from '../../../../renderers/asset-urls.js'
       parsedAssetRef:  { default: '', parseHTML: function (el) { return el.getAttribute('data-parsed-asset-ref') || '' } },
       logFormatName:   { default: '', parseHTML: function (el) { return el.getAttribute('data-log-format-name') || '' } },
       logFormatRegex:  { default: '', parseHTML: function (el) { return el.getAttribute('data-log-format-regex') || '' } },
-      status:          { default: 'COMPLETE', parseHTML: function (el) { return el.getAttribute('data-status') || 'COMPLETE' } },
+      status:          { default: BlockStatus.BlockStatusComplete, parseHTML: function (el) { return el.getAttribute('data-status') || BlockStatus.BlockStatusComplete } },
       // Persisted view settings — the header controls write these through the
       // renderer's semantic verbs, so a configured log comes back configured.
       mode:            { default: '', parseHTML: function (el) { return el.getAttribute('data-mode') || '' } },
@@ -97,7 +99,7 @@ import { documentAssetUrl } from '../../../../renderers/asset-urls.js'
     },
 
     getFriendlyName: function() { return 'Log' },
-    getIcon: function() { return window.SieveIcons && window.SieveIcons.terminal },
+    getIcon: function() { return SieveIcons.terminal },
 
     getInitialContentHTML: function(data) {
       return esc(typeof data.source === 'string' ? data.source : '')
@@ -119,7 +121,7 @@ import { documentAssetUrl } from '../../../../renderers/asset-urls.js'
         parsedAssetRef:  data.parsedAssetRef || '',
         logFormatName:   data.logFormatName || '',
         logFormatRegex:  data.logFormatRegex || '',
-        status:          data.status || 'COMPLETE',
+        status:          data.status || BlockStatus.BlockStatusComplete,
         mode:            data.mode || '',
         filter:          data.filter || '',
         disabledCols:    data.disabledCols || '',

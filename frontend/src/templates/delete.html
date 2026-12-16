@@ -32,27 +32,25 @@
     {{- end}}
   </p>
 
-  <!-- Both deletions answer with the same fragment and so share a target: the
-       tab strip, with the sidebar and the editor mount riding out-of-band. A
-       folder is not "just the tree" — it takes every document under it, any of
-       which may be the open note, so both responses have to hand back an editor
-       to mount. Neither form prunes any browser-side identity: the server
-       broadcasts container-deleted on the workspace wire and every client
-       reconciles against it, which is the only signal that reaches a note open
-       in a BACKGROUND tab. -->
+  <!-- Every deletion answers with the sidebar alone, riding out-of-band, so
+       the form swaps nothing of its own. The tabs it closes are the session's,
+       which the page paints when Go tells it the session was written; the
+       containers it took are told deleted, which is the only signal that
+       reaches a note open in a BACKGROUND tab. -->
   <form
-    {{if $folder}}
+    {{if $chat}}
+      data-action="delete" data-uuid="{{.ID}}"
+    {{else if $folder}}
       hx-delete="/api/folder/{{.ID}}"
     {{else if $notebook}}
       hx-delete="/api/ink/notes/{{.ID}}"
-    {{else if $chat}}
-      hx-delete="/api/chat/{{.ID}}"
     {{else}}
       hx-delete="/api/note/{{.ID}}"
     {{end}}
-    hx-target="#htmx-tabbar"
-    hx-swap="innerHTML"
+    {{if not $chat}}
+    hx-swap="none"
     onsubmit="document.getElementById('delete-dialog').close()"
+    {{end}}
     style="display: flex; flex-direction: column; gap: 1rem;"
   >
     {{- if $guarded}}

@@ -102,7 +102,7 @@ func plantumlBlock(source, mode, renderedHash string) *domain.SieveBlock {
 			"diagramType":  "plantuml",
 			"source":       source,
 			"mode":         mode,
-			"status":       block.BlockStatusPending,
+			"status":       string(domain.BlockStatusPending),
 			"renderedHash": renderedHash,
 		},
 	}
@@ -592,7 +592,7 @@ func TestDiagramProcessor_job_savesAssetBeforeComplete(t *testing.T) {
 	}
 
 	// Work performs the render + asset save; it must NOT flip status to COMPLETE.
-	result, err := job.Work()
+	result, err := job.Job.Run()
 	if err != nil {
 		t.Fatalf("Work: %v", err)
 	}
@@ -605,13 +605,13 @@ func TestDiagramProcessor_job_savesAssetBeforeComplete(t *testing.T) {
 	if !bytes.Equal(assets.lastData, []byte("<svg>ok</svg>")) {
 		t.Errorf("saved bytes mismatch: %q", assets.lastData)
 	}
-	if blk.Attrs["status"] == block.BlockStatusComplete {
+	if blk.Attrs["status"] == string(domain.BlockStatusComplete) {
 		t.Error("Work must not set COMPLETE — the asset-before-COMPLETE order requires Apply to flip it")
 	}
 
 	// Apply flips the attrs — the asset already exists (saved in Work).
 	job.Apply(result, blk)
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status after Apply: got %v, want COMPLETE", blk.Attrs["status"])
 	}
 	svgAsset, _ := blk.Attrs["svgAsset"].(string)
@@ -639,7 +639,7 @@ func TestDiagramProcessor_job_renderErrorNoAssetNoHash(t *testing.T) {
 	if job == nil {
 		t.Fatal("expected a render job")
 	}
-	if _, err := job.Work(); err == nil {
+	if _, err := job.Job.Run(); err == nil {
 		t.Fatal("Work must surface the Render error")
 	}
 	if assets.saves != 0 {
@@ -681,7 +681,7 @@ func TestDiagramProcessor_job_svgAssetKey(t *testing.T) {
 			if job == nil {
 				t.Fatal("expected a render job")
 			}
-			result, err := job.Work()
+			result, err := job.Job.Run()
 			if err != nil {
 				t.Fatalf("Work: %v", err)
 			}
@@ -711,7 +711,7 @@ func TestDiagramProcessor_InitAttrs_settingsDefaultHonored(t *testing.T) {
 		t.Errorf("diagramType: got %v, want plantuml (settings default)", attrs["diagramType"])
 	}
 	// empty source → edit + COMPLETE
-	if attrs["mode"] != "edit" || attrs["status"] != block.BlockStatusComplete {
+	if attrs["mode"] != "edit" || attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("empty plantuml: got mode=%v status=%v, want edit/COMPLETE", attrs["mode"], attrs["status"])
 	}
 }
@@ -731,7 +731,7 @@ func TestDiagramProcessor_InitAttrs_plantumlWithSourcePending(t *testing.T) {
 	s.Diagram.DefaultType = "plantuml"
 	p := NewDiagramProcessor(block.BlockServices{State: fakeState{settings: s}})
 	attrs := p.InitAttrs("di-1", map[string]interface{}{"source": "A -> B"})
-	if attrs["status"] != block.BlockStatusPending {
+	if attrs["status"] != string(domain.BlockStatusPending) {
 		t.Errorf("plantuml with source must start PENDING; got %v", attrs["status"])
 	}
 	if attrs["mode"] != "render" {
@@ -742,7 +742,7 @@ func TestDiagramProcessor_InitAttrs_plantumlWithSourcePending(t *testing.T) {
 func TestDiagramProcessor_InitAttrs_mermaidWithSourceComplete(t *testing.T) {
 	p := NewDiagramProcessor(block.BlockServices{State: fakeState{settings: domain.DefaultSettings()}})
 	attrs := p.InitAttrs("di-1", map[string]interface{}{"source": "graph TD\nA-->B", "diagramType": "mermaid"})
-	if attrs["status"] != block.BlockStatusComplete {
+	if attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("mermaid with source must stay COMPLETE; got %v", attrs["status"])
 	}
 }
@@ -815,7 +815,7 @@ func TestDiagramProcessor_TransformSieveCopyStripsRenderState(t *testing.T) {
 		"diagramType":  "plantuml",
 		"source":       "A -> B",
 		"mode":         "render",
-		"status":       block.BlockStatusComplete,
+		"status":       string(domain.BlockStatusComplete),
 		"svgAsset":     "di-orig.svg",
 		"renderedHash": "deadbeefcafe",
 		"error":        "",
@@ -843,7 +843,7 @@ func TestDiagramProcessor_TransformSieveCopyStripsRenderState(t *testing.T) {
 	// newborn plantuml block with a source: PENDING, so DescribeJob dispatches
 	// a fresh render job that gives the copy its own asset.
 	attrs := p.InitAttrs("di-new", overrides)
-	if attrs["status"] != block.BlockStatusPending {
+	if attrs["status"] != string(domain.BlockStatusPending) {
 		t.Fatalf("copy must start PENDING so it renders its own asset; got %v", attrs["status"])
 	}
 
@@ -880,7 +880,7 @@ func TestDiagramProcessor_MarkdownRepresentation_emptyTypeDefaultsMermaid(t *tes
 func TestDiagramProcessor_BuildContext_plantumlFence(t *testing.T) {
 	p := NewDiagramProcessor(block.BlockServices{})
 	blk := domain.SieveBlock{ID: "di-1", Attrs: map[string]interface{}{"source": "A -> B", "diagramType": "plantuml"}}
-	if got := p.BuildContext(blk, block.DocView{}, map[string]bool{}).String(); !strings.Contains(got, "```plantuml") {
+	if got := p.BuildContext(blk, block.NewDocView("", nil, newTestRegistry()), map[string]bool{}).String(); !strings.Contains(got, "```plantuml") {
 		t.Errorf("BuildContext must use the plantuml fence; got %q", got)
 	}
 }
@@ -903,13 +903,13 @@ func TestDiagramProcessor_OnChange_engineSwitchToPlantumlArmsPending(t *testing.
 			"diagramType":  "plantuml",
 			"source":       "A -> B",
 			"mode":         "render",
-			"status":       block.BlockStatusComplete,
+			"status":       string(domain.BlockStatusComplete),
 			"renderedHash": "",
 			"error":        "",
 		},
 	}
 	p.OnChange(blk)
-	if blk.Status() != block.BlockStatusPending {
+	if blk.Status() != domain.BlockStatusPending {
 		t.Fatalf("engine switch to plantuml must re-arm PENDING; got %v", blk.Attrs["status"])
 	}
 	if blk.Attrs["error"] != "" {
@@ -931,13 +931,13 @@ func TestDiagramProcessor_OnChange_dispatchedNotClobbered(t *testing.T) {
 			"diagramType":  "plantuml",
 			"source":       "A -> B",
 			"mode":         "render",
-			"status":       block.BlockStatusDispatched,
+			"status":       string(domain.BlockStatusDispatched),
 			"renderedHash": "",
 			"createdAt":    "2020-01-01T00:00:00Z",
 		},
 	}
 	p.OnChange(blk)
-	if blk.Status() != block.BlockStatusDispatched {
+	if blk.Status() != domain.BlockStatusDispatched {
 		t.Errorf("an in-flight job must not be clobbered; got status=%v", blk.Attrs["status"])
 	}
 	if blk.Attrs["createdAt"] != "2020-01-01T00:00:00Z" {
@@ -968,19 +968,19 @@ func TestDiagramProcessor_OutOfDate(t *testing.T) {
 		{"in edit mode", dark, map[string]interface{}{"diagramType": "plantuml", "source": "A -> B", "mode": "edit", "renderedHash": ""}, false, false},
 		{"with no source", dark, map[string]interface{}{"diagramType": "plantuml", "source": "  ", "mode": "render", "renderedHash": ""}, false, false},
 		{"mermaid", dark, map[string]interface{}{"diagramType": "mermaid", "source": "graph TD\nA-->B", "mode": "render"}, false, false},
-		{"its last render failed", dark, map[string]interface{}{"diagramType": "plantuml", "source": "A -> B", "mode": "render", "renderedHash": "", "status": block.BlockStatusError}, false, true},
-		{"its last render timed out", dark, map[string]interface{}{"diagramType": "plantuml", "source": "A -> B", "mode": "render", "renderedHash": "", "status": block.BlockStatusTimeout}, false, true},
+		{"its last render failed", dark, map[string]interface{}{"diagramType": "plantuml", "source": "A -> B", "mode": "render", "renderedHash": "", "status": string(domain.BlockStatusError)}, false, true},
+		{"its last render timed out", dark, map[string]interface{}{"diagramType": "plantuml", "source": "A -> B", "mode": "render", "renderedHash": "", "status": string(domain.BlockStatusTimeout)}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, given := tc.attrs["status"]; !given {
-				tc.attrs["status"] = block.BlockStatusComplete
+				tc.attrs["status"] = string(domain.BlockStatusComplete)
 			}
 			blk := &domain.SieveBlock{ID: "di-0001", Kind: "diagram", Attrs: tc.attrs}
 			if got := tc.p.OutOfDate(*blk); got != tc.out {
 				t.Errorf("OutOfDate = %v, want %v", got, tc.out)
 			}
 			tc.p.OnChange(blk)
-			if armed := blk.Status() == block.BlockStatusPending; armed != tc.armed {
+			if armed := blk.Status() == domain.BlockStatusPending; armed != tc.armed {
 				t.Errorf("OnChange armed %v, want %v", armed, tc.armed)
 			}
 		})
@@ -1001,12 +1001,12 @@ func TestDiagramProcessor_OnChange_thenDescribeJob(t *testing.T) {
 			"diagramType":  "plantuml",
 			"source":       "A -> B",
 			"mode":         "render",
-			"status":       block.BlockStatusComplete,
+			"status":       string(domain.BlockStatusComplete),
 			"renderedHash": "",
 		},
 	}
 	p.OnChange(blk)
-	if blk.Status() != block.BlockStatusPending {
+	if blk.Status() != domain.BlockStatusPending {
 		t.Fatalf("precondition: OnChange must have armed PENDING; got %v", blk.Status())
 	}
 	if job := describe(p, blk); job == nil {
@@ -1042,11 +1042,11 @@ func TestDiagramProcessor_DrawnElsewhereRecordsWhatTheJobWould(t *testing.T) {
 	}
 	p.Drawn(blk, "sieve://c/k.svg")
 	if blk.Attrs["svgAsset"] != "sieve://c/k.svg" || blk.Attrs["renderedHash"] != p.renderHash(src) ||
-		blk.Attrs["status"] != block.BlockStatusComplete || blk.Attrs["error"] != "" {
+		blk.Attrs["status"] != string(domain.BlockStatusComplete) || blk.Attrs["error"] != "" {
 		t.Errorf("drawn: %v", blk.Attrs)
 	}
 	p.NotDrawn(blk, errors.New("no server"))
-	if blk.Attrs["status"] != block.BlockStatusError || blk.Attrs["error"] != "no server" {
+	if blk.Attrs["status"] != string(domain.BlockStatusError) || blk.Attrs["error"] != "no server" {
 		t.Errorf("not drawn: %v", blk.Attrs)
 	}
 }

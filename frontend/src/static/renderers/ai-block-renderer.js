@@ -2,7 +2,8 @@
 // AiBlockRenderer — the ai-block kind's look-and-feel: the block shell, the
 // status BADGE (its header), the question TITLE, the answer BODY and
 // the footer — the answer's status line above the attachment chip row — plus
-// this kind's stylesheet.
+// this kind's stylesheet. While its job runs, the footer offers Stop
+// (StopControl) beside the status, when the renderer can stop the block.
 //
 // THE QUESTION IS A LIST OF BLOCKS, folded once and read in three places, one
 // per slot: what it is ABOUT becomes the chain of local handles on the root and
@@ -35,12 +36,14 @@ import { AddressState } from './address-status.js'
 import { QuestionList } from './question-list.js'
 import { QuestionListView } from './question-list-view.js'
 import { registerBlockRenderer } from './block-kinds.js'
+import { StopControl } from './stop-control.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** One attachment as this block shows it: the address is the truth, the title is
  *  what labels it. Nothing is resolved to build the prompt — the model is given
  *  the address and dereferences it itself (MCP `get_by_uri`) if it needs the
  *  contents.
- * @typedef {{ uri: string, title?: string }} AiBlockAttachment */
+ * @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').Attachment} AiBlockAttachment */
 
 /** `question` and `answer` are both ordered lists of the blocks that side of the
  *  exchange is composed of. Either may arrive as a plain string — what a
@@ -57,6 +60,7 @@ export class AiBlockRenderer extends BlockRenderer {
   /** @type {HTMLElement|null} */ #contentEl = null
   /** @type {HTMLElement|null} the answer's status line, in the FOOTER region */ #statusEl = null
   /** @type {HTMLElement|null} the attachment chip row, in the FOOTER region */ #attachmentsEl = null
+  /** @type {HTMLElement|null} where Stop sits, in the FOOTER region, beside the status */ #stopEl = null
   /** @type {QuestionListView|null} draws the question; built with the title */ #questionView = null
   /** @type {any} the question the title currently shows */ #drawnQuestion = null
   /** @type {any} the attachments the title's mention marks were made from */ #drawnAttachments = null
@@ -82,7 +86,7 @@ export class AiBlockRenderer extends BlockRenderer {
   buildTitle() {
     this.#titleEl = document.createElement('div')
     this.#titleEl.className = 'ai-block__question'
-    this.#questionView = new QuestionListView(this._container, { drawnBlocks: this._drawnBlocks, inkPages: this._inkPages })
+    this.#questionView = new QuestionListView(this._container, { drawnBlocks: this._drawnBlocks, inkPages: this._inkPages, lensHost: this._lensHost })
     this.#fillQuestion(/** @type {AiBlockAttrs} */ (this.block.payload))
     return this.#titleEl
   }
@@ -99,8 +103,9 @@ export class AiBlockRenderer extends BlockRenderer {
 
   /**
    * The FOOTER region: the status of an exchange that is not settled
-   * (statusLine()), then the ATTACHMENTS the question carried, as chips.
-   * Both are built ALWAYS and hidden when empty, never conditionally returned: a
+   * (statusLine()), Stop while its job runs and this renderer can stop it, then
+   * the ATTACHMENTS the question carried, as chips.
+   * All are built ALWAYS and hidden when empty, never conditionally returned: a
    * region that was never built cannot appear on the update() that brings them.
    * The footer lies outside the body, so in the editor lens it is the
    * renderer's, never ProseMirror content.
@@ -116,7 +121,14 @@ export class AiBlockRenderer extends BlockRenderer {
     this.#attachmentsEl = document.createElement('div')
     this.#attachmentsEl.className = 'ai-block__attachments'
     this.#attachmentsEl.setAttribute('contenteditable', 'false')
-    footer.append(this.#statusEl, this.#attachmentsEl)
+    this.#stopEl = document.createElement('div')
+    this.#stopEl.className = 'ai-block__stop'
+    const job = this.canStop ? this.job : null
+    if (job) this.#stopEl.appendChild(new StopControl(job).element)
+    const progress = document.createElement('div')
+    progress.className = 'ai-block__progress'
+    progress.append(this.#statusEl, this.#stopEl)
+    footer.append(progress, this.#attachmentsEl)
     const attrs = /** @type {AiBlockAttrs} */ (this.block.payload)
     this.#fillStatus()
     this.#fillAttachments(attrs)
@@ -166,26 +178,28 @@ export class AiBlockRenderer extends BlockRenderer {
     const attrs = /** @type {AiBlockAttrs} */ (this.block.payload)
     const answer = QuestionList.elementsOf(attrs.answer).map((el) => ({
       kind: el.kind,
-      attrs: Object.assign({ status: 'COMPLETE' }, el.attrs),
+      attrs: Object.assign({ status: BlockStatus.BlockStatusComplete }, el.attrs),
     }))
-    if ((attrs.status || 'PENDING') === 'COMPLETE' || answer.length > 0 || AiBlockRenderer.#answering(attrs)) return answer
+    if ((attrs.status || BlockStatus.BlockStatusPending) === BlockStatus.BlockStatusComplete || answer.length > 0 || AiBlockRenderer.#answering(attrs)) return answer
     return null
   }
 
   /**
    * The status of an exchange that is not settled, as the footer shows it:
    * thinking while the job runs and no answer block has landed, still thinking
-   * once one has, cut short once a job that wrote some failed, timed out or was
-   * given up on. '' for a settled exchange and for one that ended holding no
-   * answer, whose failure the body shows instead.
+   * once one has, stopped once a person stopped a job that wrote some, cut short
+   * once a job that wrote some failed, timed out or was given up on. '' for a
+   * settled exchange and for one that ended holding no answer, whose end the
+   * body shows instead.
    * @returns {string}
    */
   statusLine() {
     const attrs = /** @type {AiBlockAttrs} */ (this.block.payload)
-    if ((attrs.status || 'PENDING') === 'COMPLETE') return ''
+    if ((attrs.status || BlockStatus.BlockStatusPending) === BlockStatus.BlockStatusComplete) return ''
     const held = QuestionList.elementsOf(attrs.answer).length > 0
     if (AiBlockRenderer.#answering(attrs)) return held ? AiBlockRenderer.STILL_THINKING : AiBlockRenderer.THINKING
-    return held ? AiBlockRenderer.CUT_SHORT : ''
+    if (!held) return ''
+    return (attrs.status === BlockStatus.BlockStatusStopped) ? AiBlockRenderer.STOPPED : AiBlockRenderer.CUT_SHORT
   }
 
   /** The footer's status while the job runs and no answer block has landed. */
@@ -197,16 +211,23 @@ export class AiBlockRenderer extends BlockRenderer {
   /** The footer's status once an answer that holds blocks ended unsettled. */
   static CUT_SHORT = 'The answer was cut short. Right-click to Retry.'
 
+  /** The footer's status once a person stopped an answer that holds blocks. */
+  static STOPPED = 'Stopped. Right-click to Retry.'
+
+  /** The body of an exchange a person stopped before any answer block landed. */
+  static STOPPED_BODY = 'Stopped. (Right-click to Retry)'
+
   /** Whether the exchange's job is running and not yet given up on.
    *  @param {AiBlockAttrs} attrs @returns {boolean} */
   static #answering(attrs) {
-    const status = attrs.status || 'PENDING'
-    return (status === 'PENDING' || status === 'DISPATCHED') && !isJobStale(attrs.createdAt, attrs.id)
+    const status = attrs.status || BlockStatus.BlockStatusPending
+    return (status === BlockStatus.BlockStatusPending || status === BlockStatus.BlockStatusDispatched) && !isJobStale(attrs)
   }
 
   /**
    * The markdown the BODY shows — the answer whenever bodyElements() offers it,
-   * '' while nothing has landed, else the failure's message. The renderer OWNS
+   * '' while nothing has landed, else that it was stopped or the failure's
+   * message. The renderer OWNS
    * this mapping.
    *
    * Still the whole story for a host that draws text: the failure messages, and
@@ -216,9 +237,10 @@ export class AiBlockRenderer extends BlockRenderer {
    */
   bodyMarkdown() {
     const attrs = /** @type {AiBlockAttrs} */ (this.block.payload)
-    const status = attrs.status || 'PENDING'
+    const status = attrs.status || BlockStatus.BlockStatusPending
     if (this.bodyElements()) return AiBlockRenderer.answerMarkdown(attrs.answer)
-    if (status === 'PENDING' || status === 'DISPATCHED') return 'Request timed out. (Right-click to Retry)'
+    if (status === BlockStatus.BlockStatusPending || status === BlockStatus.BlockStatusDispatched) return 'Request timed out. (Right-click to Retry)'
+    if (status === BlockStatus.BlockStatusStopped) return AiBlockRenderer.STOPPED_BODY
     return (attrs.error || 'Request failed. (Right-click to Retry)').trim()
   }
 
@@ -350,6 +372,7 @@ export class AiBlockRenderer extends BlockRenderer {
     el.style.display = line ? '' : 'none'
     el.classList.toggle('ai-block__status--working', line === AiBlockRenderer.THINKING || line === AiBlockRenderer.STILL_THINKING)
     if (this.root) this.root.classList.toggle('ai-block--awaiting', line === AiBlockRenderer.THINKING)
+    if (this.#stopEl) this.#stopEl.hidden = !(this.canStop && StopControl.offered(/** @type {AiBlockAttrs} */ (this.block.payload)))
   }
 
   /**
@@ -491,11 +514,11 @@ export class AiBlockRenderer extends BlockRenderer {
   #renderBadge(attrs) {
     const badge = this.#badge
     if (!badge) return
-    const status = attrs.status || 'PENDING'
+    const status = attrs.status || BlockStatus.BlockStatusPending
     let cls = 'ai-block__badge'
-    if (status === 'PENDING' || status === 'DISPATCHED') {
-      cls += isJobStale(attrs.createdAt, attrs.id) ? ' ai-block__badge--error' : ' ai-block__badge--thinking'
-    } else if (status !== 'COMPLETE') {
+    if (status === BlockStatus.BlockStatusPending || status === BlockStatus.BlockStatusDispatched) {
+      cls += isJobStale(attrs) ? ' ai-block__badge--error' : ' ai-block__badge--thinking'
+    } else if (status !== BlockStatus.BlockStatusComplete && status !== BlockStatus.BlockStatusStopped) {
       cls += ' ai-block__badge--error'
     }
     badge.className = cls

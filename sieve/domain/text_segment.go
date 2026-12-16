@@ -19,26 +19,30 @@ const (
 	TextClassKey     = "key"     // an identifier or a map key
 )
 
-// Text grains name how a quote's occurrence is counted, and so which resolver
+// TextGrain names how a quote's occurrence is counted, and so which resolver
 // answers for an anchor: GrainWord counts among identical WORD RUNS (Locate),
 // GrainLiteral among non-overlapping left-to-right LITERAL matches
 // (LocateLiteral). The two genuinely disagree — "the" in "the other there" is
 // one word-grain occurrence and three literal-grain ones — so a grain is
 // declared where an anchor is minted and travels with it. There is no default:
 // an empty grain is a malformed anchor, not a fallback.
+type TextGrain string
+
 const (
-	GrainWord    = "word"
-	GrainLiteral = "literal"
+	GrainWord    TextGrain = "word"
+	GrainLiteral TextGrain = "literal"
 )
 
-// Text features name the producers that read the substrate — one word per
-// registered inspector. A feature word is DATA: it selects which producer a
-// control frame is about, and it rides the marks a producer pushed so a consumer
-// can draw each producer's findings its own way. It never reaches the write
-// lane, which resolves an anchor without learning who made it.
+// Feature names a producer that reads the substrate — one word per registered
+// inspector. A feature word is DATA: it selects which producer a feature
+// setting is about, and it rides the marks a producer pushed so a consumer can
+// draw each producer's findings its own way. It never reaches the write lane,
+// which resolves an anchor without learning who made it.
+type Feature string
+
 const (
-	FeatureSpellCheck = "spell-check"
-	FeatureFind       = "find"
+	FeatureSpellCheck Feature = "spell-check"
+	FeatureFind       Feature = "find"
 )
 
 // TextSegment is a PROJECTION of text out of a block's payload, produced by the
@@ -161,7 +165,7 @@ func (s TextSegment) Locate(quote string, occurrence int) (WordRun, bool) {
 // live, so Resolve cannot return them itself. Its two-outcome shape carries
 // the same classification anyway: a caller treats err != nil as malformed and
 // !found (err == nil) as stale, wrapping whichever sentinel applies.
-func (s TextSegment) Resolve(grain, quote string, occurrence int) (WordRun, bool, error) {
+func (s TextSegment) Resolve(grain TextGrain, quote string, occurrence int) (WordRun, bool, error) {
 	switch grain {
 	case GrainWord:
 		run, found := s.Locate(quote, occurrence)
@@ -298,19 +302,19 @@ func (s TextSegment) isApostrophe(r rune) bool { return r == '\'' || r == '’' 
 // processor that trusted them would write over whatever had since moved into
 // that range.
 type TextEdit struct {
-	BlockID    string
-	Locator    string
-	Quote      string
-	Occurrence int
+	BlockID    string `json:"blockId"`
+	Locator    string `json:"locator"`
+	Quote      string `json:"quote"`
+	Occurrence int    `json:"occurrence"`
 	// Grain declares how Occurrence is counted: GrainWord among identical word
 	// runs, GrainLiteral among non-overlapping literal matches. It is declared by
 	// whoever minted the anchor and never inferred here — an empty grain is a
 	// malformed request, and resolving one on a guess would write to a run the
 	// requester never named.
-	Grain       string
-	Start       int
-	End         int
-	Replacement string
+	Grain       TextGrain `json:"grain"`
+	Start       int       `json:"start"`
+	End         int       `json:"end"`
+	Replacement string    `json:"replacement"`
 }
 
 // TextMark is one flagged run inside a segment — a misspelling, and later
@@ -323,18 +327,18 @@ type TextEdit struct {
 // edit before the mark displaces them, so a consumer resolves the quote at its
 // occurrence and treats a matching range as a fast path rather than a truth.
 type TextMark struct {
-	BlockID    string
-	Locator    string
-	Quote      string
-	Occurrence int
+	BlockID    string `json:"blockId"`
+	Locator    string `json:"locator"`
+	Quote      string `json:"quote"`
+	Occurrence int    `json:"occurrence"`
 	// Grain declares how Occurrence is counted: GrainWord among identical word
 	// runs, GrainLiteral among non-overlapping literal matches. Every consumer
 	// that resolves this mark — the client that draws it, the processor that
 	// writes through it — must count in the grain it was minted at, and a mark
 	// carrying none resolves nowhere.
-	Grain       string
-	Start       int
-	End         int
-	Class       string
-	Suggestions []string
+	Grain       TextGrain `json:"grain"`
+	Start       int       `json:"start"`
+	End         int       `json:"end"`
+	Class       string    `json:"class"`
+	Suggestions []string  `json:"suggestions"`
 }

@@ -14,11 +14,13 @@ import { ComposerMount } from '../src/static/shell/composer-mount.js'
 import { ComposerEditor } from '../src/static/lens/document-editor/composer/composer-editor.js'
 import { AbstractEditor } from '../src/static/lens/abstract-editor.js'
 import { NoteEditor } from '../src/static/lens/document-editor/note-editor.js'
-import { EditorMode } from '../src/static/lens/document-editor/editor-mode.js'
+import { EditorMode } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { InMemoryContainerProvider } from '../src/static/container/in-memory-container-provider.js'
 import { QuestionList, QuestionRel } from '../src/static/renderers/question-list.js'
 import { Ident } from '../src/static/ident/ident.js'
 import { PanelPlacement } from '../src/static/shell/trigger-host.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
+import { op } from './helpers/service-rig.js'
 
 // The owner modules that run vendor calls at IMPORT time and would crash under
 // the bare test/setup.js TipTap seed. Nothing here mounts a surface.
@@ -73,6 +75,23 @@ describe('ComposerMount — the lens it opens', () => {
       const editor = mount.open()
       expect(editor).not.toBeNull()
       expect(/** @type {any} */ (editor).triggerPlacement).toBeInstanceOf(PanelPlacement)
+      mount.destroy()
+    } finally { present.mockRestore() }
+  })
+
+  it('hands the composer the host it was given with the draft\'s own editor in place of its own: a draft runs no job, so offers no Retry or Stop', () => {
+    const present = vi.spyOn(ComposerEditor.prototype, 'presentSurface').mockImplementation(() => null)
+    try {
+      const host = new FakeLensHost()
+      const mount = new ComposerMount(document.createElement('div'), { lensHost: host })
+      const given = /** @type {any} */ (mount.open()).lensHost
+      const draft = /** @type {InMemoryContainerProvider} */ (mount.provider)
+      expect([given.editor, given.desktop, given.tabs, given.look, given.ask, given.help])
+        .toEqual([draft.editor, host.desktop, host.tabs, host.look, host.ask, host.help])
+      expect([typeof given.editor.ApplyOp, given.editor.RetryBlockJob, given.editor.StopBlockJob]).toEqual(['function', undefined, undefined])
+      op.edit(draft, op.create('prose', { content: 'typed' }))
+      expect(draft.getOrder()).toHaveLength(1)
+      expect(host.editor.ApplyOp).not.toHaveBeenCalled()
       mount.destroy()
     } finally { present.mockRestore() }
   })
@@ -182,7 +201,7 @@ describe('ComposerMount — a quote put into the draft', () => {
     const mount = new ComposerMount(document.createElement('div'))
     const editor = /** @type {ComposerEditor} */ (mount.open())
     const provider = /** @type {InMemoryContainerProvider} */ (mount.provider)
-    contents.forEach((content, i) => provider.requestAddBlock('prose', { id: 'blk-' + i, content }))
+    contents.forEach((content, i) => op.edit(provider, op.create('prose', { id: 'blk-' + i, content })))
     vi.spyOn(editor, 'getSelectionContext').mockReturnValue(/** @type {any} */ ({ blockId: caret }))
     return mount
   }
@@ -235,7 +254,7 @@ describe('ComposerMount — a quote put into the draft', () => {
     expect(said(mount)).toEqual(['one', '> second', '> first'])
     const provider = /** @type {InMemoryContainerProvider} */ (mount.provider)
     const [, second] = provider.getOrder()
-    provider.requestRemoveBlock(second)
+    op.edit(provider, op.remove(second))
     expect(said(mount)).toEqual(['one', '> first'])
     mount.destroy()
   })
@@ -257,7 +276,6 @@ describe('ComposerMount — a quote put into the draft', () => {
   })
 
   it('a draft holding only a quote is not empty: Up is the caret\'s in it', () => {
-    window.isMod = (e) => !!(e.ctrlKey || e.metaKey)
     const mount = drafted(null)
     mount.recallFrom(() => [[{ kind: 'prose', attrs: { content: 'asked' } }]])
     mount.insert(quote('q'))
@@ -286,7 +304,6 @@ describe('ComposerMount — the draft lifetime', () => {
 // keeps nothing of what was sent.
 describe('ComposerMount — drafts by place, and Up recalling what was asked', () => {
   beforeEach(() => {
-    window.isMod = (e) => !!(e.ctrlKey || e.metaKey)
     vi.spyOn(ComposerEditor.prototype, 'presentSurface').mockImplementation(() => /** @type {any} */ (null))
   })
   afterEach(() => { vi.restoreAllMocks() })
@@ -307,7 +324,7 @@ describe('ComposerMount — drafts by place, and Up recalling what was asked', (
   }
 
   /** @param {ComposerMount} mount @param {string} content */
-  const write = (mount, content) => /** @type {InMemoryContainerProvider} */ (mount.provider).requestAddBlock('prose', { content })
+  const write = (mount, content) => op.edit(/** @type {InMemoryContainerProvider} */ (mount.provider), op.create('prose', { content }))
 
   /** @param {ComposerMount} mount @returns {string} the draft, one entry per block */
   const draft = (mount) => ComposerMount.elementsOf(/** @type {InMemoryContainerProvider} */ (mount.provider))
@@ -368,7 +385,7 @@ describe('ComposerMount — drafts by place, and Up recalling what was asked', (
     ['a draft holding only an attachment', (/** @type {ComposerMount} */ m) => {
       const { kind, attrs } = attachmentBlock('sieve://other', 'Auth Design')
       const provider = /** @type {InMemoryContainerProvider} */ (m.provider)
-      provider.requestAddBlock(kind, attrs)
+      op.edit(provider, op.create(kind, attrs))
     }],
   ])('Up and Down are the caret\'s in %s: never claimed, the draft untouched, the source not read', (_name, fill) => {
     const { mount, source } = opened('one')
@@ -474,7 +491,6 @@ describe('ComposerMount.blocksOf — a question written back as a draft', () => 
   })
 
   it('a recalled question with a quote and an attachment is presented with both', () => {
-    window.isMod = (e) => !!(e.ctrlKey || e.metaKey)
     const present = vi.spyOn(ComposerEditor.prototype, 'presentSurface').mockImplementation(() => /** @type {any} */ (null))
     try {
       const mount = new ComposerMount(document.createElement('div'))
@@ -499,12 +515,7 @@ describe('ComposerMount.blocksOf — a question written back as a draft', () => 
 // claiming nothing at all is as load-bearing as the composer claiming
 // Mod+Enter, because it is what proves the note's Enter behaviour untouched by
 // this issue.
-//
-// `window.isMod` is an index.html global in the app (Mac → metaKey, else →
-// ctrlKey); provide it here as `surfaces.test.js` does for the same reason.
 describe('the composer mount claims Mod+Enter, and only Mod+Enter', () => {
-  beforeEach(() => { window.isMod = (e) => !!(e.ctrlKey || e.metaKey) })
-
   /** @param {object} [options] */
   function composer(options = {}) {
     const editor = new ComposerEditor(Ident.mint(),
@@ -521,19 +532,11 @@ describe('the composer mount claims Mod+Enter, and only Mod+Enter', () => {
     expect(finished).toHaveBeenCalledTimes(1)
   })
 
-  it('claims Cmd+Enter and reports the message finished', () => {
+  it('claims Mod+Enter (Ctrl off a Mac) and reports the message finished, once per keydown', () => {
     const editor = composer()
     const finished = vi.fn()
     editor.onSubmit(finished)
-    expect(editor.claimKey(A_KEY('Enter', { metaKey: true }))).toBe(true)
-    expect(finished).toHaveBeenCalledTimes(1)
-  })
-
-  it('claims Mod+Enter exactly once per keydown — submit fires exactly once', () => {
-    const editor = composer()
-    const finished = vi.fn()
-    editor.onSubmit(finished)
-    editor.claimKey(A_KEY('Enter', { metaKey: true }))
+    expect(editor.claimKey(A_KEY('Enter', { ctrlKey: true }))).toBe(true)
     expect(finished).toHaveBeenCalledTimes(1)
   })
 
@@ -578,7 +581,7 @@ describe('the composer mount claims Mod+Enter, and only Mod+Enter', () => {
 
   it('THE NOTE MOUNT CLAIMS NOTHING: its Enter behaviour is untouched by this issue', () => {
     class BareLens extends AbstractEditor {
-      get _defaultMode() { return EditorMode.WYSIWYG }
+      get _defaultMode() { return EditorMode.ModeWysiwyg }
       paint() {}
     }
     const note = new BareLens(Ident.mint(), { provider: new InMemoryContainerProvider() })
@@ -702,20 +705,20 @@ describe('a composer-authored question reaches the ask seam as a #101 question',
   const CONTAINER = '9f2b1c4e-0000-7000-8000-000000000001'
 
   /** A lens with no surface, so askAi exercises the QUESTION BUILDING alone:
-   *  what it hands createBlock is the whole of what is under test. */
-  function askingLens(provider) {
+   *  the create it sends through its host's editor is the whole of what is under test. */
+  function askingLens(provider, lensHost) {
     class BareLens extends NoteEditor {
       paint() {}
     }
-    const lens = new BareLens(CONTAINER, { provider })
+    const lens = new BareLens(CONTAINER, { provider, lensHost })
     built.push(lens)
     return lens
   }
 
   function askFor(question, attachments) {
     const provider = new InMemoryContainerProvider({ uuid: CONTAINER })
-    const added = vi.spyOn(provider, 'requestAddBlock')
-    const lens = askingLens(provider)
+    const lensHost = new FakeLensHost()
+    const lens = askingLens(provider, lensHost)
     return lens
       .askAi({
         type: 'ask',
@@ -723,7 +726,7 @@ describe('a composer-authored question reaches the ask seam as a #101 question',
         context: { target: { kind: 'document', ref: 'doc', label: 'Document' }, blockIds: [] },
         attachments: attachments,
       })
-      .then(() => added.mock.calls[0])
+      .then(() => lensHost.creates()[0])
   }
 
   // THE COMPOSED PATH CARRIES ITS ATTACHMENTS IN THE LIST, because they are

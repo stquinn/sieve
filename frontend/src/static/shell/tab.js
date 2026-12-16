@@ -1,11 +1,11 @@
 // @ts-check
-// tab.js — a Tab is the identity of one open container session: a uuid, the
-// container's kind as the server stated it, the mount bound to it, and its
-// editor once one is attached. Which lens a kind gets is the workspace's
-// LensTable's to say.
+// tab.js — a Tab is what the page holds for one container a lens is mounted
+// for: a uuid, the container's kind as the session states it, the mount bound
+// to it, its editor once one is attached, and the reader's view the last editor
+// left. Which tab is shown, and in which mode, is the session's; which lens a
+// kind gets is the workspace's LensTable's to say.
 
 import { AbstractEditor } from '../lens/abstract-editor.js'
-import { EditorMode } from '../lens/document-editor/editor-mode.js'
 import { MountBinding } from './mount-binding.js'
 
 export class SieveTab {
@@ -19,31 +19,12 @@ export class SieveTab {
   #editor = null
 
   /**
-   * The tab's editing mode — the CLIENT-SIDE record that survives a tab switch:
-   * the editor is destroyed on switch, the Tab identity persists. The server
-   * persists mode independently, so this is a hint, not the source of truth.
-   * @type {string}
-   */
-  #mode = EditorMode.WYSIWYG
-
-  /**
-   * Whether the tab's editor was last presenting — the client-side record that
-   * survives a tab switch, as #mode does. null until this session has recorded
-   * one, when the load answer's persisted flag is the only word.
-   * @type {boolean|null}
-   */
-  #presenting = null
-
-  /**
    * The reader's view of the container as the last editor left it — what its
    * `viewState` answered when it was destroyed — handed to the next editor over
    * it. Opaque here. null until an editor has been destroyed.
    * @type {unknown}
    */
   #viewState = null
-
-  /** @type {boolean} whether this tab has completed an activation in this session */
-  #hasActivated = false
 
   /** @type {(() => void)|null} unsubscribe from the attached editor's event stream */
   #unsubEditor = null
@@ -75,7 +56,7 @@ export class SieveTab {
 
   /**
    * @param {string} uuid — the container's uuid
-   * @param {string} [kind] — the container's kind, as the server stated it
+   * @param {string} [kind] — the container's kind, as the session states it
    */
   constructor(uuid, kind) {
     if (!uuid) throw new Error('SieveTab: uuid is required')
@@ -86,34 +67,8 @@ export class SieveTab {
   /** @returns {string} */
   get uuid() { return this.#uuid }
 
-  /** @returns {string} the container's kind; empty when the server stated none */
+  /** @returns {string} the container's kind; empty when the session stated none */
   get kind() { return this.#kind }
-
-  /** @returns {string} */
-  get mode() { return this.#mode }
-
-  /**
-   * Records the tab's editing mode. Needed on the load path because
-   * `mode-changed` does not fire on the initial surface present.
-   * @param {string} mode
-   */
-  recordMode(mode) { this.#mode = mode }
-
-  /** @returns {boolean|null} null before this session recorded one */
-  get presenting() { return this.#presenting }
-
-  /**
-   * Records whether the tab's editor is presenting; the load path's sibling of
-   * recordMode.
-   * @param {boolean} presenting
-   */
-  recordPresenting(presenting) { this.#presenting = !!presenting }
-
-  /** @returns {boolean} whether this tab has completed activation in this session */
-  get hasActivated() { return this.#hasActivated }
-
-  /** Marks that this tab has completed activation. */
-  markActivated() { this.#hasActivated = true }
 
   /** @returns {unknown} the view state recorded last; null before one is */
   get viewState() { return this.#viewState }
@@ -161,7 +116,7 @@ export class SieveTab {
   }
 
   /**
-   * Takes up the editor's event stream so the Tab self-records mode on each flip.
+   * Takes up the editor's event stream, republishing its stats and its held edits.
    * @param {AbstractEditor} ed
    */
   attachEditor(ed) {
@@ -171,10 +126,8 @@ export class SieveTab {
     // republishes to this tab's registry.
     if (this.#mount) ed.setSelectionListener(this.#mount)
     this.#unsubEditor = ed.onEvent((e) => {
-      if (e.type === 'mode-changed') this.#mode = e.mode
-      else if (e.type === 'presenting-changed') this.#presenting = e.presenting
-      else if (e.type === 'stats') this.#notifyStatsListeners(e)
-      else if (/** @type {any} */ (e).type === 'held-edits') this.#notifyHeldEdits()
+      if (e.type === 'stats') this.#notifyStatsListeners(e)
+      else if (e.type === 'held-edits') this.#notifyHeldEdits()
     })
   }
 
@@ -184,6 +137,10 @@ export class SieveTab {
    * @returns {boolean}
    */
   get holdsEdits() { return !!this.#editor && this.#editor.holdsEdits }
+
+  /** Tells the attached editor the host has said whether the container is
+   *  saved (AbstractEditor.saveStateHeard); nothing with no editor attached. */
+  saveStateHeard() { this.#editor?.saveStateHeard() }
 
   /**
    * Registers a listener called with holdsEdits each time it may have changed.
@@ -240,7 +197,7 @@ export class SieveTab {
 
   /**
    * Detaches the editor reference and unsubscribes from its event stream; the
-   * caller still owns editor.destroy(). The recorded #mode is KEPT.
+   * caller still owns editor.destroy().
    */
   detachEditor() {
     if (this.#unsubEditor) { this.#unsubEditor(); this.#unsubEditor = null }
@@ -249,5 +206,3 @@ export class SieveTab {
     if (held) this.#notifyHeldEdits()
   }
 }
-
-window.SieveTab = SieveTab

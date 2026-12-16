@@ -22,7 +22,7 @@ type storeMeta struct {
 }
 
 // LibraryName returns the human-readable library name stored in the .sieve
-// marker, satisfying sieve.LibraryNamer. Returns "" if absent or unreadable.
+// marker. Returns "" if absent or unreadable.
 func (fs *FileStore) LibraryName() string {
 	m, err := fs.readStoreMarker()
 	if err != nil {

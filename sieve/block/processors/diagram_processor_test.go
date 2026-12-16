@@ -17,7 +17,7 @@ func TestDiagramProcessor_InitAttrs_defaults(t *testing.T) {
 	if attrs["id"] != "di-a1b2" {
 		t.Errorf("id: got %v, want di-a1b2", attrs["id"])
 	}
-	if attrs["status"] != block.BlockStatusComplete {
+	if attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE", attrs["status"])
 	}
 	if attrs["diagramType"] != "mermaid" {
@@ -49,7 +49,7 @@ func TestDiagramProcessor_InitAttrs_withSourceSetsRenderMode(t *testing.T) {
 	if attrs["mode"] != "render" {
 		t.Errorf("mode with source: got %v, want render", attrs["mode"])
 	}
-	if attrs["status"] != block.BlockStatusComplete {
+	if attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE", attrs["status"])
 	}
 }
@@ -121,7 +121,7 @@ func TestDiagramProcessor_BuildContext_withSource(t *testing.T) {
 		Kind:  "diagram",
 		Attrs: map[string]interface{}{"source": "graph TD\n  A-->B"},
 	}
-	ctx := p.BuildContext(blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: describeDocUUID}}, map[string]bool{})
+	ctx := p.BuildContext(blk, block.NewDocView(describeDocUUID, nil, newTestRegistry()), map[string]bool{})
 	if ctx.IsEmpty() {
 		t.Error("BuildContext must return non-empty string when source is set")
 	}
@@ -136,7 +136,7 @@ func TestDiagramProcessor_BuildContext_withSource(t *testing.T) {
 func TestDiagramProcessor_BuildContext_emptySource(t *testing.T) {
 	p := NewDiagramProcessor(block.BlockServices{})
 	blk := domain.SieveBlock{ID: "di-0001", Kind: "diagram", Attrs: map[string]interface{}{"source": ""}}
-	if ctx := p.BuildContext(blk, block.DocView{}, map[string]bool{}); !ctx.IsEmpty() {
+	if ctx := p.BuildContext(blk, block.NewDocView("", nil, newTestRegistry()), map[string]bool{}); !ctx.IsEmpty() {
 		t.Errorf("BuildContext must return empty for empty source; got %q", ctx)
 	}
 }
@@ -165,7 +165,7 @@ func TestDiagramProcessor_DescribeJob_noJob(t *testing.T) {
 		ID:   "di-0001",
 		Kind: "diagram",
 		Attrs: map[string]interface{}{
-			"status":    block.BlockStatusComplete,
+			"status":    string(domain.BlockStatusComplete),
 			"createdAt": time.Now().UTC().Format(time.RFC3339),
 		},
 	}
@@ -265,7 +265,7 @@ func diagramBlockFrom(source, title string) domain.SieveBlock {
 // diagramAnchoredEdit mints an anchor the way the substrate does — read
 // slot's current text, mint its locator, name a quote at an occurrence in
 // that reading.
-func diagramAnchoredEdit(t *testing.T, source, title, slot, quote string, occurrence int, grain, replacement string) domain.TextEdit {
+func diagramAnchoredEdit(t *testing.T, source, title, slot, quote string, occurrence int, grain domain.TextGrain, replacement string) domain.TextEdit {
 	t.Helper()
 	p := NewDiagramProcessor(block.BlockServices{})
 	text := source
@@ -293,13 +293,14 @@ func diagramSpend(t *testing.T, source, title string, edits ...domain.TextEdit) 
 // those same bytes.
 func TestDiagramProcessor_UpdateTextSplicesTheNamedSlot(t *testing.T) {
 	cases := []struct {
-		name               string
-		slot               string
-		source, title      string
-		quote              string
-		occurrence         int
-		grain, replacement string
-		wantSource         string
+		name          string
+		slot          string
+		source, title string
+		quote         string
+		occurrence    int
+		grain         domain.TextGrain
+		replacement   string
+		wantSource    string
 	}{
 		{
 			name: "word grain replaces a whole word run in the script",
@@ -436,13 +437,12 @@ func TestDiagramProcessor_UpdateTextNoBlockIsMalformedAndAnEmptyBatchIsANoOp(t *
 // block in two (the #52 defect diagram_roundtrip_test.go pins for ordinary
 // content).
 func TestDiagramProcessor_UpdateTextReplacementContainingAFenceRoundTrips(t *testing.T) {
-	registerDiagram(t)
 	p := NewDiagramProcessor(block.BlockServices{})
 	const source = "flowchart TD\n  a[recieve] --> b\n"
 	const fencedReplacement = "a label\n```\nnode[x]\n```\nend"
 
 	blk := domain.NewSieveBlock("diagram", "019ff758-7aaf-79b1-a2e3-4221af4bb71b", map[string]interface{}{
-		"diagramType": "mermaid", "mode": "edit", "status": block.BlockStatusComplete, "source": source,
+		"diagramType": "mermaid", "mode": "edit", "status": string(domain.BlockStatusComplete), "source": source,
 	})
 	edit := diagramAnchoredEdit(t, source, "", DiagramSourceLocator, "recieve", 0, domain.GrainWord, fencedReplacement)
 	if err := p.UpdateText(&blk, []domain.TextEdit{edit}); err != nil {
@@ -453,7 +453,7 @@ func TestDiagramProcessor_UpdateTextReplacementContainingAFenceRoundTrips(t *tes
 		t.Fatalf("the edit itself did not land: %q", updated)
 	}
 
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(diagramRegistry())
 	md, err := codec.Serialize([]domain.SieveBlock{blk})
 	if err != nil {
 		t.Fatalf("serialize: %v", err)

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 	"strings"
 	"time"
 )
@@ -64,7 +65,7 @@ func (p *SmartCardProcessor) InitAttrs(id string, overrides map[string]interface
 		"image":             "",
 		"siteName":          "",
 		"fetchedAt":         "",
-		"status":            block.BlockStatusPending,
+		"status":            string(domain.BlockStatusPending),
 		"createdAt":         time.Now().UTC().Format(time.RFC3339),
 		"completedAt":       "",
 		"error":             "",
@@ -79,7 +80,7 @@ func (p *SmartCardProcessor) InitAttrs(id string, overrides map[string]interface
 	// Complete-vs-pending predicate MUST mirror DescribeJob: no href ⇒ no fetch job
 	// ⇒ born COMPLETE (never dispatched); an href present ⇒ PENDING.
 	if href, _ := attrs["href"].(string); href == "" {
-		attrs["status"] = block.BlockStatusComplete
+		attrs["status"] = string(domain.BlockStatusComplete)
 	}
 	return attrs
 }
@@ -107,7 +108,7 @@ func (p *SmartCardProcessor) IsSupportedContent(entries []block.ContentEntry) bl
 func (p *SmartCardProcessor) Transform(entries []block.ContentEntry, uuid, blockID string, action block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			return p.stripFetchState(e.AsAttrsForNewBlock(p, uuid))
+			return p.stripFetchState(e.AsAttrsForNewBlock(p))
 		}
 		l := e.Link()
 		if l.IsZero() || isImageURL(l.Href) {
@@ -196,7 +197,7 @@ func (p *SmartCardProcessor) DescribeJob(jctx block.JobContext) *block.Processor
 	return &block.ProcessorJob{
 		Category: block.CategoryDefault,
 		Label:    p.smartCardLabel(blk),
-		Work: func() (any, error) {
+		Job: services.NewJob(jctx.JobID, func() (any, error) {
 			result := p.svc.LinkPreview.FetchFull(href)
 			imageRef := ""
 			if result.OGImageURL != "" && p.svc.Assets != nil && p.svc.Documents != nil {
@@ -206,7 +207,7 @@ func (p *SmartCardProcessor) DescribeJob(jctx block.JobContext) *block.Processor
 				// image download failure is non-fatal
 			}
 			return smartCardFetch{preview: result, imageRef: imageRef}, nil
-		},
+		}),
 		Apply: func(result any, b *domain.SieveBlock) {
 			f := result.(smartCardFetch)
 			now := time.Now().UTC().Format(time.RFC3339)
@@ -218,7 +219,7 @@ func (p *SmartCardProcessor) DescribeJob(jctx block.JobContext) *block.Processor
 			if f.imageRef != "" {
 				b.Attrs["image"] = f.imageRef
 			}
-			b.Attrs["status"] = block.BlockStatusComplete
+			b.Attrs["status"] = string(domain.BlockStatusComplete)
 			b.Attrs["completedAt"] = now
 			b.Attrs["fetchedAt"] = now
 		},

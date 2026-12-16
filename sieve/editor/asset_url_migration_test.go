@@ -16,14 +16,12 @@ import (
 // tracked identity the rewrite would still be in memory and this would catch it.
 // Until it lands, every reopen re-derives the same dead route and the image 404s.
 func TestOpen_AssetURLMigrationPersistsImmediately(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
-	defer resetRegistry()
+	reg := newTestRegistry(processors.NewSmartImageProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Hour)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, time.Hour)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	uuid := doc.UUID()
 	blockID := ident.New()
 	legacySrc := "/sieve/" + uuid + "/x.png"

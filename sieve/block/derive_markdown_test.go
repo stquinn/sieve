@@ -12,11 +12,12 @@ import (
 // doc-updates, so a prose-only session's old Markdown field went stale —
 // deriveMarkdown serializes the live tree instead, so it can never drift.
 func TestDeriveMarkdown_WysiwygReflectsLiveTree(t *testing.T) {
+	reg := NewRegistry()
 	shadow := &ShadowDocument{
 		UUID: "u",
 		LiveBlocks: LiveBlocks{Blocks: []domain.SieveBlock{
 			{ID: "pr-1", Kind: KindProse, Attrs: map[string]interface{}{"content": "Original prose."}},
-		}},
+		}, registry: reg},
 	}
 
 	// Mutate the tree the way an edit would — no Markdown field to keep in sync.
@@ -24,7 +25,7 @@ func TestDeriveMarkdown_WysiwygReflectsLiveTree(t *testing.T) {
 		"id": "ab-1", "response": "fresh answer",
 	}})
 
-	got := BuildContextForID("doc", DocView{Blocks: shadow.Blocks, codec: NewDocumentCodec(GlobalRegistry())}, map[string]bool{}, nil)
+	got := reg.BuildContextForID("doc", DocView{Blocks: shadow.Blocks, codec: NewDocumentCodec(reg), registry: reg}, map[string]bool{}, nil)
 	if !strings.Contains(got.String(), "Original prose.") {
 		t.Errorf("doc context lost prose: %q", got)
 	}

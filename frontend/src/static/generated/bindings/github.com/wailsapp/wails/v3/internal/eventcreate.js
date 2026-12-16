@@ -9,14 +9,50 @@ import { Create as $Create } from "@wailsio/runtime";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as main$0 from "../../../../../sieve/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as domain$0 from "../../../../../sieve/sieve/domain/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as editor$0 from "../../../../../sieve/sieve/editor/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as notebook$0 from "../../../../../sieve/sieve/notebook/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as services$0 from "../../../../../sieve/sieve/services/models.js";
 
 function configure() {
     Object.freeze(Object.assign($Create.Events, {
         "app:files-dropped": $$createType0,
+        "container:deleted": $$createType1,
+        "container:updated": $$createType2,
+        "document:save-state": $$createType3,
+        "editor:block-changed": $$createType4,
+        "editor:command-result": $$createType5,
+        "editor:marks": $$createType6,
+        "jobs:changed": $$createType7,
+        "menu:command": $$createType8,
+        "notebook:draw-page": $$createType9,
+        "notebook:ink": $$createType10,
+        "session:updated": $$createType11,
+        "workspace:invalidate": $$createType12,
     }));
 }
 
 // Private type creation functions
 const $$createType0 = main$0.FileDrop.createFrom;
+const $$createType1 = editor$0.ContainerDeleted.createFrom;
+const $$createType2 = editor$0.ContainerUpdated.createFrom;
+const $$createType3 = editor$0.DocumentSaveState.createFrom;
+const $$createType4 = editor$0.BlockChanged.createFrom;
+const $$createType5 = editor$0.CommandResult.createFrom;
+const $$createType6 = editor$0.Marks.createFrom;
+const $$createType7 = services$0.JobsSnapshot.createFrom;
+const $$createType8 = main$0.MenuCommand.createFrom;
+const $$createType9 = notebook$0.PageDrawRequest.createFrom;
+const $$createType10 = notebook$0.InkEvent.createFrom;
+const $$createType11 = editor$0.SessionUpdated.createFrom;
+const $$createType12 = domain$0.Invalidation.createFrom;
 
 configure();

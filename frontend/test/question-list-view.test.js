@@ -18,6 +18,7 @@ import MarkdownIt from 'markdown-it'
 import { AiBlockRenderer } from '../src/static/renderers/ai-block-renderer.js'
 import { QuestionListView } from '../src/static/renderers/question-list-view.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 // The DOCUMENT's own cascade, as the app serves it (editor.css). Installed so
 // the whitespace assertions below have teeth: these are the margins a question's
@@ -210,10 +211,8 @@ describe('the ai-block question — the showcase note, drawn', () => {
         { lineNumber: '5', level: 'ERROR', message: 'giving up after 4 attempts', raw: 'ERROR giving up after 4 attempts', severity: 'error' },
       ] }) })
     })
-    const provider = { calls: /** @type {string[]} */ ([]), getUuid: () => SELF,
-      requestSetBlock() { provider.calls.push('set') },
-      requestRetry() { provider.calls.push('retry') },
-      flush() { provider.calls.push('flush') } }
+    const host = new FakeLensHost()
+    const provider = { getUuid: () => SELF }
     try {
       const processed = blocks[0].question.find((/** @type {any} */ el) => el.attrs && el.attrs.parsedAssetRef)
       expect(processed).toBeTruthy()
@@ -222,7 +221,7 @@ describe('the ai-block question — the showcase note, drawn', () => {
       const renderer = new AiBlockRenderer(new SieveBlock('ai-block', {
         id: '0198c1a0-0000-7000-8000-000000000020', type: 'ASK', status: 'COMPLETE',
         answer: [{ kind: 'prose', attrs: { content: 'an answer' } }], question: blocks[0].question,
-      }), /** @type {any} */ (provider))
+      }), /** @type {any} */ (provider), undefined, { lensHost: host })
       const dom = renderer.render()
       document.body.appendChild(dom)
       await new Promise((r) => setTimeout(r, 0))
@@ -243,7 +242,7 @@ describe('the ai-block question — the showcase note, drawn', () => {
       expect(rows[0].textContent).toContain('giving up')
 
       // And nothing was written: no verb, and the element's own attrs untouched.
-      expect(provider.calls).toEqual([])
+      expect(host.editor.ApplyOp.mock.calls).toEqual([])
       expect(JSON.stringify(processed.attrs)).toBe(attrsBefore)
     } finally {
       globalThis.fetch = realFetch
@@ -316,12 +315,11 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
     expect(rows[0].textContent).toContain('A1,B1')
   })
 
-  it('a failed element of a question shows no Retry, even in an ai-block that was handed a port: a question is not run again', () => {
-    const port = { retry: vi.fn() }
+  it('a failed element of a question shows no Retry, even in an ai-block under a host with an editor: a question is not run again', () => {
     const renderer = new AiBlockRenderer(new SieveBlock('ai-block', {
       id: '0198c1a0-0000-7000-8000-000000000020', type: 'ASK', status: 'COMPLETE',
       question: [{ kind: 'code', attrs: { id: 'q-code', language: 'go', source: 'x := 1', status: 'ERROR' } }],
-    }), /** @type {any} */ ({ getUuid: () => SELF }), undefined, { blockRetry: port })
+    }), /** @type {any} */ ({ getUuid: () => SELF }), undefined, { lensHost: new FakeLensHost() })
     const dom = renderer.render()
     expect(dom.querySelectorAll('.ai-block__question .ai-block__element').length).toBe(1)
     expect(dom.querySelectorAll('.block-retry').length).toBe(0)
@@ -373,17 +371,15 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
   // kind's mutating affordance turns out to be, the list constructs the renderer
   // read-only so the kind disables it. Fired here through a kind's real chrome.
   it('an action fired inside the list changes nothing — the elements are read-only', () => {
-    const provider = { calls: /** @type {string[]} */ ([]), getUuid: () => SELF,
-      requestSetBlock() { provider.calls.push('set') },
-      requestRetry() { provider.calls.push('retry') },
-      flush() { provider.calls.push('flush') } }
+    const host = new FakeLensHost()
+    const provider = { getUuid: () => SELF }
     const renderer = new AiBlockRenderer(new SieveBlock('ai-block', {
       id: '0198c1a0-0000-7000-8000-000000000020', type: 'ASK', status: 'COMPLETE', answer: [{ kind: 'prose', attrs: { content: 'an answer' } }],
       question: [
         { kind: 'log', attrs: { id: 'el-1', source: 'WARN a' } },
         { kind: 'diagram', attrs: { id: 'el-2', mode: 'edit', source: 'graph TD; a-->b' } },
       ],
-    }), /** @type {any} */ (provider))
+    }), /** @type {any} */ (provider), undefined, { lensHost: host })
     const dom = renderer.render()
     document.body.appendChild(dom)
 
@@ -393,7 +389,7 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
     for (const el of Array.from(question.querySelectorAll('*'))) {
       /** @type {HTMLElement} */ (el).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     }
-    expect(provider.calls).toEqual([])
+    expect([host.editor?.ApplyOp.mock.calls, host.editor?.RetryBlockJob.mock.calls]).toEqual([[], []])
   })
 
   // A kind may inject content long after it was composed, and it is not always
@@ -445,21 +441,19 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
   })
 
   it.each([
-    ['open, a reference: its address alone', { uri: 'sieve://' + SELF + '/b1', cache: { title: 'Elsewhere' } }, '.sieve-reference-chip', [['sieve://' + SELF + '/b1']], []],
-    ['open, a quote: its address and the text it seeks there', { uri: 'sieve://' + SELF + '/b1', displayAs: 'quote', cache: { quote: 'the quoted words' } }, '.reference-block__quote', [['sieve://' + SELF + '/b1', 'the quoted words']], []],
-    ['openFile, a held file: its address alone', { uri: 'sieve://' + SELF + '/hello.rs', cache: { title: 'hello.rs', mime: 'text/x-rust' } }, '.sieve-reference-chip', [], [['sieve://' + SELF + '/hello.rs']]],
-    ['openFile, a pointer at an asset: its address alone', { uri: 'sieve://' + SELF + '/hello.rs', cache: { title: 'hello.rs', mime: 'sieve/asset' } }, '.sieve-reference-chip', [], [['sieve://' + SELF + '/hello.rs']]],
-  ])('an element that asks to open is passed to the view\'s %s, naming no kind', (_name, attrs, drawn, opens, fileOpens) => {
-    const open = vi.fn()
-    const openFile = vi.fn()
+    ['a reference: its address alone', { uri: 'sieve://' + SELF + '/b1', cache: { title: 'Elsewhere' } }, '.sieve-reference-chip', [['sieve://' + SELF + '/b1']]],
+    ['a quote: its address and the text it seeks there', { uri: 'sieve://' + SELF + '/b1', displayAs: 'quote', cache: { quote: 'the quoted words' } }, '.reference-block__quote', [['sieve://' + SELF + '/b1', 'the quoted words']]],
+    ['a held file: its address alone', { uri: 'sieve://' + SELF + '/hello.rs', cache: { title: 'hello.rs', mime: 'text/x-rust' } }, '.sieve-reference-chip', [['sieve://' + SELF + '/hello.rs']]],
+    ['a pointer at an asset: its address alone', { uri: 'sieve://' + SELF + '/hello.rs', cache: { title: 'hello.rs', mime: 'sieve/asset' } }, '.sieve-reference-chip', [['sieve://' + SELF + '/hello.rs']]],
+  ])('an element that asks to open is passed to the lens host\'s desktop, %s, naming no kind', (_name, attrs, drawn, opens) => {
+    const lensHost = new FakeLensHost()
     const el = document.createElement('div')
     document.body.appendChild(el)
-    const view = new QuestionListView(SELF, { open, openFile })
+    const view = new QuestionListView(SELF, { lensHost })
     view.fill(el, [{ kind: 'reference', attrs }])
     const face = /** @type {HTMLElement} */ (el.querySelector(drawn))
     face.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(open.mock.calls).toEqual(opens)
-    expect(openFile.mock.calls).toEqual(fileOpens)
+    expect(lensHost.tabs.open.mock.calls).toEqual(opens)
     view.destroy()
   })
 

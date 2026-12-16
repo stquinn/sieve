@@ -8,11 +8,11 @@ import (
 	"sieve/store"
 )
 
-// Each container's service tells its ContainerEvents of every write it makes, as the write is: a
-// content write is saved, at the version it wrote, and updated too when it changed what the
-// container is called or its facts; a .meta write, a create, a filing and a move are updated; a
-// delete is deleted; a write that changes nothing is told nothing.
-func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
+// Each container's service publishes every write it makes, as the write is:
+// a content write the editor holds is saved, and its .meta changed too when it changed what the
+// container is called or its facts; a .meta write is its .meta changed; a create is created; a
+// filing and a move are moved; a delete is deleted; a write that changes nothing is told nothing.
+func TestContainerEvents_EachServicePublishesEachWrite(t *testing.T) {
 	type write func(t *testing.T, r containersRig, uuid string)
 	buffer := func(t *testing.T, r containersRig) string { return r.buffer(t, "Draft").UUID() }
 	note := func(t *testing.T, r containersRig) string {
@@ -26,10 +26,7 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 	chat := func(exchanges ...domain.SieveBlock) func(t *testing.T, r containersRig) string {
 		return func(t *testing.T, r containersRig) string {
 			t.Helper()
-			c, err := r.chats.Create("")
-			if err != nil {
-				t.Fatal(err)
-			}
+			c := newChat(t, r.chats)
 			if len(exchanges) > 0 {
 				c.SetExchanges(exchanges)
 				if _, err := r.chats.Save(c); err != nil {
@@ -38,14 +35,6 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			}
 			return c.UUID()
 		}
-	}
-	notebook := func(t *testing.T, r containersRig) string {
-		t.Helper()
-		nb, err := r.notebooks.Create(notebookFacts("Ideas", "companion", nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return nb.UUID()
 	}
 	document := func(t *testing.T, r containersRig, uuid string) domain.Document {
 		t.Helper()
@@ -66,14 +55,6 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	update := func(edit func(*domain.Notebook)) write {
-		return func(t *testing.T, r containersRig, uuid string) {
-			t.Helper()
-			if _, err := r.notebooks.Update(uuid, edit); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 	for _, tc := range []struct {
 		name  string
 		made  func(t *testing.T, r containersRig) string
@@ -81,17 +62,17 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 		want  []string
 	}{
 		{"a document created", nil, func(t *testing.T, r containersRig, _ string) {
-			if _, err := r.documents.New(); err != nil {
+			if _, err := r.documents.New(domain.KindBuffer); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"meta created"}},
+		}, []string{"created"}},
 		{"a document's content saved", buffer, func(t *testing.T, r containersRig, uuid string) {
 			doc := document(t, r, uuid)
 			doc.SetBody([]byte("kitchen units"))
 			if _, err := r.documents.Save(doc); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"state"}},
+		}, []string{"content"}},
 		{"a document saved unchanged", buffer, func(t *testing.T, r containersRig, uuid string) {
 			if _, err := r.documents.Save(document(t, r, uuid)); err != nil {
 				t.Fatal(err)
@@ -116,14 +97,14 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			if _, err := r.documents.File(uuid); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"location"}},
+		}, []string{"moved"}},
 		{"a note moved", note, func(t *testing.T, r containersRig, uuid string) {
 			if _, err := r.documents.Move(uuid, "Projects"); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"location"}},
+		}, []string{"moved"}},
 		{"a document deleted", buffer, func(t *testing.T, r containersRig, uuid string) {
-			if err := r.documents.Delete(document(t, r, uuid)); err != nil {
+			if err := r.documents.Delete(uuid); err != nil {
 				t.Fatal(err)
 			}
 		}, []string{"deleted buffer"}},
@@ -141,9 +122,9 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, nil},
-		{"a chat created", nil, func(t *testing.T, r containersRig, _ string) { chat()(t, r) }, []string{"meta created"}},
-		{"a chat asked first", chat(), asked, []string{"state", "meta"}},
-		{"a chat asked again", chat(askedChat("What is a chat?")), asked, []string{"state"}},
+		{"a chat created", nil, func(t *testing.T, r containersRig, _ string) { chat()(t, r) }, []string{"created"}},
+		{"a chat asked first", chat(), asked, []string{"content", "meta"}},
+		{"a chat asked again", chat(askedChat("What is a chat?")), asked, []string{"content"}},
 		{"a chat saved unchanged", chat(askedChat("What is a chat?")), func(t *testing.T, r containersRig, uuid string) {
 			c, err := r.chats.Load(uuid)
 			if err != nil {
@@ -164,47 +145,10 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			}
 		}, []string{"meta"}},
 		{"a chat deleted", chat(), func(t *testing.T, r containersRig, uuid string) {
-			c, err := r.chats.Load(uuid)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := r.chats.Delete(c); err != nil {
+			if err := r.chats.Delete(uuid); err != nil {
 				t.Fatal(err)
 			}
 		}, []string{"deleted chat"}},
-		{"a notebook created", nil, func(t *testing.T, r containersRig, _ string) { notebook(t, r) }, []string{"meta created"}},
-		{"a page synced in", notebook, update(func(nb *domain.Notebook) { nb.Rebuild([]domain.SieveBlock{notebookPage("fixed")}) }),
-			[]string{"state", "meta"}},
-		{"a notebook's facts alone", notebook, update(func(nb *domain.Notebook) { nb.SetSyncedSeq(5) }), []string{"meta"}},
-		{"a notebook update that changes nothing", notebook, update(func(*domain.Notebook) {}), nil},
-		{"a notebook saved unchanged", notebook, func(t *testing.T, r containersRig, uuid string) {
-			nb, err := r.notebooks.Load(uuid)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := r.notebooks.Save(nb); err != nil {
-				t.Fatal(err)
-			}
-		}, nil},
-		{"a notebook renamed", notebook, func(t *testing.T, r containersRig, uuid string) {
-			if _, err := r.notebooks.Rename(uuid, "Kitchen"); err != nil {
-				t.Fatal(err)
-			}
-		}, []string{"meta"}},
-		{"a notebook described", notebook, func(t *testing.T, r containersRig, uuid string) {
-			if _, err := r.notebooks.Describe(uuid, domain.NoteMetadata{Title: "Kitchen"}, 3); err != nil {
-				t.Fatal(err)
-			}
-		}, []string{"meta"}},
-		{"a notebook deleted", notebook, func(t *testing.T, r containersRig, uuid string) {
-			nb, err := r.notebooks.Load(uuid)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := r.notebooks.Delete(nb); err != nil {
-				t.Fatal(err)
-			}
-		}, []string{"deleted " + string(domain.NotebookKind)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newContainersRig(t)
@@ -221,14 +165,14 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 	}
 }
 
-// What the store read off the disk is told as each container's service tells its own writes:
-// content as its saved state, .meta or a move as its .meta, a container the store did not hold
-// as its .meta, created, one gone as deleted by the kind it was. A folder's change, an asset's
-// and one naming no container are told nothing.
+// What the store read off the disk is handed to the service that owns the container, which
+// publishes it as it publishes its own writes: content as its content changed and then saved, .meta or a move as
+// its .meta changed, a container the store did not hold as created, one gone as deleted by the
+// kind it was. A folder's change, an asset's and one naming no container are told nothing.
 func TestContainers_ChangedTellsWhatADiskChangeIs(t *testing.T) {
 	r := newContainersRig(t)
 	doc := r.buffer(t, "Draft")
-	chat, err := r.chats.Create("")
+	chat, err := r.chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +190,7 @@ func TestContainers_ChangedTellsWhatADiskChangeIs(t *testing.T) {
 		{Part: store.ChangedFolder},
 		{UUID: missingUUID, Part: store.ChangedMeta},
 	})
-	want := []string{"state", "meta", "meta created", "deleted chat"}
+	want := []string{"content", "meta", "created", "deleted chat"}
 	if got := r.heard.take(); !slices.Equal(got, want) {
 		t.Errorf("heard %q, want %q", got, want)
 	}

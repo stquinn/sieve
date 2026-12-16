@@ -64,9 +64,9 @@ func TestProseReading_ReadsTheWordsAndNoneOfTheSyntax(t *testing.T) {
 // back the edit a client would send with it. readAt is the content the anchor
 // was read from, which is the content the locator vouches for. Every spend case
 // below goes through it, so nothing in this file writes a locator by hand.
-func anchoredEdit(t *testing.T, readAt, quote string, occurrence int, grain, replacement string) domain.TextEdit {
+func anchoredEdit(t *testing.T, readAt, quote string, occurrence int, grain domain.TextGrain, replacement string) domain.TextEdit {
 	t.Helper()
-	var p ProseProcessor
+	p := NewProseProcessor(newTestRegistry())
 	blk := p.newProseBlock("pr-1", readAt)
 	segment := p.NormalisedText(&blk)[0]
 	return domain.TextEdit{
@@ -77,7 +77,7 @@ func anchoredEdit(t *testing.T, readAt, quote string, occurrence int, grain, rep
 
 // spend applies edits to content and reports what the block now holds.
 func spend(content string, edits ...domain.TextEdit) (string, error) {
-	var p ProseProcessor
+	p := NewProseProcessor(newTestRegistry())
 	blk := p.newProseBlock("pr-1", content)
 	err := p.UpdateText(&blk, edits)
 	return blk.Content(), err
@@ -97,7 +97,7 @@ func TestProseReading_AnchorsSpendOnTheStoredBytes(t *testing.T) {
 		content     string
 		quote       string
 		occurrence  int
-		grain       string
+		grain       domain.TextGrain
 		replacement string
 		want        string
 		wantStale   bool
@@ -555,7 +555,7 @@ func TestProseReading_MalformedSpends(t *testing.T) {
 
 // A block with nothing to write to, and a batch with nothing to write.
 func TestProseReading_NoBlockIsMalformedAndAnEmptyBatchIsANoOp(t *testing.T) {
-	var p ProseProcessor
+	p := NewProseProcessor(newTestRegistry())
 	if err := p.UpdateText(nil, []domain.TextEdit{{Grain: domain.GrainWord}}); !errors.Is(err, block.ErrTextMalformed) {
 		t.Errorf("err = %v, want ErrTextMalformed", err)
 	}

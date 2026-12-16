@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
@@ -121,9 +124,10 @@ func TestAIService_DescribeImage_resolvesTheSrcThroughTheResolver(t *testing.T) 
 // fakeDocMCPEndpoint issues "tok-doc-{container}" for a scoped run, allowing
 // search and, to a run that may write, add_to_answer; it records
 // the last exchange it was asked for, whether that run may write, and the runs
-// ended.
+// ended, EndJob ending the last run issued when its exchange names the job.
 // written is how many answer elements EndRun reports for the last token issued.
 type fakeDocMCPEndpoint struct {
+	mu         sync.Mutex
 	url        string
 	lastDoc    string
 	lastEx     domain.Exchange
@@ -133,6 +137,8 @@ type fakeDocMCPEndpoint struct {
 }
 
 func (f *fakeDocMCPEndpoint) EndpointFor(ex domain.Exchange, writes bool) (string, string, []string, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lastDoc, f.lastEx, f.lastWrites = ex.Container, ex, writes
 	verbs := []string{"search"}
 	if writes {
@@ -142,11 +148,28 @@ func (f *fakeDocMCPEndpoint) EndpointFor(ex domain.Exchange, writes bool) (strin
 }
 
 func (f *fakeDocMCPEndpoint) EndRun(token string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.ended = append(f.ended, token)
 	if token != "tok-doc-"+f.lastDoc {
 		return 0
 	}
 	return f.written
+}
+
+func (f *fakeDocMCPEndpoint) EndJob(job string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if job != "" && f.lastEx.Job == job {
+		f.ended = append(f.ended, "tok-doc-"+f.lastDoc)
+	}
+}
+
+// endedRuns is the tokens of the runs ended so far, in order.
+func (f *fakeDocMCPEndpoint) endedRuns() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ended)
 }
 
 // RunAsk, RunExplain, RunChat and RunBtw run in the root of the container they
@@ -241,7 +264,7 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 		{"page-transcript", func(s *AIService) error { _, err := s.TranscribePage(doc, page); return err }, domain.Exchange{Container: doc}},
 		{"refine", func(s *AIService) error { _, err := s.RefineLanguage("x := 1", "", ""); return err }, domain.Exchange{}},
 		{"file", func(s *AIService) error {
-			note, err := s.documents.New()
+			note, err := s.documents.New(domain.KindBuffer)
 			if err != nil {
 				return err
 			}
@@ -257,14 +280,14 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 			cap := &captureRunner{ret: "{}"}
 			svc := newSmartTestService(t, cap)
 			svc.nodes = pathResolver{page.String(): "blocks/" + doc + "/page-1.png"}
-			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{})
+			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{}, nil)
 			if err != nil {
 				t.Fatalf("NewDocumentService: %v", err)
 			}
 			svc.documents = ds
 			mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
 			svc.SetMCPEndpoint(mcpEp)
-			if err := svc.prompts.SaveAddendum(tc.op, "an addendum"); err != nil {
+			if err := svc.prompts.SaveAddendum("prompt:"+tc.op, "an addendum"); err != nil {
 				t.Fatal(err)
 			}
 
@@ -300,6 +323,86 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 	}
 }
 
+// heldRunner is a CLIRunner whose CLI runs until release is closed, whatever is stopped, as a CLI
+// slow to die does, and then answers. It records each run, and the jobs stopped and forgotten.
+type heldRunner struct {
+	release   chan struct{}
+	mu        sync.Mutex
+	runs      []Run
+	stops     []string
+	forgotten []string
+}
+
+func (r *heldRunner) Run(run Run, _ ResponseNote) (string, error) {
+	r.mu.Lock()
+	r.runs = append(r.runs, run)
+	r.mu.Unlock()
+	<-r.release
+	return "an answer", nil
+}
+
+func (r *heldRunner) Stop(job string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stops = append(r.stops, job)
+	return nil
+}
+
+func (r *heldRunner) Forget(job string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.forgotten = append(r.forgotten, job)
+}
+
+// seen is the jobs of the runs made, stopped and forgotten so far.
+func (r *heldRunner) seen() (ran, stopped, forgotten []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, run := range r.runs {
+		ran = append(ran, run.Job)
+	}
+	return ran, slices.Clone(r.stops), slices.Clone(r.forgotten)
+}
+
+// A call for an exchange naming a job runs the CLI for that job. StopRun of the job ends the call's
+// MCP token at once, before the CLI has returned, and stops the job's CLI through the runner;
+// ForgetRun forgets it through the runner.
+func TestAIService_StopRunEndsItsTokenAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ex := domain.Exchange{Container: "0197b1f4-5a5a-7000-8000-00000000f101", Block: "0197b1f4-5a5a-7000-8000-00000000f102", Job: "job-1"}
+		svc := newSmartTestService(t, &captureRunner{})
+		runner := &heldRunner{release: make(chan struct{})}
+		svc.SetRunner(runner)
+		mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
+		svc.SetMCPEndpoint(mcpEp)
+		done := make(chan error, 1)
+		go func() {
+			_, err := svc.RunChat(ChatData{Question: "q"}, ex)
+			done <- err
+		}()
+		synctest.Wait()
+		if ended := mcpEp.endedRuns(); len(ended) != 0 {
+			t.Fatalf("runs ended before the stop: %q", ended)
+		}
+		if err := svc.StopRun("job-1"); err != nil {
+			t.Fatalf("StopRun = %v", err)
+		}
+		ran, stopped, _ := runner.seen()
+		if ended, want := mcpEp.endedRuns(), []string{"tok-doc-" + ex.Container}; !slices.Equal(ended, want) {
+			t.Errorf("runs ended while the CLI still ran = %q, want %q", ended, want)
+		}
+		if !slices.Equal(ran, []string{"job-1"}) || !slices.Equal(stopped, []string{"job-1"}) {
+			t.Errorf("the runner ran %q and stopped %q, want job-1 each", ran, stopped)
+		}
+		close(runner.release)
+		<-done
+		svc.ForgetRun("job-1")
+		if _, _, forgotten := runner.seen(); !slices.Equal(forgotten, []string{"job-1"}) {
+			t.Errorf("the runner forgot %q, want job-1", forgotten)
+		}
+	})
+}
+
 // newFilingTestService is a Smart-tier AIService whose documents are a real
 // DocumentService over the service's own store, so a filing run can be
 // observed on disk.
@@ -310,7 +413,7 @@ func newFilingTestService(t *testing.T, cap *captureRunner) (*AIService, *servic
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, unparsedFormat{})
+	ds, err := services.NewDocumentService(fs, unparsedFormat{}, nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -326,10 +429,8 @@ func TestAIService_EvaluateAndFileDoc_RunsOnItsDocument(t *testing.T) {
 	svc, ds := newFilingTestService(t, cap)
 	mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
 	svc.SetMCPEndpoint(mcpEp)
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New doc: %v", err)
-	}
+	doc := newBuffer(t, ds)
+	var err error
 	doc.SetBody([]byte("# Worth a look"))
 	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save doc: %v", err)
@@ -367,7 +468,7 @@ func TestAIService_EvaluateAndFileDoc_HonoursKeepVerdict(t *testing.T) {
 		name       string
 		ret        string
 		runErr     error
-		userIntent string
+		userIntent domain.UserIntent
 		path       path
 		want       string
 		wantErr    bool
@@ -386,10 +487,8 @@ func TestAIService_EvaluateAndFileDoc_HonoursKeepVerdict(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, ds := newFilingTestService(t, &captureRunner{ret: tc.ret, err: tc.runErr})
-			doc, err := ds.New()
-			if err != nil {
-				t.Fatalf("New doc: %v", err)
-			}
+			doc := newBuffer(t, ds)
+			var err error
 			doc.SetBody([]byte("asdf jkl; qwer uiop"))
 			if doc, err = ds.Save(doc); err != nil {
 				t.Fatalf("Save doc: %v", err)
@@ -449,7 +548,7 @@ func TestAIService_RunWebClip_PromptAssemblyAndDocScopedProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, unparsedFormat{})
+	ds, err := services.NewDocumentService(fs, unparsedFormat{}, nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -457,10 +556,7 @@ func TestAIService_RunWebClip_PromptAssemblyAndDocScopedProfile(t *testing.T) {
 	mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
 	svc.SetMCPEndpoint(mcpEp)
 
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New doc: %v", err)
-	}
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# My Trip Notes"))
 	doc, err = ds.Save(doc)
 	if err != nil {
@@ -537,7 +633,7 @@ func TestAIService_DescribeNote_ShowsThePagesAndReadsTheAnswer(t *testing.T) {
 			cap := &captureRunner{ret: tc.reply}
 			svc := newSmartTestService(t, cap)
 			svc.nodes = resolver
-			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{})
+			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -603,7 +699,7 @@ func TestAIService_DescribeChat_ShowsTheThreadAndReadsTheAnswer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cap := &captureRunner{ret: tc.reply}
 			svc := newSmartTestService(t, cap)
-			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{})
+			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -718,3 +814,13 @@ func (unparsedFormat) Deserialize(string) ([]domain.SieveBlock, error) {
 }
 
 func (unparsedFormat) Texts([]domain.SieveBlock) []domain.BlockText { return nil }
+
+// newBuffer is a new, empty buffer made through ds.
+func newBuffer(t testing.TB, ds *services.DocumentService) domain.Document {
+	t.Helper()
+	made, err := ds.New(domain.KindBuffer)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return made.(domain.Document)
+}

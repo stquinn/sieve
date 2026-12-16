@@ -7,7 +7,7 @@ import (
 
 	"sieve/sieve"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -29,7 +29,7 @@ func (h *SearchHandler) sidebarCriteria(q string) domain.SearchCriteria {
 	return domain.SearchCriteria{
 		Terms:  q,
 		Fields: domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags, domain.SearchContent},
-		Kinds:  []string{string(domain.KindNote), string(ink.KindDigitalNote), string(domain.KindBuffer), string(domain.ChatKind)},
+		Kinds:  []string{string(domain.KindNote), string(notebook.KindDigitalNote), string(domain.KindBuffer), string(domain.ChatKind)},
 	}
 }
 
