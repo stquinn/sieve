@@ -96,15 +96,40 @@ service declares: `editor.PageEditor` or `editor.PageWorkspace` (`sieve/editor/e
 there. A specialist surface with its own page interface (`notebook.PageNotebooks`, `bound.PageDesktop`) is the
 exception, for what is not a container's content.
 
-The verb takes a uuid, finds the instance, and works through its functions and shadow. A word the page must
-send or read is a Go typed constant in the signature, so it is generated and never typed by hand on either side.
+The verb takes a uuid first, finds the instance, and works through its functions and shadow. A word the page
+must send or read is a Go typed constant in the signature (`domain.BlockStatus`, `domain.Feature`), so it is
+generated and never typed by hand on either side; a word that only rides in a block's attrs is generated the
+same way once any bound signature names its type.
+
+An `EditorService` verb states two things by how it is declared, and the page reads both from the declaration:
+
+- **Whether it is ordered.** `PageEditor` is two interfaces. A verb in `OrderedVerbs` is served one at a time
+  per container, in the order the page made its calls (an edit, a save, a mode change). A verb in
+  `ImmediateVerbs` is served as it arrives (Stop, Retry, a read). A verb is declared in exactly one, and a test
+  holds that.
+- **What it does to the page's model, by its answer's type.** A verb that changes blocks answers a type
+  carrying `Changed` (`sieve/editor/changes.go`), with anything of its own beside it. A verb that replaces what
+  the page holds answers `Content`. Any other answer changes nothing on the page.
+
+A rule about what a kind allows (only a chat's last exchange is retried) is that kind's `ContainerFunctions`
+and its shadow, never a branch in the verb.
 
 A block job is started as the call's last act (`defer es.DispatchJobIfNeeded(...)`), so the page has its
 answer before the job's first event.
 
-### 2.3 Telling the page
+### 2.3 A change to how a job runs
 
-Most features need nothing here. A write through the kind's service is heard by `EditorService`
+A job is a `services.Job`: it has an id and a `Stop`. `JobEngine` runs it and stops it by id; a block carries
+its running job's id (`jobId`). What a job can do beyond running belongs to the job, not to the code around
+it: `services.JobBase` refuses a stop, and `ai.Job` (the base of a job that is an AI run) stops its run, which
+the CLI runner holds by job id. A processor builds the job with `services.NewJob` or `ai.NewJob`; nothing else
+learns of the capability. An outcome is an error the job's work returns (`services.ErrJobStopped`), settled in
+the one place every outcome is.
+
+### 2.4 Telling the page
+
+Most features need nothing here. What a call changed is its answer (§2.2), never an event: the answer is the
+call's acknowledgement and arrives in order with it. An event is for what the page did not ask for. A write through the kind's service is heard by `EditorService`
 (`containerWritten`), which has the open instance adopt it and publishes `container:updated` with the container
 whole and a `change` of `content`, `meta` or `location`; `WorkspaceService` hears the same write and publishes
 `session:updated` if a tab now paints differently. A change to one block is `editor:block-changed`.
@@ -117,7 +142,7 @@ A new page event is for a fact none of those carry. It is a type with `EventName
 event whose `EventName()` is empty stays in Go. A subscriber is called synchronously in the publisher's call:
 it is quick, and it never writes the container it is being told of.
 
-### 2.4 The crossing
+### 2.5 The crossing
 
 ```bash
 nix develop -c go generate .
@@ -128,17 +153,27 @@ regenerates `frontend/src/static/generated/bindings/`: the bound methods (`sieve
 
 ## 3. The page
 
-### 3.1 The provider
+### 3.1 The model, and the editor a lens calls
 
-A lens never calls Go. It is handed a **provider** (`frontend/src/static/container/`), built by the host for
-one uuid, whose methods are the verbs that lens may use: `BlockProviderAdapter` for a document,
-`ChatProviderAdapter`, `InkProviderAdapter`, and the read-only `ProviderAdapter` beneath them. A new verb is
-one method there that calls the generated binding; a new kind with verbs of its own is one adapter extending
-`ProviderAdapter`, and its contract typedef in `frontend/src/static/contract/`.
+Go is the controller. A lens is handed two things for its container, and nothing of where they came from:
 
-What the provider holds of the container is `ContainerModel` (`container-model.js`), fed by `container:updated`
-and `editor:block-changed`. The lens reads the model and repaints on `onChanged`, so it cannot tell its own
-write from anyone else's and needs no code for either.
+- **A provider** (`frontend/src/static/container/`), which is the model: what the container holds
+  (`ContainerModel`) and a notice when it changes. It has reads and `onChanged`, and no verb that edits. A kind
+  with reads of its own is one adapter extending `ProviderAdapter` and its contract typedef in
+  `frontend/src/static/contract/`.
+- **`host.editor`** (`contract/lens-host.js`): the bound `Editor`, whole, behind `OrderedEditor`
+  (`shell/ordered-editor.js`). A view makes a call by the Go verb's own name with its provider's uuid:
+  `host.editor.ApplyOp(provider.getUuid(), op)`.
+
+A new verb costs the page its caller. `OrderedEditor` asks Go once which verbs are ordered and queues those per
+container; when a call answers it applies the answer to that container's model (§2.2) and hands the caller the
+answer. The workspace applies Go's events to the same model. Those are the model's only two writers, so a view
+repaints on `onChanged` and cannot tell its own write from anyone else's.
+
+A view that offers something only where a verb exists asks whether the host's editor has it. A composer's
+draft has no container in Go: its host carries an editor that writes the draft's own model.
+
+A verb of another bound service (`host.desktop`, the workspace's tab verbs) is called on the host the same way.
 
 ### 3.2 The lens
 
@@ -167,11 +202,14 @@ gave it and never writes or re-reads it.
   `editor_service_test.go` or `workspace_service_test.go` with the shared rig in `testhelpers_test.go`;
   collaborators stubbed by embedding their interface. Timers and jobs in a `synctest` bubble
   (`docs/how-to-test-concurrent-code.md`).
-- A provider verb and a lens: `frontend/test/`, with the service rig in `test/helpers/`; Go's events driven
-  through `services.events.emit`.
+- A lens or a renderer: `frontend/test/`, asserting the call it made on the host's editor (`FakeLensHost`,
+  `test/helpers/`); Go's events driven through `services.events.emit`. What a verb does is tested in Go; the
+  ordering and the applying of answers are tested once, on `OrderedEditor`.
 
 ## 5. What one verb and one event cost
 
-For a verb: the method on the owning type, the method on the page interface with its implementation, and the
-provider method. For an event nothing already carries: the type with its name, the `Publish`, the
-`RegisterEvent` line, and the listener. Everything between is generated or already there.
+For a verb: its declaration in the ordered or the immediate interface, its implementation, the method on the
+type that owns the data, and its caller on the page. For an event nothing already carries: the type with its
+name, the `Publish`, the `RegisterEvent` line, and the listener. Everything between is generated or already
+there. The cost that is not here is the feature's own: the logic behind the verb, and the control or view that
+calls it.
