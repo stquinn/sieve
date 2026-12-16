@@ -9,7 +9,8 @@
 //
 // Go is asked which verbs are ordered once, when this is built; a call made
 // before the answer waits for it, and then goes as the answer says, in the
-// order the calls were made.
+// order the calls were made. There is no going on without the answer: were the
+// question to fail, every call fails with it.
 
 import { CallChain } from './call-chain.js'
 
@@ -28,10 +29,7 @@ export class OrderedEditor {
     this.#bound = bound
     this.#known = Promise.resolve()
       .then(() => bound.Ordered())
-      .then((names) => { this.#ordered = new Set(names || []) }, (err) => {
-        console.warn('[ordered-editor] Go did not say which verbs are ordered; every call goes at once', err)
-        this.#ordered = new Set()
-      })
+      .then((names) => { this.#ordered = new Set(names) })
     this.#editor = /** @type {EditorBindings} */ (new Proxy(bound, {
       get: (target, name) => {
         const member = Reflect.get(target, name)

@@ -120,6 +120,15 @@ describe('OrderedEditor — what Go declares', () => {
     expect(bound.Flush.mock.calls.length).toBe(2)
   })
 
+  it('fails every call when Go does not answer which verbs are ordered: none goes unqueued', async () => {
+    const bound = fakeServices().editor
+    bound.Ordered.mockRejectedValueOnce(goError('boom'))
+    const editor = new OrderedEditor(bound).editor
+    await expect(editor.Flush('doc-1')).rejects.toThrow('boom')
+    await expect(editor.StopBlockJob('doc-1', 'b')).rejects.toThrow('boom')
+    expect([bound.Flush.mock.calls.length, bound.StopBlockJob.mock.calls.length]).toEqual([0, 0])
+  })
+
   it('answers the same function for a verb every time it is asked', async () => {
     const { editor } = await rig()
     expect(editor.Flush).toBe(editor.Flush)
