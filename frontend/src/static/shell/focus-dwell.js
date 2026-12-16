@@ -16,6 +16,7 @@ export class FocusDwell {
   /** @type {string} */ #shown = ''
   /** @type {ReturnType<typeof setTimeout>|null} */ #first = null
   /** @type {ReturnType<typeof setInterval>|null} */ #every = null
+  /** @type {boolean} whether it has stopped, after which it counts nothing */ #stopped = false
 
   /**
    * @param {Document} doc the page whose activity counts
@@ -42,6 +43,7 @@ export class FocusDwell {
   /**
    * Counts the dwell on `uuid` from now, ending the count on what was shown
    * before; '' ends it and counts nothing. Being shown is itself activity.
+   * Once stopped it counts nothing.
    * @param {string} uuid
    */
   arm(uuid) {
@@ -49,12 +51,18 @@ export class FocusDwell {
     if (this.#every) clearInterval(this.#every)
     this.#first = this.#every = null
     this.#shown = uuid
-    if (!uuid) return
+    if (!uuid || this.#stopped) return
     this.#lastActivity = this.#now()
     const dwell = () => {
       if (this.#shown === uuid && this.#now() - this.#lastActivity <= FocusDwell.IDLE_MS) this.#focus(uuid)
     }
     this.#first = setTimeout(dwell, FocusDwell.FIRST_MS)
     this.#every = setInterval(dwell, FocusDwell.EVERY_MS)
+  }
+
+  /** Ends the count for good: no focus is counted from now, whatever is armed. */
+  stop() {
+    this.#stopped = true
+    this.arm('')
   }
 }

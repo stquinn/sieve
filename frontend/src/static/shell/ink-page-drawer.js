@@ -36,6 +36,7 @@ export class InkPageDrawer {
   /** @type {PageDrawnNotebooks} */ #notebooks
   /** @type {InkRenderer} */ #renderer
   /** @type {NonNullable<InkPageDrawerOptions['rasteriser']>} */ #rasteriser
+  /** @type {() => void} stops hearing the app's asks */ #unhear
 
   /**
    * Draws each page the app asks for from now on.
@@ -53,7 +54,12 @@ export class InkPageDrawer {
     this.#notebooks = notebooks
     this.#renderer = options.renderer || new InkRenderer()
     this.#rasteriser = options.rasteriser || new ImageClipboard()
-    events.on(AppEvent.NotebookDrawPage, (request) => { this.draw(request) })
+    this.#unhear = events.on(AppEvent.NotebookDrawPage, (request) => { this.draw(request) })
+  }
+
+  /** Draws no page the app asks for from now on; a drawing already under way is still answered. */
+  stop() {
+    this.#unhear()
   }
 
   /**

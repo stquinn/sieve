@@ -25,10 +25,11 @@ import { RunningJobs } from './running-jobs.js'
  *    there.
  *
  * Before a library is opened, the AI jobs running now are waited for and the
- * active editor's edits saved. Once one is open the page loads itself again,
- * whole, over it. The `library` topic is not that signal: it asks views to
- * refetch, and every connect publishes it. A library that does
- * not open is said in an alert, and the library open now stays as it was.
+ * workspace stopped, its edits saved: the bound call that opens the library is
+ * the last call the page makes. Once Go has answered, the page loads itself
+ * again, whole: over the library opened, or, for a library that did not open,
+ * which is said in an alert, over the library still open. The `library` topic
+ * is not that signal: it asks views to refetch, and every connect publishes it.
  *
  * It listens on its root by delegation.
  */
@@ -40,7 +41,7 @@ export class LibraryActions {
   /** @type {Document} */ #root
   /** @type {ActionLibrary} */ #library
   /** @type {ActionDesktop} */ #desktop
-  /** @type {() => Promise<unknown>} */ #flush
+  /** @type {() => Promise<unknown>} */ #stop
   /** @type {RunningJobs} */ #jobs
   /** @type {(e: Event) => void} */ #onClick
   /** @type {(e: Event) => void} */ #onSubmit
@@ -50,15 +51,15 @@ export class LibraryActions {
    * @param {Document} root the page the declaring elements are rendered in
    * @param {ActionLibrary} library
    * @param {ActionDesktop} desktop
-   * @param {() => Promise<unknown>} flush saves the active editor's edits, resolving once they are written
+   * @param {() => Promise<unknown>} stop stops the workspace (SieveWorkspace.stop), resolving once its edits are written and it calls nothing
    * @param {{readonly running: number}} jobs how many AI jobs run now
    * @param {() => void} [reload] loads the page again; `location.reload` by default
    */
-  constructor(root, library, desktop, flush, jobs, reload = () => root.location.reload()) {
+  constructor(root, library, desktop, stop, jobs, reload = () => root.location.reload()) {
     this.#root = root
     this.#library = library
     this.#desktop = desktop
-    this.#flush = flush
+    this.#stop = stop
     this.#jobs = new RunningJobs(root, jobs)
     this.#onClick = (e) => this.#clicked(e)
     this.#onSubmit = (e) => this.#submitted(e)
@@ -117,23 +118,23 @@ export class LibraryActions {
   }
 
   /**
-   * Waits for the running jobs, saves, then runs `opening` and loads the page
-   * again over the library it opened; a refusal is said and reloads nothing.
+   * Waits for the running jobs, stops the workspace, then runs `opening` and
+   * loads the page again, whether `opening` opened a library or was refused; a
+   * refusal is said first.
    * @param {() => Promise<void>} opening
    * @returns {Promise<void>}
    */
   async #switch(opening) {
+    await this.#jobs.ended('Switching library…', 'Waiting for AI tasks to finish')
+    await this.#stop()
     try {
-      await this.#jobs.ended('Switching library…', 'Waiting for AI tasks to finish')
-      await this.#flush()
       await opening()
-      this.#reload()
     } catch (err) {
       console.error('[library] the library did not open', err)
       window.alert('Could not open that library:\n' + (err instanceof Error ? err.message : String(err)))
-    } finally {
-      this.#jobs.hide()
     }
+    this.#jobs.hide()
+    this.#reload()
   }
 
   /** @param {Event} e */

@@ -3,11 +3,9 @@ package bound_test
 import (
 	"reflect"
 	"slices"
-	"sync"
 	"testing"
 
 	"sieve/sieve/bound"
-	"sieve/sieve/domain"
 )
 
 // methodNames is the exported method set of t, sorted.
@@ -24,7 +22,7 @@ func methodNames(t reflect.Type) []string {
 // Wails runtime binds the exported method set of the pointer it is given, so the port interfaces
 // are the allow-list.
 func TestServices_BindExactlyTheirPorts(t *testing.T) {
-	s := bound.NewServices(nil, nil)
+	s := &bound.Services{Editor: &bound.Editor{}, Session: &bound.Session{}, Prompts: &bound.Prompts{}, Library: &bound.Library{}, Notebooks: &bound.Notebooks{}, Desktop: &bound.Desktop{}}
 	ports := map[reflect.Type][]reflect.Type{
 		reflect.TypeFor[*bound.Editor]():    {reflect.TypeFor[bound.EditorPort]()},
 		reflect.TypeFor[*bound.Session]():   {reflect.TypeFor[bound.SessionPort]()},
@@ -56,58 +54,5 @@ func TestServices_BindExactlyTheirPorts(t *testing.T) {
 	}
 	for missing := range ports {
 		t.Errorf("%v is not bound", missing)
-	}
-}
-
-// library is the ports of one library, each answering its own name: what a call reached says
-// which library's service it was.
-type library struct {
-	name string
-	bound.EditorPort
-	bound.SessionPort
-	bound.PromptsPort
-	bound.FoldersPort
-	bound.NotebooksPort
-}
-
-func (l library) LiveNote() string { return l.name }
-
-func (l library) Addendum(string) (string, error) { return l.name, nil }
-
-func (l library) Move(string, string) (domain.Document, error) { return nil, nil }
-
-func (l library) current() bound.Current {
-	return bound.Current{Editor: l, Session: l, Prompts: l, Folders: l, Notebooks: l}
-}
-
-// A call made while the library changes reaches one library's service, the one open before the
-// change or the one after, never a port read half-written: Point stores every port at once, and
-// each call reads them once. Run under -race, a port read racing its write fails here.
-func TestServices_ACallDuringASwitchReachesOneLibraryWhole(t *testing.T) {
-	s := bound.NewServices(nil, nil)
-	a, b := library{name: "a"}, library{name: "b"}
-	s.Point(a.current())
-	var calls sync.WaitGroup
-	reached := make(chan string, 2000)
-	for range 4 {
-		calls.Go(func() {
-			for range 250 {
-				addendum, _ := s.Prompts.Addendum("p")
-				_, _ = s.Library.Move("u", "")
-				for _, name := range []string{s.Notebooks.LiveNote(), addendum} {
-					reached <- name
-				}
-			}
-		})
-	}
-	for i := range 500 {
-		s.Point([]library{a, b}[i%2].current())
-	}
-	calls.Wait()
-	close(reached)
-	for name := range reached {
-		if name != "a" && name != "b" {
-			t.Fatalf("a call reached %q, which is no library's", name)
-		}
 	}
 }

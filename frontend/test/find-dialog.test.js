@@ -11,6 +11,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { FindDialog } from '../src/static/shell/find-dialog.js'
+import { DocumentService } from '../src/static/container/document-service.js'
 import { AbilityWord, Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 
 /** The lens's answers about what it has drawn, and the verbs the bar drives.
@@ -43,7 +44,7 @@ function fakeMount(uuid = 'doc-1') {
     setFeature: vi.fn(),
     replaceText: vi.fn(() => new Promise((resolve) => settle.push(resolve))),
     /** Settles the oldest in-flight spend. @param {string} [outcome] */
-    answer: (outcome = 'ok') => { const r = settle.shift(); if (r) r(outcome) },
+    answer: (outcome = DocumentService.TextReplaceOutcome.OK) => { const r = settle.shift(); if (r) r(outcome) },
     inFlight: () => settle.length,
   }
 }
@@ -386,7 +387,7 @@ describe('FindDialog — the two replaces', () => {
     dialog.replaceOne() // hammering the button spends nothing more
     expect(mount.replaceText).toHaveBeenCalledTimes(1)
 
-    mount.answer('ok')
+    mount.answer(DocumentService.TextReplaceOutcome.OK)
     await vi.waitFor(() => expect(button.disabled).toBe(false))
   })
 
@@ -409,7 +410,7 @@ describe('FindDialog — the two replaces', () => {
     dialog.open()
     const button = /** @type {HTMLButtonElement} */ (control('Replace this match'))
     dialog.replaceOne()
-    mount.answer('stale')
+    mount.answer(DocumentService.TextReplaceOutcome.STALE)
     await vi.waitFor(() => expect(button.disabled).toBe(false))
   })
 

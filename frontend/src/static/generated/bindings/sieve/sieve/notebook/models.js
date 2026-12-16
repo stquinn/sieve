@@ -11,6 +11,9 @@ import { Create as $Create } from "@wailsio/runtime";
 import * as json$0 from "../../../encoding/json/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as domain$0 from "../domain/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as ink$0 from "../ink/models.js";
 
 /**
@@ -859,6 +862,17 @@ export class InkPageAnswer {
              * @type {InkEvent[]}
              */
             this["after"] = [];
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Refused is domain.RefusalSyncing for a page of a note with no published
+             * log yet, which an InkLogRestarted follows once it is published: the
+             * answer then carries no page, and nothing follows it. The zero Refusal
+             * when the page is answered.
+             * @member
+             * @type {domain$0.Refusal | undefined}
+             */
+            this["refused"] = undefined;
         }
 
         Object.assign(this, $$source);

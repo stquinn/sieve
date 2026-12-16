@@ -78,7 +78,8 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
   behind it; closing tabs runs after every call on them); `apply` and `applyPasted` do the same
   and fold the `BlockChange` the call answers into the container's model before it answers. It
   owns `load`, `restore` and `setContents` (each resets the model from the `Content` Go answers),
-  `replaceText` (resolves `ok`, `stale` or `error`) and `closeTabs`. **The chain rule:** a call
+  `replaceText` (resolves `OK`, `STALE` or `ERROR` of `TextReplaceOutcome`, `STALE` being Go's
+  `Refusal.RefusalStale` answered in its `TextReplaced`) and `closeTabs`. **The chain rule:** a call
   goes through the chain when it reads or changes what the container holds (its blocks, its text,
   its save, an export of it, a job's retry) or when its answer is folded into the model; every
   other call (tab state, dwell, presenting, ink and the tablet, naming, prompts, a lookup over the
@@ -697,9 +698,12 @@ lenses and the chat lens draw it in the toolbar.
   `LibraryActions` action or a dialog shown. `shell/main.js` builds it.
 - `LibraryActions` (`shell/library-actions.js`): opens or makes a library, as a menu command asks
   or an element declares (`data-action="open-library"`, `"create-library"`, a form
-  `"create-library-at"` with a `path`), after the running AI jobs end and the editor's save has
-  landed; once the bound call answers the page reloads whole, over the library opened, and a
-  refusal is said and reloads nothing. `shell/main.js` builds it.
+  `"create-library-at"` with a `path`), after the running AI jobs end and the `Workspace` has
+  stopped (`SieveWorkspace.stop`: its save landed, then every editor and mount, the focus dwell,
+  the scroll save, the ink it follows, the page drawings and the queued tab declarations quiet), so
+  the bound call that opens the library is the last the page makes. Once it answers the page
+  reloads whole: over the library opened, or, after saying the refusal, over the library still
+  open. `shell/main.js` builds it.
 - `JobsStatus` (`shell/jobs-status.js`): the AI jobs running and queued, from each `sieve:jobs-changed`
   snapshot: it draws the status bar's jobs slot and spins the tab of a document a job works on, and
   `running` counts them. The `Workspace` builds it (`Workspace.jobs`).

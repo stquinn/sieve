@@ -188,12 +188,16 @@ func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) Chang
 		if len(edits) == 0 {
 			continue
 		}
-		c, err := f.documents.ReplaceTextBatch(uuid, bearer.Block.ID, edits)
+		replaced, err := f.documents.ReplaceTextBatch(uuid, bearer.Block.ID, edits)
 		if err != nil {
 			logger.Warn("find: replace-all left a block untouched", "uuid", uuid, "block", bearer.Block.ID, "err", err)
 			continue
 		}
-		changes = append(changes, c)
+		if replaced.Refused != "" {
+			logger.Warn("find: replace-all left a block untouched", "uuid", uuid, "block", bearer.Block.ID, "refused", replaced.Refused)
+			continue
+		}
+		changes = append(changes, replaced.Changes...)
 	}
 	return changes
 }

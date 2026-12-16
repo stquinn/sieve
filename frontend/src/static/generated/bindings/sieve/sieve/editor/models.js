@@ -663,6 +663,54 @@ export class Pasted {
     }
 }
 
+/**
+ * TextReplaced is what a text replace did: the block it corrected, or the
+ * refusal of an anchor that no longer names the text it was read against, which
+ * leaves the block as it was.
+ */
+export class TextReplaced {
+    /**
+     * Creates a new TextReplaced instance.
+     * @param {Partial<TextReplaced>} [$$source = {}] - The source object to create the TextReplaced.
+     */
+    constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * Refused is domain.RefusalStale for an edit refused as stale; the zero
+             * Refusal when the edit was made.
+             * @member
+             * @type {domain$0.Refusal | undefined}
+             */
+            this["refused"] = undefined;
+        }
+        if (!("changes" in $$source)) {
+            /**
+             * Changes is the block corrected, as a replacement of itself; none when the
+             * edit was refused.
+             * @member
+             * @type {Changes}
+             */
+            this["changes"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TextReplaced instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {TextReplaced}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType15;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("changes" in $$parsedSource) {
+            $$parsedSource["changes"] = $$createField1_0($$parsedSource["changes"]);
+        }
+        return new TextReplaced(/** @type {Partial<TextReplaced>} */($$parsedSource));
+    }
+}
+
 // Private type creation functions
 const $$createType0 = block$0.FrontendBlock.createFrom;
 const $$createType1 = $Create.Nullable($$createType0);

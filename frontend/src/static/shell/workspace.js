@@ -609,12 +609,10 @@ export class SieveWorkspace {
     // it BEFORE the SelectionModel holding it is destroyed.
         this.#persistScroll(prev)
         prev.recordViewState(prev.editor.viewState)
-        prev.editor.destroy()
-        prev.detachEditor()
       }
       // The MOUNT goes with the editor: closing it discards the container's
       // follower model. The tab still holds the container in Go.
-      this.#detachMount(prev)
+      this.#unmount(prev)
       if (!uuid) this.closeTab(prev.uuid)
     }
     if (!uuid) {
@@ -663,6 +661,16 @@ export class SieveWorkspace {
     const mount = this.getTab(update.uuid)?.mount
     if (!mount?.traits?.reloadOnContentChange) return
     mount.load().catch((err) => console.warn('[workspace] the container could not be loaded again', update.uuid, err))
+  }
+
+  /** Destroys `tab`'s editor, when it has one, and closes its mount.
+   *  @param {SieveTab} tab */
+  #unmount(tab) {
+    if (tab.editor) {
+      tab.editor.destroy()
+      tab.detachEditor()
+    }
+    this.#detachMount(tab)
   }
 
   /** Closes `tab`'s mount, the InkPagePort letting go of it first.
@@ -759,9 +767,9 @@ export class SieveWorkspace {
     const tab = this.#activeTab
     const mount = tab ? tab.mount : null
     if (!mount) return
-    this.#declaration.then(() => mount.load())
+    this.#declaration.then(() => this.#currentUuid === uuid ? mount.load() : null)
       .then((data) => {
-        if (this.#currentUuid !== uuid) return // a later init superseded this load
+        if (!data || this.#currentUuid !== uuid) return // a later init, or a stop, superseded this load
 
         const isMarkdown = wantMode === 'markdown' || data.meta.mode === 'markdown'
 
@@ -935,6 +943,30 @@ export class SieveWorkspace {
   }
 
   /**
+   * Stops everything this workspace calls Go for on its own, as a library
+   * switch requires before it asks Go: the active editor's edits are saved
+   * (flushSave), then every tab's editor and mount go, with their debounces and
+   * the ink they follow, and so do the focus dwell, the scroll-position save,
+   * the page drawings the app asks for and the active-tab declarations not yet
+   * sent. It resolves once the save has landed and the declaration already sent
+   * has settled; from then on the workspace makes no call of its own. It does
+   * not start again: the page is loaded again to be used.
+   * @returns {Promise<void>} never rejects
+   */
+  stop() {
+    const saved = this.flushSave()
+    this.#declaresActiveTab = false
+    this.#declaring = ''
+    this.#dwell?.stop()
+    if (this.#scrollPersistTimer) { clearTimeout(this.#scrollPersistTimer); this.#scrollPersistTimer = null }
+    for (const tab of this.#tabs.values()) this.#unmount(tab)
+    this.#currentUuid = ''
+    this.#inkConnections.stop()
+    this.#inkPageDrawer.stop()
+    return Promise.all([saved, this.#declaration]).then(() => undefined)
+  }
+
+  /**
    * Reloads the active tab when it shows `uuid` and is no container, as a
    * prompt is not: a container hears its own changes in its model and is left
    * alone. A caller that changed a prompt through a bound service asks this once
@@ -970,11 +1002,7 @@ export class SieveWorkspace {
       const tab = this.getTab(uuid)
       if (tab) {
         if (this.#activeTab === tab) this.#reopenAfterDeletion = true
-        if (tab.editor) {
-          tab.editor.destroy()
-          tab.detachEditor()
-        }
-        this.#detachMount(tab)
+        this.#unmount(tab)
         this.closeTab(uuid)
       }
       this.#inkConnections.deleted(uuid)

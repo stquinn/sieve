@@ -2530,10 +2530,11 @@ func TestEditorService_ReplaceTextRewritesTheBlockAndClearsTheMark(t *testing.T)
 				t.Fatalf("mark suggestions = %v, want hello offered first", mark.Suggestions)
 			}
 
-			changed, err := es.ReplaceText(uuid, tc.edit(mark))
-			if err != nil {
-				t.Fatalf("ReplaceText: %v", err)
+			replaced, err := es.ReplaceText(uuid, tc.edit(mark))
+			if err != nil || replaced.Refused != "" || len(replaced.Changes) != 1 {
+				t.Fatalf("ReplaceText = %+v, %v; want one change", replaced, err)
 			}
+			changed := replaced.Changes[0]
 
 			blk, found := es.shadowFor(uuid).SnapshotBlock(proseA)
 			if !found || blk.Content() != "a hello here" {
@@ -2563,12 +2564,13 @@ func TestEditorService_ReplaceTextRewritesTheBlockAndClearsTheMark(t *testing.T)
 }
 
 // What a replace refuses, and what it leaves behind when it does. Every case
-// asserts the block is UNCHANGED and no render-back fired: a write that cannot
+// asserts the block is UNCHANGED and no change is returned: a write that cannot
 // be placed must not half-happen, and must not tell the client anything moved.
 //
 // The two refusals are separated as strictly here as at the processor: STALE
-// says the text moved on and invites a re-read, MALFORMED says no text could
-// ever make this request resolve. Each case takes the real mark and breaks one
+// says the text moved on and invites a re-read, and is answered as
+// domain.RefusalStale with no error; MALFORMED says no text could ever make this
+// request resolve, and is an error. Each case takes the real mark and breaks one
 // thing about it, so what is being refused is exactly the one difference.
 func TestEditorService_ReplaceTextRefusals(t *testing.T) {
 	const content = "a helllo here"
@@ -2636,16 +2638,9 @@ func TestEditorService_ReplaceTextRefusals(t *testing.T) {
 			uuid := uuids[0]
 			mark := theMarkOn(t, es, inspector, uuid, proseA)
 
-			changed, err := es.ReplaceText(uuid, tc.edit(mark))
-			if err == nil {
-				t.Fatal("the replace was accepted")
-			}
-			var stale *StaleText
-			if errors.As(err, &stale) != tc.wantStale || (tc.wantStale && (stale.Reason != "stale" || stale.BlockID != proseA)) {
-				t.Errorf("err = %#v; want a *StaleText naming %s exactly when stale (%v)", err, proseA, tc.wantStale)
-			}
-			if errors.Is(err, block.ErrTextStale) != tc.wantStale {
-				t.Errorf("err = %v, stale=%v; want stale=%v", err, errors.Is(err, block.ErrTextStale), tc.wantStale)
+			replaced, err := es.ReplaceText(uuid, tc.edit(mark))
+			if tc.wantStale != (replaced.Refused == domain.RefusalStale) || tc.wantStale == (err != nil) {
+				t.Errorf("ReplaceText = %+v, %v; want refused as stale with no error exactly when stale (%v), else an error", replaced, err, tc.wantStale)
 			}
 			if errors.Is(err, block.ErrTextMalformed) != tc.wantMalformed {
 				t.Errorf("err = %v, malformed=%v; want malformed=%v", err, errors.Is(err, block.ErrTextMalformed), tc.wantMalformed)
@@ -2653,8 +2648,8 @@ func TestEditorService_ReplaceTextRefusals(t *testing.T) {
 			if blk, found := es.shadowFor(uuid).SnapshotBlock(proseA); !found || blk.Content() != content {
 				t.Errorf("content = %q (found=%v), want it untouched: %q", blk.Content(), found, content)
 			}
-			if changed.Block != nil {
-				t.Errorf("a refused replace returned %+v", changed)
+			if len(replaced.Changes) != 0 {
+				t.Errorf("a refused replace returned %+v", replaced.Changes)
 			}
 		})
 	}
@@ -2666,12 +2661,12 @@ func TestEditorService_ReplaceTextRefusesAClosedDocument(t *testing.T) {
 	_, _, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0, proseRegion(proseA, "a helllo here"))
 	es.Close(uuids[0])
 
-	_, err := es.ReplaceText(uuids[0], domain.TextEdit{BlockID: proseA, Locator: "content", Quote: "helllo", Grain: domain.GrainWord, Replacement: "hello"})
+	replaced, err := es.ReplaceText(uuids[0], domain.TextEdit{BlockID: proseA, Locator: "content", Quote: "helllo", Grain: domain.GrainWord, Replacement: "hello"})
 	if err == nil {
 		t.Fatal("a replace against a closed document was accepted")
 	}
-	if errors.Is(err, block.ErrTextStale) {
-		t.Error("a closed document reported as stale; staleness is about text that moved on")
+	if replaced.Refused != "" {
+		t.Error("a closed document refused as stale; staleness is about text that moved on")
 	}
 }
 

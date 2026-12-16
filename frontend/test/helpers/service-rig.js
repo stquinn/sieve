@@ -27,7 +27,7 @@ export function stubDocumentService(overrides = {}) {
     apply: vi.fn((/** @type {string} */ _uuid, /** @type {() => any} */ call) => Promise.resolve(call()).then(() => {})),
     applyPasted: vi.fn((/** @type {string} */ _uuid, /** @type {() => any} */ call) => Promise.resolve(call()).then((pasted) => pasted.result)),
     setContents: vi.fn(() => Promise.resolve()),
-    replaceText: vi.fn(() => Promise.resolve('ok')),
+    replaceText: vi.fn(() => Promise.resolve(DocumentService.TextReplaceOutcome.OK)),
   }, overrides)
 }
 
@@ -159,8 +159,8 @@ export function fakeServices() {
       Drop: () => Promise.resolve({ result: { outcome: 'none' }, changes: [] }),
       DetectExtractions: () => Promise.resolve([]),
       DraftPaste: () => Promise.resolve([]),
-      ReplaceText: (/** @type {string} */ _uuid, /** @type {any} */ edit) => Promise.resolve(change.replaced(edit.blockId, edit.blockId, 'prose')),
-      ReplaceTextBatch: (/** @type {string} */ _uuid, /** @type {string} */ id) => Promise.resolve(change.replaced(id, id, 'prose')),
+      ReplaceText: (/** @type {string} */ _uuid, /** @type {any} */ edit) => Promise.resolve({ changes: [change.replaced(edit.blockId, edit.blockId, 'prose')] }),
+      ReplaceTextBatch: (/** @type {string} */ _uuid, /** @type {string} */ id) => Promise.resolve({ changes: [change.replaced(id, id, 'prose')] }),
       NewDocumentFromTranscript: () => Promise.resolve(''),
       Mentions: () => Promise.resolve([]),
       Resolve: (/** @type {string} */ uri) => Promise.resolve({ uri, uuid: '', blockId: '', kind: '', title: '' }),

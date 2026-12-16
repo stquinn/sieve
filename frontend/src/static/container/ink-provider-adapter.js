@@ -10,7 +10,7 @@
 import { ProviderAdapter } from './provider-adapter.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { InkFeed, InkNoteSyncing } from '../contract/ink-container-provider.js'
-import { AbilityWord } from '../generated/bindings/sieve/sieve/domain/models.js'
+import { AbilityWord, Refusal } from '../generated/bindings/sieve/sieve/domain/models.js'
 import * as AppEvent from '../generated/bindings/events/index.js'
 
 /** @typedef {import('../contract/ink-container-provider.js').InkPageAnswer} InkPageAnswer */
@@ -25,9 +25,6 @@ import * as AppEvent from '../generated/bindings/events/index.js'
  */
 
 export class InkProviderAdapter extends ProviderAdapter {
-  /** The `reason` Go's refusal of a page carries while its note has no published log (`domain.RefusalSyncing`). */
-  static #SYNCING = 'syncing'
-
   /** @type {import('./document-service.js').DocumentService} */ #documents
   /** @type {InkServices} */ #services
 
@@ -56,6 +53,7 @@ export class InkProviderAdapter extends ProviderAdapter {
   loadPage(pageId, renderer) {
     return this.#services.notebooks.InkPage(this.getUuid(), pageId, renderer || '')
       .then((answer) => {
+        if (answer.refused === Refusal.RefusalSyncing) throw new InkNoteSyncing(pageId)
         for (const ink of answer.after) {
           const event = this.#eventOf(ink)
           if (event) this._feed(event)
@@ -63,21 +61,16 @@ export class InkProviderAdapter extends ProviderAdapter {
         return /** @type {InkPageAnswer} */ (ProviderAdapter._frozenInPlace({
           page: answer.page || null, drawing: answer.page ? null : (answer.drawing || null), seq: answer.seq, key: answer.key,
         }))
-      }, (err) => { throw InkProviderAdapter.#syncing(err) ? new InkNoteSyncing(pageId) : err })
+      })
   }
 
-  /** @returns {Promise<boolean>} */
+  /** Asks Go for the note's empty page: answered refused as syncing while the
+   *  note has no published log; any other answer, or a refusal, is a note that
+   *  is not syncing.
+   *  @returns {Promise<boolean>} */
   noteSyncing() {
-    return this.#services.notebooks.InkPage(this.getUuid(), '', '').then(() => false, (err) => {
-      if (InkProviderAdapter.#syncing(err)) return true
-      if (err?.cause?.reason !== undefined) return false
-      throw err
-    })
-  }
-
-  /** @param {any} err @returns {boolean} whether it is Go's refusal of a note with no published log */
-  static #syncing(err) {
-    return err?.cause?.reason === InkProviderAdapter.#SYNCING
+    return this.#services.notebooks.InkPage(this.getUuid(), '', '')
+      .then((answer) => answer.refused === Refusal.RefusalSyncing, () => false)
   }
 
   /** @param {string} pageId @param {string} key @param {string} drawing */

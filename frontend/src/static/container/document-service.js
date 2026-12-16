@@ -29,6 +29,7 @@
 import { ContractViolation } from '../contract/sieve-block.js'
 import { CallChain } from './call-chain.js'
 import { SpellControl } from './spell-control.js'
+import { Refusal } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {import('../shell/service-context.js').EditorBindings} EditorBindings */
 /** @typedef {import('./container-model.js').BlockChange} BlockChange */
@@ -57,7 +58,7 @@ import { SpellControl } from './spell-control.js'
 export class DocumentService {
   /** What replaceText resolves: the edit was made, its anchor no longer names
    *  the text it was read against, or it could not be made. */
-  static TextReplaceOutcome = Object.freeze({ OK: 'ok', STALE: 'stale', ERROR: 'error' })
+  static TextReplaceOutcome = Object.freeze({ OK: 'ok', STALE: Refusal.RefusalStale, ERROR: 'error' })
 
   /** @type {Pick<import('../shell/service-context.js').ServiceContext, 'editor'>} */ #services
   /** @type {import('./container-model-feed.js').ContainerModelFeed} */ #feed
@@ -154,8 +155,8 @@ export class DocumentService {
    * either resolves nowhere.
    *
    * The corrected block is folded in before this settles, and what settles is
-   * which of three things happened: `ok`, `stale` (the anchor no longer names
-   * the text, which Go refuses with a StaleText) or `error`. Never rejects.
+   * which of three things happened: `OK`, `STALE` (the anchor no longer names
+   * the text, which Go answers refused as stale) or `ERROR`. Never rejects.
    * @param {string} uuid
    * @param {Readonly<import('../contract/container-update-listener.js').SieveTextMark> & {blockId?: string}} mark
    * @param {string} replacement
@@ -166,10 +167,12 @@ export class DocumentService {
     if (!mark.quote) throw new ContractViolation('replaceText: the anchor must carry the quote it names')
     if (!mark.grain) throw new ContractViolation('replaceText: the anchor must carry the grain its occurrence is counted at')
     const edit = Object.assign({}, mark, { replacement: String(replacement == null ? '' : replacement) })
-    return this.apply(uuid, () => this.#services.editor.ReplaceText(uuid, /** @type {any} */ (edit)).then((/** @type {BlockChange} */ change) => [change])).then(
-      () => DocumentService.TextReplaceOutcome.OK,
-      (err) => {
-        if (err?.cause?.reason === DocumentService.TextReplaceOutcome.STALE) return DocumentService.TextReplaceOutcome.STALE
+    return this.call(uuid, () => this.#services.editor.ReplaceText(uuid, /** @type {any} */ (edit)))
+      .then((replaced) => {
+        this.#fold(uuid, replaced.changes)
+        return replaced.refused === Refusal.RefusalStale ? DocumentService.TextReplaceOutcome.STALE : DocumentService.TextReplaceOutcome.OK
+      })
+      .catch((err) => {
         console.warn('[document-service] text-replace failed', mark.blockId, err)
         return DocumentService.TextReplaceOutcome.ERROR
       })

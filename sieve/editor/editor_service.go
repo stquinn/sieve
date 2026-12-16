@@ -354,20 +354,20 @@ type EditorService interface {
 	// executed here, so the block the editor now holds is the one the page places,
 	// whole, rather than merging attrs into its own copy.
 	//
-	// A stale anchor is refused with a *StaleText, which wraps block.ErrTextStale,
-	// and nothing was changed.
+	// A stale anchor is an answer, not an error: it is refused as
+	// domain.RefusalStale in the TextReplaced, and nothing was changed.
 	//
 	// The processor takes a BATCH, and this is the batch of one.
-	ReplaceText(uuid string, edit domain.TextEdit) (Change, error)
+	ReplaceText(uuid string, edit domain.TextEdit) (TextReplaced, error)
 	// ReplaceTextBatch applies several anchored edits to ONE block as a single
 	// write: the processor resolves every anchor against one reading before any of
 	// them is written, and the result reaches the document as one merge, one echo
 	// and one undo step.
 	//
-	// It is ALL-OR-NOTHING. One anchor that no longer resolves fails the batch and
-	// leaves the block exactly as it was, because the alternative — writing the
-	// edits that did resolve — would hand back a block half-way through an act the
-	// caller asked for whole.
+	// It is ALL-OR-NOTHING. One anchor that no longer resolves refuses the batch as
+	// domain.RefusalStale and leaves the block exactly as it was, because the
+	// alternative — writing the edits that did resolve — would hand back a block
+	// half-way through an act the caller asked for whole.
 	//
 	// The batch is why a caller replacing many runs must not loop the single-edit
 	// form: the first write moves the text every later anchor was read against, so
@@ -379,7 +379,7 @@ type EditorService interface {
 	//
 	// A block whose text cannot be written is refused: its kind, or the kind of a
 	// parent above it, accepts no text edits (block.Registry.TextBearers).
-	ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (Change, error)
+	ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (TextReplaced, error)
 	// UpdateMarkdown stores the whole markdown the page holds as the open document
 	// uuid's content and resets its autosave debounce. A uuid no document is open
 	// under is refused.
@@ -1616,33 +1616,17 @@ func (es *editorService) ApplyOp(uuid string, op block.BlockOp) (Changes, error)
 	return nil, nil
 }
 
-func (es *editorService) ReplaceText(uuid string, edit domain.TextEdit) (Change, error) {
+func (es *editorService) ReplaceText(uuid string, edit domain.TextEdit) (TextReplaced, error) {
 	return es.ReplaceTextBatch(uuid, edit.BlockID, []domain.TextEdit{edit})
 }
 
-// StaleText refuses a text edit whose anchor no longer names the text it was
-// read against; the block is as it was. It marshals as the page reads a
-// refusal's cause.
-type StaleText struct {
-	// Reason is always domain.RefusalStale.
-	Reason domain.Refusal `json:"reason"`
-	// BlockID is the block the edit named.
-	BlockID string `json:"blockId"`
-	err     error
-}
-
-func (e *StaleText) Error() string { return e.err.Error() }
-
-// Unwrap is the refusal underneath, which wraps block.ErrTextStale.
-func (e *StaleText) Unwrap() error { return e.err }
-
-func (es *editorService) ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (Change, error) {
+func (es *editorService) ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (TextReplaced, error) {
 	if len(edits) == 0 {
-		return Change{}, fmt.Errorf("text-replace: no edits for block %q", blockID)
+		return TextReplaced{}, fmt.Errorf("text-replace: no edits for block %q", blockID)
 	}
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
-		return Change{}, fmt.Errorf("text-replace: %w", err)
+		return TextReplaced{}, fmt.Errorf("text-replace: %w", err)
 	}
 	var target *block.TextPlace
 	for _, place := range shadow.TextPlaces() {
@@ -1652,23 +1636,23 @@ func (es *editorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 		}
 	}
 	if target == nil {
-		return Change{}, fmt.Errorf("text-replace: no block %q bearing text in document %q", blockID, uuid)
+		return TextReplaced{}, fmt.Errorf("text-replace: no block %q bearing text in document %q", blockID, uuid)
 	}
 	if !target.Writable {
-		return Change{}, fmt.Errorf("text-replace: the text of block %q cannot be written", blockID)
+		return TextReplaced{}, fmt.Errorf("text-replace: the text of block %q cannot be written", blockID)
 	}
 	// A child is written through the top-level block holding it, whose kind's
 	// UpdateText hands each edit down to the child it names.
 	blk, found := shadow.SnapshotBlock(target.Root)
 	if !found {
-		return Change{}, fmt.Errorf("text-replace: no block %q in document %q", target.Root, uuid)
+		return TextReplaced{}, fmt.Errorf("text-replace: no block %q in document %q", target.Root, uuid)
 	}
 	updater, _ := es.registry.TextUpdaterFor(blk.Kind)
 	if err := es.updateText(updater, &blk, edits); err != nil {
 		if errors.Is(err, block.ErrTextStale) {
-			return Change{}, &StaleText{Reason: domain.RefusalStale, BlockID: blockID, err: err}
+			return TextReplaced{Refused: domain.RefusalStale}, nil
 		}
-		return Change{}, err
+		return TextReplaced{}, err
 	}
 	// blk is a deep snapshot, so the processor wrote into a copy: the merge below
 	// is what puts the edit in the document. Passing the whole payload is safe —
@@ -1680,10 +1664,10 @@ func (es *editorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 		Attrs:   blk.Attrs,
 	})
 	if err != nil {
-		return Change{}, err
+		return TextReplaced{}, err
 	}
 	if !present {
-		return Change{}, fmt.Errorf("text-replace: block %q went while it was written", blk.ID)
+		return TextReplaced{}, fmt.Errorf("text-replace: block %q went while it was written", blk.ID)
 	}
 	es.DispatchJobIfNeeded(uuid, merged.ID)
 	if now, ok := shadow.SnapshotBlock(merged.ID); ok {
@@ -1691,7 +1675,7 @@ func (es *editorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 	}
 	c := es.change(uuid, ChangeReplaced, merged)
 	c.Replaces = merged.ID
-	return c, nil
+	return TextReplaced{Changes: Changes{c}}, nil
 }
 
 // updateText calls the processor, recovering any panic so a bad processor costs

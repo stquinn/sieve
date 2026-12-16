@@ -131,8 +131,8 @@ type NotebookService interface {
 	// mirrors, and holds that notebook's note open for uuid's view until ReleaseInk: the ink events
 	// of a note held are told for the views holding it (InkEvents). renderer, the version of the
 	// asker's ink renderer, asks for the drawing that renderer kept of the page as the note stands,
-	// when there is one. A page refused is a *PageRefused: its Reason is domain.RefusalSyncing while
-	// the note has no published log yet.
+	// when there is one. While the note has no published log yet the page is not an error: it is
+	// answered refused as domain.RefusalSyncing.
 	InkPage(uuid, pageID, renderer string) (InkPageAnswer, error)
 	// KeepDrawing keeps drawing, an SVG document made at key (InkPageAnswer.Key) of page pageID of
 	// notebook uuid, for the renderer it names, while the note is held open and still stands at key;

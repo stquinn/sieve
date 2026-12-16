@@ -38,8 +38,8 @@ type LifecycleOrchestrator interface {
 	Current() *ServiceProvider
 	// Bound is every service the page calls. It is one value for the run, as Wails binds it once.
 	// Its Library opens libraries through the orchestrator itself and its Desktop is the one it
-	// was made with; every other port is pointed at the current provider's services in one step
-	// (bound.Services.Point) as it is made current, and is nil in the no-library state.
+	// was made with; every other port is pointed at the current provider's service as each is
+	// made current, and is nil in the no-library state.
 	Bound() *bound.Services
 	// Close closes the current provider, as the app quits.
 	Close()
@@ -57,7 +57,8 @@ func NewLifecycleOrchestrator(library services.LibraryService, providers Provide
 	o := &lifecycleOrchestrator{
 		library: library, providers: providers, listener: listener, cliArg: cliArg, envVar: envVar,
 	}
-	o.bound = bound.NewServices(o, desktop)
+	o.bound = &bound.Services{Editor: &bound.Editor{}, Session: &bound.Session{}, Prompts: &bound.Prompts{}, Library: &bound.Library{LibraryPort: o},
+		Notebooks: &bound.Notebooks{}, Desktop: &bound.Desktop{DesktopPort: desktop}}
 	return o
 }
 
@@ -167,7 +168,10 @@ func (o *lifecycleOrchestrator) open(path string) error {
 		previous.Close()
 	}
 	o.current.Store(next)
-	o.bound.Point(bound.Current{Editor: next.Editor, Session: next.State, Prompts: next.Prompts, Folders: next.Documents, Notebooks: next.Notebooks})
+	o.bound.Editor.EditorPort = next.Editor
+	o.bound.Session.SessionPort, o.bound.Prompts.PromptsPort = next.State, next.Prompts
+	o.bound.Library.FoldersPort = next.Documents
+	o.bound.Notebooks.NotebooksPort = next.Notebooks
 	logger.Info("library open", "root", lib.Ref)
 	o.listener(next)
 	return nil

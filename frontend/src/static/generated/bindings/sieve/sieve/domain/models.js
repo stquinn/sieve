@@ -738,6 +738,32 @@ export class PanelSizes {
 }
 
 /**
+ * Refusal is why a call the page made was refused when the refusal is an
+ * outcome the page expects and acts on: it is answered in the call's result,
+ * not as an error. The zero Refusal is no refusal.
+ * @readonly
+ * @enum {string}
+ */
+export const Refusal = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * RefusalStale refuses a text edit whose anchor no longer names the text it
+     * was read against.
+     */
+    RefusalStale: "stale",
+
+    /**
+     * RefusalSyncing refuses a page of a note with no published log yet, which
+     * the view waits out.
+     */
+    RefusalSyncing: "syncing",
+};
+
+/**
  * SearchField is one face of a thing that a search's terms are matched against.
  * @readonly
  * @enum {string}

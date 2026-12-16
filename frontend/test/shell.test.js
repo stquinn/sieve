@@ -72,6 +72,9 @@ import { blockIndexForInsert, emptyParagraphAnchor } from '../src/static/lens/do
 import { buildAiContext, applyTargetHighlight } from '../src/static/lens/extensions.js'
 import { MountBinding } from '../src/static/shell/mount-binding.js'
 import { RunningJobs } from '../src/static/shell/running-jobs.js'
+import { LibraryActions } from '../src/static/shell/library-actions.js'
+import { FocusDwell } from '../src/static/shell/focus-dwell.js'
+import * as AppEvent from '../src/static/generated/bindings/events/index.js'
 import { ContainerModelFeed } from '../src/static/container/container-model-feed.js'
 import { documentRig, fakeServices, content, settle } from './helpers/service-rig.js'
 
@@ -518,6 +521,47 @@ describe('SieveWorkspace', () => {
     held.get('A')?.resolve()
     await settle()
     expect(services.editor.SetActiveTab.mock.calls).toEqual([['A'], ['A']])
+  })
+
+  // A library switch stops the workspace before it asks Go to open another
+  // library: from then on nothing it holds calls Go of its own, whatever its
+  // timers, its queued declarations and the app's asks do, and the OpenLibrary
+  // the switch makes is the last call the page makes.
+  it('once stopped for a library switch, calls nothing of Go after the OpenLibrary that follows', async () => {
+    vi.useFakeTimers()
+    try {
+      const services = fakeServices()
+      const declared = deferred()
+      services.editor.SetActiveTab.mockImplementationOnce(() => declared.promise)
+      const opened = deferred()
+      services.library.OpenLibrary.mockImplementation(() => opened.promise)
+      const w = newWorkspace(services)
+      await w.bootEvents()
+      w.activateDocument('A', {})
+      w.openTab('B')
+      const reload = vi.fn()
+      const switching = new LibraryActions(document, services.library, services.desktop, () => w.stop(), w.jobs, reload).openAt('/lib')
+      await settle()
+      declared.resolve()
+      await settle()
+      expect(services.library.OpenLibrary).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(2 * FocusDwell.EVERY_MS)
+      services.events.emit(AppEvent.NotebookDrawPage, { request: 'r1', bounds: 'unbounded', page: {} })
+      services.events.emit(AppEvent.EditorBlockChanged, { uuid: 'A', block: { id: 'p1', kind: 'prose', attrs: {} } })
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      const after = services.library.OpenLibrary.mock.invocationCallOrder[0]
+      const later = Object.entries(services).filter(([name]) => name !== 'events').flatMap(([name, fake]) =>
+        Object.entries(fake).flatMap(([method, spy]) => spy.mock.invocationCallOrder.filter((at) => at > after).map(() => name + '.' + method)))
+      expect(later).toEqual([])
+
+      opened.resolve()
+      await switching
+      expect(reload).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('workspace.activeTab.editor.uuid chain works', () => {

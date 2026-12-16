@@ -91,23 +91,12 @@ type InkPageAnswer struct {
 	// kept drawing, the live page while the note is live, and, for the Live
 	// view, the tablet's window on it while that is known.
 	After []InkEvent `json:"after"`
+	// Refused is domain.RefusalSyncing for a page of a note with no published
+	// log yet, which an InkLogRestarted follows once it is published: the
+	// answer then carries no page, and nothing follows it. The zero Refusal
+	// when the page is answered.
+	Refused domain.Refusal `json:"refused,omitempty"`
 }
-
-// PageRefused refuses a page asked of a notebook. It marshals as the page
-// reads a refusal's cause.
-type PageRefused struct {
-	// Reason is domain.RefusalSyncing for a page of a note with no published
-	// log yet, which an InkLogRestarted follows once it is published; the zero
-	// Refusal for any other refusal.
-	Reason domain.Refusal `json:"reason"`
-	PageID string         `json:"pageId"`
-	err    error
-}
-
-func (e *PageRefused) Error() string { return e.err.Error() }
-
-// Unwrap is why the page was refused.
-func (e *PageRefused) Unwrap() error { return e.err }
 
 // inkStream carries one NotebookService's ink to its InkEvents, and answers
 // the pages of the notes it holds open for the views asking. A view is named by
@@ -207,16 +196,15 @@ func (w *tabletWindow) at(uuid, container string, page link.ID) (InkEvent, bool)
 // answerPage answers page pageID asked by view uuid: from the note of
 // container uuid or, for the Live view, of the note it mirrors. The view holds
 // that note open from now until it is released, refused or not; a note with no
-// published log is refused as syncing. An asker that names its renderer is
+// published log is answered as syncing. An asker that names its renderer is
 // answered with the drawing that renderer kept of the page as the note stands,
 // when there is one.
 func (s *inkStream) answerPage(uuid, pageID, renderer string) (InkPageAnswer, error) {
 	refuse := func(err error) (InkPageAnswer, error) {
-		var reason domain.Refusal
 		if errors.Is(err, ErrSyncing) {
-			reason = domain.RefusalSyncing
+			return InkPageAnswer{PageID: pageID, After: []InkEvent{}, Refused: domain.RefusalSyncing}, nil
 		}
-		return InkPageAnswer{}, &PageRefused{Reason: reason, PageID: pageID, err: err}
+		return InkPageAnswer{}, err
 	}
 	var page link.ID
 	if pageID != "" {

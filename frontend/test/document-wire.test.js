@@ -10,6 +10,7 @@ import { documentRig, change, content } from './helpers/service-rig.js'
 import { DocumentService } from '../src/static/container/document-service.js'
 import { ContainerModelFeed } from '../src/static/container/container-model-feed.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
+import { Refusal } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 
 /** A promise the test settles. */
 function deferred() {
@@ -102,7 +103,7 @@ describe('DocumentService — what a call changed is folded before it answers', 
   const calls = [
     ['apply', (changes) => changes, (ds, answer) => ds.apply('doc-1', () => Promise.resolve(answer))],
     ['applyPasted', (changes) => ({ result: { outcome: 'block' }, changes }), (ds, answer) => ds.applyPasted('doc-1', () => Promise.resolve(answer))],
-    ['a text replace', (changes) => changes[0], (ds) => ds.replaceText('doc-1', /** @type {any} */ ({ blockId: 'p1', quote: 'hello', grain: 'word' }), 'hi')],
+    ['a text replace', (changes) => ({ changes }), (ds) => ds.replaceText('doc-1', /** @type {any} */ ({ blockId: 'p1', quote: 'hello', grain: 'word' }), 'hi')],
   ]
 
   for (const [callName, answer, act] of calls) {
@@ -186,9 +187,9 @@ describe('DocumentService.replaceText — the write the marks made possible', ()
   })
 
   it.each([
-    ['the edit was made', () => Promise.resolve(change.replaced('p1', 'p1', 'prose', { content: 'the' })), 'ok'],
-    ['Go\'s StaleText: the anchor no longer names the text', () => Promise.reject(goError('stale', { reason: 'stale', blockId: 'p1' })), 'stale'],
-    ['any other failure', () => Promise.reject(goError('boom')), 'error'],
+    ['the edit was made', () => Promise.resolve({ changes: [change.replaced('p1', 'p1', 'prose', { content: 'the' })] }), DocumentService.TextReplaceOutcome.OK],
+    ['Go answers it refused as stale: the anchor no longer names the text', () => Promise.resolve({ refused: Refusal.RefusalStale, changes: null }), DocumentService.TextReplaceOutcome.STALE],
+    ['any other failure', () => Promise.reject(goError('boom')), DocumentService.TextReplaceOutcome.ERROR],
   ])('resolves the outcome word: %s', async (_, answer, outcome) => {
     const rig = documentRig()
     vi.spyOn(console, 'warn').mockImplementation(() => {})

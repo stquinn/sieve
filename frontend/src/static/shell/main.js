@@ -13,7 +13,7 @@ import { MenuCommands } from './menu-commands.js'
 const services = new ServiceContext()
 const workspace = new SieveWorkspace(services)
 window.sieveWorkspace = workspace
-const library = new LibraryActions(document, services.library, services.desktop, () => workspace.flushSave(), workspace.jobs).attach()
+const library = new LibraryActions(document, services.library, services.desktop, () => workspace.stop(), workspace.jobs).attach()
 new MenuCommands(services, workspace, library).attach()
 
 // The views are told what they missed LAST: they hear it through the DOM

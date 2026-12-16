@@ -162,8 +162,9 @@ its sidebar row shows it as needing a newer Sieve, with a count in Settings → 
   a kept drawing, and is replayed up to it when a record is committed, a drawing is kept of a page
   not answered so, or a page's log no longer stands there. A kept drawing the log has moved past
   (strokes after it handed out as changes) is still answered from the whole log.
-- **A page of a note with no published log** is refused as `syncing` (`ErrSyncing`,
-  `domain.RefusalSyncing`). The view asking is kept as a holder so the restart reaches it. The page,
+- **A page of a note with no published log** is answered refused as `syncing`
+  (`InkPageAnswer.Refused` is `domain.RefusalSyncing`, from `ErrSyncing`), not as an error; any
+  other page refused is an error. The view asking is kept as a holder so the restart reaches it. The page,
   transcript and live views show this as a `SyncingPanel` (`renderers/syncing-panel.js`) until
   that restart.
 - **`PageDrawings`** — the SVG a view drew of a fixed page (the bound `Notebooks.KeepDrawing`), kept beside the

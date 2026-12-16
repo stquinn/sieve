@@ -62,6 +62,18 @@ type Pasted struct {
 	Changes Changes           `json:"changes"`
 }
 
+// TextReplaced is what a text replace did: the block it corrected, or the
+// refusal of an anchor that no longer names the text it was read against, which
+// leaves the block as it was.
+type TextReplaced struct {
+	// Refused is domain.RefusalStale for an edit refused as stale; the zero
+	// Refusal when the edit was made.
+	Refused domain.Refusal `json:"refused,omitempty"`
+	// Changes is the block corrected, as a replacement of itself; none when the
+	// edit was refused.
+	Changes Changes `json:"changes"`
+}
+
 // BlockChanged is a change to a block of the active container that no page
 // call made: a job updating its block, replacing it with its result, or an
 // answer growing inside it. Block is the top-level block whole, so a change the

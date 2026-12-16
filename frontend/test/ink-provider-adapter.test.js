@@ -12,6 +12,7 @@ import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
 import { InkFeed, InkNoteSyncing, InkOpening } from '../src/static/contract/ink-container-provider.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { InkChange } from '../src/static/generated/bindings/sieve/sieve/notebook/models.js'
+import { Refusal } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 
 
 const UUID = 'note-1'
@@ -20,6 +21,10 @@ const STROKE = { id: 's1', tool: 'pen', widthClass: 2, startMillis: 5, points: [
 /** A failure as the Wails runtime raises one: Go's error marshalled as `cause`.
  *  @param {string} message @param {Record<string, any>} [cause] */
 const goError = (message, cause) => Object.assign(new Error(message), { cause })
+
+/** Go's answer to a page of a note with no published log yet: refused as syncing, no page.
+ *  @param {string} pageId */
+const syncing = (pageId) => ({ pageId, seq: 0, key: '', after: [], refused: Refusal.RefusalSyncing })
 
 /** @param {Record<string, boolean>} [abilities] what the load answer says can be done */
 function rig(abilities) {
@@ -95,7 +100,7 @@ describe('InkProviderAdapter', () => {
 
   it('loadPage rejects a page the note does not have', async () => {
     const { provider, notebooks } = rig()
-    notebooks.InkPage.mockRejectedValueOnce(goError('no page p9', { reason: '', pageId: 'p9' }))
+    notebooks.InkPage.mockRejectedValueOnce(new Error('no page p9'))
     const pending = provider.loadPage('p9')
     await expect(pending).rejects.toThrow('no page p9')
     await expect(pending).rejects.not.toBeInstanceOf(InkNoteSyncing)
@@ -103,19 +108,19 @@ describe('InkProviderAdapter', () => {
 
   it('loadPage rejects with an InkNoteSyncing while the note has no published log', async () => {
     const { provider, notebooks } = rig()
-    notebooks.InkPage.mockRejectedValueOnce(goError('syncing', { reason: 'syncing', pageId: 'p1' }))
+    notebooks.InkPage.mockResolvedValueOnce(syncing('p1'))
     const pending = provider.loadPage('p1')
     await expect(pending).rejects.toBeInstanceOf(InkNoteSyncing)
     await expect(pending).rejects.toMatchObject({ pageId: 'p1' })
   })
 
   it.each([
-    ['the note has no published log', { reason: 'syncing', pageId: '' }, true],
-    ['it has one', { reason: '', pageId: '' }, false],
-  ])('noteSyncing asks of the note alone, and answers whether %s', async (_name, refusal, syncing) => {
+    ['the note has no published log', () => Promise.resolve(syncing('')), true],
+    ['it has one, and its empty page is refused', () => Promise.reject(new Error('no page')), false],
+  ])('noteSyncing asks of the note alone, and answers whether %s', async (_name, answer, isSyncing) => {
     const { provider, notebooks } = rig()
-    notebooks.InkPage.mockRejectedValueOnce(goError('refused', refusal))
-    expect(await provider.noteSyncing()).toBe(syncing)
+    notebooks.InkPage.mockImplementationOnce(answer)
+    expect(await provider.noteSyncing()).toBe(isSyncing)
     expect(notebooks.InkPage).toHaveBeenCalledWith(UUID, '', '')
   })
 

@@ -404,7 +404,7 @@ export class NotebookWire {
       const answer = this.notebook.answers.get(pageId)
       return answer
         ? Promise.resolve({ pageId, seq: answer.seq, key: '', page: answer.page, after: [] })
-        : Promise.reject(Object.assign(new Error('no page ' + pageId), { cause: { reason: '', pageId } }))
+        : Promise.reject(new Error('no page ' + pageId))
     })
     this.resolver = { resolve: vi.fn((/** @type {string} */ uri) => Promise.resolve().then(() => this.targets.get(uri) ?? { found: false, uuid: '', blockId: '' })) }
     this.port = new InkConnections(this.documents, this.feed, this.resolver, /** @type {any} */ (this.services))

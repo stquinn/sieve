@@ -2,7 +2,6 @@ package notebook
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -159,8 +158,8 @@ func (rig *streamRig) ask(view string, p link.ID) []string {
 func (rig *streamRig) answer(view string, p link.ID, renderer string) InkPageAnswer {
 	rig.t.Helper()
 	answer, err := rig.svc.InkPage(view, p.String(), renderer)
-	if err != nil {
-		rig.t.Fatalf("the page was refused: %v", err)
+	if err != nil || answer.Refused != "" {
+		rig.t.Fatalf("the page was refused: %v %q", err, answer.Refused)
 	}
 	return answer
 }
@@ -193,6 +192,9 @@ func (*streamRig) line(item interface{}) string {
 			return "restarted"
 		}
 	case InkPageAnswer:
+		if f.Refused != "" {
+			return string(f.Refused) + " " + f.PageID
+		}
 		if f.Drawing != "" {
 			return fmt.Sprintf("drawing %s @%d", f.PageID, f.Seq)
 		}
@@ -204,14 +206,7 @@ func (*streamRig) line(item interface{}) string {
 		}
 		return fmt.Sprintf("page %s @%d %s %v", f.PageID, f.Seq, exported.Note.Title, strokes)
 	case error:
-		var refused *PageRefused
-		if errors.As(f, &refused) && refused.Reason != "" {
-			return string(refused.Reason) + " " + refused.PageID
-		}
-		if errors.As(f, &refused) {
-			return "refused " + refused.PageID
-		}
-		return "error " + f.Error()
+		return "refused"
 	}
 	return fmt.Sprintf("%T", item)
 }
@@ -228,9 +223,9 @@ func TestInkStream_AnswersAPageAndRefusesWhatIsNone(t *testing.T) {
 			view, page, want string
 		}{
 			{uuid, page(1).String(), fmt.Sprintf("page %s @%d Ideas [%s %s]", page(1), len(records), stroke(1), stroke(2))},
-			{uuid, page(2).String(), "refused " + page(2).String()},
-			{uuid, "first", "refused first"},
-			{nothing, page(1).String(), "refused " + page(1).String()},
+			{uuid, page(2).String(), "refused"},
+			{uuid, "first", "refused"},
+			{nothing, page(1).String(), "refused"},
 		} {
 			got := rig.replies(c.view, c.page, "")
 			if len(got) != 1 || rig.line(got[0]) != c.want {
@@ -474,7 +469,7 @@ func TestInkStream_TheLiveViewFollowsTheTabletFromNoteToNote(t *testing.T) {
 		if got, want := rig.ask(view, boardPage), []string{fmt.Sprintf("page %s @2 Board []", boardPage)}; !slices.Equal(got, want) {
 			t.Errorf("the Board's page: %q, want %q", got, want)
 		}
-		if got, want := rig.ask(view, page(1)), []string{"refused " + page(1).String()}; !slices.Equal(got, want) {
+		if got, want := rig.ask(view, page(1)), []string{"refused"}; !slices.Equal(got, want) {
 			t.Errorf("a page of the note no longer live: %q, want %q", got, want)
 		}
 	})

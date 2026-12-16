@@ -12,7 +12,8 @@ export {
     Content,
     Marks,
     PageSettings,
-    Pasted
+    Pasted,
+    TextReplaced
 } from "./models.js";
 
 import * as $models from "./models.js";

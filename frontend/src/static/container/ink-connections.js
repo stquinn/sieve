@@ -409,6 +409,12 @@ export class InkConnections {
     if (connection) this.#end(connection)
   }
 
+  /** Every link is lost and every connection closed, mounted or opened here: nothing follows a notebook from now. */
+  stop() {
+    for (const connection of [...this.#connections.values()]) this.#end(connection)
+    this.#mounted.clear()
+  }
+
   /** @param {any} provider @returns {boolean} whether it answers a notebook's pages and feed */
   static #offersInk(provider) {
     return !!provider && typeof provider.getUuid === 'function' && typeof provider.loadPage === 'function' &&

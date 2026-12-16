@@ -30,7 +30,8 @@ export function DiaryToday(deviceID) {
  * InkPage answers page pageID of notebook uuid, or of the notebook the
  * Live view mirrors for its uuid, drawn by renderer when it kept a drawing,
  * and holds the note open for uuid's view: its ink arrives as notebook:ink
- * events. A page refused is a *notebook.PageRefused.
+ * events. A note with no published log yet is answered refused as
+ * domain.RefusalSyncing; any other page refused is an error.
  * @param {string} uuid
  * @param {string} pageID
  * @param {string} renderer
