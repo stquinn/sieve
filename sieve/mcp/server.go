@@ -325,6 +325,25 @@ func (s *Server) EndRun(token string) (written int) {
 	return g.written
 }
 
+// EndJob ends every run issued for an exchange naming job, as EndRun does.
+// Implements ai.MCPEndpoint.
+func (s *Server) EndJob(job string) {
+	if job == "" {
+		return
+	}
+	s.mu.Lock()
+	var tokens []string
+	for token, g := range s.tokens {
+		if g.exchange.Job == job {
+			tokens = append(tokens, token)
+		}
+	}
+	s.mu.Unlock()
+	for _, token := range tokens {
+		s.EndRun(token)
+	}
+}
+
 func (s *Server) issueToken(ex domain.Exchange, writes bool, scratch string) string {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {

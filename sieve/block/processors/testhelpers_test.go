@@ -100,6 +100,7 @@ func documentHeader(doc string) string {
 // recordingRunner is a CLI runner that runs nothing: it keeps the last run it is
 // handed and answers it with a fixed final message.
 type recordingRunner struct {
+	ai.CLIRunner
 	mu   sync.Mutex
 	last ai.Run
 }

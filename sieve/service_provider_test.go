@@ -660,6 +660,7 @@ func (d *pngDrawer) pages() []link.ID {
 // transcribingCLI is the AI's CLI runner, answering each run with a transcript of one line of text
 // and recording the task of each run.
 type transcribingCLI struct {
+	ai.CLIRunner
 	mu    sync.Mutex
 	tasks []string
 }

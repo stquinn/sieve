@@ -267,6 +267,37 @@ func TestEndpoint_ScratchDirectoryLifecycle(t *testing.T) {
 	}
 }
 
+// EndJob ends at once every run issued for an exchange naming the job, and no other run; a job of
+// "" ends nothing.
+func TestAuth_EndJobEndsTheRunsOfThatJob(t *testing.T) {
+	s, _, _ := newAnswerServer(t, newTestRegistry(), domain.Exchange{}, true)
+	s.SetBaseURL("http://127.0.0.1:1")
+	const doc = "0198c1a0-0001-7000-8000-000000000001"
+	runs := map[string]domain.Exchange{
+		"first of j1":  {Container: doc, Block: "0198c1a0-0001-7000-8000-000000000021", Job: "j1"},
+		"second of j1": {Container: doc, Block: "0198c1a0-0001-7000-8000-000000000022", Job: "j1"},
+		"of j2":        {Container: doc, Block: "0198c1a0-0001-7000-8000-000000000023", Job: "j2"},
+		"of no job":    {Container: doc, Block: "0198c1a0-0001-7000-8000-000000000024"},
+	}
+	tokens := map[string]string{}
+	for name, ex := range runs {
+		_, tok, _, _ := s.EndpointFor(ex, false)
+		if tok == "" {
+			t.Fatalf("no token for the run %s", name)
+		}
+		tokens[name] = tok
+	}
+	s.EndJob("")
+	s.EndJob("j1")
+	for name, tok := range tokens {
+		_, live := s.grantOf(tok)
+		if want := runs[name].Job != "j1"; live != want {
+			t.Errorf("the run %s is live %v, want %v", name, live, want)
+		}
+		s.EndRun(tok)
+	}
+}
+
 // A symlink where sieve/ or sieve/{container}/ should be is refused, since the
 // temp directory is shared; the run gets no scratch directory.
 func TestEndpoint_ScratchRefusesASymlinkedParent(t *testing.T) {

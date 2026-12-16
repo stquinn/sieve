@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"regexp"
 	"sieve/logger"
-	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	lheur "sieve/sieve/lang"
+	"sieve/sieve/services"
 	"strings"
 	"time"
 )
@@ -292,8 +292,11 @@ func (p *CodeBlockProcessor) DescribeJob(jctx block.JobContext) *block.Processor
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    "Refining language...",
-		Job: ai.NewJob(p.svc.AI, jctx.JobID, func(run *ai.AIService) (any, error) {
-			lang, err := run.RefineLanguage(source, currentLang, method)
+		Job: services.NewJob(jctx.JobID, func() (any, error) {
+			if p.svc.AI == nil {
+				return nil, fmt.Errorf("AI detection failed: AI service unavailable")
+			}
+			lang, err := p.svc.AI.RefineLanguage(source, currentLang, method)
 			if err != nil {
 				return nil, fmt.Errorf("AI detection failed: %w", err)
 			}

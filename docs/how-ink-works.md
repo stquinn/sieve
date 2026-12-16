@@ -303,7 +303,7 @@ The job, in the AI pool, named "Transcribing {note}, page {n}", draws the page, 
 (PlantUML drawn through `PlantumlService`, each SVG saved before the write that names it); its `Apply`
 lands `transcript` and `transcript_key`, the page `COMPLETE`. A failure is the framework's: `ERROR` (or
 `TIMEOUT`) with `error` saying why, in words the transcriber can act on, the transcript the page had
-kept. The job is the AI base job (`ai.Job`), so a stop ends it and leaves the page `STOPPED`. Once the settle is written the job's `Settled` deletes the SVGs the page held and holds no longer,
+kept. Once the settle is written the job's `Settled` deletes the SVGs the page held and holds no longer,
 and sets the page due again when its key moved while it ran. The job transcribes whatever the page
 holds, because a job runs only when asked for: a person's ask (Transcribe, or **Replay** in the block
 menu once the transcript is current, through `retry-block-job`) always transcribes, and what asks

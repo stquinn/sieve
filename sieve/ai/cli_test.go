@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 )
 
 const libDir = "/vault/library"
@@ -221,44 +222,100 @@ func TestExecCLIRunner_ResponseLabelCarriesTheNote(t *testing.T) {
 		{"a discarded message", func() string { return "discarded: the answer was written with add_to_answer (4 blocks)" },
 			"AI RESPONSE ▸ ask (12ms, 34 bytes) ▸ discarded: the answer was written with add_to_answer (4 blocks)"},
 	} {
-		if got := (execCLIRunner{}).responseLabel("ask", 12, 34, tc.note); got != tc.want {
+		if got := (&execCLIRunner{}).responseLabel("ask", 12, 34, tc.note); got != tc.want {
 			t.Errorf("%s: label = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }
 
-// A CLI run through an AIRun that ends while the CLI runs has its process ended, and fails as
-// stopped, never as a timeout. The stand-in CLI, no AI CLI, says it has started and then sleeps for
-// longer than any test runs, so only its process being ended lets the run return.
-func TestExecCLIRunner_AnEndedRunEndsItsProcess(t *testing.T) {
+// held is what r holds now: the jobs it is running a process for, and the jobs held stopped.
+func (r *execCLIRunner) held() (running, stopped int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.running), len(r.stopped)
+}
+
+// The runner holds the process of a run naming a job from its start until it has ended, however it
+// ended: finished, failed, timed out or stopped. A stop ends the process and the run fails as
+// stopped (services.ErrJobStopped), never as a timeout; the job stays stopped, a run for it refused
+// without a process, until it is forgotten. A job with no process running is no such run. The
+// stand-in CLI, no AI CLI, is a shell script; one that runs on says it has started through a FIFO
+// and sleeps for longer than any test runs.
+func TestExecCLIRunner_HoldsAJobsProcessWhileItRuns(t *testing.T) {
 	sleep, err := exec.LookPath("sleep")
 	if err != nil {
 		t.Skipf("no sleep to stand in for a CLI: %v", err)
 	}
-	dir := t.TempDir()
-	started := filepath.Join(dir, "started")
-	if err := exec.Command("mkfifo", started).Run(); err != nil {
-		t.Skipf("no mkfifo: %v", err)
-	}
-	cli := filepath.Join(dir, "slow-cli")
-	if err := os.WriteFile(cli, []byte("#!/bin/sh\necho started > "+started+"\nexec "+sleep+" 3600\n"), 0o755); err != nil {
-		t.Fatalf("write the stand-in CLI: %v", err)
-	}
-	ended := (&AIService{}).NewRun()
-	run := runFor("claude", domain.DefaultContainmentProfile())
-	run.CLI.Binary, run.CLI.TimeoutSecs, run.Cwd, run.stop = cli, 3600, dir, ended.Service().stop
+	for _, tc := range []struct {
+		name    string
+		script  string // the CLI's body; "{started}" is the FIFO it writes to once it runs
+		runsOn  bool   // it runs until ended, having said it started
+		stop    bool
+		timeout int
+		wantErr func(error) bool
+	}{
+		{"finished", "echo done", false, false, 3600, func(err error) bool { return err == nil }},
+		{"failed", "exit 3", false, false, 3600, func(err error) bool { return err != nil && !errors.Is(err, services.ErrJobStopped) }},
+		{"timed out", "echo started > {started}\nexec " + sleep + " 3600", true, false, 1,
+			func(err error) bool { return err != nil && strings.Contains(err.Error(), "timeout") }},
+		{"stopped", "echo started > {started}\nexec " + sleep + " 3600", true, true, 3600,
+			func(err error) bool { return errors.Is(err, services.ErrJobStopped) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			started := filepath.Join(dir, "started")
+			if tc.runsOn {
+				if err := exec.Command("mkfifo", started).Run(); err != nil {
+					t.Skipf("no mkfifo: %v", err)
+				}
+			}
+			cli := filepath.Join(dir, "cli")
+			body := strings.ReplaceAll(tc.script, "{started}", started)
+			if err := os.WriteFile(cli, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+				t.Fatalf("write the stand-in CLI: %v", err)
+			}
+			r := &execCLIRunner{}
+			run := runFor("claude", domain.DefaultContainmentProfile())
+			run.CLI.Binary, run.CLI.TimeoutSecs, run.Cwd, run.Job = cli, tc.timeout, dir, "job-1"
 
-	failed := make(chan error, 1)
-	go func() {
-		_, err := (execCLIRunner{}).Run(run, nil)
-		failed <- err
-	}()
-	if _, err := os.ReadFile(started); err != nil {
-		t.Fatalf("waiting for the CLI to start: %v", err)
+			done := make(chan error, 1)
+			go func() {
+				_, err := r.Run(run, nil)
+				done <- err
+			}()
+			if tc.runsOn {
+				if _, err := os.ReadFile(started); err != nil {
+					t.Fatalf("waiting for the CLI to start: %v", err)
+				}
+				if running, _ := r.held(); running != 1 {
+					t.Errorf("while the CLI runs the runner holds %d processes, want 1", running)
+				}
+			}
+			if tc.stop {
+				if err := r.Stop("job-1"); err != nil {
+					t.Fatalf("Stop = %v", err)
+				}
+			}
+			if err := <-done; !tc.wantErr(err) {
+				t.Errorf("the run = %v", err)
+			}
+			if running, _ := r.held(); running != 0 {
+				t.Errorf("after the run the runner holds %d processes, want none", running)
+			}
+			if !tc.stop {
+				return
+			}
+			if _, err := r.Run(run, nil); !errors.Is(err, services.ErrJobStopped) {
+				t.Errorf("a run for the stopped job = %v, want ErrJobStopped", err)
+			}
+			r.Forget("job-1")
+			if running, stopped := r.held(); running+stopped != 0 {
+				t.Errorf("once the job is forgotten the runner holds %d processes and %d stopped jobs, want none", running, stopped)
+			}
+		})
 	}
-	ended.End()
-	if err := <-failed; !errors.Is(err, errStopped) {
-		t.Errorf("the run = %v, want errStopped", err)
+	if err := (&execCLIRunner{}).Stop("nobody"); !errors.Is(err, ErrNoSuchRun) {
+		t.Errorf("stopping a job with no process = %v, want ErrNoSuchRun", err)
 	}
 }
 

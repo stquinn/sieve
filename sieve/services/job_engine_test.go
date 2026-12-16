@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -288,11 +289,13 @@ func TestJobEngine_StopDuringSubmits(t *testing.T) {
 	})
 }
 
-// stoppableJob is a job that runs until released or stopped, and can be stopped.
+// stoppableJob is a job that runs until released or stopped, and can be stopped: a stop ends its Run
+// with ErrJobStopped, and a stop asked again is accepted and changes nothing.
 type stoppableJob struct {
 	JobBase
 	release chan struct{}
 	stop    chan struct{}
+	once    sync.Once
 	ran     atomic.Bool
 }
 
@@ -306,31 +309,38 @@ func (j *stoppableJob) Run() (any, error) {
 	case <-j.release:
 		return "result", nil
 	case <-j.stop:
-		return nil, errors.New("stopped")
+		return nil, fmt.Errorf("job %s: %w", j.ID(), ErrJobStopped)
 	}
 }
 
 func (j *stoppableJob) Stop() error {
-	close(j.stop)
+	j.once.Do(func() { close(j.stop) })
 	return nil
 }
 
-// stoppedOutcome is what the owner of a job heard of it.
-type stoppedOutcome struct {
+// jobOutcome is what the owner of a job heard of it: how often it finished, how often it failed,
+// and how many of those failures were the job stopped.
+type jobOutcome struct {
 	finished, failed, stopped int
 }
 
-func (o *stoppedOutcome) descriptor(job Job) JobDescriptor {
+func (o *jobOutcome) descriptor(job Job) JobDescriptor {
 	return JobDescriptor{Category: "t", Job: job,
 		OnFinished: func(any) { o.finished++ },
-		OnError:    func(error) { o.failed++ },
-		OnStopped:  func() { o.stopped++ }}
+		OnError: func(err error) {
+			o.failed++
+			if errors.Is(err, ErrJobStopped) {
+				o.stopped++
+			}
+		}}
 }
 
-// StopJob asks the job to stop. A job that stops, running or queued, is told stopped before StopJob
-// returns and to no one else, leaves the tracker at once, never runs when it was queued, has what its
-// Run returns afterwards dropped, and cannot be stopped again. A job that refuses is left running and
-// finishes as usual; an id the engine does not hold is no such job.
+// StopJob asks the job to stop, and the job's owner hears the outcome as it hears any. A queued job
+// that stops never runs: its owner hears ErrJobStopped and the tracker lets it go before StopJob
+// returns. A running job that stops is told by its Run, which returns ErrJobStopped; until then it is
+// still running, and a stop asked again is accepted and changes nothing. A job that refuses is left
+// running and finishes as usual; an id the engine does not hold is no such job, a job whose stop has
+// been told included.
 func TestJobEngine_StopJob(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -339,13 +349,15 @@ func TestJobEngine_StopJob(t *testing.T) {
 		stoppable bool
 		id        string // the id stopped; "" is the target's
 		wantErr   error
-		want      stoppedOutcome
-		wantRan   bool
+		// atStop is what the owner heard when StopJob returned.
+		atStop  jobOutcome
+		want    jobOutcome
+		wantRan bool
 	}{
-		{"a running job", false, true, "", nil, stoppedOutcome{stopped: 1}, true},
-		{"a queued job", true, true, "", nil, stoppedOutcome{stopped: 1}, false},
-		{"a running job that cannot be stopped", false, false, "", ErrJobNotStoppable, stoppedOutcome{finished: 1}, true},
-		{"no such job", false, true, "nobody", ErrNoSuchJob, stoppedOutcome{finished: 1}, true},
+		{"a running job", false, true, "", nil, jobOutcome{}, jobOutcome{failed: 1, stopped: 1}, true},
+		{"a queued job", true, true, "", nil, jobOutcome{failed: 1, stopped: 1}, jobOutcome{failed: 1, stopped: 1}, false},
+		{"a running job that cannot be stopped", false, false, "", ErrJobNotStoppable, jobOutcome{}, jobOutcome{finished: 1}, true},
+		{"no such job", false, true, "nobody", ErrNoSuchJob, jobOutcome{}, jobOutcome{finished: 1}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -360,7 +372,7 @@ func TestJobEngine_StopJob(t *testing.T) {
 				if !tc.stoppable {
 					job = NewJob("target", func() (any, error) { return target.Run() })
 				}
-				var heard stoppedOutcome
+				var heard jobOutcome
 				e.Submit(heard.descriptor(job))
 				synctest.Wait()
 
@@ -372,15 +384,12 @@ func TestJobEngine_StopJob(t *testing.T) {
 				if !errors.Is(err, tc.wantErr) || (tc.wantErr == nil && err != nil) {
 					t.Fatalf("StopJob = %v, want %v", err, tc.wantErr)
 				}
-				if tc.wantErr == nil {
-					if heard.stopped != 1 {
-						t.Errorf("the owner was not told the job stopped before StopJob returned: %+v", heard)
-					}
-					if q, a := tr.Queued(), tr.Active(); slices.ContainsFunc(append(q, a...), func(j domain.JobInfo) bool { return j.JobID == "target" }) {
-						t.Errorf("a stopped job is left in the tracker: queued %v, active %v", q, a)
-					}
-					if err := e.StopJob("target"); !errors.Is(err, ErrNoSuchJob) {
-						t.Errorf("a second StopJob = %v, want ErrNoSuchJob", err)
+				if heard != tc.atStop {
+					t.Errorf("when StopJob returned the owner had heard %+v, want %+v", heard, tc.atStop)
+				}
+				if tc.wantErr == nil && !tc.queued {
+					if err := e.StopJob("target"); err != nil {
+						t.Errorf("a second StopJob while the job ends = %v, want it accepted", err)
 					}
 				}
 				close(holder.release)
@@ -393,6 +402,11 @@ func TestJobEngine_StopJob(t *testing.T) {
 				}
 				if q, a := tr.Queued(), tr.Active(); len(q)+len(a) != 0 {
 					t.Errorf("left in the tracker: queued %v, active %v", q, a)
+				}
+				if tc.wantErr == nil {
+					if err := e.StopJob("target"); !errors.Is(err, ErrNoSuchJob) {
+						t.Errorf("a StopJob after the job ended = %v, want ErrNoSuchJob", err)
+					}
 				}
 			})
 		})

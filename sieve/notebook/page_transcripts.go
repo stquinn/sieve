@@ -20,15 +20,12 @@ import (
 	"sieve/sieve/services"
 )
 
-// PageTranscriber transcribes a handwritten page from an image of it. The composition root's
-// transcriber of the AI layer implements it.
+// PageTranscriber transcribes a handwritten page from an image of it. ai.AIService implements it.
 type PageTranscriber interface {
 	// Tier is the AI's tier now; nothing is transcribed while it is domain.TierDumb.
 	Tier() domain.Tier
-	// Job is the job id whose work is work, handed transcribe, which transcribes the page of the note
-	// in container uuid whose image is the asset at page as part of the job: stopping the job ends a
-	// transcription under way.
-	Job(id string, work func(transcribe func(uuid string, page domain.Address) (domain.PageTranscript, error)) (any, error)) services.Job
+	// TranscribePage transcribes the page of the note in container uuid whose image is the asset at page.
+	TranscribePage(uuid string, page domain.Address) (domain.PageTranscript, error)
 }
 
 // DiagramDrawer draws a diagram's source as an SVG. services.PlantumlService implements it.
@@ -308,8 +305,8 @@ type pageTranscript struct {
 }
 
 // job is the transcription of page, a page of the Digital Note in container uuid, as the page's job
-// id (InkPageKind.DescribeJob), in the AI pool and named for the note and the page. Its Job is the
-// transcriber's (PageTranscriber.Job) and its work transcribe, failing in words the transcriber can act on (failure); its Apply lands the transcript
+// id (InkPageKind.DescribeJob), in the AI pool and named for the note and the page. Its work is
+// transcribe, failing in words the transcriber can act on (failure); its Apply lands the transcript
 // on the page at the key it was drawn at, COMPLETE; once that, or the failure, is written, its
 // Settled deletes the SVGs the page held before and holds no longer and sets the page due again
 // (InkPageKind.MarkDue) when it was written on while it was transcribed. A page in a container that
@@ -333,8 +330,8 @@ func (r *PageTranscripts) job(id, uuid string, page domain.SieveBlock) *block.Pr
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    label,
-		Job: r.transcriber.Job(id, func(transcribe func(string, domain.Address) (domain.PageTranscript, error)) (any, error) {
-			found, err := r.transcribe(uuid, pageID, transcribe)
+		Job: services.NewJob(id, func() (any, error) {
+			found, err := r.transcribe(uuid, pageID)
 			if found.key != "" {
 				drawn = found.key
 			}
@@ -355,10 +352,10 @@ func (r *PageTranscripts) job(id, uuid string, page domain.SieveBlock) *block.Pr
 	}
 }
 
-// transcribe is the work of the job of page of uuid, transcribing through transcribe: the page is drawn, transcribed and made blocks,
+// transcribe is the work of the job of page of uuid: the page is drawn, transcribed and made blocks,
 // whatever transcript it holds, since a job is only run when asked for (ask holds back a page whose
 // transcript is current). What it found names the key the page was drawn at, "" when it was not drawn.
-func (r *PageTranscripts) transcribe(uuid string, page link.ID, transcribe func(string, domain.Address) (domain.PageTranscript, error)) (pageTranscript, error) {
+func (r *PageTranscripts) transcribe(uuid string, page link.ID) (pageTranscript, error) {
 	index, _, err := r.page(uuid, page)
 	if err != nil {
 		return pageTranscript{}, err
@@ -371,7 +368,7 @@ func (r *PageTranscripts) transcribe(uuid string, page link.ID, transcribe func(
 		return pageTranscript{}, err
 	}
 	found := pageTranscript{key: img.Key}
-	transcript, err := transcribe(uuid, img.Address)
+	transcript, err := r.transcriber.TranscribePage(uuid, img.Address)
 	if err != nil {
 		return found, err
 	}
@@ -403,11 +400,11 @@ func (r *PageTranscripts) imageJob(id, uuid string, page domain.SieveBlock) *blo
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    label,
-		Job: r.transcriber.Job(id, func(transcribe func(string, domain.Address) (domain.PageTranscript, error)) (any, error) {
+		Job: services.NewJob(id, func() (any, error) {
 			if err := r.admit(); err != nil {
 				return nil, err
 			}
-			transcript, err := transcribe(uuid, addr)
+			transcript, err := r.transcriber.TranscribePage(uuid, addr)
 			if err == nil {
 				var blocks []domain.SieveBlock
 				if blocks, err = r.blocks(uuid, transcript, r.documentSVGs(uuid, page.ID, key)); err == nil {

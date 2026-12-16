@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -125,7 +124,7 @@ func TestAIService_DescribeImage_resolvesTheSrcThroughTheResolver(t *testing.T) 
 // fakeDocMCPEndpoint issues "tok-doc-{container}" for a scoped run, allowing
 // search and, to a run that may write, add_to_answer; it records
 // the last exchange it was asked for, whether that run may write, and the runs
-// ended.
+// ended, EndJob ending the last run issued when its exchange names the job.
 // written is how many answer elements EndRun reports for the last token issued.
 type fakeDocMCPEndpoint struct {
 	mu         sync.Mutex
@@ -156,6 +155,21 @@ func (f *fakeDocMCPEndpoint) EndRun(token string) int {
 		return 0
 	}
 	return f.written
+}
+
+func (f *fakeDocMCPEndpoint) EndJob(job string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if job != "" && f.lastEx.Job == job {
+		f.ended = append(f.ended, "tok-doc-"+f.lastDoc)
+	}
+}
+
+// endedRuns is the tokens of the runs ended so far, in order.
+func (f *fakeDocMCPEndpoint) endedRuns() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ended)
 }
 
 // RunAsk, RunExplain, RunChat and RunBtw run in the root of the container they
@@ -309,61 +323,82 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 	}
 }
 
-// endedRuns is the tokens of the runs ended so far, in order.
-func (f *fakeDocMCPEndpoint) endedRuns() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.ended)
-}
-
-// heldRunner is a CLIRunner whose CLI runs until release is closed, however its run ends, as a CLI
-// slow to die does, and then succeeds.
+// heldRunner is a CLIRunner whose CLI runs until release is closed, whatever is stopped, as a CLI
+// slow to die does, and then answers. It records each run, and the jobs stopped and forgotten.
 type heldRunner struct {
-	release chan struct{}
-	ran     *atomic.Int32
+	release   chan struct{}
+	mu        sync.Mutex
+	runs      []Run
+	stops     []string
+	forgotten []string
 }
 
-func (r heldRunner) Run(Run, ResponseNote) (string, error) {
-	r.ran.Add(1)
+func (r *heldRunner) Run(run Run, _ ResponseNote) (string, error) {
+	r.mu.Lock()
+	r.runs = append(r.runs, run)
+	r.mu.Unlock()
 	<-r.release
 	return "an answer", nil
 }
 
-// A call made through a run that ends while its CLI runs has its token ended at once, before the
-// CLI has returned, and once, and fails whatever the CLI then answers; a call made through the run
-// after it ended is refused without running the CLI.
-func TestAIService_AnEndedRunEndsItsTokenAtOnce(t *testing.T) {
+func (r *heldRunner) Stop(job string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stops = append(r.stops, job)
+	return nil
+}
+
+func (r *heldRunner) Forget(job string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.forgotten = append(r.forgotten, job)
+}
+
+// seen is the jobs of the runs made, stopped and forgotten so far.
+func (r *heldRunner) seen() (ran, stopped, forgotten []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, run := range r.runs {
+		ran = append(ran, run.Job)
+	}
+	return ran, slices.Clone(r.stops), slices.Clone(r.forgotten)
+}
+
+// A call for an exchange naming a job runs the CLI for that job. StopRun of the job ends the call's
+// MCP token at once, before the CLI has returned, and stops the job's CLI through the runner;
+// ForgetRun forgets it through the runner.
+func TestAIService_StopRunEndsItsTokenAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ex := domain.Exchange{Container: "0197b1f4-5a5a-7000-8000-00000000f101", Block: "0197b1f4-5a5a-7000-8000-00000000f102"}
+		ex := domain.Exchange{Container: "0197b1f4-5a5a-7000-8000-00000000f101", Block: "0197b1f4-5a5a-7000-8000-00000000f102", Job: "job-1"}
 		svc := newSmartTestService(t, &captureRunner{})
-		release, ran := make(chan struct{}), &atomic.Int32{}
-		svc.SetRunner(heldRunner{release: release, ran: ran})
+		runner := &heldRunner{release: make(chan struct{})}
+		svc.SetRunner(runner)
 		mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
 		svc.SetMCPEndpoint(mcpEp)
-		run := svc.NewRun()
-		failed := make(chan error, 1)
+		done := make(chan error, 1)
 		go func() {
-			_, err := run.Service().RunChat(ChatData{Question: "q"}, ex)
-			failed <- err
+			_, err := svc.RunChat(ChatData{Question: "q"}, ex)
+			done <- err
 		}()
 		synctest.Wait()
 		if ended := mcpEp.endedRuns(); len(ended) != 0 {
-			t.Fatalf("runs ended before the run did: %q", ended)
+			t.Fatalf("runs ended before the stop: %q", ended)
 		}
-		run.End()
-		synctest.Wait()
+		if err := svc.StopRun("job-1"); err != nil {
+			t.Fatalf("StopRun = %v", err)
+		}
+		ran, stopped, _ := runner.seen()
 		if ended, want := mcpEp.endedRuns(), []string{"tok-doc-" + ex.Container}; !slices.Equal(ended, want) {
 			t.Errorf("runs ended while the CLI still ran = %q, want %q", ended, want)
 		}
-		close(release)
-		if err := <-failed; !errors.Is(err, errStopped) {
-			t.Errorf("the call of the ended run = %v, want errStopped", err)
+		if !slices.Equal(ran, []string{"job-1"}) || !slices.Equal(stopped, []string{"job-1"}) {
+			t.Errorf("the runner ran %q and stopped %q, want job-1 each", ran, stopped)
 		}
-		if ended := mcpEp.endedRuns(); len(ended) != 1 {
-			t.Errorf("runs ended = %q, want the one run, once", ended)
-		}
-		if _, err := run.Service().RunAsk("c", "", "q", ex); !errors.Is(err, errStopped) || ran.Load() != 1 {
-			t.Errorf("a call after the run ended = %v, the CLI run %d times; want errStopped, once", err, ran.Load())
+		close(runner.release)
+		<-done
+		svc.ForgetRun("job-1")
+		if _, _, forgotten := runner.seen(); !slices.Equal(forgotten, []string{"job-1"}) {
+			t.Errorf("the runner forgot %q, want job-1", forgotten)
 		}
 	})
 }

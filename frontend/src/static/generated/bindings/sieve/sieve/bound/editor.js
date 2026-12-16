@@ -337,12 +337,16 @@ export function SetFeature(uuid, feature, enabled, parameters) {
 /**
  * StopBlockJob stops the job of block id in container uuid, queued or
  * running, by asking the engine to stop the job the block carries
- * (block.JobAttr). A job stopped settles its block STOPPED at once, keeping
- * whatever the job wrote before, told as its change; what the job does after
- * is not written, and in a chat the exchange next in line then runs. A block
- * carrying no job the engine holds is refused with ErrNoJobRunning, and a
- * job that cannot be stopped with services.ErrJobNotStoppable, changing
- * nothing. It answers the status the block has once the call is done.
+ * (block.JobAttr). The job's outcome, services.ErrJobStopped, settles the
+ * block STOPPED as every outcome settles it, keeping whatever the job
+ * wrote before the stop, told as its change; a queued job's before the call
+ * returns, a running one's once its run has ended. In a chat the exchange
+ * next in line then runs. A block carrying no job the engine holds is
+ * refused with ErrNoJobRunning, and a job that cannot be stopped with
+ * services.ErrJobNotStoppable, changing nothing; a stop asked again while
+ * the job is ending is accepted and changes nothing. It answers the
+ * block's status as it stands when the call returns, which may still be
+ * DISPATCHED.
  * @param {string} uuid
  * @param {string} id
  * @returns {$CancellablePromise<domain$0.BlockStatus>}

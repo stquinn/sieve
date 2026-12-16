@@ -22,9 +22,9 @@ import (
 	"golang.org/x/net/html/atom"
 
 	"sieve/logger"
-	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 )
 
 // errEntryNotImage marks a content entry this processor does not ingest, so the
@@ -584,7 +584,7 @@ func (p *SmartImageProcessor) BuildContext(blk domain.SieveBlock, doc block.Cont
 
 // DescribeJob is AI-only, or nil when there is no src to describe. The predicate
 // mirrors InitAttrs (PENDING iff src != ""): an src-less image is born COMPLETE and
-// never dispatched. The image file is already saved; its Job, made from the AI base, calls DescribeImage and
+// never dispatched. The image file is already saved; its Job calls DescribeImage and
 // Apply writes the description attrs. The error path (status ERROR/TIMEOUT) is the
 // framework's job, so Apply is success-only.
 func (p *SmartImageProcessor) DescribeJob(jctx block.JobContext) *block.ProcessorJob {
@@ -597,9 +597,9 @@ func (p *SmartImageProcessor) DescribeJob(jctx block.JobContext) *block.Processo
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    "Describing image…",
-		Job: ai.NewJob(p.svc.AI, jctx.JobID, func(run *ai.AIService) (any, error) {
+		Job: services.NewJob(jctx.JobID, func() (any, error) {
 			logger.Info("smart-image: calling DescribeImage", "block", id, "src", src)
-			desc, err := run.DescribeImage(uuid, src, id)
+			desc, err := p.svc.AI.DescribeImage(uuid, src, id)
 			if err != nil {
 				logger.Warn("smart-image: DescribeImage failed", "block", id, "err", err)
 				return nil, err

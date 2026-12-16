@@ -585,7 +585,8 @@ saying `This page has no image, so there is nothing to transcribe it from.`
 **Stop on an ai-block in a note.** While an ai-block's job runs (`DISPATCHED`, not given up on) and
 the block is drawn writable, its footer shows **Stop** under its status ("thinking"), drawn as the
 Retry control's button (`StopControl`, `renderers/stop-control.js`); it claims no key. Pressing it
-stops the job (`requestStop`): the block settles `STOPPED`, keeping what its answer holds, with a
+stops the job (`requestStop`): once its run has ended (until then it is drawn running, and a second
+press changes nothing) the block settles `STOPPED`, keeping what its answer holds, with a
 neutral badge and "Stopped. Right-click to Retry." (or, holding no answer, a body saying so), and its
 block menu offers `Retry`. A block drawn read-only or as an element offers no Stop.
 
@@ -686,7 +687,8 @@ Nothing in it edits, removes, reorders, extracts or files an exchange, and nothi
 - **Stop.** While an exchange's job runs (`DISPATCHED`, not given up on) its answer shows **Stop**
   beside the pending slot, worded and drawn as the answer's Retry is. A batch of questions runs
   under its last exchange, the only one `DISPATCHED`, so Stop is there. Pressing it stops the job
-  (`requestStop`); the exchange settles `STOPPED`, keeping what its answer holds, and says
+  (`requestStop`); once its run has ended the exchange settles `STOPPED`, keeping what its answer
+  holds (nothing the run writes after the press lands), and says
   "Stopped." with Retry in the neutral look of the row, not an error's. A queued exchange
   (`PENDING`) offers no Stop.
 - **Quote.** Quote on a message is an action, and every press is a quote: it quotes the text

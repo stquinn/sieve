@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"sieve/logger"
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 )
 
 // CLIRunner executes one AI CLI invocation. It is the seam AIService depends on
@@ -23,7 +26,18 @@ import (
 // it says is logged on that response's header.
 type CLIRunner interface {
 	Run(run Run, note ResponseNote) (string, error)
+	// Stop stops job (Run.Job): the CLI process running for it is ended and
+	// its Run returns an error wrapping services.ErrJobStopped, as does every
+	// Run for job after, until Forget. A job with no process running is
+	// ErrNoSuchRun, and is held stopped all the same.
+	Stop(job string) error
+	// Forget lets go of job, once it has ended: a Run for it is no longer
+	// refused as stopped.
+	Forget(job string)
 }
+
+// ErrNoSuchRun is a stop asked for a job no CLI process is running for.
+var ErrNoSuchRun = errors.New("no CLI process is running for this job")
 
 // CLI is the configured CLI a run spawns. Binary is the executable; Dialect
 // selects the per-backend argument renderer (backendFor). They are usually equal
@@ -41,7 +55,8 @@ type CLI struct {
 // lines), the prompt sent, the CLI spawned, the containment floor rendered to
 // its arguments, and its working directory. LibraryDir resolves the profile's
 // symbolic "library" directory grant to a concrete path; an empty Cwd is
-// floored to it.
+// floored to it. Job is the job the call is made for, its Exchange's Job, by
+// which its process can be stopped; "" for none.
 type Run struct {
 	Task       Task
 	Prompt     Prompt
@@ -49,9 +64,7 @@ type Run struct {
 	Profile    domain.ContainmentProfile
 	Cwd        string
 	LibraryDir string
-	// stop is done once the AIRun the CLI is run through has ended, which ends
-	// the CLI process; nil outside an AIRun.
-	stop context.Context
+	Job        string
 }
 
 // ResponseNote says what became of a run's final message, when that is not
@@ -60,8 +73,20 @@ type Run struct {
 type ResponseNote func() string
 
 // execCLIRunner is the real CLIRunner: it renders the containment profile to args
-// and spawns the CLI subprocess.
-type execCLIRunner struct{}
+// and spawns the CLI subprocess. running holds the process it is running for a
+// job, as what ends it, by job id, from just before the process starts until it
+// has ended, whatever ended it; stopped holds the jobs stopped (Stop) until they
+// are forgotten (Forget). Its zero value is ready to use.
+type execCLIRunner struct {
+	mu      sync.Mutex
+	running map[string]context.CancelFunc
+	stopped map[string]bool
+}
+
+// cliWaitDelay is how long a run waits, once its CLI process has exited or been
+// ended, for the processes it started to let go of its output, before the run
+// returns regardless.
+const cliWaitDelay = 5 * time.Second
 
 // bearerTokenRe matches the MCP bearer token inside the inline --mcp-config JSON
 // so it can be redacted from the logged command line (the token is a per-run
@@ -87,14 +112,19 @@ func floorCwd(cwd, libraryDir string) string {
 //
 // The profile is the containment floor rendered to CLI args (never config
 // files). The note directory is the cwd and needs no grant.
-func (r execCLIRunner) Run(run Run, note ResponseNote) (string, error) {
+//
+// A run naming a job (Run.Job) can be stopped while it runs (Stop): its process
+// is ended and the run fails, never as a timeout.
+func (r *execCLIRunner) Run(run Run, note ResponseNote) (string, error) {
 	op, timeoutSecs := run.Task.Name, run.CLI.TimeoutSecs
-	parent := run.stop
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, time.Duration(timeoutSecs)*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSecs)*time.Second)
 	defer cancel()
+	if run.Job != "" {
+		if err := r.record(run.Job, cancel); err != nil {
+			return "", err
+		}
+		defer r.release(run.Job)
+	}
 
 	// cwd is never unset: an AI op always operates on a note/buffer, or failing
 	// that the library. floorCwd is defence-in-depth — even if a caller forgets
@@ -105,6 +135,7 @@ func (r execCLIRunner) Run(run Run, note ResponseNote) (string, error) {
 	args := run.args()
 
 	cmd := exec.CommandContext(ctx, run.CLI.Binary, args...)
+	cmd.WaitDelay = cliWaitDelay
 	cmd.Stdin = bytes.NewBufferString(run.stdin())
 	if run.Cwd != "" {
 		cmd.Dir = run.Cwd
@@ -127,9 +158,9 @@ func (r execCLIRunner) Run(run Run, note ResponseNote) (string, error) {
 	err := cmd.Run()
 	elapsedMs := time.Since(started).Milliseconds()
 
-	if parent.Err() != nil {
-		logger.Info("ai cli stopped ▸ "+op, "cli", run.CLI.Binary, "elapsed_ms", elapsedMs)
-		return "", errStopped
+	if run.Job != "" && r.isStopped(run.Job) {
+		logger.Info("ai cli stopped ▸ "+op, "cli", run.CLI.Binary, "job", run.Job, "elapsed_ms", elapsedMs)
+		return "", fmt.Errorf("cli of job %s: %w", run.Job, services.ErrJobStopped)
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		logger.Error("ai cli FAILED ▸ "+op, "cli", run.CLI.Binary, "timeout_s", timeoutSecs, "elapsed_ms", elapsedMs)
@@ -145,9 +176,59 @@ func (r execCLIRunner) Run(run Run, note ResponseNote) (string, error) {
 	return out, nil
 }
 
+func (r *execCLIRunner) Stop(job string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped == nil {
+		r.stopped = map[string]bool{}
+	}
+	r.stopped[job] = true
+	end, ok := r.running[job]
+	if !ok {
+		return fmt.Errorf("stop the CLI of job %s: %w", job, ErrNoSuchRun)
+	}
+	end()
+	return nil
+}
+
+func (r *execCLIRunner) Forget(job string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.stopped, job)
+}
+
+// record holds end as what ends the process about to run for job, unless job
+// is stopped, which is refused with services.ErrJobStopped.
+func (r *execCLIRunner) record(job string, end context.CancelFunc) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped[job] {
+		return fmt.Errorf("cli of job %s: %w", job, services.ErrJobStopped)
+	}
+	if r.running == nil {
+		r.running = map[string]context.CancelFunc{}
+	}
+	r.running[job] = end
+	return nil
+}
+
+// release lets go of the process run for job, once it has ended.
+func (r *execCLIRunner) release(job string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.running, job)
+}
+
+// isStopped reports whether job is stopped.
+func (r *execCLIRunner) isStopped(job string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stopped[job]
+}
+
 // responseLabel is the header of the AI RESPONSE log block: the op, how long the
 // CLI took, how many bytes it answered, and what note says of them.
-func (execCLIRunner) responseLabel(op string, elapsedMs int64, size int, note ResponseNote) string {
+func (*execCLIRunner) responseLabel(op string, elapsedMs int64, size int, note ResponseNote) string {
 	label := fmt.Sprintf("AI RESPONSE ▸ %s (%dms, %d bytes)", op, elapsedMs, size)
 	if note != nil {
 		if said := note(); said != "" {

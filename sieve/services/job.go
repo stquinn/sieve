@@ -15,13 +15,21 @@ type Job interface {
 	// once, on a worker of the job's category, and must return.
 	Run() (any, error)
 	// Stop ends the job, queued or running: a job that can be stopped returns
-	// nil, and a Run under way returns soon after; one that cannot returns an
-	// error wrapping ErrJobNotStoppable and goes on as it was.
+	// nil, and a Run under way returns an error wrapping ErrJobStopped soon
+	// after, a Run not yet begun returning it at once; one that cannot returns
+	// an error wrapping ErrJobNotStoppable and goes on as it was. Asked again,
+	// a stop that was accepted is accepted again and changes nothing.
 	Stop() error
 }
 
 // ErrJobNotStoppable is a stop asked of a job that cannot be stopped.
 var ErrJobNotStoppable = errors.New("this job cannot be stopped")
+
+// ErrJobStopped is the outcome of a job that was stopped (Job.Stop): the error
+// its Run returns once a stop has ended it, and the error the engine gives a
+// job it stopped while queued. Whoever settles a job's outcome recognises it
+// with errors.Is.
+var ErrJobStopped = errors.New("the job was stopped")
 
 // JobBase is what every job embeds: its id, and a Stop that refuses
 // (ErrJobNotStoppable). A job that can be stopped overrides Stop.

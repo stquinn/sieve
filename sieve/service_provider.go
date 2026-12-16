@@ -238,7 +238,7 @@ var (
 	_ mcp.AnswerWriter         = (*command.Registry)(nil)
 	_ notebook.NoteDescriber   = (*ai.AIService)(nil)
 	_ editor.ChatDescriber     = (*ai.AIService)(nil)
-	_ notebook.PageTranscriber = aiTranscriber{}
+	_ notebook.PageTranscriber = (*ai.AIService)(nil)
 	_ notebook.DiagramDrawer   = (*services.PlantumlService)(nil)
 	_ domain.Lifecycle         = services.JobEngine(nil)
 	_ domain.Lifecycle         = (*editor.ChatNamer)(nil)
@@ -312,7 +312,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 		Drawer:      w.Drawer,
 		Describer:   s.AI,
 		Engine:      s.Engine,
-		Transcriber: aiTranscriber{ai: s.AI},
+		Transcriber: s.AI,
 		Diagrams:    s.Plantuml,
 		Assets:      s.Assets,
 	})

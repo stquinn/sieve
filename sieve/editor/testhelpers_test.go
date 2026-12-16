@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -340,13 +341,23 @@ type answerEndpoint struct {
 	mu      sync.Mutex
 	ex      domain.Exchange
 	written int
+	ended   bool
 }
 
 func (e *answerEndpoint) EndpointFor(ex domain.Exchange, _ bool) (string, string, []string, string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.ex, e.written = ex, 0
+	e.ex, e.written, e.ended = ex, 0, false
 	return "http://127.0.0.1:1/mcp", "run-token", []string{"add_to_answer"}, ""
+}
+
+// EndJob ends the current run's token when its exchange names job: write is refused from then on.
+func (e *answerEndpoint) EndJob(job string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ex.Job == job {
+		e.ended = true
+	}
 }
 
 func (e *answerEndpoint) EndRun(string) int {
@@ -364,11 +375,14 @@ func (e *answerEndpoint) exchange() domain.Exchange {
 
 // write adds a prose block holding text to the answer of the exchange the run
 // answers, through es, as add_to_answer does: the run's first block replaces
-// any earlier answer.
+// any earlier answer. Once the run's token is ended (EndJob) it is refused.
 func (e *answerEndpoint) write(es *editorService, text string) error {
 	e.mu.Lock()
-	ex, first := e.ex, e.written == 0
+	ex, first, ended := e.ex, e.written == 0, e.ended
 	e.mu.Unlock()
+	if ended {
+		return errors.New("the run's token was ended")
+	}
 	if err := es.AppendToAnswer(ex, domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": text}), first); err != nil {
 		return err
 	}
@@ -379,14 +393,48 @@ func (e *answerEndpoint) write(es *editorService, text string) error {
 }
 
 // modelCLI is a CLI runner standing in for a model: each run is the function,
-// handed the exchange it answers, and its result the run's final message.
+// handed the exchange it answers, and its result the run's final message. A run
+// for a job stopped (Stop) fails with services.ErrJobStopped once the function
+// has returned, as a CLI process ends some time after its stop, and a run for
+// it after is refused, until the job is forgotten.
 type modelCLI struct {
 	endpoint *answerEndpoint
 	answer   func(ex domain.Exchange, input string) (string, error)
+	mu       sync.Mutex
+	stopped  map[string]bool
 }
 
-func (m modelCLI) Run(run ai.Run, _ ai.ResponseNote) (string, error) {
-	return m.answer(m.endpoint.exchange(), run.Prompt.Input())
+func (m *modelCLI) Stop(job string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopped == nil {
+		m.stopped = map[string]bool{}
+	}
+	m.stopped[job] = true
+	return nil
+}
+
+func (m *modelCLI) Forget(job string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.stopped, job)
+}
+
+func (m *modelCLI) isStopped(job string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return job != "" && m.stopped[job]
+}
+
+func (m *modelCLI) Run(run ai.Run, _ ai.ResponseNote) (string, error) {
+	if m.isStopped(run.Job) {
+		return "", services.ErrJobStopped
+	}
+	text, err := m.answer(m.endpoint.exchange(), run.Prompt.Input())
+	if m.isStopped(run.Job) {
+		return "", services.ErrJobStopped
+	}
+	return text, err
 }
 
 // newChatEditor builds an editor that opens chats, wired as the composition root
@@ -435,7 +483,7 @@ func answeredBy(t *testing.T, reg *block.Registry, st store.Store, ds *services.
 	endpoint := &answerEndpoint{}
 	aiSvc := ai.NewAIService(state, prompts, ds, nil, "")
 	aiSvc.SetMCPEndpoint(endpoint)
-	aiSvc.SetRunner(modelCLI{endpoint: endpoint, answer: answer})
+	aiSvc.SetRunner(&modelCLI{endpoint: endpoint, answer: answer})
 	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{AI: aiSvc, State: state}, reg))
 	return endpoint
 }
@@ -616,39 +664,33 @@ type heldJobs struct {
 	runs  map[string]int
 }
 
-// stoppableJob is a job whose work is work and which can be stopped: a stop ends its Run at once,
-// its work left to return in its own time and what it returns dropped.
+// stoppableJob is a job whose work is work and which can be stopped, as the AI base job is: stopped
+// before it runs it runs nothing, and stopped while it runs it fails with services.ErrJobStopped once
+// its work has returned, as a CLI process ends some time after its stop, what the work returned
+// dropped. A stop asked again is accepted.
 type stoppableJob struct {
 	services.JobBase
 	work    func() (any, error)
-	stopped chan struct{}
-	once    sync.Once
+	stopped atomic.Bool
 }
 
 func newStoppableJob(id string, work func() (any, error)) *stoppableJob {
-	return &stoppableJob{JobBase: services.JobBase{JobID: id}, work: work, stopped: make(chan struct{})}
+	return &stoppableJob{JobBase: services.JobBase{JobID: id}, work: work}
 }
 
 func (j *stoppableJob) Run() (any, error) {
-	type outcome struct {
-		result any
-		err    error
+	if j.stopped.Load() {
+		return nil, fmt.Errorf("job %s: %w", j.ID(), services.ErrJobStopped)
 	}
-	done := make(chan outcome, 1)
-	go func() {
-		result, err := j.work()
-		done <- outcome{result, err}
-	}()
-	select {
-	case o := <-done:
-		return o.result, o.err
-	case <-j.stopped:
-		return nil, errors.New("stopped")
+	result, err := j.work()
+	if j.stopped.Load() {
+		return nil, fmt.Errorf("job %s: %w", j.ID(), services.ErrJobStopped)
 	}
+	return result, err
 }
 
 func (j *stoppableJob) Stop() error {
-	j.once.Do(func() { close(j.stopped) })
+	j.stopped.Store(true)
 	return nil
 }
 

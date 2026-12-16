@@ -13,6 +13,7 @@ import (
 )
 
 type stubWebClipRunner struct {
+	ai.CLIRunner
 	ret string
 	err error
 }

@@ -1348,10 +1348,11 @@ func TestContainerInstance_APersonJoinsTheInstanceAJobHolds(t *testing.T) {
 	}
 }
 
-// A running job is stopped: its block is STOPPED at once and so stored, and what the job returns
-// after the stop is not written. Once the stop has settled the block it carries no job, the container
-// closes, a second stop is refused, and the job can be run again, landing. A block with no job
-// running is refused, changing nothing.
+// A running job is stopped: the stop answers the block as it stands, still DISPATCHED while the job
+// ends, and a stop asked again then is accepted. Once the job has ended the block is STOPPED, so
+// stored, carrying no job and nothing the job returned, and the container closes; a stop after is
+// refused, and the job can be run again, landing. A block with no job running is refused, changing
+// nothing.
 func TestContainerInstance_ARunningJobIsStopped(t *testing.T) {
 	for _, kind := range heldJobKinds {
 		t.Run(kind.name, func(t *testing.T) {
@@ -1371,18 +1372,21 @@ func TestContainerInstance_ARunningJobIsStopped(t *testing.T) {
 					t.Fatalf("RetryBlockJob: %v", err)
 				}
 				synctest.Wait()
-				if status, err := es.StopBlockJob(uuid, first); err != nil || status != domain.BlockStatusStopped {
-					t.Fatalf("StopBlockJob = %s, %v; want STOPPED", status, err)
+				for _, stop := range []string{"the stop", "a stop asked again"} {
+					if status, err := es.StopBlockJob(uuid, first); err != nil || status != domain.BlockStatusDispatched {
+						t.Fatalf("%s while the job ends = %s, %v; want DISPATCHED", stop, status, err)
+					}
 				}
-				if blk := hj.stored(t, first); blk.Status() != domain.BlockStatusStopped || blk.StringAttr(block.JobAttr) != "" {
-					t.Errorf("at the stop the block is stored %v, want STOPPED carrying no job", blk.Attrs)
+				synctest.Wait()
+				if blk := hj.stored(t, first); blk.Status() != domain.BlockStatusDispatched || blk.StringAttr(block.JobAttr) == "" {
+					t.Errorf("while the job ends the block is stored %v, want DISPATCHED carrying its job", blk.Attrs)
 				}
 
 				hj.open(first)
 				es.WaitForJobs()
 				synctest.Wait()
-				if blk := hj.stored(t, first); blk.Status() != domain.BlockStatusStopped || hj.landed(blk) {
-					t.Errorf("after the job returned the block is stored %v, want STOPPED with nothing of the job", blk.Attrs)
+				if blk := hj.stored(t, first); blk.Status() != domain.BlockStatusStopped || hj.landed(blk) || blk.StringAttr(block.JobAttr) != "" {
+					t.Errorf("once the job ended the block is stored %v, want STOPPED carrying no job and nothing of it", blk.Attrs)
 				}
 				if es.instanceFor(uuid) != nil {
 					t.Error("the stopped job holds the container open")
@@ -1391,7 +1395,7 @@ func TestContainerInstance_ARunningJobIsStopped(t *testing.T) {
 					t.Fatalf("Open: %v", err)
 				}
 				if _, err := es.StopBlockJob(uuid, first); !errors.Is(err, ErrNoJobRunning) {
-					t.Errorf("a second stop = %v, want ErrNoJobRunning", err)
+					t.Errorf("a stop after the job ended = %v, want ErrNoJobRunning", err)
 				}
 				es.Close(uuid)
 				if got := hj.stored(t, second).Status(); got != unstopped {
@@ -1410,8 +1414,8 @@ func TestContainerInstance_ARunningJobIsStopped(t *testing.T) {
 	}
 }
 
-// A job stopped while it waits for a worker never runs: its block is STOPPED, and the job ahead of it
-// lands. A chat never queues a second run behind its first.
+// A job stopped while it waits for a worker never runs: its block is STOPPED before the stop returns,
+// and the job ahead of it lands. A chat never queues a second run behind its first.
 func TestContainerInstance_AQueuedJobStoppedNeverRuns(t *testing.T) {
 	for _, kind := range heldJobKinds {
 		if !kind.runsEachJob {
@@ -1428,8 +1432,8 @@ func TestContainerInstance_AQueuedJobStoppedNeverRuns(t *testing.T) {
 					}
 					synctest.Wait()
 				}
-				if _, err := es.StopBlockJob(uuid, second); err != nil {
-					t.Fatalf("StopBlockJob: %v", err)
+				if status, err := es.StopBlockJob(uuid, second); err != nil || status != domain.BlockStatusStopped {
+					t.Fatalf("StopBlockJob = %s, %v; want STOPPED", status, err)
 				}
 				hj.open(first)
 				es.WaitForJobs()
@@ -1476,9 +1480,10 @@ func TestContainerInstance_AJobThatCannotBeStoppedRunsOn(t *testing.T) {
 }
 
 // An exchange stopped while it is answered stays its own exchange, STOPPED with what the model had
-// written of its answer, and is told so; nothing is written into it after the stop. The question
-// asked meanwhile runs next, on its own, and its prompt holds the stopped exchange. Run again, the
-// stopped exchange, now the last but one, is refused; a stopped last exchange runs again and lands.
+// written of its answer, and is told so; once the stop is asked the run's token is ended, so nothing
+// it writes after lands, and its final message is not its answer. The question asked meanwhile runs
+// next, once the stopped exchange has settled, on its own, and its prompt holds the stopped exchange.
+// Run again, the stopped exchange, now the last but one, is refused.
 func TestOpenChat_AStoppedExchangeKeepsItsAnswerAndTheNextRuns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var mu sync.Mutex
@@ -1498,8 +1503,7 @@ func TestOpenChat_AStoppedExchangeKeepsItsAnswerAndTheNextRuns(t *testing.T) {
 				return "", err
 			}
 			<-stopped
-			late := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "and the Boyne."})
-			if err := es.AppendToAnswer(ex, late, false); err == nil {
+			if err := endpoint.write(es, "and the Boyne."); err == nil {
 				t.Error("an answer block was written after the stop")
 			}
 			return "and the Boyne.", nil

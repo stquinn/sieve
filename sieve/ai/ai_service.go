@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -35,6 +34,9 @@ import (
 type MCPEndpoint interface {
 	EndpointFor(ex domain.Exchange, writes bool) (url, token string, verbs []string, scratchDir string)
 	EndRun(token string) (written int)
+	// EndJob ends at once, as EndRun does, every run issued for an exchange
+	// naming job (domain.Exchange.Job).
+	EndJob(job string)
 }
 
 // Answer is what an answering run produced — an Ask, an Explain or a popup
@@ -56,9 +58,6 @@ type AIService struct {
 	storePath string
 	runner    CLIRunner   // exec seam; stubbable in tests
 	mcp       MCPEndpoint // internal Sieve MCP endpoint; nil until wired
-	// stop is done once the AIRun this service is the Service of has ended; nil
-	// for a service of no run.
-	stop context.Context
 }
 
 func NewAIService(state services.StateService, prompts *PromptService, documents *services.DocumentService, nodes domain.NodeResolver, storePath string) *AIService {
@@ -68,7 +67,7 @@ func NewAIService(state services.StateService, prompts *PromptService, documents
 		documents: documents,
 		nodes:     nodes,
 		storePath: storePath,
-		runner:    execCLIRunner{},
+		runner:    &execCLIRunner{},
 	}
 }
 
@@ -80,6 +79,21 @@ func (s *AIService) SetMCPEndpoint(e MCPEndpoint) { s.mcp = e }
 
 // SetRunner overrides the CLI execution seam.
 func (s *AIService) SetRunner(r CLIRunner) { s.runner = r }
+
+// StopRun stops the runs of the calls made for exchanges naming job
+// (domain.Exchange.Job): the MCP token of a call under way is ended at once,
+// and its CLI process is ended, so the call fails with services.ErrJobStopped,
+// as every call for job does until ForgetRun. A job with no CLI process running
+// is ErrNoSuchRun, and is held stopped all the same.
+func (s *AIService) StopRun(job string) error {
+	if s.mcp != nil {
+		s.mcp.EndJob(job)
+	}
+	return s.runner.Stop(job)
+}
+
+// ForgetRun lets go of job, stopped or not, once it has ended (StopRun).
+func (s *AIService) ForgetRun(job string) { s.runner.Forget(job) }
 
 // profileFor returns the containment floor for a CLI call scoped to ex, the
 // bearer token it carries ("" when no MCP is reachable) and the run's scratch
@@ -142,12 +156,9 @@ func (s *AIService) withScratch(p domain.ContainmentProfile, scratchDir string) 
 // is issued for the run alone and ended once the CLI has exited, however it
 // exited, and the response log is told when the final message was discarded
 // for a written answer. The Answer says whether the model wrote ex's answer
-// through the MCP. Made through an AIRun that has ended, it is refused, and one
-// under way when its run ends has its token ended at once and returns errStopped.
+// through the MCP. A run for an exchange naming a job can be stopped by it
+// (StopRun).
 func (s *AIService) run(settings domain.Settings, name string, data TaskData, cwd string, ex domain.Exchange) (Answer, error) {
-	if s.stopped() {
-		return Answer{}, errStopped
-	}
 	task, err := s.prompts.Task(name)
 	if err != nil {
 		return Answer{}, err
@@ -155,32 +166,21 @@ func (s *AIService) run(settings domain.Settings, name string, data TaskData, cw
 	binary, dialect := settings.ResolveCLI()
 	profile, token, scratchDir := s.profileFor(ex, task.Writes())
 	held := s.runOf(token)
-	if s.stop != nil {
-		defer context.AfterFunc(s.stop, func() { held.end() })()
-	}
 	run := Run{
-		stop:       s.stop,
 		Task:       task,
 		CLI:        CLI{Binary: binary, Dialect: dialect, Model: settings.Model, TimeoutSecs: s.timeoutFor(settings, name)},
 		Profile:    profile,
 		Cwd:        cwd,
 		LibraryDir: s.storePath,
+		Job:        ex.Job,
 	}
 	run.Prompt = s.prompts.Prompt(task, data, ex.Container, scratchDir, run.carriesSieveTools())
 	text, err := s.runner.Run(run, held.responseNote)
 	written := held.end()
-	if s.stopped() {
-		return Answer{}, errStopped
-	}
 	if err != nil {
 		return Answer{}, err
 	}
 	return Answer{Text: text, Written: written > 0}, nil
-}
-
-// stopped reports whether the AIRun this service is the Service of has ended.
-func (s *AIService) stopped() bool {
-	return s.stop != nil && s.stop.Err() != nil
 }
 
 // mcpRun is a run's hold on its MCP token. It ends once: when the response log

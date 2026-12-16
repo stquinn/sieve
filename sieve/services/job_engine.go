@@ -25,19 +25,18 @@ const queueBacklog = 1024
 // all held runs nothing more. Work that waits on a device, a network or a
 // person carries its own deadline and returns an error once it has passed.
 //
-// Exactly one of OnFinished, OnError and OnStopped is called for a job, unless
-// it was cancelled: OnFinished or OnError when Run returns, OnStopped when the
-// job is stopped (JobEngine.StopJob). A panic in Run is the job's error, given
-// to OnError. A panic in OnFinished, OnError or OnStopped ends that call and is
-// logged; the job's owner hears nothing more of the job. Whatever panics, the
-// tracker no longer shows the job and its worker goes on to the next.
+// Exactly one of OnFinished and OnError is called for a job, unless it was
+// cancelled: when Run returns, or, for a job stopped while queued
+// (JobEngine.StopJob), OnError with ErrJobStopped. A panic in Run is the job's
+// error, given to OnError. A panic in OnFinished or OnError ends that call and
+// is logged; the job's owner hears nothing more of the job. Whatever panics,
+// the tracker no longer shows the job and its worker goes on to the next.
 type JobDescriptor struct {
 	Category   string
 	Meta       domain.JobInfo
 	Job        Job
 	OnFinished func(result any)
 	OnError    func(err error)
-	OnStopped  func()
 }
 
 // ErrJobEngineStopped is the error a job's OnError is given when the engine was
@@ -58,12 +57,12 @@ type JobEngine interface {
 	// it is settled as Stop settles a job it finds queued.
 	Submit(d JobDescriptor)
 	// StopJob stops the job id, queued or running, by asking the job to stop
-	// (Job.Stop). When it stops, the tracker no longer shows it, its OnStopped
-	// is called before StopJob returns, a queued job never runs, and what a
-	// running job's Run returns afterwards is dropped. A job that refuses is
-	// left as it was and its error returned (ErrJobNotStoppable). An id the
-	// engine neither runs nor holds queued, a job already stopped included, is
-	// ErrNoSuchJob.
+	// (Job.Stop). A queued job that stops never runs: the tracker no longer
+	// shows it and its OnError is given ErrJobStopped before StopJob returns. A
+	// running job's outcome arrives as any outcome does, when its Run returns
+	// (ErrJobStopped). A job that refuses is left as it was and its error
+	// returned (ErrJobNotStoppable). An id the engine neither runs nor holds
+	// queued is ErrNoSuchJob.
 	StopJob(id string) error
 	// Cancel marks the job id cancelled, best-effort: a still-queued job never
 	// runs (skipped at drain, removed from the tracker); a running job's Run
@@ -90,7 +89,6 @@ type jobState int
 const (
 	jobQueued jobState = iota
 	jobRunning
-	jobStopped
 	jobEnded
 )
 
@@ -145,7 +143,7 @@ func (e *jobEngine) StopJob(id string) error {
 		return fmt.Errorf("job %s: %w", id, ErrNoSuchJob)
 	}
 	en.mu.Lock()
-	if en.state != jobQueued && en.state != jobRunning {
+	if en.state == jobEnded {
 		en.mu.Unlock()
 		return fmt.Errorf("job %s: %w", id, ErrNoSuchJob)
 	}
@@ -153,21 +151,27 @@ func (e *jobEngine) StopJob(id string) error {
 		en.mu.Unlock()
 		return err
 	}
-	en.state = jobStopped
+	queued := en.state == jobQueued
+	if queued {
+		en.state = jobEnded
+	}
 	en.mu.Unlock()
-	e.forget(en)
-	e.tellStopped(en)
+	if queued {
+		e.forget(en)
+		e.tellStoppedQueued(en)
+	}
 	return nil
 }
 
-// tellStopped tells the tracker and the owner that en was stopped.
-func (e *jobEngine) tellStopped(en *jobEntry) {
+// tellStoppedQueued tells the tracker and the owner that en was stopped before
+// it ran.
+func (e *jobEngine) tellStoppedQueued(en *jobEntry) {
 	defer e.contain(en.d, "stopping")
 	if e.tracker != nil {
 		e.tracker.Finish(en.d.Meta.JobID)
 	}
-	if en.d.OnStopped != nil {
-		en.d.OnStopped()
+	if en.d.OnError != nil {
+		en.d.OnError(fmt.Errorf("job %s: %w", en.d.Meta.JobID, ErrJobStopped))
 	}
 }
 
@@ -196,17 +200,17 @@ func (e *jobEngine) begin(en *jobEntry) bool {
 	return true
 }
 
-// end marks en ended and reports whether it was stopped first, in which case
-// its stop has already told its end.
-func (e *jobEngine) end(en *jobEntry) (wasStopped bool) {
+// end marks en ended and reports whether it had ended already, stopped while
+// queued, in which case its stop has already told its end.
+func (e *jobEngine) end(en *jobEntry) (ended bool) {
 	en.mu.Lock()
-	wasStopped = en.state == jobStopped
+	ended = en.state == jobEnded
 	en.state = jobEnded
 	en.mu.Unlock()
-	if !wasStopped {
+	if !ended {
 		e.forget(en)
 	}
-	return wasStopped
+	return ended
 }
 
 // Start begins nothing: a category's pool starts its workers at the first job
@@ -255,7 +259,8 @@ func (e *jobEngine) poolFor(category string) *workerPool {
 }
 
 // settleUnrun ends a job the engine will never run: the tracker forgets it and,
-// unless it was stopped or cancelled, its OnError is given ErrJobEngineStopped.
+// unless it was stopped (already told) or cancelled, its OnError is given
+// ErrJobEngineStopped.
 func (e *jobEngine) settleUnrun(en *jobEntry) {
 	d := en.d
 	defer e.contain(d, "settling")
@@ -289,9 +294,7 @@ func (e *jobEngine) run(en *jobEntry) {
 		return
 	}
 	result, err := e.safeRun(d)
-	if e.end(en) {
-		return
-	}
+	e.end(en)
 	if e.tracker != nil {
 		e.tracker.Finish(d.Meta.JobID)
 	}

@@ -1740,10 +1740,13 @@ func (describedImage) DescribeJob(block.JobContext) *block.ProcessorJob {
 }
 
 // cannedCLI is a CLI runner answering every run with its text.
-type cannedCLI string
+type cannedCLI struct {
+	ai.CLIRunner
+	text string
+}
 
 func (c cannedCLI) Run(_ ai.Run, _ ai.ResponseNote) (string, error) {
-	return string(c), nil
+	return c.text, nil
 }
 
 // drawnSVG is a PlantUML renderer drawing every source as one empty SVG.
@@ -1892,7 +1895,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 					t.Fatalf("NewPromptService: %v", err)
 				}
 				aiSvc := ai.NewAIService(state, prompts, ds, nil, t.TempDir())
-				aiSvc.SetRunner(cannedCLI("# Go 1.22 is released\n\nLoop variables are per-iteration."))
+				aiSvc.SetRunner(cannedCLI{text: "# Go 1.22 is released\n\nLoop variables are per-iteration."})
 				reg.Register(processors.NewWebClipBlockProcessor(block.BlockServices{AI: aiSvc, Documents: ds, Assets: services.NewAssetService(fs, ""), State: state}))
 			},
 			element: func(t *testing.T, uuid string) domain.SieveBlock {

@@ -152,12 +152,16 @@ type PageEditor interface {
 	RetryBlockJob(uuid, id string) error
 	// StopBlockJob stops the job of block id in container uuid, queued or
 	// running, by asking the engine to stop the job the block carries
-	// (block.JobAttr). A job stopped settles its block STOPPED at once, keeping
-	// whatever the job wrote before, told as its change; what the job does after
-	// is not written, and in a chat the exchange next in line then runs. A block
-	// carrying no job the engine holds is refused with ErrNoJobRunning, and a
-	// job that cannot be stopped with services.ErrJobNotStoppable, changing
-	// nothing. It answers the status the block has once the call is done.
+	// (block.JobAttr). The job's outcome, services.ErrJobStopped, settles the
+	// block STOPPED as every outcome settles it, keeping whatever the job
+	// wrote before the stop, told as its change; a queued job's before the call
+	// returns, a running one's once its run has ended. In a chat the exchange
+	// next in line then runs. A block carrying no job the engine holds is
+	// refused with ErrNoJobRunning, and a job that cannot be stopped with
+	// services.ErrJobNotStoppable, changing nothing; a stop asked again while
+	// the job is ending is accepted and changes nothing. It answers the
+	// block's status as it stands when the call returns, which may still be
+	// DISPATCHED.
 	StopBlockJob(uuid, id string) (domain.BlockStatus, error)
 	// AppendExchange asks question in the open chat uuid and answers the new
 	// exchange, inserted, as the change it made. The question blocks become,
@@ -1552,7 +1556,7 @@ func (es *editorService) KeepAndFile(uuid string) {
 // to the communal engine, guaranteeing Apply-before-finish and finish-once. The
 // wrap lives here because Apply and onDone (the attr-diff/shadow merge) operate
 // on EditorService-owned data. onDone is the caller's finish closure, given
-// the job's error, or errJobStopped when the job was stopped.
+// the job's error.
 //
 // INVARIANT: every submitted job has a non-empty Label — a nil DescribeJob is
 // never submitted, and a non-nil ProcessorJob is real async work that MUST label
@@ -1577,16 +1581,8 @@ func (es *editorService) submitBlockJob(job block.ProcessorJob, meta domain.JobI
 			defer es.outstanding.Done()
 			onDone(err)
 		},
-		OnStopped: func() {
-			defer es.outstanding.Done()
-			onDone(errJobStopped)
-		},
 	})
 }
-
-// errJobStopped is the outcome of a block's job that was stopped
-// (StopBlockJob), as submitBlockJob tells it.
-var errJobStopped = errors.New("the job was stopped")
 
 // ErrNoJobRunning is a stop asked of a block carrying no job that is queued or
 // running.
@@ -2339,16 +2335,17 @@ func (es *editorService) runJob(ctx context.Context, uuid, blockID string, jobs 
 
 	// finish runs after the job (+Apply on success). It merges the attr delta the
 	// job produced into the shadow through the single update path, or on error sets
-	// the UNIFORM framework error state ({status, error}) — TIMEOUT vs ERROR, or
-	// STOPPED for a job stopped, keeping what it wrote — so no processor writes
-	// error-rendering code. Every settle takes the block's job id off it. The run ends once its settle has
+	// the UNIFORM framework state (classifyJobError): STOPPED for a job stopped,
+	// keeping what it wrote, or TIMEOUT or ERROR with the error, so no processor
+	// writes error-rendering code. Every settle takes the block's job id off it.
+	// The run ends once its settle has
 	// landed, so stuck-job recovery never takes a block whose result is being
 	// written for one left with no run. A settle that is written then runs the
 	// job's Settled.
 	finish := func(err error) {
 		var stored bool
 		switch {
-		case errors.Is(err, errJobStopped):
+		case err != nil && es.classifyJobError(err) == domain.BlockStatusStopped:
 			stored = es.applyJobUpdate(uuid, blockID, kind, map[string]interface{}{
 				"status": string(domain.BlockStatusStopped),
 			}, []string{"error", block.JobAttr}, true)
@@ -2403,12 +2400,16 @@ func (es *editorService) runJob(ctx context.Context, uuid, blockID string, jobs 
 	return true
 }
 
-// classifyJobError maps a job's Work error to the uniform terminal status the
-// framework writes for every block kind: BlockStatusTimeout when the failure is a
+// classifyJobError maps a job's error to the uniform terminal status the
+// framework writes for every block kind: BlockStatusStopped for a job stopped
+// (services.ErrJobStopped); BlockStatusTimeout when the failure is a
 // deadline/timeout (either a wrapped context.DeadlineExceeded or the CLI's
 // "cli timeout after N seconds" string, which does not wrap it), else
 // BlockStatusError. Processors never classify errors themselves.
 func (es *editorService) classifyJobError(err error) domain.BlockStatus {
+	if errors.Is(err, services.ErrJobStopped) {
+		return domain.BlockStatusStopped
+	}
 	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
 		return domain.BlockStatusTimeout
 	}

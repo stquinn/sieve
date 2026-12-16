@@ -3,9 +3,9 @@ package processors
 import (
 	"fmt"
 	"net/url"
-	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 	"strings"
 	"time"
 )
@@ -206,8 +206,11 @@ func (p *WebClipBlockProcessor) DescribeJob(jctx block.JobContext) *block.Proces
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    p.webClipLabel(blk),
-		Job: ai.NewJob(p.svc.AI, jctx.JobID, func(run *ai.AIService) (any, error) {
-			title, content, cliErr := run.RunWebClip(uuid, id, source, mode, docContent)
+		Job: services.NewJob(jctx.JobID, func() (any, error) {
+			if p.svc.AI == nil {
+				return nil, fmt.Errorf("webclip job failed: AI service is unavailable")
+			}
+			title, content, cliErr := p.svc.AI.RunWebClip(uuid, id, source, mode, docContent)
 			if cliErr != nil {
 				return nil, cliErr
 			}

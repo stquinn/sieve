@@ -38,10 +38,6 @@ func (f *fakeTranscriber) Tier() domain.Tier {
 	return f.tier
 }
 
-func (f *fakeTranscriber) Job(id string, work func(transcribe func(string, domain.Address) (domain.PageTranscript, error)) (any, error)) services.Job {
-	return services.NewJob(id, func() (any, error) { return work(f.TranscribePage) })
-}
-
 func (f *fakeTranscriber) TranscribePage(_ string, page domain.Address) (domain.PageTranscript, error) {
 	f.mu.Lock()
 	f.read = append(f.read, page)

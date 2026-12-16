@@ -649,7 +649,8 @@ func (p *AIBlockProcessor) buildPrompt(blk *domain.SieveBlock, doc block.Contain
 }
 
 // DescribeJob builds the prompt (assemble) synchronously from the immutable
-// jctx.Doc snapshot and captures it in its Job, made from the AI base: the chat task's run when the view
+// jctx.Doc snapshot and captures it in its Job, the AI base job (ai.NewJob), whose exchange names
+// the job so that a stop ends its run: the chat task's run when the view
 // declares a conversation, otherwise ask's or, for an EXPLAIN block, explain's.
 // Apply writes the success attrs. An ai-block always has async work (born
 // PENDING), so DescribeJob never returns nil. The error path (status
@@ -659,19 +660,19 @@ func (p *AIBlockProcessor) DescribeJob(jctx block.JobContext) *block.ProcessorJo
 	blk := jctx.Block
 	blockType, _ := blk.Attrs["type"].(string)
 	e := p.assemble(blk, jctx.Doc)
-	ex := domain.Exchange{Container: jctx.UUID, Block: blk.ID}
+	ex := domain.Exchange{Container: jctx.UUID, Block: blk.ID, Job: jctx.JobID}
 
-	var work func(run *ai.AIService) (any, error)
+	var work func() (any, error)
 	if e.conversation {
 		data := e.chatData()
-		work = func(run *ai.AIService) (any, error) { return run.RunChat(data, ex) }
+		work = func() (any, error) { return p.svc.AI.RunChat(data, ex) }
 	} else {
 		history := block.ContextSeries(e.thread).Turns()
-		work = func(run *ai.AIService) (any, error) {
+		work = func() (any, error) {
 			if blockType == "EXPLAIN" {
-				return run.RunExplain(e.target, history, e.question, ex)
+				return p.svc.AI.RunExplain(e.target, history, e.question, ex)
 			}
-			return run.RunAsk(e.target, history, e.question, ex)
+			return p.svc.AI.RunAsk(e.target, history, e.question, ex)
 		}
 	}
 	return &block.ProcessorJob{

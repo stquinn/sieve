@@ -12,7 +12,10 @@ import (
 
 // fakeMCPEndpoint issues url and token to every run, and scratch as the
 // scratch directory of a run that writes.
-type fakeMCPEndpoint struct{ url, token, scratch string }
+type fakeMCPEndpoint struct {
+	MCPEndpoint
+	url, token, scratch string
+}
 
 func (f fakeMCPEndpoint) EndpointFor(_ domain.Exchange, writes bool) (string, string, []string, string) {
 	if !writes {
@@ -248,6 +251,7 @@ func TestFloorCwd_NeverEmpty(t *testing.T) {
 // captureRunner is a stub CLIRunner: it records the run and returns a canned
 // response instead of spawning a real CLI (CI has none installed).
 type captureRunner struct {
+	CLIRunner
 	run   Run
 	ret   string
 	err   error
