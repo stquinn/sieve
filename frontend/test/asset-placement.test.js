@@ -16,21 +16,14 @@ const FILE_HOLDER = { id: 'ref-1', kind: 'reference', attrs: { id: 'ref-1', uri:
 function workspace({ uuid = DOC, blocks = [HOLDER, FILE_HOLDER] } = {}) {
   const editor = { pasteEntries: vi.fn(() => Promise.resolve('block')) }
   const provider = { getBlock: vi.fn((id) => blocks.find((b) => b.id === id) || null) }
-  const openAddress = vi.fn()
-  const revealFile = vi.fn()
-  const exportFile = vi.fn()
+  const desktop = { open: vi.fn(), reveal: vi.fn(), export: vi.fn(), pickFile: vi.fn() }
   return {
     editor,
     provider,
-    openAddress,
-    revealFile,
-    exportFile,
+    desktop,
     ws: {
       activeTab: { uuid, editor, mount: { provider } },
       activeBlockEditor: () => editor,
-      openAddress,
-      revealFile,
-      exportFile,
     },
   }
 }
@@ -70,36 +63,36 @@ describe('AssetPlacement.entriesFor', () => {
       context: { container: DOC },
     }]],
   ])('%s', (_name, holder, wsOpts, want) => {
-    const { ws } = workspace(wsOpts || {})
-    expect(new AssetPlacement(ws).entriesFor(row({ holder }))).toEqual(want)
+    const { ws, desktop } = workspace(wsOpts || {})
+    expect(new AssetPlacement(ws, desktop).entriesFor(row({ holder }))).toEqual(want)
   })
 
   it('nothing when the row is another document\'s', () => {
-    const { ws } = workspace()
-    expect(new AssetPlacement(ws).entriesFor(row({ document: 'doc-2' }))).toBeNull()
+    const { ws, desktop } = workspace()
+    expect(new AssetPlacement(ws, desktop).entriesFor(row({ document: 'doc-2' }))).toBeNull()
   })
 })
 
 describe('AssetPlacement gestures, delegated from a stable ancestor', () => {
   it('Insert hands the entries to the active editor', () => {
-    const { ws, editor } = workspace()
-    const placement = new AssetPlacement(ws).attach()
+    const { ws, desktop, editor } = workspace()
+    const placement = new AssetPlacement(ws, desktop).attach()
     row().querySelector('[data-asset-insert]').dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(editor.pasteEntries).toHaveBeenCalledWith([{ mimeType: 'text/uri-list', content: ADDRESS }])
     placement.detach()
   })
 
-  it('Export hands the workspace the row\'s address', () => {
-    const { ws, exportFile } = workspace()
-    const placement = new AssetPlacement(ws).attach()
+  it('Export hands the desktop the row\'s address', () => {
+    const { ws, desktop } = workspace()
+    const placement = new AssetPlacement(ws, desktop).attach()
     row().querySelector('[data-asset-export]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(exportFile).toHaveBeenCalledWith(ADDRESS)
+    expect(desktop.export).toHaveBeenCalledWith(ADDRESS)
     placement.detach()
   })
 
   it('a right-click dispatches sieve:contextmenu with items acting on the row\'s address', () => {
-    const { ws, openAddress, revealFile, exportFile, editor } = workspace()
-    const placement = new AssetPlacement(ws).attach()
+    const { ws, desktop, editor } = workspace()
+    const placement = new AssetPlacement(ws, desktop).attach()
     let menuDetail = null
     const onMenu = (e) => { menuDetail = e.detail }
     document.addEventListener('sieve:contextmenu', onMenu)
@@ -129,15 +122,15 @@ describe('AssetPlacement gestures, delegated from a stable ancestor', () => {
 
     // Open
     items[1].action()
-    expect(openAddress).toHaveBeenCalledWith(ADDRESS)
+    expect(desktop.open).toHaveBeenCalledWith(ADDRESS)
 
     // Show in Files
     items[2].action()
-    expect(revealFile).toHaveBeenCalledWith(ADDRESS)
+    expect(desktop.reveal).toHaveBeenCalledWith(ADDRESS)
 
     // Export…
     items[3].action()
-    expect(exportFile).toHaveBeenCalledWith(ADDRESS)
+    expect(desktop.export).toHaveBeenCalledWith(ADDRESS)
 
     // Copy Address
     const writeText = vi.fn().mockResolvedValue(undefined)
@@ -163,20 +156,20 @@ describe('AssetPlacement gestures, delegated from a stable ancestor', () => {
     ['a writable row', false],
     ['a read-only row', true],
   ])('a double-click on %s opens the asset; on one of its buttons it does not', (_name, readOnly) => {
-    const { ws, openAddress } = workspace()
-    const placement = new AssetPlacement(ws).attach()
+    const { ws, desktop } = workspace()
+    const placement = new AssetPlacement(ws, desktop).attach()
     const r = row({ readOnly })
     r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(openAddress.mock.calls).toEqual([[ADDRESS]])
+    expect(desktop.open.mock.calls).toEqual([[ADDRESS]])
     const exportBtn = /** @type {HTMLElement} */ (r.querySelector('[data-asset-export]'))
     exportBtn.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(openAddress.mock.calls).toEqual([[ADDRESS]])
+    expect(desktop.open.mock.calls).toEqual([[ADDRESS]])
     placement.detach()
   })
 
   it('a read-only container\'s row offers only what it carries: no Insert, no Delete', () => {
-    const { ws, exportFile } = workspace()
-    const placement = new AssetPlacement(ws).attach()
+    const { ws, desktop } = workspace()
+    const placement = new AssetPlacement(ws, desktop).attach()
     let menuDetail = null
     const onMenu = (e) => { menuDetail = e.detail }
     document.addEventListener('sieve:contextmenu', onMenu)
@@ -186,15 +179,15 @@ describe('AssetPlacement gestures, delegated from a stable ancestor', () => {
     const items = menuDetail.context.items
     expect(items.map((i) => i.label || i.type)).toEqual(['holiday.png', 'Open', 'Show in Files', 'Export…', 'Copy Address'])
     items[3].action()
-    expect(exportFile).toHaveBeenCalledWith(ADDRESS)
+    expect(desktop.export).toHaveBeenCalledWith(ADDRESS)
 
     document.removeEventListener('sieve:contextmenu', onMenu)
     placement.detach()
   })
 
   it('Delete is disabled when the asset is in use', () => {
-    const { ws } = workspace()
-    const placement = new AssetPlacement(ws).attach()
+    const { ws, desktop } = workspace()
+    const placement = new AssetPlacement(ws, desktop).attach()
     let menuDetail = null
     const onMenu = (e) => { menuDetail = e.detail }
     document.addEventListener('sieve:contextmenu', onMenu)
@@ -212,20 +205,20 @@ describe('AssetPlacement gestures, delegated from a stable ancestor', () => {
   })
 
   it('a drag carries the same entries under the private type', () => {
-    const { ws } = workspace()
-    const placement = new AssetPlacement(ws).attach()
+    const { ws, desktop } = workspace()
+    const placement = new AssetPlacement(ws, desktop).attach()
     const setData = vi.fn()
     const event = new Event('dragstart', { bubbles: true, cancelable: true })
     Object.defineProperty(event, 'dataTransfer', { value: { setData, effectAllowed: '' } })
     row({ holder: 'img-1' }).dispatchEvent(event)
-    expect(setData).toHaveBeenCalledWith(ASSET_DRAG_TYPE, JSON.stringify(new AssetPlacement(ws).entriesFor(document.querySelector('[data-asset-row]'))))
+    expect(setData).toHaveBeenCalledWith(ASSET_DRAG_TYPE, JSON.stringify(new AssetPlacement(ws, desktop).entriesFor(document.querySelector('[data-asset-row]'))))
     expect(event.defaultPrevented).toBe(false)
     placement.detach()
   })
 
   it('a drag with nothing to place is refused', () => {
-    const { ws } = workspace()
-    const placement = new AssetPlacement(ws).attach()
+    const { ws, desktop } = workspace()
+    const placement = new AssetPlacement(ws, desktop).attach()
     const event = new Event('dragstart', { bubbles: true, cancelable: true })
     Object.defineProperty(event, 'dataTransfer', { value: { setData: vi.fn(), effectAllowed: '' } })
     row({ document: 'doc-2' }).dispatchEvent(event)

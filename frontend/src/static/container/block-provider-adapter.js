@@ -25,11 +25,6 @@ const PASTE_SLICE = 'slice'
 const PASTE_NATIVE_CLIPBOARD = 'native-clipboard'
 const PASTE_NATIVE_DROP = 'native-drop'
 
-// Go's text-replace outcome for a write that could not be run. Applied and
-// stale are both silent here — the first shows up as the block changing, the
-// second as the marks that follow no longer naming the run.
-const REPLACE_FAILED = 'error'
-
 // Where a kind keeps its text: `content` by default, overridden by the three
 // source-bearing kinds. The facade's `flush` names neither attr, so it resolves
 // against this — in every provider that implements one.
@@ -170,9 +165,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   requestReplaceText(blockId, anchor, replacement) {
     if (!this.#model.getBlock(blockId)) return this.#drop('requestReplaceText', blockId)
-    Promise.resolve(this._documents.replaceText(this.getUuid(), Object.assign({}, anchor, { blockId: blockId }), replacement)).then(
-      (outcome) => { if (outcome === REPLACE_FAILED) console.warn('[block-provider] requestReplaceText failed', blockId, anchor && anchor.quote) },
-      (e) => console.warn('[block-provider] requestReplaceText failed', e))
+    this._documents.replaceText(this.getUuid(), Object.assign({}, anchor, { blockId: blockId }), replacement)
   }
 
   /** @returns {boolean} whether spelling is checked, in this document and every other */

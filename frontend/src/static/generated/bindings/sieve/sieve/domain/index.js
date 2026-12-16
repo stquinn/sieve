@@ -11,6 +11,7 @@ export {
     ContainerChange,
     ContainerKind,
     ContainerTraits,
+    ExportFormat,
     Feature,
     JobInfo,
     OpenTarget,

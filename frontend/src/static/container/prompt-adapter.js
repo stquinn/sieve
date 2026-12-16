@@ -15,7 +15,7 @@ export class PromptAdapter extends WholeContentAdapter {
    * @returns {Promise<import('./document-service.js').Loaded>}
    */
   load() {
-    return this.getContents().then((body) => ({ body: body, meta: { mode: 'markdown' }, scroll: 0, version: 0, presenting: false, traits: PromptAdapter.#TRAITS }))
+    return this.getContents().then((body) => ({ body: body, meta: { mode: 'markdown' }, scroll: 0, presenting: false, traits: PromptAdapter.#TRAITS }))
   }
 
   /** @returns {Promise<string>} the prompt's addendum */

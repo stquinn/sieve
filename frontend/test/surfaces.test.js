@@ -139,8 +139,6 @@ vi.mock('../src/static/shell/trigger-providers.js', async (importOriginal) => {
   })
 })
 
-// window.isMod is an index.html global in the app; provide it for keydown tests.
-beforeEach(() => { window.isMod = (e) => !!(e.ctrlKey || e.metaKey) })
 afterEach(() => { vi.useRealTimers() })
 
 // The shared vendor bag (installed by test/setup.js; lens/surfaces/tiptap-vendor.js's `T`
@@ -176,7 +174,7 @@ beforeEach(() => {
 function mdHost(overrides = {}) {
   return Object.assign({
     setRawContent: vi.fn(),
-    reload: vi.fn(),
+    reload: vi.fn(() => Promise.resolve()),
     onSurfaceEvent: vi.fn(),
   }, overrides)
 }

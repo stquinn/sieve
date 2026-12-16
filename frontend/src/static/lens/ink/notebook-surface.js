@@ -939,7 +939,7 @@ export class NotebookSurface extends AbstractSurface {
       if (!syncing || ask !== this.#syncAsk || !this.#mounted) return
       this.#emptyNotice.hidden = true
       this.#syncing.element.hidden = false
-    }, (err) => console.warn('[ink] whether the note is syncing could not be asked', err))
+    })
   }
 
   /** Shows what the mode shows: the page's renderer, or with no page the empty notice. */

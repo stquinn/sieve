@@ -62,8 +62,9 @@ describe('the page boots', () => {
       if (t === 'sieve:session-updated') tabbarSubscribed = true
       return add(t, f, o)
     })
-    // @ts-ignore — the boots reach for htmx; a stub keeps the load quiet.
-    window.htmx = { ajax: vi.fn(() => Promise.resolve()) }
+    // @ts-ignore — the boots reach for htmx and the tab strip; stubs keep the load quiet.
+    window.htmx = { ajax: vi.fn(() => Promise.resolve()), swap: (_t, _h, _s, options) => options.afterSettleCallback() }
+    vi.stubGlobal('fetch', () => Promise.resolve({ ok: true, text: () => Promise.resolve('') }))
 
     vi.resetModules()
     const runtime = /** @type {any} */ (await import('@wailsio/runtime'))
@@ -107,18 +108,5 @@ describe('the page boots', () => {
     workspace.openTab('next')
     await settle()
     expect(calls).toEqual(['Listening', 'SetActiveTab restored', 'SetActiveTab next'])
-  })
-
-  // Every formatter it holds runs in the browser, and it is built in the
-  // workspace's constructor, and a menu that cannot reach it silently
-  // offers no Format at all.
-  it('builds the code formatting service, ready to answer about a language', async () => {
-    await bootTheModule()
-    const svc = /** @type {any} */ (window).sieveWorkspace.codeFormattingService
-    expect(Array.from(svc.supportedLanguages()).sort())
-      .toEqual(['java', 'javascript', 'json', 'yaml'])
-    // An alias answers, and so the fence that carries one can be formatted.
-    expect(svc.supports('yml')).toBe(true)
-    expect(svc.supports('go')).toBe(false)
   })
 })

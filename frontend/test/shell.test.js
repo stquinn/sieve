@@ -74,9 +74,11 @@ import { MountBinding } from '../src/static/shell/mount-binding.js'
 import { RunningJobs } from '../src/static/shell/running-jobs.js'
 import { LibraryActions } from '../src/static/shell/library-actions.js'
 import { FocusDwell } from '../src/static/shell/focus-dwell.js'
+import { FindDialog } from '../src/static/shell/find-dialog.js'
+import { WorkspaceToolbar } from '../src/static/shell/workspace-toolbar.js'
 import * as AppEvent from '../src/static/generated/bindings/events/index.js'
 import { ContainerModelFeed } from '../src/static/container/container-model-feed.js'
-import { documentRig, fakeServices, content, settle } from './helpers/service-rig.js'
+import { documentRig, fakeServices, content, settle, deferred } from './helpers/service-rig.js'
 
 /** The page's window, as the scripts that are not modules see it. */
 const win = /** @type {any} */ (window)
@@ -92,14 +94,6 @@ afterEach(() => { vi.unstubAllGlobals() })
  *  @param {any} [services] */
 function newWorkspace(services = fakeServices()) {
   return new SieveWorkspace(/** @type {any} */ (services))
-}
-
-/** A promise a test settles by hand, so a call can be held mid-air. */
-function deferred() {
-  /** @type {(value?: any) => void} */ let resolve = () => {}
-  /** @type {(reason?: any) => void} */ let reject = () => {}
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
 }
 
 // ── Test doubles ─────────────────────────────────────────────────────────────
@@ -245,7 +239,7 @@ const FakeSurfaceNoteEditor = withFakeSurfaces(NoteEditor)
 // into `made` and logs lifecycle order into `log`.
 function noteRig(uuid = 'n', options = {}) {
   const provider = options.provider || fakeProvider()
-  const loadContainer = options.loadContainer || vi.fn(() => Promise.resolve({ body: '', version: 0, scroll: 0 }))
+  const loadContainer = options.loadContainer || vi.fn(() => Promise.resolve({ body: '', scroll: 0 }))
   const ed = new FakeSurfaceNoteEditor(uuid, Object.assign({}, options, { provider, loadContainer }))
   return { ed, provider, loadContainer, log: ed.surfaceLog, made: ed.made }
 }
@@ -473,15 +467,25 @@ describe('SieveWorkspace', () => {
     }
   })
 
+  /** Whether a document mounted in `w` is spell-checked, as its provider answers. @param {SieveWorkspace} w */
+  const spellChecked = (w) => /** @type {any} */ (w.activateDocument('doc-spell', {})).mount.provider.isSpellChecked()
+
   it('reads the page settings at boot and hands each to its owner', async () => {
     const services = fakeServices()
     const commands = [{ name: 'now', description: 'the time', family: 'util', resultKind: 'command-result' }]
     services.editor.PageSettings.mockResolvedValueOnce({ spellcheckEnabled: false, commands, assetUrlPrefix: '/ui/assets/' })
     const w = newWorkspace(services)
-    expect([w.spell.enabled, w.commandService.list()]).toEqual([true, []])
+    expect([spellChecked(w), w.commandService.list()]).toEqual([true, []])
     await w.bootSettings()
-    expect([w.spell.enabled, w.commandService.list()]).toEqual([false, commands])
+    expect([spellChecked(w), w.commandService.list()]).toEqual([false, commands])
     expect(services.editor.PageSettings).toHaveBeenCalledTimes(1)
+  })
+
+  // Every formatter it holds runs in the browser; a lens handed none offers no Format at all.
+  it('hands every lens it mounts the code formatting service, ready to answer about a language', () => {
+    const svc = /** @type {any} */ (newWorkspace().activateDocument('doc-fmt', {})).editor.codeFormattingService
+    expect(Array.from(svc.supportedLanguages()).sort()).toEqual(['java', 'javascript', 'json', 'yaml'])
+    expect([svc.supports('yml'), svc.supports('go')]).toEqual([true, false])
   })
 
   it('keeps each owner\'s own setting when no library is open to read them from', async () => {
@@ -490,7 +494,7 @@ describe('SieveWorkspace', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const w = newWorkspace(services)
     await expect(w.bootSettings()).resolves.toBeUndefined()
-    expect([w.spell.enabled, w.commandService.list()]).toEqual([true, []])
+    expect([spellChecked(w), w.commandService.list()]).toEqual([true, []])
     warn.mockRestore()
   })
 
@@ -523,11 +527,15 @@ describe('SieveWorkspace', () => {
     expect(services.editor.SetActiveTab.mock.calls).toEqual([['A'], ['A']])
   })
 
-  // A library switch stops the workspace before it asks Go to open another
-  // library: from then on nothing it holds calls Go of its own, whatever its
-  // timers, its queued declarations and the app's asks do, and the OpenLibrary
-  // the switch makes is the last call the page makes.
-  it('once stopped for a library switch, calls nothing of Go after the OpenLibrary that follows', async () => {
+  // A library switch and the window closing each stop the workspace before
+  // they ask Go to end what it serves: from then on nothing it holds calls Go
+  // of its own, whatever its timers, its queued declarations and the app's asks
+  // do, and the OpenLibrary or the Quit that follows is the last call the page
+  // makes.
+  it.each([
+    ['a library switch, after the OpenLibrary that follows', 'library', 'OpenLibrary'],
+    ['the window closing, after the Quit that ends it', 'desktop', 'Quit'],
+  ])('once stopped for %s, calls nothing of Go', async (_name, service, last) => {
     vi.useFakeTimers()
     try {
       const services = fakeServices()
@@ -535,31 +543,38 @@ describe('SieveWorkspace', () => {
       services.editor.SetActiveTab.mockImplementationOnce(() => declared.promise)
       const opened = deferred()
       services.library.OpenLibrary.mockImplementation(() => opened.promise)
+      const shown = vi.spyOn(WorkspaceToolbar.prototype, 'show')
       const w = newWorkspace(services)
+      w.bootEditorLifecycle()
       await w.bootEvents()
       w.activateDocument('A', {})
       w.openTab('B')
       const reload = vi.fn()
-      const switching = new LibraryActions(document, services.library, services.desktop, () => w.stop(), w.jobs, reload).openAt('/lib')
+      const ending = service === 'library'
+        ? new LibraryActions(document, services.library, services.desktop, () => w.stop(), w.jobs, reload).openAt('/lib')
+        : services.events.emit(AppEvent.AppClosing, {})
       await settle()
       declared.resolve()
       await settle()
-      expect(services.library.OpenLibrary).toHaveBeenCalledTimes(1)
+      const ended = /** @type {any} */ (services)[service][last]
+      expect(ended).toHaveBeenCalledTimes(1)
+      expect(shown.mock.lastCall).toEqual([null])
 
       await vi.advanceTimersByTimeAsync(2 * FocusDwell.EVERY_MS)
       services.events.emit(AppEvent.NotebookDrawPage, { request: 'r1', bounds: 'unbounded', page: {} })
       services.events.emit(AppEvent.EditorBlockChanged, { uuid: 'A', block: { id: 'p1', kind: 'prose', attrs: {} } })
       await vi.advanceTimersByTimeAsync(10_000)
 
-      const after = services.library.OpenLibrary.mock.invocationCallOrder[0]
+      const after = ended.mock.invocationCallOrder[0]
       const later = Object.entries(services).filter(([name]) => name !== 'events').flatMap(([name, fake]) =>
         Object.entries(fake).flatMap(([method, spy]) => spy.mock.invocationCallOrder.filter((at) => at > after).map(() => name + '.' + method)))
       expect(later).toEqual([])
 
       opened.resolve()
-      await switching
-      expect(reload).toHaveBeenCalledTimes(1)
+      await ending
+      expect(reload).toHaveBeenCalledTimes(service === 'library' ? 1 : 0)
     } finally {
+      vi.restoreAllMocks()
       vi.useRealTimers()
     }
   })
@@ -1417,7 +1432,7 @@ describe('AbstractEditor.onChanged — origin-blind, and the only way in', () =>
     const reloading = rig.ed.reload()
     rig.provider._cue({ blockIds: ['mid-load'], orderChanged: false })
     expect(rig.made[0].changes).toEqual([])
-    release({ body: '', version: 3 })
+    release({ body: '' })
     await reloading
     expect(rig.made[0].painted).toBe(rig.provider)
   })
@@ -1486,7 +1501,7 @@ describe('flushSave routing — in-flight text down, then persist', () => {
     logged.mockRestore()
     expect(ed.holdsEdits).toBe(true)
 
-    await ed.saveAndSettle()
+    await ed.flushSave()
     expect(ed.holdsEdits).toBe(false)
     ed.destroy()
   })
@@ -1881,7 +1896,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     const w = newWorkspace(services)
     const tab = w.openTab('doc-a', kind)
     const mount = hostMount('doc-a', kind)
-    vi.spyOn(mount, 'load').mockResolvedValue(Object.assign({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, version: 0, presenting: false }, answer))
+    vi.spyOn(mount, 'load').mockResolvedValue(Object.assign({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, presenting: false }, answer))
     tab.attachMount(mount)
     const ed = new FakeSurfaceNoteEditor('doc-a', { provider: fakeProvider() })
     vi.spyOn(ed, 'restoreScroll')
@@ -1955,7 +1970,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
 
     // Build real second editor for doc-a on return; do NOT stub getSelectionContext
     const mount2 = hostMount('doc-a', 'note')
-    vi.spyOn(mount2, 'load').mockResolvedValue({ body: '', meta: { mode: 'wysiwyg' }, scroll: 80, version: 0, presenting: false })
+    vi.spyOn(mount2, 'load').mockResolvedValue({ body: '', meta: { mode: 'wysiwyg' }, scroll: 80, presenting: false })
     tab.attachMount(mount2)
     const ed2 = new FakeSurfaceNoteEditor('doc-a', { provider: fakeProvider() })
     vi.spyOn(ed2, 'activated')
@@ -2080,7 +2095,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     it('MarkdownSurface with scroll 0 and fresh true focuses textarea at caret 0', () => {
       const root = document.createElement('div')
       document.body.appendChild(root)
-      const surface = new MarkdownSurface(/** @type {any} */ ({ setRawContent() {}, reload() {}, onSurfaceEvent() {} }))
+      const surface = new MarkdownSurface(/** @type {any} */ ({ setRawContent() {}, reload: () => Promise.resolve(), onSurfaceEvent() {} }))
       surface.mount(root, 'first line\nsecond line\nthird line\nfourth line')
       const ta = /** @type {HTMLTextAreaElement} */ (root.querySelector('textarea.markdown-editor'))
       const focusSpy = vi.spyOn(ta, 'focus')
@@ -2097,7 +2112,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     it('MarkdownSurface on tab return (fresh: false, last) restores selection and applies scroll', () => {
       const root = document.createElement('div')
       document.body.appendChild(root)
-      const surface = new MarkdownSurface(/** @type {any} */ ({ setRawContent() {}, reload() {}, onSurfaceEvent() {} }))
+      const surface = new MarkdownSurface(/** @type {any} */ ({ setRawContent() {}, reload: () => Promise.resolve(), onSurfaceEvent() {} }))
       surface.mount(root, 'first line\nsecond line\nthird line\nfourth line')
       const ta = /** @type {HTMLTextAreaElement} */ (root.querySelector('textarea.markdown-editor'))
       const focusSpy = vi.spyOn(ta, 'focus')
@@ -2114,7 +2129,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     it('MarkdownSurface with scroll > 0 applies scroll and focuses with preventScroll', () => {
       const root = document.createElement('div')
       document.body.appendChild(root)
-      const surface = new MarkdownSurface(/** @type {any} */ ({ setRawContent() {}, reload() {}, onSurfaceEvent() {} }))
+      const surface = new MarkdownSurface(/** @type {any} */ ({ setRawContent() {}, reload: () => Promise.resolve(), onSurfaceEvent() {} }))
       surface.mount(root, 'first line\nsecond line\nthird line\nfourth line')
       const ta = /** @type {HTMLTextAreaElement} */ (root.querySelector('textarea.markdown-editor'))
       const focusSpy = vi.spyOn(ta, 'focus')
@@ -2159,12 +2174,16 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     Object.defineProperty(ed.provider, 'getAbilities', { value: () => abilities })
     vi.mocked(tab.mount.load).mockImplementation(async () => {
       abilities = { find: true }
-      return /** @type {any} */ ({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, version: 0, presenting: false })
+      return /** @type {any} */ ({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, presenting: false })
     })
     const sent = vi.spyOn(tab.mount, 'setFeature').mockImplementation(() => {})
+    const opening = vi.spyOn(FindDialog.prototype, 'open')
     w.bootChrome()
-    const bar = /** @type {import('../src/static/shell/find-dialog.js').FindDialog} */ (w.findDialog)
-    bar.open()
+    abilities = { find: true } // the bar opens over a container that offers find
+    w.toggleFind()
+    abilities = {}
+    const bar = /** @type {FindDialog} */ (opening.mock.contexts[0])
+    opening.mockRestore()
     const term = /** @type {HTMLInputElement} */ (document.querySelector('.editor-find__input'))
     term.value = 'transaction'
     const other = w.openTab('doc-b', 'note')
@@ -2178,7 +2197,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     vi.spyOn(w, 'open').mockResolvedValue(undefined)
     // A reload of the container in front, between the click and the open it causes, is not that open.
     const otherMount = hostMount('doc-b', 'note')
-    vi.spyOn(otherMount, 'load').mockResolvedValue(/** @type {any} */ ({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, version: 0, presenting: false }))
+    vi.spyOn(otherMount, 'load').mockResolvedValue(/** @type {any} */ ({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, presenting: false }))
     other.attachMount(otherMount)
     other.attachEditor(new FakeSurfaceNoteEditor('doc-b', { provider: fakeProvider({ getAbilities: () => ({ find: true }) }) }))
     await w.openSought('doc-b', 'ledger')
@@ -2457,7 +2476,7 @@ describe('SieveWorkspace — what a job changed and what inspection found reach 
     w.bootEditorLifecycle()
     const tab = w.activateDocument('doc-a', {})
     services.editor.Load.mockResolvedValueOnce(content('doc-a', { blocks: [{ id: 'p1', kind: 'prose', attrs: { content: 'teh cat' } }] }))
-    await w.documentService.load('doc-a')
+    await tab.mount.load()
     /** @type {any[]} */ const cues = []
     /** @type {any[]} */ const marks = []
     tab.mount.provider.subscribe({ onChanged: (c) => cues.push(c), onMarksChanged: (f, id, m) => marks.push([f, id, m.map((x) => x.quote)]) })
@@ -2533,22 +2552,22 @@ describe('SieveWorkspace — a whole container changed from outside the page', (
     expect(tab.mount.provider.getOrder()).toEqual(loads ? ['p2'] : ['p1'])
   })
 
-  it('a restore is Go\'s restored content loaded into the model, and the lens showing it loads again', async () => {
+  it('a restore is Go\'s restored content loaded into the model, once, as the load the lens showing it repaints from', async () => {
     const { services, w, tab } = await mounted({})
-    const reload = vi.spyOn(tab.editor, 'reload').mockResolvedValue(undefined)
+    const reload = vi.spyOn(tab.editor, 'reload')
     await w.restore('doc-a', 3)
     expect(services.editor.Restore).toHaveBeenCalledWith('doc-a', 3)
+    expect(services.editor.Load).not.toHaveBeenCalled()
     expect(tab.mount.provider.getOrder()).toEqual(['p2'])
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('a restore Go refuses rejects, leaving the model and the lens as they were', async () => {
+  it('a restore Go refuses rejects, leaving the model as it was', async () => {
     const { services, w, tab } = await mounted({})
-    const reload = vi.spyOn(tab.editor, 'reload').mockResolvedValue(undefined)
     services.editor.Restore.mockRejectedValueOnce(new Error('no such version'))
     await expect(w.restore('doc-a', 99)).rejects.toThrow('no such version')
+    expect(services.editor.Load).not.toHaveBeenCalled()
     expect(tab.mount.provider.getOrder()).toEqual(['p1'])
-    expect(reload).not.toHaveBeenCalled()
   })
 })
 
@@ -2655,16 +2674,19 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
 
   describe('a deletion that took the active tab', () => {
     let prevHtmx
+    let prevFetch
     beforeEach(() => {
       prevHtmx = window.htmx
+      prevFetch = global.fetch
+      global.fetch = /** @type {any} */ (() => Promise.resolve({ ok: true, text: () => Promise.resolve('') }))
       window.htmx = /** @type {any} */ ({
-        ajax: () => {
+        swap: (/** @type {string} */ _target, /** @type {string} */ _html, /** @type {any} */ _spec, /** @type {any} */ options) => {
           document.body.innerHTML = '<div id="tabs-area"><div data-tab-id="doc-next" data-tab-active="true"></div></div>'
-          return Promise.resolve()
+          options.afterSettleCallback()
         },
       })
     })
-    afterEach(() => { window.htmx = prevHtmx; document.body.innerHTML = '' })
+    afterEach(() => { window.htmx = prevHtmx; global.fetch = prevFetch; document.body.innerHTML = '' })
 
     it.each([
       ['nothing else has become active', false, ['doc-next']],
@@ -2792,78 +2814,6 @@ describe('a WHOLE-CONTENT lens (the prompt pseudo-document)', () => {
     expect(() => ed.setRawContent('# x')).not.toThrow()
     expect(() => ed.createBlock('code', {})).not.toThrow()
     await expect(ed.flushSave()).resolves.toBeUndefined()
-  })
-})
-
-describe('saveAndSettle — the wait for the save to LAND', () => {
-  /** Live `sieve:container-updated` listeners, so a wait that leaks one is visible. */
-  let live
-  beforeEach(() => {
-    live = new Set()
-    const add = document.addEventListener.bind(document)
-    const remove = document.removeEventListener.bind(document)
-    vi.spyOn(document, 'addEventListener').mockImplementation((t, f, o) => {
-      if (t === 'sieve:container-updated') live.add(f)
-      return add(t, f, o)
-    })
-    vi.spyOn(document, 'removeEventListener').mockImplementation((t, f, o) => {
-      if (t === 'sieve:container-updated') live.delete(f)
-      return remove(t, f, o)
-    })
-  })
-  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
-
-  /** The wire says container uuid is stored at version, and why it says so. */
-  const fire = (uuid, version, change = 'state', edited = false) =>
-    document.dispatchEvent(new CustomEvent('sieve:container-updated', {
-      detail: { uuid, kind: 'note', name: '', meta: { version: String(version) }, change, edited },
-    }))
-
-  it('settles on a NEWER version of its own uuid — not another uuid, not a version it already knew', async () => {
-    const ed = makeNote('settle-newer')
-    ed.seedVersion(4)
-    const waiting = live.size
-
-    let settled = false
-    const landed = ed.saveAndSettle(60000).then(() => { settled = true })
-    expect(live.size).toBe(waiting + 1)
-
-    fire('someone-else', 99)                 // another document's save is not this one's
-    fire('settle-newer', 4, 'content', true) // its own edit reaching the server is no save
-    fire('settle-newer', 4, 'meta', true)    // nor a rename while a save is still owed
-    fire('settle-newer', 3, 'state', true)   // nor a write the document changed under
-    fire('settle-newer', 4, 'meta', false)   // nor word that nothing is owed: a save now being written reads so
-    await Promise.resolve()
-    expect(settled).toBe(false)
-
-    fire('settle-newer', 5)
-    await landed
-    expect(live.size).toBe(waiting) // and the wait took its listener with it
-  })
-
-  it('settles at graceMs when no fact arrives, and leaves no listener behind', async () => {
-    vi.useFakeTimers()
-    const ed = makeNote('settle-grace')
-    ed.seedVersion(1)
-    const waiting = live.size
-
-    const landed = ed.saveAndSettle(3000)
-    expect(live.size).toBe(waiting + 1)
-    await vi.advanceTimersByTimeAsync(3000)
-    await landed
-    expect(live.size).toBe(waiting)
-  })
-
-  it('registers its listener BEFORE it asks, so a save that lands in the same tick settles it', async () => {
-    vi.useFakeTimers()
-    const ed = makeNote('settle-loopback')
-    ed.seedVersion(1)
-    // A loopback save fast enough to announce itself inside flushSave's own tick.
-    ed.flushSave = () => { fire('settle-loopback', 2); return Promise.resolve() }
-
-    // No timer is advanced, so only the listener can have settled this: had it
-    // been registered after the ask, the fact would have been gone by then.
-    await ed.saveAndSettle(60000)
   })
 })
 
@@ -3600,7 +3550,7 @@ describe('AbstractEditor.reload — the host loads, the lens repaints once', () 
     _createSurface(mode) { return new ReloadSurface(mode) }
   }
 
-  function reloadRig(mode, data = { body: 'fresh markdown', version: 9 }) {
+  function reloadRig(mode, data = { body: 'fresh markdown' }) {
     const provider = fakeProvider()
     const loadContainer = vi.fn(() => Promise.resolve(data))
     const ed = new ReloadEditor('u', { provider, loadContainer })
@@ -3625,13 +3575,6 @@ describe('AbstractEditor.reload — the host loads, the lens repaints once', () 
     expect(rig.ed.isSaveSuppressed()).toBe(false)
   })
 
-  it('the load\'s version becomes the editor\'s baseline', async () => {
-    const rig = reloadRig('markdown')
-    const seed = vi.spyOn(rig.ed, 'seedVersion')
-    await rig.ed.reload()
-    expect(seed).toHaveBeenCalledWith(9)
-  })
-
   it('saves are suppressed mid-flight, and released after', async () => {
     let release
     const provider = fakeProvider()
@@ -3639,7 +3582,7 @@ describe('AbstractEditor.reload — the host loads, the lens repaints once', () 
     ed.presentSurface('wysiwyg', document.createElement('div'), null)
     const reloading = ed.reload()
     expect(ed.isSaveSuppressed()).toBe(true)
-    release({ body: '', version: 1 })
+    release({ body: '' })
     await reloading
     expect(ed.isSaveSuppressed()).toBe(false)
   })
@@ -3653,14 +3596,12 @@ describe('AbstractEditor.reload — the host loads, the lens repaints once', () 
     expect(ed.isSaveSuppressed()).toBe(false)
   })
 
-  it('a failed load releases the suppression rather than freezing the editor', async () => {
+  it('a failed load rejects, and releases the suppression rather than freezing the editor', async () => {
     const provider = fakeProvider()
-    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     const ed = new ReloadEditor('u', { provider, loadContainer: () => Promise.reject(new Error('gone')) })
     ed.presentSurface('markdown', document.createElement('div'), 'seed')
-    await ed.reload()
+    await expect(ed.reload()).rejects.toThrow('gone')
     expect(ed.isSaveSuppressed()).toBe(false)
-    err.mockRestore()
   })
 })
 
@@ -3688,7 +3629,7 @@ describe('SieveWorkspace chrome delegation (P2.C transitional; P4.C/P4.D dissolv
     try {
       const w = newWorkspace()
       w.bootChrome()
-      const toggle = vi.spyOn(w.findDialog, 'toggle').mockImplementation(() => {})
+      const toggle = vi.spyOn(FindDialog.prototype, 'toggle').mockImplementation(() => {})
       w.toggleFind()
       expect(toggle).toHaveBeenCalledTimes(1)
       expect(warn).not.toHaveBeenCalled()
@@ -3836,8 +3777,8 @@ describe('AbstractEditor stats producer (P4.D)', () => {
 // open, newNote, newChat, reorder and close/closeAll/closeOthers make their bound
 // editor call, then fetch the tab strip (and the editor mounted for the active
 // tab) and apply it with htmx.swap, a close pruning in the afterSettleCallback;
-// loadTabs is htmx.ajax. These tests stub fetch, htmx.swap and htmx.ajax, and
-// the swap stub drives the settle so a close's prune fires.
+// loadTabs fetches and swaps the strip alone. These tests stub fetch, htmx.swap
+// and htmx.ajax, and the swap stub drives the settle so a close's prune fires.
 
 describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   let ws
@@ -3921,21 +3862,6 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     expect([openAddress.mock.calls, open.mock.calls]).toEqual([[], uuids.map((u) => [u])])
   })
 
-  it.each([
-    ['revealFile', 'RevealAsset'],
-    ['exportFile', 'ExportAsset'],
-  ])('%s hands the address to the bound desktop\'s %s and says whether it was taken', async (verb, bound) => {
-    const app = /** @type {any} */ (services.desktop)
-    await expect(ws[verb]('sieve://doc/key')).resolves.toBe(true)
-    expect(app[bound].mock.calls).toEqual([['sieve://doc/key']])
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    app[bound].mockRejectedValueOnce(new Error('refused'))
-    await expect(ws[verb]('sieve://doc/key')).resolves.toBe(false)
-    await expect(ws[verb]('')).resolves.toBe(false)
-    expect(app[bound]).toHaveBeenCalledTimes(2)
-    warn.mockRestore()
-  })
-
   // The LensHost every lens is mounted with: its desktop is the bound desktop,
   // its ask and help are the workspace's, and the settings topic going stale is
   // its look's redraw signal.
@@ -3991,40 +3917,54 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     expect([heard, look.getVersion()]).toEqual([[1], 2])
   })
 
-  it('when the window is asked to close, it acknowledges, saves, waits for the save to land and the running jobs to end, then quits', async () => {
+  it('when the window is asked to close, it acknowledges, waits for the running jobs to end, stops the workspace, then quits once it has stopped', async () => {
     vi.useFakeTimers()
     const close = () => services.events.emit('app:closing')
     const order = /** @type {string[]} */ ([])
-    const saved = deferred()
+    const stopped = deferred()
     services.desktop.ClosingAck.mockImplementation(() => { order.push('ack'); return Promise.resolve() })
     services.desktop.Quit.mockImplementation(() => { order.push('quit'); return Promise.resolve() })
-    vi.spyOn(ws, 'flushSave').mockImplementation(() => { order.push('flush'); return saved.promise.then(() => { order.push('saved') }) })
+    vi.spyOn(ws, 'stop').mockImplementation(() => { order.push('stop'); return stopped.promise.then(() => { order.push('stopped') }) })
     ws.bootEditorLifecycle()
     const jobs = (/** @type {any[]} */ active) => document.dispatchEvent(new CustomEvent('sieve:jobs-changed', { detail: { active, queued: [] } }))
+    jobs([{ jobId: 'j1' }])
     close()
     await vi.advanceTimersByTimeAsync(2000)
-    expect(order).toEqual(['ack', 'flush'])
-    jobs([{ jobId: 'j1' }])
-    saved.resolve()
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(order).toEqual(['ack', 'flush', 'saved'])
+    expect(order).toEqual(['ack'])
     jobs([])
     await vi.advanceTimersByTimeAsync(RunningJobs.POLL_MS)
-    expect(order).toEqual(['ack', 'flush', 'saved', 'quit'])
+    expect(order).toEqual(['ack', 'stop'])
+    stopped.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(order).toEqual(['ack', 'stop', 'stopped', 'quit'])
     vi.useRealTimers()
   })
 
   it.each([
-    ['the container it names', 'doc-2', [['metadata', 'doc-2']]],
-    ['the active tab\'s, when it names none', undefined, [['metadata', 'doc-1']]],
-  ])('fileContainer files %s once the save has landed', async (_name, uuid, filed) => {
+    ['the container it names', 'doc-2', 'doc-2'],
+    ['the active tab\'s, when it names none', undefined, 'doc-1'],
+  ])('fileContainer files %s once its save has been written', async (_name, uuid, filed) => {
+    ws.openTab('doc-2')
     ws.openTab('doc-1')
     const order = /** @type {string[]} */ ([])
-    vi.spyOn(ws, 'saveAndSettle').mockImplementation(() => { order.push('settled'); return Promise.resolve() })
+    const written = deferred()
+    services.editor.Flush.mockImplementation((/** @type {string} */ id) => { order.push('flush ' + id); return written.promise.then(() => { order.push('written') }) })
     const dispatch = vi.spyOn(ws.commandService, 'dispatchFiling').mockImplementation(() => { order.push('filed') })
-    await ws.fileContainer('metadata', uuid)
-    expect(dispatch.mock.calls).toEqual(filed)
-    expect(order).toEqual(['settled', 'filed'])
+    const filing = ws.fileContainer('metadata', uuid)
+    await settle()
+    expect(order).toEqual(['flush ' + filed])
+    written.resolve()
+    await filing
+    expect(dispatch.mock.calls).toEqual([['metadata', filed]])
+    expect(order).toEqual(['flush ' + filed, 'written', 'filed'])
+  })
+
+  it('fileContainer files a container no tab holds without a save', async () => {
+    ws.openTab('doc-1')
+    const dispatch = vi.spyOn(ws.commandService, 'dispatchFiling').mockImplementation(() => {})
+    await ws.fileContainer('file', 'doc-9')
+    expect(services.editor.Flush).not.toHaveBeenCalled()
+    expect(dispatch.mock.calls).toEqual([['file', 'doc-9']])
   })
 
   it('fileContainer files nothing with no container named and no tab open', async () => {
@@ -4088,11 +4028,16 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     expect(swaps).toEqual([{ target: '#htmx-tabbar', content: '<div>tabbar</div>', swapSpec: { swapStyle: 'innerHTML' } }])
   })
 
-  it('loadTabs GETs /ui/views/tabs into the tabbar', () => {
-    ws.loadTabs()
-    expect(ajaxCalls).toEqual([
-      { method: 'GET', url: '/ui/views/tabs', opts: { target: '#htmx-tabbar', swap: 'innerHTML' } },
-    ])
+  it('loadTabs fetches /ui/views/tabs and swaps it into the tabbar outside htmx\'s request queue', async () => {
+    /** @type {any[]} */ const swaps = []
+    window.htmx.swap = (target, content, swapSpec, swapOptions) => {
+      swaps.push({ target, content, swapSpec })
+      swapOptions.afterSettleCallback()
+    }
+    await ws.loadTabs()
+    expect(ajaxCalls).toEqual([])
+    expect(fetchCalls.map((c) => c.url)).toEqual(['/ui/views/tabs'])
+    expect(swaps).toEqual([{ target: '#htmx-tabbar', content: '<div>tabbar</div>', swapSpec: { swapStyle: 'innerHTML' } }])
   })
 
   it('close closes the id SET through the bound editor, presents the tab it answers and prunes after the swap settles', async () => {

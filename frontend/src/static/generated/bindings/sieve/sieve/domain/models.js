@@ -438,6 +438,34 @@ export class ContainerTraits {
  */
 
 /**
+ * ExportFormat is a format a document is exported in. The zero ExportFormat
+ * is read as ExportFormatMarkdown.
+ * @readonly
+ * @enum {string}
+ */
+export const ExportFormat = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * ExportFormatMarkdown is each block's markdown representation.
+     */
+    ExportFormatMarkdown: "markdown",
+
+    /**
+     * ExportFormatConfluence is Confluence Server storage format.
+     */
+    ExportFormatConfluence: "confluence",
+
+    /**
+     * ExportFormatConfluenceCloud is Confluence Cloud storage format.
+     */
+    ExportFormatConfluenceCloud: "confluence-cloud",
+};
+
+/**
  * Feature names a producer that reads the substrate — one word per registered
  * inspector. A feature word is DATA: it selects which producer a feature
  * setting is about, and it rides the marks a producer pushed so a consumer can

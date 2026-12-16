@@ -15,6 +15,7 @@ import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.j
 import { SmartCardRenderer } from '../../../../renderers/smart-card-renderer.js'
 import { openLinkEditor } from '../../../../ui/link-edit-dialog.js'
 import { INERT_LENS_HOST } from '../../../../contract/lens-host.js'
+import { ModKey } from '../../../../renderers/mod-key.js'
 import { SieveIcons } from '../../../../base/icons.js'
 
 ;(function () {
@@ -105,7 +106,7 @@ import { SieveIcons } from '../../../../base/icons.js'
           return
         }
 
-        if (window.isMod && window.isMod(e)) SmartCardNodeView.openURL(ctx && ctx.renderOptions && ctx.renderOptions.lensHost, node.attrs.href)
+        if (ModKey.held(e)) SmartCardNodeView.openURL(ctx && ctx.renderOptions && ctx.renderOptions.lensHost, node.attrs.href)
       })
 
       return {

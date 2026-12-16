@@ -10,6 +10,7 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
+	"sieve/sieve/domain"
 )
 
 // ExportAs renders the open document in the format named, "" being markdown,
@@ -38,7 +39,7 @@ func TestEditorService_ExportAs_LeavesOutAIBlocks(t *testing.T) {
 		t.Fatalf("create the ai-block: %v", err)
 	}
 
-	for _, format := range []string{"", block.ExportFormatMarkdown, block.ExportFormatConfluence} {
+	for _, format := range []domain.ExportFormat{"", domain.ExportFormatMarkdown, domain.ExportFormatConfluence} {
 		got, err := es.ExportAs(uuid, format)
 		if err != nil {
 			t.Fatalf("ExportAs(%q): %v", format, err)
@@ -84,13 +85,13 @@ func TestEditorService_Export_ImagesLeaveAsAddresses(t *testing.T) {
 
 	for _, tc := range []struct {
 		name   string
-		format string
+		format domain.ExportFormat
 		want   []string
 	}{
-		{"markdown", block.ExportFormatMarkdown, []string{
+		{"markdown", domain.ExportFormatMarkdown, []string{
 			"see ![](sieve://" + uuid + "/inline.png)", "![A chart](sieve://" + uuid + "/chart.png)"}},
-		{"confluence", block.ExportFormatConfluence, []string{"<p>see [image: inline.png]</p>", "<p>[image: A chart]</p>"}},
-		{"confluence cloud", block.ExportFormatConfluenceCloud, []string{"<p>see [image: inline.png]</p>", "<p>[image: A chart]</p>"}},
+		{"confluence", domain.ExportFormatConfluence, []string{"<p>see [image: inline.png]</p>", "<p>[image: A chart]</p>"}},
+		{"confluence cloud", domain.ExportFormatConfluenceCloud, []string{"<p>see [image: inline.png]</p>", "<p>[image: A chart]</p>"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := es.ExportAs(uuid, tc.format)
@@ -168,11 +169,11 @@ func TestEditorService_Export_ConfluenceUATCorpus(t *testing.T) {
 	}
 
 	for _, edition := range []struct {
-		format string
+		format domain.ExportFormat
 		golden string
 	}{
-		{block.ExportFormatConfluence, "../block/testdata/confluence-uat.storage"},
-		{block.ExportFormatConfluenceCloud, "../block/testdata/confluence-uat.cloud.storage"},
+		{domain.ExportFormatConfluence, "../block/testdata/confluence-uat.storage"},
+		{domain.ExportFormatConfluenceCloud, "../block/testdata/confluence-uat.cloud.storage"},
 	} {
 		got, err := es.ExportAs(doc.UUID(), edition.format)
 		if err != nil {

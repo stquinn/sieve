@@ -15,6 +15,7 @@
 
 import { ContractViolation } from '../contract/sieve-block.js'
 import { InkProviderAdapter } from './ink-provider-adapter.js'
+import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {import('../contract/ink-container-provider.js').InkContainerProvider} InkContainerProvider */
 /** @typedef {import('../contract/ink-container-provider.js').InkPageAnswer} InkPageAnswer */
@@ -295,7 +296,7 @@ class NotebookPageLink {
   /** @returns {Promise<boolean>} */
   noteSyncing() {
     const provider = this.#answering()
-    return provider ? provider.noteSyncing() : Promise.reject(new Error('the page cannot be answered'))
+    return provider ? provider.noteSyncing() : Promise.resolve(false)
   }
 
   /** @param {string} pageId @param {string} key @param {string} drawing */
@@ -313,7 +314,7 @@ class NotebookPageLink {
 
 export class InkConnections {
   /** The kind word a notebook's follower model is opened with. */
-  static NOTEBOOK_KIND = 'digital-note'
+  static NOTEBOOK_KIND = ContainerKind.NotebookKind
 
   /** @type {import('./document-service.js').DocumentService} */ #documents
   /** @type {import('./ink-provider-adapter.js').InkServices} */ #services

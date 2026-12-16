@@ -57,6 +57,7 @@ import { BlockDropTarget } from './block-drop-target.js'
 import { ASSET_DRAG_TYPE } from '../../../contract/container-provider.js'
 import { BlockIdentity } from '../../../renderers/block-identity.js'
 import { BlockRenderer } from '../../../renderers/block-renderer.js'
+import { ModKey } from '../../../renderers/mod-key.js'
 import { SieveIcons } from '../../../base/icons.js'
 
 const FORMATTING_GROUPS = Object.freeze([
@@ -653,7 +654,7 @@ export class WysiwygSurface extends AbstractSurface {
             event.preventDefault()
             return true
           }
-          if (event.key === 's' && window.isMod(event)) {
+          if (event.key === 's' && ModKey.held(event)) {
             event.preventDefault()
             self.#host.flushSave()
             return true

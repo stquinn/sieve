@@ -454,7 +454,7 @@ export class MarkdownSurface extends AbstractSurface {
       this.#host.setRawContent(this.#body)
       return
     }
-    if (departed) this.#host.reload()
+    if (departed) this.#host.reload().catch((err) => console.error('[editor] reload failed', err))
   }
 
   /** Paints the whole container. A whole-content lens has no block-by-block

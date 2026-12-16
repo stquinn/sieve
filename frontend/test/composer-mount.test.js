@@ -257,7 +257,6 @@ describe('ComposerMount — a quote put into the draft', () => {
   })
 
   it('a draft holding only a quote is not empty: Up is the caret\'s in it', () => {
-    window.isMod = (e) => !!(e.ctrlKey || e.metaKey)
     const mount = drafted(null)
     mount.recallFrom(() => [[{ kind: 'prose', attrs: { content: 'asked' } }]])
     mount.insert(quote('q'))
@@ -286,7 +285,6 @@ describe('ComposerMount — the draft lifetime', () => {
 // keeps nothing of what was sent.
 describe('ComposerMount — drafts by place, and Up recalling what was asked', () => {
   beforeEach(() => {
-    window.isMod = (e) => !!(e.ctrlKey || e.metaKey)
     vi.spyOn(ComposerEditor.prototype, 'presentSurface').mockImplementation(() => /** @type {any} */ (null))
   })
   afterEach(() => { vi.restoreAllMocks() })
@@ -474,7 +472,6 @@ describe('ComposerMount.blocksOf — a question written back as a draft', () => 
   })
 
   it('a recalled question with a quote and an attachment is presented with both', () => {
-    window.isMod = (e) => !!(e.ctrlKey || e.metaKey)
     const present = vi.spyOn(ComposerEditor.prototype, 'presentSurface').mockImplementation(() => /** @type {any} */ (null))
     try {
       const mount = new ComposerMount(document.createElement('div'))
@@ -499,12 +496,7 @@ describe('ComposerMount.blocksOf — a question written back as a draft', () => 
 // claiming nothing at all is as load-bearing as the composer claiming
 // Mod+Enter, because it is what proves the note's Enter behaviour untouched by
 // this issue.
-//
-// `window.isMod` is an index.html global in the app (Mac → metaKey, else →
-// ctrlKey); provide it here as `surfaces.test.js` does for the same reason.
 describe('the composer mount claims Mod+Enter, and only Mod+Enter', () => {
-  beforeEach(() => { window.isMod = (e) => !!(e.ctrlKey || e.metaKey) })
-
   /** @param {object} [options] */
   function composer(options = {}) {
     const editor = new ComposerEditor(Ident.mint(),
@@ -521,19 +513,11 @@ describe('the composer mount claims Mod+Enter, and only Mod+Enter', () => {
     expect(finished).toHaveBeenCalledTimes(1)
   })
 
-  it('claims Cmd+Enter and reports the message finished', () => {
+  it('claims Mod+Enter (Ctrl off a Mac) and reports the message finished, once per keydown', () => {
     const editor = composer()
     const finished = vi.fn()
     editor.onSubmit(finished)
-    expect(editor.claimKey(A_KEY('Enter', { metaKey: true }))).toBe(true)
-    expect(finished).toHaveBeenCalledTimes(1)
-  })
-
-  it('claims Mod+Enter exactly once per keydown — submit fires exactly once', () => {
-    const editor = composer()
-    const finished = vi.fn()
-    editor.onSubmit(finished)
-    editor.claimKey(A_KEY('Enter', { metaKey: true }))
+    expect(editor.claimKey(A_KEY('Enter', { ctrlKey: true }))).toBe(true)
     expect(finished).toHaveBeenCalledTimes(1)
   })
 

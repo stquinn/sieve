@@ -22,19 +22,20 @@ import { DigitalNoteLens } from '../lens/ink/digital-note-lens.js'
 import { LiveInkLens } from '../lens/ink/live-ink-lens.js'
 import { ChatLens } from '../lens/chat/chat-lens.js'
 import { SurfaceIntent } from '../lens/abstract-surface.js'
-/** @typedef {import('../container/spell-control.js').SpellControl} SpellControl */
 import { CommandService } from './command-service.js'
 import { MentionService } from './mention-service.js'
 import { DraftPaste } from './draft-paste.js'
 import { InvalidationService } from './invalidation-service.js'
 import { ContainerChange, SessionPart } from './service-context.js'
 import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.js'
+/** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').ExportFormat} ExportFormat */
 import { InkPageDrawer } from './ink-page-drawer.js'
 import { CommandBadges } from './command-badges.js'
 import { AskPanel } from './ask-panel.js'
 import { MacroCatalog } from './macro-catalog.js'
 import { CodeFormattingService } from '../renderers/code-formatting-service.js'
 import { PrettierFormatter } from '../renderers/prettier-formatter.js'
+import { ModKey } from '../renderers/mod-key.js'
 import { FindDialog } from './find-dialog.js'
 import { StatusBar } from './status-bar.js'
 import { SaveStates } from './save-states.js'
@@ -60,12 +61,12 @@ export class SieveWorkspace {
   /** How each container kind is mounted: one line per kind with a lens of its
    *  own, and every other block kind read-only in the fallback lens. */
   static #LENSES = new LensTable(Object.freeze({
-    note: DOCUMENT_MOUNTING,
-    buffer: DOCUMENT_MOUNTING,
-    prompt: Object.freeze({ lens: PromptEditor, provider: PromptAdapter, container: false, document: false }),
-    'digital-note': Object.freeze({ lens: DigitalNoteLens, provider: InkProviderAdapter, container: true, document: false }),
+    [ContainerKind.KindNote]: DOCUMENT_MOUNTING,
+    [ContainerKind.KindBuffer]: DOCUMENT_MOUNTING,
+    [ContainerKind.TabKindPrompt]: Object.freeze({ lens: PromptEditor, provider: PromptAdapter, container: false, document: false }),
+    [ContainerKind.NotebookKind]: Object.freeze({ lens: DigitalNoteLens, provider: InkProviderAdapter, container: true, document: false }),
     'ink-live': Object.freeze({ lens: LiveInkLens, provider: InkProviderAdapter, container: true, document: false }),
-    chat: Object.freeze({ lens: ChatLens, provider: ChatProviderAdapter, container: true, document: false, pinsAskPanel: true }),
+    [ContainerKind.ChatKind]: Object.freeze({ lens: ChatLens, provider: ChatProviderAdapter, container: true, document: false, pinsAskPanel: true }),
   }), Object.freeze({ lens: BlockLens, provider: ProviderAdapter, container: true, document: false }))
 
   /** @type {Map<string, SieveTab>} uuid → Tab */
@@ -202,16 +203,8 @@ export class SieveWorkspace {
     }
   }
 
-  get documentService() { return this.#documentService }
-
   /** @returns {import('./service-context.js').DesktopBindings} the bound desktop, for the page's scripts that are not modules */
   get desktop() { return this.#services.desktop }
-
-  /** @returns {import('./service-context.js').EditorBindings} the bound editor, for the page's scripts that are not modules */
-  get editor() { return this.#services.editor }
-
-  /** @returns {import('./service-context.js').PromptsBindings} the bound prompts, for the page's scripts that are not modules */
-  get prompts() { return this.#services.prompts }
 
   /** @returns {import('./service-context.js').SessionBindings} the bound session, for the page's scripts that are not modules */
   get session() { return this.#services.session }
@@ -224,16 +217,9 @@ export class SieveWorkspace {
 
   get commandService() { return this.#commandService }
 
-  get mentionService() { return this.#mentionService }
-
   get draftPaste() { return this.#draftPaste }
 
-  get codeFormattingService() { return this.#codeFormattingService }
-
   get macroCatalog() { return this.#macroCatalog }
-
-  /** @returns {SpellControl} whether spelling is checked, and its verbs */
-  get spell() { return this.#documentService.spelling }
 
   /** @returns {WorkspaceLensHost} the LensHost every lens this workspace mounts is handed */
   get lensHost() { return this.#lensHost }
@@ -360,39 +346,6 @@ export class SieveWorkspace {
     return true
   }
 
-  /**
-   * Reveals the file an asset holds at a Sieve address in the desktop's file
-   * manager.
-   * @param {string} uri
-   * @returns {Promise<boolean>}
-   */
-  async revealFile(uri) {
-    if (!uri) return false
-    try {
-      await this.#services.desktop.RevealAsset(uri)
-      return true
-    } catch (err) {
-      console.warn('[workspace] file reveals nothing:', uri, err)
-      return false
-    }
-  }
-
-  /**
-   * Exports the file an asset holds at a Sieve address via the desktop save dialog.
-   * @param {string} uri
-   * @returns {Promise<boolean>}
-   */
-  async exportFile(uri) {
-    if (!uri) return false
-    try {
-      await this.#services.desktop.ExportAsset(uri)
-      return true
-    } catch (err) {
-      console.warn('[workspace] file exports nothing:', uri, err)
-      return false
-    }
-  }
-
   /** Makes a buffer and opens it in a tab. @returns {Promise<any>} */
   newNote() {
     return this.#services.editor.NewContainer(ContainerKind.KindBuffer)
@@ -425,13 +378,15 @@ export class SieveWorkspace {
   /**
    * Makes the stored version `version` of document `uuid` its content again.
    * What Go restored resets the container's model as a load, and the lens
-   * showing it, when one does, loads it again as a whole: a restore is a load,
-   * never a change, so it wipes the lens's undo history. Rejects when Go refuses.
+   * showing it, when one does, is painted again as a whole from it: a restore
+   * is a load, never a change, so it wipes the lens's undo history. Rejects
+   * when Go refuses.
    * @param {string} uuid @param {number} version @returns {Promise<void>}
    */
   async restore(uuid, version) {
-    await this.#documentService.restore(uuid, version)
-    await this.getTab(uuid)?.editor?.reload()
+    const restoring = () => this.#documentService.restore(uuid, version)
+    const editor = this.getTab(uuid)?.editor
+    await (editor ? editor.reload(restoring) : restoring())
   }
 
   /** @returns {Promise<any>|void} */
@@ -551,10 +506,9 @@ export class SieveWorkspace {
    *  lands, unless a tab has become active meanwhile.
    *  @returns {Promise<any>} */
   loadTabs() {
-    return Promise.resolve(this.#ajax('GET', '/ui/views/tabs')).then((result) => {
-      this.#reopenActive()
-      return result
-    })
+    if (!window.htmx) return Promise.resolve()
+    return this.#swapStrip(this.#fetchText('/ui/views/tabs'))
+      .then(() => this.#reopenActive(), (err) => console.warn('[workspace] the tab strip was not loaded', err))
   }
 
   #reopenActive() {
@@ -564,20 +518,6 @@ export class SieveWorkspace {
     const active = /** @type {HTMLElement|null} */ (document.querySelector('#tabs-area [data-tab-active]'))
     const uuid = active ? active.dataset.tabId : ''
     if (uuid) this.open(uuid)
-  }
-
-  /**
-   * Shared htmx.ajax over the tabbar mount. Always resolves to a promise, so
-   * `.then` prunes are safe even without htmx present.
-   * @param {'GET'|'POST'} method
-   * @param {string} url
-   * @param {object} [extraOpts] — merged into the swap options
-   * @returns {Promise<any>}
-   */
-  #ajax(method, url, extraOpts) {
-    if (!window.htmx) return Promise.resolve()
-    const opts = Object.assign({ target: '#htmx-tabbar', swap: 'innerHTML' }, extraOpts)
-    return window.htmx.ajax(method, url, opts)
   }
 
   /**
@@ -775,9 +715,6 @@ export class SieveWorkspace {
 
         const ed = this.activeEditor
         if (!ed) return
-        // The editor's saved-fact baseline is the version this load served, and a
-        // save can land the moment it mounts.
-        ed.seedVersion(data.version)
         // The MODE is the host's to choose and the seed is the lens's to fetch:
         // this load answer says which shape the reader left the container in, and
         // nothing here hands over content. presentMode unmounts any previous
@@ -889,62 +826,60 @@ export class SieveWorkspace {
 
   /**
    * Ends the app as its window closes: the desktop is told first that this page
-   * owns the shutdown, the active editor's edits are saved, the AI jobs running
-   * now are waited for, and then the desktop is asked to quit.
+   * owns the shutdown, the AI jobs running now are waited for, the workspace
+   * stops (its edits saved), and then the desktop is asked to quit.
    * @returns {Promise<void>}
    */
   async #close() {
     this.#services.desktop.ClosingAck().catch((err) => console.warn('[workspace] the desktop was not told the page owns the shutdown', err))
-    await this.flushSave()
     await new RunningJobs(document, this.jobs).ended('Closing...', 'Waiting for AI background tasks to finish')
+    await this.stop()
     this.#services.desktop.Quit().catch((err) => console.warn('[workspace] the desktop did not quit', err))
   }
 
   /**
    * Files container `uuid`, the active tab's when none is given, by `verb` once
-   * the active editor's save has LANDED: filing reads what is on disk, and the
-   * verb's call is not ordered with the save's.
+   * its save has been written (flushSave): filing reads what is on disk, and
+   * the verb's call is not ordered with the save's.
    * Nothing is filed when there is no container.
    * @param {'file'|'metadata'|'keep-and-file'} verb @param {string} [uuid]
    * @returns {Promise<void>}
    */
   fileContainer(verb, uuid) {
-    return this.saveAndSettle().then(() => {
-      const id = uuid || this.#activeTab?.uuid
-      if (id) this.#commandService.dispatchFiling(verb, id)
-    })
+    const id = uuid || this.#activeTab?.uuid
+    if (!id) return Promise.resolve()
+    return this.flushSave(id).then(() => { this.#commandService.dispatchFiling(verb, id) })
   }
 
   /**
-   * Saves the active editor's edits. For a container the editor holds, the
-   * editor hands over the edits it holds (flushEdits) and one bound Flush is
-   * queued behind the calls carrying them, both before this returns, and this
-   * resolves once Go has written it. Any other editor saves itself (its
-   * flushSave), and this resolves once it has. Never rejects.
+   * Saves container `uuid`, the active editor's when none is given; a container
+   * no tab holds has nothing unsaved, and resolves at once. When the
+   * active editor shows it, the editor first hands over the edits it holds
+   * (flushEdits); one bound Flush is queued behind the calls carrying them,
+   * both before this returns, and this resolves once Go has written it. An
+   * active editor showing no container saves itself (its flushSave), and this
+   * resolves once it has. Never rejects.
+   * @param {string} [uuid]
    * @returns {Promise<void>}
    */
-  flushSave() {
+  flushSave(uuid = this.activeEditor?.uuid) {
+    const tab = uuid ? this.getTab(uuid) : null
+    if (!tab) return Promise.resolve()
     const ed = this.activeEditor
-    if (!ed) return Promise.resolve()
-    const uuid = ed.uuid
-    const tab = this.getTab(uuid)
-    if (!tab || !SieveWorkspace.#LENSES.lookup(tab.kind).container) {
-      return Promise.resolve(ed.flushSave()).then(() => undefined)
+    if (ed && ed.uuid === uuid) {
+      if (!SieveWorkspace.#LENSES.lookup(tab.kind).container) {
+        return Promise.resolve(ed.flushSave()).then(() => undefined)
+      }
+      ed.flushEdits()
     }
-    ed.flushEdits()
     return this.#documentService.call(uuid, () => this.#services.editor.Flush(uuid))
       .then(() => undefined, (err) => console.warn('[workspace] the save did not land', uuid, err))
   }
 
-  /** Saves and resolves once the save has LANDED — for a caller whose next step
-   *  reads the document from disk over another wire. @returns {Promise<void>} */
-  saveAndSettle() {
-    return this.activeEditor ? this.activeEditor.saveAndSettle() : Promise.resolve()
-  }
-
   /**
    * Stops everything this workspace calls Go for on its own, as a library
-   * switch requires before it asks Go: the active editor's edits are saved
+   * switch and the window closing require before they ask Go to end what it
+   * serves: the active editor's edits are saved
    * (flushSave), then every tab's editor and mount go, with their debounces and
    * the ink they follow, and so do the focus dwell, the scroll-position save,
    * the page drawings the app asks for and the active-tab declarations not yet
@@ -960,6 +895,7 @@ export class SieveWorkspace {
     this.#dwell?.stop()
     if (this.#scrollPersistTimer) { clearTimeout(this.#scrollPersistTimer); this.#scrollPersistTimer = null }
     for (const tab of this.#tabs.values()) this.#unmount(tab)
+    this.#toolbar.show(null)
     this.#currentUuid = ''
     this.#inkConnections.stop()
     this.#inkPageDrawer.stop()
@@ -1039,7 +975,7 @@ export class SieveWorkspace {
 
     // Capture phase is load-bearing: it must win before link handlers.
     document.addEventListener('click', (e) => {
-      if (window.isMod(e)) {
+      if (ModKey.held(e)) {
         const a = e.target.closest ? e.target.closest('a') : null
         if (a && a.href && a.href.match(/^https?:\/\//)) {
           e.preventDefault()
@@ -1103,7 +1039,7 @@ export class SieveWorkspace {
    * The menu that asks for it is native, so the copy goes through the desktop
    * app's clipboard (the bound desktop's CopyText). A tab whose kind is mounted as no
    * document has nothing to export, and nothing is asked or shown.
-   * @param {'markdown'|'confluence'|'confluence-cloud'} format the export format word Go renders
+   * @param {ExportFormat} format the export format Go renders
    * @returns {Promise<void>}
    */
   copyDocumentAs(format) {
@@ -1288,12 +1224,12 @@ export class SieveWorkspace {
   /** Constructs the Workspace-owned chrome children, once at module load. Each
    *  null-guards its structural DOM, so a headless import leaves writes no-ops. */
   bootChrome() {
-    if (!this.#commandBadges) this.#commandBadges = new CommandBadges(null, (docUuid, element, holderId) => this.#addToDocument(docUuid, element, holderId))
+    if (!this.#commandBadges) this.#commandBadges = new CommandBadges(null, (docUuid, element, holderId) => this.#addToDocument(docUuid, element, holderId), this.#lensHost)
     if (!this.#askPanel) this.#askPanel = new AskPanel(this, this.#commandService, this.#commandBadges, this.#mentionService)
     if (!this.#findDialog) this.#findDialog = new FindDialog(this)
     if (!this.#statusBar) this.#statusBar = new StatusBar(this, this.#saveStates)
     if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
-    if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this).attach()
+    if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this, this.#lensHost.desktop).attach()
     if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.editor, this).attach()
     if (this.#contextMenu && !this.#contextMenuAttached) {
       this.#contextMenuAttached = true
@@ -1344,9 +1280,6 @@ export class SieveWorkspace {
       .catch((err) => console.warn('[workspace] the page settings were not read', err))
   }
 
-  /** @returns {CommandBadges|null} */
-  get commandBadges() { return this.#commandBadges }
-
   /**
    * Places a copy of a block of a popup answer in the document docUuid, when
    * that document is the active editor that can hold blocks.
@@ -1362,9 +1295,6 @@ export class SieveWorkspace {
 
   /** @returns {AskPanel|null} the permanent Ask-panel child */
   get askPanel() { return this.#askPanel }
-
-  /** @returns {FindDialog|null} the find-and-replace bar child */
-  get findDialog() { return this.#findDialog }
 
   /**
    * Boots the tab strip and subscribes to the refresh signals every other panel

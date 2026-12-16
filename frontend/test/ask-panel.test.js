@@ -1498,7 +1498,6 @@ describe('AskPanel — Up recalls what the current editor says was asked of it (
   const X = '0198c1a0-0000-7000-8000-0000000000e1'
 
   beforeEach(() => {
-    window.isMod = (e) => !!(e.ctrlKey || e.metaKey)
     vi.spyOn(ComposerEditor.prototype, 'presentSurface').mockImplementation(() => /** @type {any} */ (null))
   })
   afterEach(() => { vi.restoreAllMocks() })

@@ -27,6 +27,7 @@ import { ProseMirrorEditor } from '../prosemirror-editor.js'
 import { EditorMode } from '../editor-mode.js'
 import { WysiwygSurface } from '../surfaces/wysiwyg-surface.js'
 import { LensCapability } from '../../../contract/lens-capabilities.js'
+import { ModKey } from '../../../renderers/mod-key.js'
 
 /** The one surface a draft has. */
 const COMPOSER_MODES = Object.freeze([EditorMode.WYSIWYG])
@@ -133,7 +134,7 @@ export class ComposerEditor extends ProseMirrorEditor {
    * @returns {boolean}
    */
   claimKey(event) {
-    if (event.key === 'Enter' && window.isMod(event)) {
+    if (event.key === 'Enter' && ModKey.held(event)) {
       this.#notifySubmit()
       return true
     }

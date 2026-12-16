@@ -97,10 +97,6 @@ type EditorPort interface {
 	// anchor the block no longer holds is answered refused as
 	// domain.RefusalStale, changing nothing.
 	ReplaceText(uuid string, edit domain.TextEdit) (editor.TextReplaced, error)
-	// ReplaceTextBatch applies edits to block blockID at once and returns the
-	// block corrected. An anchor the block no longer holds is answered refused
-	// as domain.RefusalStale, changing nothing.
-	ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (editor.TextReplaced, error)
 	// UpdateMarkdown stores markdown as the whole content of document uuid
 	// shown as markdown.
 	UpdateMarkdown(uuid, markdown string) error
@@ -112,7 +108,7 @@ type EditorPort interface {
 	EnterWysiwyg(uuid string) (editor.Content, error)
 	// ExportAs renders document uuid in format ("" is markdown), its
 	// ai-blocks left out.
-	ExportAs(uuid, format string) (string, error)
+	ExportAs(uuid string, format domain.ExportFormat) (string, error)
 	// Focus records that the person is dwelling on container uuid.
 	Focus(uuid string)
 	// SetPresenting records whether container uuid's tab is in Presentation

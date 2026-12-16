@@ -13,10 +13,10 @@ import { MenuVerb, Topic } from './service-context.js'
  * What the host asks of the workspace.
  * @typedef {object} LensHostWorkspace
  * @property {(address: string, seek?: string) => Promise<boolean>} openAddress
- * @property {(address: string) => Promise<boolean>} revealFile
- * @property {(address: string) => Promise<boolean>} exportFile
  * @property {{open: () => unknown}|null} askPanel
  */
+
+/** @typedef {Pick<import('./service-context.js').DesktopBindings, 'PickFile'|'RevealAsset'|'ExportAsset'>} LensHostDesktop */
 
 /**
  * The workspace's look, which changes when a setting does (the theme is one).
@@ -58,7 +58,7 @@ class WorkspaceLook {
 /** @implements {import('../contract/lens-host.js').LensHost} */
 export class WorkspaceLensHost {
   /** @type {LensHostWorkspace} */ #workspace
-  /** @type {Pick<import('./service-context.js').DesktopBindings, 'PickFile'>} */ #desktop
+  /** @type {LensHostDesktop} */ #desktop
   /** @type {Readonly<import('../contract/lens-host.js').DesktopService>} */ #desktopService
   /** @type {WorkspaceLook} */ #look
   /** @type {Readonly<import('../contract/lens-host.js').AskService>} */ #ask
@@ -66,7 +66,7 @@ export class WorkspaceLensHost {
 
   /**
    * @param {LensHostWorkspace} workspace
-   * @param {Pick<import('./service-context.js').DesktopBindings, 'PickFile'>} desktop the bound desktop
+   * @param {LensHostDesktop} desktop the bound desktop
    * @param {EventTarget|null} invalidations where the invalidation of a topic is
    *   published (InvalidationService); none means the look never changes
    */
@@ -75,8 +75,12 @@ export class WorkspaceLensHost {
     this.#desktop = desktop
     this.#desktopService = Object.freeze({
       open: (/** @type {string} */ address, /** @type {string|undefined} */ seek) => { if (address) this.#workspace.openAddress(address, seek) },
-      reveal: (/** @type {string} */ address) => { this.#workspace.revealFile(address) },
-      export: (/** @type {string} */ address) => { this.#workspace.exportFile(address) },
+      reveal: (/** @type {string} */ address) => {
+        if (address) this.#desktop.RevealAsset(address).catch((err) => console.warn('[lens-host] the file reveals nothing:', address, err))
+      },
+      export: (/** @type {string} */ address) => {
+        if (address) this.#desktop.ExportAsset(address).catch((err) => console.warn('[lens-host] the file exports nothing:', address, err))
+      },
       pickFile: () => this.#pickFile(),
     })
     this.#look = new WorkspaceLook(invalidations)

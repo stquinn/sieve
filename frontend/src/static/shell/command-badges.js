@@ -36,16 +36,20 @@ export class CommandBadges {
   /** @type {HTMLElement|null} */ #slot
   /** @type {Map<string, BadgeEntry>} */ #entries = new Map()
   /** @type {AddToDocument|null} */ #addToDocument
+  /** @type {import('../contract/lens-host.js').LensHost|undefined} */ #lensHost
 
   /**
    * @param {HTMLElement|null} [slot] the .status-bar__command-badges element
    * @param {AddToDocument} [addToDocument] places a copy of an answer block in a
    *   document; absent, a popup's blocks offer no Add to Document
+   * @param {import('../contract/lens-host.js').LensHost} [lensHost] where what a
+   *   popup's block asks to open goes
    */
-  constructor(slot, addToDocument) {
+  constructor(slot, addToDocument, lensHost) {
     rendererStyles.register(CommandBadges)
     this.#slot = slot || (typeof document !== 'undefined' ? document.querySelector('.status-bar__command-badges') : null)
     this.#addToDocument = addToDocument || null
+    this.#lensHost = lensHost
   }
 
   /**
@@ -126,6 +130,7 @@ export class CommandBadges {
         anchor: entry.el,
         onDelete: () => this.#delete(entry),
         onAddToDocument: place && docUuid ? (element, holderId) => place(docUuid, element, holderId) : undefined,
+        lensHost: this.#lensHost,
       })
     }
     entry.popup.show(entry.block, entry.meta)

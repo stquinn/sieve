@@ -10,7 +10,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../src/static/container/block-provider-adapter.js'
-import { DocumentService } from '../src/static/container/document-service.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { stubDocumentService as stubDocuments, fakeServices, change } from './helpers/service-rig.js'
@@ -237,21 +236,6 @@ describe('BlockProviderAdapter', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       provider.requestReplaceText('ghost', anchor, 'the')
       expect(documents.replaceText).not.toHaveBeenCalled()
-      warn.mockRestore()
-    })
-
-    it('is SILENT on a stale anchor, and warns only on a failure', async () => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      const stale = seeded()
-      const staleDocuments = stubDocuments({ replaceText: vi.fn(() => Promise.resolve(DocumentService.TextReplaceOutcome.STALE)) })
-      new BlockProviderAdapter(stale, /** @type {any} */ (staleDocuments), /** @type {any} */ ({ editor })).requestReplaceText('p1', anchor, 'the')
-      await Promise.resolve()
-      expect(warn).not.toHaveBeenCalled()
-
-      const failed = stubDocuments({ replaceText: vi.fn(() => Promise.resolve(DocumentService.TextReplaceOutcome.ERROR)) })
-      new BlockProviderAdapter(seeded(), /** @type {any} */ (failed), /** @type {any} */ ({ editor })).requestReplaceText('p1', anchor, 'the')
-      await Promise.resolve()
-      expect(warn).toHaveBeenCalled()
       warn.mockRestore()
     })
   })

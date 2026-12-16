@@ -48,7 +48,6 @@ import { Refusal } from '../generated/bindings/sieve/sieve/domain/models.js'
  * @property {string} body  the serialized form, the markdown surface's seed
  * @property {{mode: string}} meta  the mode the container is shown in
  * @property {number} scroll  the tab's saved offset
- * @property {number} version  the baseline a later `container-updated` is newer than; 0 when unversioned
  * @property {boolean} presenting  whether the tab was left in Presentation Mode
  * @property {Readonly<ContainerTraits>} traits  what the session holding the container open declares it is
  */
@@ -205,7 +204,6 @@ export class DocumentService {
       body: content.body,
       meta: { mode: content.mode },
       scroll: content.tab.scroll || 0,
-      version: Number(content.container?.meta?.version || 0),
       presenting: !!content.tab.presenting,
       traits: Object.freeze(content.traits),
     }

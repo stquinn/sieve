@@ -6,26 +6,11 @@
 // services are fakeServices spies; nothing reaches Go.
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { documentRig, change, content } from './helpers/service-rig.js'
+import { documentRig, change, content, deferred, goError, settle } from './helpers/service-rig.js'
 import { DocumentService } from '../src/static/container/document-service.js'
 import { ContainerModelFeed } from '../src/static/container/container-model-feed.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { Refusal } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
-
-/** A promise the test settles. */
-function deferred() {
-  /** @type {(value?: any) => void} */ let resolve = () => {}
-  /** @type {(reason?: any) => void} */ let reject = () => {}
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
-}
-
-/** A failure as the Wails runtime raises one: Go's error marshalled as `cause`.
- *  @param {string} message @param {Record<string, any>} [cause] */
-const goError = (message, cause) => Object.assign(new Error(message), { cause })
-
-/** Runs queued work to quiescence. */
-const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
 
 /** The spy of one bound call. @param {{services: any}} rig @param {string} service @param {string} method
  *  @returns {import('vitest').Mock} */
@@ -55,14 +40,14 @@ describe('DocumentService.load and restore — the host facts, and the container
     ['restore', 'Restore', ['doc-1', 4], (/** @type {any} */ ds) => ds.restore('doc-1', 4)],
   ]
 
-  it.each(LOADS)('%s answers only what the HOST acts on, the version from the container\'s meta', async (_verb, method, args, ask) => {
+  it.each(LOADS)('%s answers only what the HOST acts on', async (_verb, method, args, ask) => {
     const rig = documentRig()
     rig.services.editor[method].mockResolvedValueOnce(content('doc-1', {
       body: 'B', mode: 'markdown', meta: { version: '7' }, tab: { scroll: 120, presenting: true }, blocks: SEED,
       traits: { readOnly: true, reloadOnContentChange: true },
     }))
     await expect(ask(rig.documentService)).resolves.toEqual({
-      body: 'B', meta: { mode: 'markdown' }, scroll: 120, version: 7, presenting: true,
+      body: 'B', meta: { mode: 'markdown' }, scroll: 120, presenting: true,
       traits: { holdsText: true, readOnly: true, reloadOnContentChange: true },
     })
     expect(rig.services.editor[method]).toHaveBeenCalledWith(...args)

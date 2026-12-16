@@ -405,7 +405,7 @@ type EditorService interface {
 	// out: a question asked and its answer are conversation, not the document's
 	// content. An unknown format, and a uuid no document is open under, are
 	// refused.
-	ExportAs(uuid, format string) (string, error)
+	ExportAs(uuid string, format domain.ExportFormat) (string, error)
 	// Focus records that the person is dwelling on container uuid: as the run's
 	// focused container (SetFocusedDocument), and, when it is a document, as one
 	// more focus in its own count (services.DocumentService.IncrementFocusCount).
@@ -1692,9 +1692,9 @@ func (es *editorService) updateText(updater block.TextUpdater, blk *domain.Sieve
 	return updater.UpdateText(blk, edits)
 }
 
-func (es *editorService) ExportAs(uuid, format string) (string, error) {
+func (es *editorService) ExportAs(uuid string, format domain.ExportFormat) (string, error) {
 	if format == "" {
-		format = block.ExportFormatMarkdown
+		format = domain.ExportFormatMarkdown
 	}
 	generator, ok := block.ExportGenerators{}.Lookup(format)
 	if !ok {

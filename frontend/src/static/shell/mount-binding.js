@@ -14,6 +14,7 @@
 import { ContainerModelFeed } from '../container/container-model-feed.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { DocumentService } from '../container/document-service.js'
+import { ExportFormat } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** How long a run of membership changes settles before one announcement. */
 const MEMBERSHIP_SETTLE_MS = 100
@@ -114,10 +115,10 @@ export class MountBinding {
    * The server's clean whole-container export — the "Copy as Markdown" text. Its
    * filtering (ai-blocks dropped, cards and clips reduced to links) is Go's. A
    * prompt has nothing to filter: its export is its text.
-   * @param {string} [format]
+   * @param {ExportFormat} [format]
    * @returns {Promise<string>}
    */
-  exportAs(format = 'markdown') {
+  exportAs(format = ExportFormat.ExportFormatMarkdown) {
     const uuid = this.#uuid
     return this.#container
       ? this.#documents.call(uuid, () => this.#services.editor.ExportAs(uuid, format))

@@ -1,6 +1,7 @@
 // @ts-check
 import { MenuVerb } from './service-context.js'
 import * as AppEvent from '../generated/bindings/events/index.js'
+import { ExportFormat } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /**
  * What a menu command asks of the workspace.
@@ -9,7 +10,7 @@ import * as AppEvent from '../generated/bindings/events/index.js'
  * @property {() => Promise<any>} newChat
  * @property {() => Promise<any>} flushSave
  * @property {() => (Promise<any>|void)} closeActiveTab
- * @property {(format: 'markdown'|'confluence'|'confluence-cloud') => Promise<void>} copyDocumentAs
+ * @property {(format: ExportFormat) => Promise<void>} copyDocumentAs
  * @property {() => void} toggleFind
  * @property {() => void} findNext
  * @property {() => void} findPrev
@@ -89,9 +90,9 @@ export class MenuCommands {
       case MenuVerb.MenuNewChat: return ws.newChat()
       case MenuVerb.MenuSave: return ws.flushSave()
       case MenuVerb.MenuCloseTab: return ws.closeActiveTab()
-      case MenuVerb.MenuExportMarkdown: return ws.copyDocumentAs('markdown')
-      case MenuVerb.MenuExportConfluence: return ws.copyDocumentAs('confluence')
-      case MenuVerb.MenuExportConfluenceCloud: return ws.copyDocumentAs('confluence-cloud')
+      case MenuVerb.MenuExportMarkdown: return ws.copyDocumentAs(ExportFormat.ExportFormatMarkdown)
+      case MenuVerb.MenuExportConfluence: return ws.copyDocumentAs(ExportFormat.ExportFormatConfluence)
+      case MenuVerb.MenuExportConfluenceCloud: return ws.copyDocumentAs(ExportFormat.ExportFormatConfluenceCloud)
       case MenuVerb.MenuOpenLibrary: return this.#library.open()
       case MenuVerb.MenuOpenRecent: return command.path ? this.#library.openAt(command.path) : undefined
       case MenuVerb.MenuCreateLibrary: return this.#library.create()

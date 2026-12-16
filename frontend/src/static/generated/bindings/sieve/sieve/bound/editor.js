@@ -153,7 +153,7 @@ export function EnterWysiwyg(uuid) {
  * ExportAs renders document uuid in format ("" is markdown), its
  * ai-blocks left out.
  * @param {string} uuid
- * @param {string} format
+ * @param {domain$0.ExportFormat} format
  * @returns {$CancellablePromise<string>}
  */
 export function ExportAs(uuid, format) {
@@ -368,21 +368,6 @@ export function Rename(uuid, name) {
  */
 export function ReplaceText(uuid, edit) {
     return $Call.ByID(3051853307, uuid, edit).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType13($result);
-    }));
-}
-
-/**
- * ReplaceTextBatch applies edits to block blockID at once and returns the
- * block corrected. An anchor the block no longer holds is answered refused
- * as domain.RefusalStale, changing nothing.
- * @param {string} uuid
- * @param {string} blockID
- * @param {domain$0.TextEdit[]} edits
- * @returns {$CancellablePromise<editor$0.TextReplaced>}
- */
-export function ReplaceTextBatch(uuid, blockID, edits) {
-    return $Call.ByID(1391190157, uuid, blockID, edits).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType13($result);
     }));
 }

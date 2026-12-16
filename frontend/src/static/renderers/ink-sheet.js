@@ -481,7 +481,7 @@ export class InkSheet {
       this.#showEmpty(empty)
       this.#provider.noteSyncing().then((syncing) => {
         if (syncing && load === this.#loads && this.#attached) this.#showSyncing()
-      }, (err) => console.warn('[ink] whether the note is syncing could not be asked', err))
+      })
       return
     }
     this.#loading = load

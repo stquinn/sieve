@@ -228,11 +228,6 @@
     <script src="/ui/static/ui/layout.js"></script>
 
     <script>
-    window.isMod = function(e) {
-        if (!e) return false;
-        return navigator.platform.includes('Mac') ? e.metaKey : e.ctrlKey;
-    };
-
     document.addEventListener('sieve:invalidate-settings', function() {
         var link = document.querySelector('link[href^="/ui/theme.css"]');
         if (link) link.href = '/ui/theme.css?t=' + new Date().getTime();

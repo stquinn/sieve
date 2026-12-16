@@ -195,7 +195,7 @@ describe('InkConnections', () => {
     const link = wire.port.page(wire.origin('p1'), listener())
     if (dialled) await wire.connect()
     expect([await settled(link.lost), link.pageId, wire.open, wire.loads]).toEqual([true, null, false, dialled])
-    await expect(link.noteSyncing()).rejects.toThrow()
+    await expect(link.noteSyncing()).resolves.toBe(false)
   })
 
   it('loses a page whose notebook is deleted while it is followed, and closes the connection', async () => {

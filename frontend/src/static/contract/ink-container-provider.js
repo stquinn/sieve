@@ -169,8 +169,8 @@ export const InkRefusal = Object.freeze({
  *   may answer with the drawing that renderer kept of the page in place of the
  *   page; without one it answers the page.
  * - `noteSyncing` resolves true while the note has no published log, which a
- *   lens whose note lists no page asks; it REJECTS when the host has no note to
- *   ask.
+ *   lens whose note lists no page asks; it resolves false when the host has no
+ *   note to ask or no answer, and never rejects.
  * - `keepDrawing` hands over the drawing made of a page from the answer whose
  *   key is `key`, for a later `loadPage` to answer with while the note stands as
  *   it did. Nothing answers it, and a drawing of a note that has moved on is

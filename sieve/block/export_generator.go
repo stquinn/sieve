@@ -2,13 +2,6 @@ package block
 
 import "sieve/sieve/domain"
 
-// Export format words, as Editor.ExportAs's format spells them.
-const (
-	ExportFormatMarkdown        = "markdown"
-	ExportFormatConfluence      = "confluence"
-	ExportFormatConfluenceCloud = "confluence-cloud"
-)
-
 // ExportGenerator renders one block of a document export into a target format.
 // It is handed the block and that block's MarkdownRepresentation, and returns the
 // block's text in the target format; an empty result drops the block from the
@@ -29,13 +22,13 @@ type ExportGenerators struct{}
 
 // Lookup returns a fresh generator for format, or false when no generator
 // produces that format.
-func (ExportGenerators) Lookup(format string) (ExportGenerator, bool) {
+func (ExportGenerators) Lookup(format domain.ExportFormat) (ExportGenerator, bool) {
 	switch format {
-	case ExportFormatMarkdown:
+	case domain.ExportFormatMarkdown:
 		return MarkdownGenerator{}, true
-	case ExportFormatConfluence:
+	case domain.ExportFormatConfluence:
 		return NewConfluenceGenerator(), true
-	case ExportFormatConfluenceCloud:
+	case domain.ExportFormatConfluenceCloud:
 		return NewConfluenceCloudGenerator(), true
 	}
 	return nil, false

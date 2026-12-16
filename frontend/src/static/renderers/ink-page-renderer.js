@@ -726,7 +726,7 @@ export class InkPageRenderer extends BlockRenderer {
       this.#transcriptDrawn = new DrawnBlocks()
       this.#unwatch = this.#transcriptDrawn.watch((id, drawer) => this.#relay(id, drawer))
     }
-    this.#list = new QuestionListView(this._container, { drawnBlocks: this.#transcriptDrawn })
+    this.#list = new QuestionListView(this._container, { drawnBlocks: this.#transcriptDrawn, lensHost: this._lensHost })
 
     body.append(this.#inkSlot, this.#transcriptEl)
     this.#drawImage()

@@ -307,12 +307,12 @@ func TestConfluenceGenerator_GoldenIsWellFormedXML(t *testing.T) {
 
 // The export generators are found by their format words; nothing else is.
 func TestExportGenerators_Lookup(t *testing.T) {
-	for _, format := range []string{ExportFormatMarkdown, ExportFormatConfluence, ExportFormatConfluenceCloud} {
+	for _, format := range []domain.ExportFormat{domain.ExportFormatMarkdown, domain.ExportFormatConfluence, domain.ExportFormatConfluenceCloud} {
 		if _, ok := (ExportGenerators{}).Lookup(format); !ok {
 			t.Errorf("Lookup(%q) found nothing", format)
 		}
 	}
-	for _, format := range []string{"", "html", "Markdown"} {
+	for _, format := range []domain.ExportFormat{"", "html", "Markdown"} {
 		if _, ok := (ExportGenerators{}).Lookup(format); ok {
 			t.Errorf("Lookup(%q) found a generator", format)
 		}

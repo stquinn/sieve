@@ -13,6 +13,7 @@
 // earns no hint of its own.
 
 import { esc } from '../renderers/html-escape.js'
+import { ModKey } from '../renderers/mod-key.js'
 import { LensCapability } from '../contract/lens-capabilities.js'
 
 /**
@@ -23,19 +24,9 @@ import { LensCapability } from '../contract/lens-capabilities.js'
  */
 
 export class ComposerHints {
-  /**
-   * The platform's modifier key label — matches `window.isMod`'s own
-   * detection, so the hint names the same chord the mount actually claims.
-   * @returns {string}
-   */
-  static #modKey() {
-    return typeof navigator !== 'undefined' && navigator.platform && navigator.platform.includes('Mac')
-      ? '⌘' : 'Ctrl'
-  }
-
   /** @returns {ReadonlyArray<Hint>} the composer's own claim: send */
   static #always() {
-    return Object.freeze([Object.freeze({ key: `${ComposerHints.#modKey()}+Enter`, label: 'send' })])
+    return Object.freeze([Object.freeze({ key: `${ModKey.label}+Enter`, label: 'send' })])
   }
 
   /** @type {ReadonlyArray<{requires: string, hint: Hint}>} a hint and the

@@ -14,6 +14,7 @@
 
 import { ContractViolation } from '../contract/sieve-block.js'
 import { ChangeKind } from '../generated/bindings/sieve/sieve/editor/models.js'
+import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /**
  * One child of the container, as JSON-shaped data.
@@ -117,10 +118,10 @@ export class ContainerModel {
    * @param {string} [kind]  the container's kind as a DATA word, the noun the server states ('note', 'chat', 'digital-note', or for a node served as its one block that block's kind, …);
    *   affordances read it, nothing subclasses on it
    */
-  constructor(uuid, kind = 'note') {
+  constructor(uuid, kind = ContainerKind.KindNote) {
     if (!uuid) throw new ContractViolation('ContainerModel: uuid is required')
     this.#uuid = uuid
-    this.#kind = kind || 'note'
+    this.#kind = kind || ContainerKind.KindNote
   }
 
   /** @returns {string} */

@@ -8,6 +8,7 @@
 // the rule the session applies to a tab saved without one.
 
 import { ContractViolation } from '../contract/sieve-block.js'
+import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /**
  * What one kind is mounted with.
@@ -30,7 +31,7 @@ import { ContractViolation } from '../contract/sieve-block.js'
 
 export class LensTable {
   /** The kind a mount takes when none was stated. */
-  static DOCUMENT_KIND = 'note'
+  static DOCUMENT_KIND = ContainerKind.KindNote
 
   /** @type {Readonly<Record<string, Readonly<Mounting>>>} */ #entries
   /** @type {Readonly<Mounting>} */ #fallback

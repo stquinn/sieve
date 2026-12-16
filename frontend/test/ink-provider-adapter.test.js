@@ -5,7 +5,7 @@
 // (provider-adapter.test.js).
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { documentRig } from './helpers/service-rig.js'
+import { documentRig, goError } from './helpers/service-rig.js'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { InkProviderAdapter } from '../src/static/container/ink-provider-adapter.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
@@ -14,13 +14,8 @@ import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { InkChange } from '../src/static/generated/bindings/sieve/sieve/notebook/models.js'
 import { Refusal } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 
-
 const UUID = 'note-1'
 const STROKE = { id: 's1', tool: 'pen', widthClass: 2, startMillis: 5, points: [{ x: 0.25, y: 0.5, pressure: 0.75, tMillis: 0, tiltX: 0, tiltY: 0, size: 0 }] }
-
-/** A failure as the Wails runtime raises one: Go's error marshalled as `cause`.
- *  @param {string} message @param {Record<string, any>} [cause] */
-const goError = (message, cause) => Object.assign(new Error(message), { cause })
 
 /** Go's answer to a page of a note with no published log yet: refused as syncing, no page.
  *  @param {string} pageId */

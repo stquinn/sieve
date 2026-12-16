@@ -48,7 +48,7 @@ const EVERY_CAPABILITY = Object.freeze({
  *   the mounted container's provider, pre-bound to one container by the host.
  *   REQUIRED: possession of a provider is what authorizes a lens to present a
  *   container at all.
- * @property {() => Promise<{body?: string, version?: number, scroll?: number}>} [loadContainer]
+ * @property {() => Promise<{body?: string, scroll?: number}>} [loadContainer]
  *   the HOST's loader for this container; `reload()` invokes it and repaints from
  *   the model it reseeded. Absent means this editor cannot reload.
  * @property {object|null} [mentionService]
@@ -108,7 +108,7 @@ export class AbstractEditor extends Lens {
    *  instance is the single authority on it. */
   #capabilities
 
-  /** @type {(() => Promise<{body?: string, version?: number, scroll?: number}>)|null} */
+  /** @type {(() => Promise<{body?: string, scroll?: number}>)|null} */
   #loadContainer = null
 
   /** @type {object|null} the `@` picker's peer, held for the WYSIWYG surface. */
@@ -160,11 +160,6 @@ export class AbstractEditor extends Lens {
   /** @type {(e: Event) => void} the `sieve:container-updated` subscription, kept so destroy() can drop it. */
   #onContainerUpdated
 
-  /** @type {number} the newest document version this editor has evidence of, and
-   *  the baseline saveAndSettle compares against. Only ever rises. 0 means "no
-   *  version known", which is what an unversioned container reports forever. */
-  #version = 0
-
   /**
    * @param {string}                uuid    — document uuid; the editor's fixed identity
    * @param {AbstractEditorOptions} [options]
@@ -192,12 +187,9 @@ export class AbstractEditor extends Lens {
     this.#viewState = options.viewState ?? null
     this.#capabilities = this.#deriveCapabilities()
 
-    // Subscribed before any surface mounts, so a save landing during the initial
-    // load is not missed.
     this.#onContainerUpdated = (e) => {
       const detail = /** @type {CustomEvent} */ (e).detail
       if (!detail || detail.uuid !== this.#uuid) return
-      this.#followVersion(this.#versionOf(detail))
       if (this.#handedTimer) this._setHoldsEdits(false)
     }
     document.addEventListener('sieve:container-updated', this.#onContainerUpdated)
@@ -205,8 +197,7 @@ export class AbstractEditor extends Lens {
 
   /**
    * @override — the editor's OWN uuid, fixed at construction and outliving any
-   * one mount, so saveAndSettle recognises its own facts before a surface has
-   * ever been presented.
+   * one mount.
    * @returns {string}
    */
   get uuid() { return this.#uuid }
@@ -767,26 +758,6 @@ export class AbstractEditor extends Lens {
   currentFindMark() { return this.#surface ? this.#surface.currentFindMark() : null }
 
   /**
-   * The version a `container-updated` says the container is stored at; 0 when
-   * its .meta carries none.
-   * @param {Readonly<import('../container/container-model.js').ContainerUpdate>} update
-   * @returns {number}
-   */
-  #versionOf(update) {
-    return Number(update.meta && update.meta.version) || 0
-  }
-
-  /**
-   * Adopts a version this container was heard stored at. It only ever rises:
-   * frames from two writers can arrive out of order, and adopting the lower
-   * would hand saveAndSettle a baseline older than disk.
-   * @param {number} version 0 if unversioned
-   */
-  #followVersion(version) {
-    if (version > this.#version) this.#version = version
-  }
-
-  /**
    * Hands the container the whole raw buffer this lens holds — the whole-content
    * flavour of `flush`. Deliberately NOT `setContents`: that means "re-parse
    * this", and a half-typed break-glass buffer must not be re-parsed.
@@ -1123,43 +1094,38 @@ export class AbstractEditor extends Lens {
   isSaveSuppressed() { return this.#reloadInProgress }
 
   /**
-   * Re-reads the whole container from disk and repaints, preserving the caret.
+   * Re-reads the whole container and repaints, preserving the caret.
    * ONLY for genuine LOADS — never for an ordinary change, which arrives as a cue
    * and is placed as a tracked transaction. A whole repaint is
    * `addToHistory:false` by construction and WIPES UNDO HISTORY.
    *
-   * The load itself is the HOST's; what belongs here is the pair either side of
-   * it — hold the cues while the model is mid-reset, and paint once at the end.
+   * The load itself is the HOST's: `load`, the editor's own loader when none is
+   * given. What belongs here is the pair either side of it — hold the cues while
+   * the model is mid-reset, and paint once at the end. Rejects when the load does.
+   * @param {(() => Promise<{body?: string}|null|undefined>)|null} [load]
    * @returns {Promise<void>}
    */
-  async reload() {
+  async reload(load = this.#loadContainer) {
+    if (!load) return
     const mode = this.mode
-    if (!this._modes.includes(mode)) return
-    const painted = this._seedlessModes.includes(mode)
-    if (painted && !this.#surface) return
-    if (!this.#loadContainer) return // no loader: nothing to reload from
     this.#reloadInProgress = true
     // Pull the focus coordinate before the async load so the caret survives.
     const focus = this.getSelectionContext()
     try {
-      const data = (await this.#loadContainer()) || {}
-      this.seedVersion(data.version || 0)
+      const data = (await load()) || {}
       const surface = this.#surface
-      if (painted && surface) {
+      if (!surface || !this._modes.includes(mode)) return
+      if (this._seedlessModes.includes(mode)) {
         // The container model is the truth the repaint reads — the same reads
         // every cue uses, so a load and a change paint from ONE source.
         surface.paintContainer(this.provider)
         this.#reloadInProgress = false
         this.applyPosition(focus)
-      } else if (surface) {
-        surface.replaceBody(data.body || '')
-        this.#reloadInProgress = false
       } else {
-        this.#reloadInProgress = false
+        surface.replaceBody(data.body || '')
       }
-    } catch (err) {
+    } finally {
       this.#reloadInProgress = false
-      console.error('[editor] reload failed', err)
     }
   }
 
@@ -1196,53 +1162,6 @@ export class AbstractEditor extends Lens {
       this.provider.requestPersist()
     }
     return Promise.resolve()
-  }
-
-  /**
-   * Seeds the version this editor knows its content to be at. Without it the FIRST
-   * saveAndSettle of an editor's life has no baseline and would settle on any fact
-   * at all, including one for a write that predates the ask.
-   * @param {number} version 0 for a container that keeps no version history
-   */
-  seedVersion(version) {
-    this.#version = Number(version) || 0
-  }
-
-  /**
-   * Saves, and resolves when the save LANDS — a `container-updated` saying this
-   * uuid is stored at a newer version, not the request that provoked it. Needed by work performed ELSEWHERE on what
-   * is on disk: a call that reads the disk is not ordered with the save's, so "I
-   * asked for a flush" is not "the bytes are down".
-   *
-   * "Lands" means a version NEWER than the one this editor already knew. A uuid
-   * match alone is not enough: a debounce write already in flight would settle the
-   * wait against bytes that exclude these edits. A save that found nothing to
-   * write moves no version, and the wait for it runs out at graceMs.
-   *
-   * Always RESOLVES, never rejects.
-   * @param {number} [graceMs] how long to wait for the fact before giving up on it
-   * @returns {Promise<void>}
-   */
-  saveAndSettle(graceMs = 3000) {
-    const knownVersion = this.#version
-    const landed = new Promise((resolve) => {
-      /** @type {ReturnType<typeof setTimeout>} */ let timer
-      const finish = () => {
-        clearTimeout(timer)
-        document.removeEventListener('sieve:container-updated', heard)
-        resolve()
-      }
-      const heard = (e) => {
-        const detail = /** @type {CustomEvent} */ (e).detail
-        if (!detail || detail.uuid !== this.#uuid) return
-        if (this.#versionOf(detail) > knownVersion) finish()
-      }
-      timer = setTimeout(finish, graceMs)
-      document.addEventListener('sieve:container-updated', heard)
-    })
-    // Listen BEFORE asking: a loopback save can land inside the same tick.
-    this.flushSave()
-    return landed
   }
 
   /**

@@ -523,6 +523,8 @@ that classifies them); `action-label.js`; `address-status.js`.
   rectangle centred vertically, through `VerticalScroll`.
 - `vertical-scroll.js`: `VerticalScroll`, bringing an element or a rectangle into view by
   writing only the nearest vertical scroller's position, never the horizontal one.
+- `mod-key.js`: `ModKey`, the platform's command modifier (Command on a Mac, Control elsewhere):
+  whether an event holds it (`held`) and its name in a key hint (`label`).
 - `vendor-libs.js`: the bundled non-PM lib seam.
 
 ### Ink
@@ -653,7 +655,7 @@ lenses and the chat lens draw it in the toolbar.
   `reloadOnContentChange` (a notebook, a node) has the mount load again, into its model as a load;
   it is decided by those traits, never by kind, and no other update touches the editor. A version
   restore (`Workspace.restore`, from the Meta panel's restore form through `ContainerActions`) is
-  the bound `Restore`, its answer loaded into the model and the lens showing it loaded again. Which view refetches on what: `docs/how-the-sidebar-works.md`.
+  the bound `Restore`, its answer loaded into the model and the lens showing it repainted from it (`AbstractEditor.reload` handed that load). Which view refetches on what: `docs/how-the-sidebar-works.md`.
 - `ServiceContext` (`shell/service-context.js`): the page's one way to the Go services hosting it,
   and the only code that imports Wails: the runtime (`/wails/runtime.js`, imported as
   `@wailsio/runtime` through `index.html`'s import map) and the generated bindings, as its own

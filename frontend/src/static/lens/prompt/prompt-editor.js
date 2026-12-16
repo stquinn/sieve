@@ -72,13 +72,4 @@ export class PromptEditor extends AbstractEditor {
    * @protected
    */
   _editsHanded() {}
-
-  /**
-   * @override — the save is awaited where it is asked, so it has landed when
-   * flushSave settles.
-   * @returns {Promise<void>}
-   */
-  saveAndSettle() {
-    return Promise.resolve(this.flushSave()).then(() => undefined)
-  }
 }

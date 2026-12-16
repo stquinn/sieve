@@ -13,6 +13,9 @@ import { ContainerModel } from '../../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../../src/static/container/block-provider-adapter.js'
 import { Editor, Desktop, Library, Notebooks, Prompts, Session } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
 import { ChangeKind } from '../../src/static/generated/bindings/sieve/sieve/editor/models.js'
+import { PasteOutcome } from '../../src/static/generated/bindings/sieve/sieve/block/models.js'
+import { Status } from '../../src/static/generated/bindings/sieve/sieve/command/models.js'
+import { OpenOutcome } from '../../src/static/generated/bindings/sieve/sieve/ink/models.js'
 
 /**
  * A DocumentService that makes each call it is handed at once, with no queue,
@@ -34,6 +37,18 @@ export function stubDocumentService(overrides = {}) {
 /** Runs the promise jobs queued, and those they queue: what a bound call nobody
  *  awaits needs before its spy has been called. */
 export const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
+
+/** A promise the test settles by hand, so a call can be held mid-air. */
+export function deferred() {
+  /** @type {(value?: any) => void} */ let resolve = () => {}
+  /** @type {(reason?: any) => void} */ let reject = () => {}
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+/** A bound call's failure as the Wails runtime rejects with it.
+ *  @param {string} message Go's error @returns {Error} */
+export const goError = (message) => new Error(message)
 
 /**
  * The changes Go returns from a page call (`editor.Change`), one builder per
@@ -154,17 +169,16 @@ export function fakeServices() {
       EnterWysiwyg: (/** @type {string} */ uuid) => Promise.resolve(content(uuid)),
       EnterMarkdown: () => Promise.resolve(''),
       ExportAs: () => Promise.resolve(''),
-      Paste: () => Promise.resolve({ result: { outcome: 'none' }, changes: [] }),
-      Place: () => Promise.resolve({ result: { outcome: 'none' }, changes: [] }),
-      Drop: () => Promise.resolve({ result: { outcome: 'none' }, changes: [] }),
+      Paste: () => Promise.resolve({ result: { outcome: PasteOutcome.OutcomeNothing }, changes: [] }),
+      Place: () => Promise.resolve({ result: { outcome: PasteOutcome.OutcomeNothing }, changes: [] }),
+      Drop: () => Promise.resolve({ result: { outcome: PasteOutcome.OutcomeNothing }, changes: [] }),
       DetectExtractions: () => Promise.resolve([]),
       DraftPaste: () => Promise.resolve([]),
       ReplaceText: (/** @type {string} */ _uuid, /** @type {any} */ edit) => Promise.resolve({ changes: [change.replaced(edit.blockId, edit.blockId, 'prose')] }),
-      ReplaceTextBatch: (/** @type {string} */ _uuid, /** @type {string} */ id) => Promise.resolve({ changes: [change.replaced(id, id, 'prose')] }),
       NewDocumentFromTranscript: () => Promise.resolve(''),
       Mentions: () => Promise.resolve([]),
       Resolve: (/** @type {string} */ uri) => Promise.resolve({ uri, uuid: '', blockId: '', kind: '', title: '' }),
-      RunCommand: (/** @type {string} */ id, /** @type {any} */ inv) => Promise.resolve({ id, cmd: inv.cmd, status: 'PENDING' }),
+      RunCommand: (/** @type {string} */ id, /** @type {any} */ inv) => Promise.resolve({ id, cmd: inv.cmd, status: Status.StatusPending }),
       PageSettings: () => Promise.resolve({ spellcheckEnabled: true, commands: [], assetUrlPrefix: '/ui/assets/' }),
     })),
     session: /** @type {any} */ (fakeBinding(Session, {})),
@@ -172,7 +186,7 @@ export function fakeServices() {
     notebooks: /** @type {any} */ (fakeBinding(Notebooks, {
       LiveNote: () => Promise.resolve(''),
       DiaryToday: () => Promise.resolve(''),
-      OpenOnTablet: () => Promise.resolve({ outcome: 'opened', reason: '', message: 'Opened on the tablet' }),
+      OpenOnTablet: () => Promise.resolve({ outcome: OpenOutcome.OpenOpened, reason: '', message: 'Opened on the tablet' }),
       InkPage: (/** @type {string} */ _uuid, /** @type {string} */ pageID) => Promise.resolve({ pageId: pageID, seq: 0, key: '', page: { strokes: [] }, after: [] }),
     })),
     desktop: /** @type {any} */ (fakeBinding(Desktop, { ChooseDirectory: () => Promise.resolve('') })),

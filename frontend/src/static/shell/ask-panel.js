@@ -31,6 +31,7 @@ import { ComposerHints } from './composer-hints.js'
 import { ComposerMount } from './composer-mount.js'
 import { TargetChips } from './target-chips.js'
 import { QuestionList } from '../renderers/question-list.js'
+import { ModKey } from '../renderers/mod-key.js'
 import { Panel } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 export class AskPanel {
@@ -97,8 +98,8 @@ export class AskPanel {
   constructor(ws, commandService, badges, mentionService, composer) {
     this.#ws = ws
     this.#commandService = commandService || (ws && /** @type {any} */ (ws).commandService) || null
-    this.#mentionService = mentionService || (ws && /** @type {any} */ (ws).mentionService) || null
-    this.#badges = badges || (ws && /** @type {any} */ (ws).commandBadges) || null
+    this.#mentionService = mentionService || null
+    this.#badges = badges || null
     this.#panel = document.getElementById('ask-panel')
     if (!this.#panel) return
     // The composer is the SOCKET, and it comes first: the chips are a view of the
@@ -423,7 +424,7 @@ export class AskPanel {
    *  sidebar or a modal dialog. */
   #wireGlobalHotkey() {
     document.addEventListener('keydown', (e) => {
-      if ((e.key !== 'a' && e.key !== 'A') || !window.isMod(e) || !e.shiftKey || e.altKey) return
+      if ((e.key !== 'a' && e.key !== 'A') || !ModKey.held(e) || !e.shiftKey || e.altKey) return
       const ae = document.activeElement
       if (ae && ae.closest && ae.closest('#htmx-sidebar, dialog')) return
       e.preventDefault()
@@ -464,9 +465,8 @@ export class AskPanel {
       const handle = cs.dispatch(
         command.cmd.name, command.text, context, undefined, attachments, command.body,
       )
-      const badges = this.#badges || (this.#ws && /** @type {any} */ (this.#ws).commandBadges)
-      if (badges) {
-        badges.track(handle, { cmd: command.cmd.name, text: command.text, docUuid: (context && context.docUuid) || '' })
+      if (this.#badges) {
+        this.#badges.track(handle, { cmd: command.cmd.name, text: command.text, docUuid: (context && context.docUuid) || '' })
       }
       this.#clearComposer()
       return
