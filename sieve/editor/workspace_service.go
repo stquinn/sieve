@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"sieve/logger"
-	"sieve/sieve/ai"
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
@@ -24,15 +23,14 @@ type PageWorkspace interface {
 	// OpenTab opens a session tab of id and makes it the session's active one, or
 	// makes the tab already open of id the session's active one, and answers the
 	// session. It leaves the active container as it is: that is the page's to
-	// state (Activate) once it shows the tab. id is a prompt's id
-	// (ai.PromptEntry.ID) or a container's uuid, which is resolved through the
-	// node resolver: a document's tab carries its filed status, the intent the
+	// state (Activate) once it shows the tab. id is a container's uuid, which is
+	// resolved through the node resolver: a document's tab carries its filed status, the intent the
 	// user declared for it and the mode it was last shown in, any other node's its
 	// kind and title. An id that resolves to nothing is refused, opening nothing.
 	//
 	// The tab is the person's hold: a tab it opens for a container takes the hold
-	// (EditorService.Open), and one already open takes none, a prompt's never. A
-	// container that will not open is refused, opening no tab.
+	// (EditorService.Open), and one already open takes none. A container that
+	// will not open is refused, opening no tab.
 	OpenTab(id string) (PageSession, error)
 	// Activate is the page stating that it shows the tab of uuid: that tab
 	// becomes the session's active one, stamped viewed when it was not active
@@ -163,8 +161,7 @@ type PageWorkspace interface {
 // As a domain.ContainerNamer it names a container on demand as NameNow says.
 //
 // It hears every write of the session (services.SessionWritten) and publishes
-// it as the page paints it (SessionUpdated), and the prompts topic when the
-// write showed or hid the prompts panel.
+// it as the page paints it (SessionUpdated).
 type WorkspaceService interface {
 	PageWorkspace
 	domain.ContainerNamer
@@ -175,11 +172,6 @@ type WorkspaceService interface {
 	FillEmptySession() (domain.Session, error)
 	// PageSessionOf is session as the page paints it (PageSession).
 	PageSessionOf(session domain.Session) PageSession
-}
-
-// PromptList is the prompts a tab can show, as ai.PromptService lists them.
-type PromptList interface {
-	ListPrompts() []ai.PromptEntry
 }
 
 // WorkspaceWiring is what a WorkspaceService is made with. A nil collaborator
@@ -205,9 +197,6 @@ type WorkspaceWiring struct {
 	// Nodes resolves the container a tab is opened of. Without it, no container's
 	// tab opens.
 	Nodes domain.NodeResolver
-	// Prompts are what a prompt tab is named from. Without them a prompt tab is
-	// named for its task.
-	Prompts PromptList
 	// Router is what the @ picker searches (Mentions) and an address is opened
 	// through (Resolve). Nil finds nothing and opens nothing.
 	Router *Router
@@ -240,7 +229,6 @@ type workspaceService struct {
 	notebooks  notebook.NotebookService
 	containers *services.Containers
 	nodes      domain.NodeResolver
-	prompts    PromptList
 	router     *Router
 	spell      *SpellInspector
 	inspection *InspectionEngine
@@ -261,7 +249,6 @@ func NewWorkspaceService(w WorkspaceWiring) WorkspaceService {
 		notebooks:  w.Notebooks,
 		containers: w.Containers,
 		nodes:      w.Nodes,
-		prompts:    w.Prompts,
 		router:     w.Router,
 		spell:      w.Spell,
 		inspection: w.Inspection,
@@ -290,17 +277,13 @@ func NewWorkspaceService(w WorkspaceWiring) WorkspaceService {
 	return ws
 }
 
-// sessionWritten publishes the write of the session w as the page paints it,
-// and the prompts topic when it showed or hid the prompts panel.
+// sessionWritten publishes the write of the session w as the page paints it.
 func (ws *workspaceService) sessionWritten(w services.SessionWritten) {
 	parts := w.Before.Changes(w.After)
 	if parts == nil {
 		parts = []domain.SessionPart{}
 	}
 	ws.events.Publish(SessionUpdated{Parts: parts, Session: ws.PageSessionOf(w.After)})
-	if w.Before.ShowPrompts != w.After.ShowPrompts {
-		ws.events.Publish(domain.Invalidation{Topic: domain.TopicPrompts})
-	}
 }
 
 // stored is container uuid as the store holds it now; domain.ErrNotContainer

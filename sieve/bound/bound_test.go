@@ -22,7 +22,7 @@ func methodNames(t reflect.Type) []string {
 // interfaces it embeds and no others: the Wails runtime binds the exported method set of the
 // pointer it is given, so a method declared on a bound struct here would be bound beside them.
 func TestServices_BindEachFieldItsPageInterfacesAlone(t *testing.T) {
-	s := &bound.Services{Editor: &bound.Editor{}, Workspace: &bound.Workspace{}, Prompts: &bound.Prompts{},
+	s := &bound.Services{Editor: &bound.Editor{}, Workspace: &bound.Workspace{},
 		Library: &bound.Library{}, Notebooks: &bound.Notebooks{}, Desktop: &bound.Desktop{}}
 	fields := reflect.ValueOf(s).Elem()
 	all := s.All()

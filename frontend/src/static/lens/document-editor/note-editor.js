@@ -2,8 +2,7 @@
 // NoteEditor's whole definition: the lens that DEMANDS a block-capable container and
 // edits it through the mode-swappable surfaces. Its constructor signature is its
 // capability declaration — hand it a container that only speaks whole-content and
-// the block verbs are simply absent, which is why a prompt gets a different type
-// rather than a flag.
+// the block verbs are simply absent.
 
 import { ProseMirrorEditor } from './prosemirror-editor.js'
 import { EditorMode } from '../../generated/bindings/sieve/sieve/domain/models.js'

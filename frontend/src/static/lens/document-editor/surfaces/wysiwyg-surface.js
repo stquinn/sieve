@@ -1396,8 +1396,8 @@ export class WysiwygSurface extends AbstractSurface {
     return !!transfer && Array.from(transfer.types || []).includes(ASSET_DRAG_TYPE)
   }
 
-  /** The container's paste query, or null. The prompt pseudo-document is excluded
-   *  by TYPE, not by a uuid test: its provider carries no block extension.
+  /** The container's paste query, or null: null when its provider carries no
+   *  block extension.
    *  @returns {any} */
   #pasteProvider() {
     const provider = this.#host.provider
@@ -1662,7 +1662,7 @@ export class WysiwygSurface extends AbstractSurface {
    */
   #handleSmartDrop(event, slice, moved) {
     if (!event.dataTransfer || !this.#editorPane) return false
-    // A container with no block extension (a prompt) has no block tree to drop into.
+    // A container with no block extension has no block tree to drop into.
     if (!this.#pasteProvider()) return false
     // Internal PM drags are PM's own and never claimed. THE TRAP: `slice` is NOT
     // the discriminator, because PM parses any droppable content into a slice,

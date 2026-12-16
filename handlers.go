@@ -116,10 +116,9 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 	// Sensible defaults for the bootstrap screen, which no library's session
 	// or settings say.
 	session := domain.Session{
-		SidebarWidth:  260,
-		MetaWidth:     280,
-		PromptsHeight: 180,
-		ShowSidebar:   true,
+		SidebarWidth: 260,
+		MetaWidth:    280,
+		ShowSidebar:  true,
 	}
 	var settings domain.Settings
 	var tier domain.Tier
@@ -142,7 +141,6 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		requesthandlers.SessionLayoutView
 		SidebarWidth   int
 		MetaWidth      int
-		PromptsHeight  int
 		AskPanelHeight int
 	}{
 		StoreRoot:         storeRoot,
@@ -151,7 +149,6 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		SessionLayoutView: requesthandlers.NewSessionLayoutView(session, tier),
 		SidebarWidth:      session.SidebarWidth,
 		MetaWidth:         session.MetaWidth,
-		PromptsHeight:     session.PromptsHeight,
 		AskPanelHeight:    session.AskPanelHeight,
 	}
 

@@ -150,7 +150,7 @@ behind the app's back (`FileStore.Changes`, `Containers.Changed`, the owning ser
 included. `InvalidationService` publishes each as a DOM
 event on `document` (`sieve:document-save-state` for a document's dirtiness), the container's report and the update's fields flattened into its detail, and
 a view that lists one kind filters on it. What is not a container's write is a
-`workspace:invalidate` event naming a `Topic`: `prompts`, `settings`, `library`, `folders` (a folder
+`workspace:invalidate` event naming a `Topic`: `settings`, `library`, `folders` (a folder
 made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (the link, its
 numbers, what a tablet offers, a sync's progress, the Live view). When the page begins to listen
 each topic is declared stale and `sieve:containers-resync` is published, for a view on no topic.
@@ -166,7 +166,6 @@ publishes it naming every part, with no session, when it begins to listen.
 | Chats | each chat's name, newest saved first | `sieve:containers-resync`; both container events filtered `[detail.kind=='chat']`, an update on every `change` but `content` |
 | The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:session-updated` of the `tabs`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
 | The Meta panel's container (`meta_panel.html`, `[data-meta-refresh]`) | what it shows of the uuid shown | `sieve:container-updated[detail.uuid==…]` on every `change` but `content` |
-| The prompts (`#prompts-panel`) | the prompt library | `sieve:invalidate-prompts` |
 | The tab strip (`TabStrip`, `shell/tab-strip.js`) | the open tabs, each container's name, kind, filed state, intent, mode | painted by the `Workspace` from each session it is given: `detail.session` of every `sieve:session-updated`, a session verb's answer, and the bound `Workspace.Session` it reads at boot, on `notes:changed`, and on a `meta` or `location` `sieve:container-updated` (or a new name) of a uuid the session holds. Its edited marks and the status bar's save state are painted in place from `SaveStates`, which hears `sieve:document-save-state` (`detail.dirty`) |
 
 Every `sieve:container-updated` trigger names a `detail.change`: one that names none refetches on

@@ -55,9 +55,6 @@ const EventInvalidate EventName = "workspace:invalidate"
 type Topic string
 
 const (
-	// TopicPrompts is the prompt library changed, or the prompts panel shown or
-	// hidden.
-	TopicPrompts Topic = "prompts"
 	// TopicSettings is the settings written.
 	TopicSettings Topic = "settings"
 	// TopicLibrary is the open library changed.

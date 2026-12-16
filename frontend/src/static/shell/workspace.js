@@ -11,13 +11,11 @@ import { LensTable } from './lens-table.js'
 import { ContainerModelFeed } from '../container/container-model-feed.js'
 import { DocumentService } from '../container/document-service.js'
 import { ProviderAdapter } from '../container/provider-adapter.js'
-import { WholeContentAdapter } from '../container/whole-content-adapter.js'
 import { BlockProviderAdapter } from '../container/block-provider-adapter.js'
 import { InkProviderAdapter } from '../container/ink-provider-adapter.js'
 import { InkConnections } from '../container/ink-connections.js'
 import { ChatProviderAdapter } from '../container/chat-provider-adapter.js'
 import { NoteEditor } from '../lens/document-editor/note-editor.js'
-import { PromptEditor } from '../lens/prompt/prompt-editor.js'
 import { BlockLens } from '../lens/block/block-lens.js'
 import { DigitalNoteLens } from '../lens/ink/digital-note-lens.js'
 import { LiveInkLens } from '../lens/ink/live-ink-lens.js'
@@ -66,7 +64,6 @@ export class SieveWorkspace {
   static #LENSES = new LensTable(Object.freeze({
     [ContainerKind.KindNote]: DOCUMENT_MOUNTING,
     [ContainerKind.KindBuffer]: DOCUMENT_MOUNTING,
-    [ContainerKind.TabKindPrompt]: Object.freeze({ lens: PromptEditor, provider: WholeContentAdapter, document: false }),
     [ContainerKind.NotebookKind]: Object.freeze({ lens: DigitalNoteLens, provider: InkProviderAdapter, document: false }),
     [ContainerKind.KindLive]: Object.freeze({ lens: LiveInkLens, provider: InkProviderAdapter, document: false }),
     [ContainerKind.ChatKind]: Object.freeze({ lens: ChatLens, provider: ChatProviderAdapter, document: false, pinsAskPanel: true }),
@@ -772,7 +769,7 @@ export class SieveWorkspace {
 
   /** Toggles Presentation Mode on the active editor, records the outcome on the
    *  session's tab and mirrors it onto the chrome. An editor that cannot present —
-   *  a prompt, a document with no slide markers — changes nothing and sends nothing.
+   *  a document with no slide markers — changes nothing and sends nothing.
    *  @returns {Promise<boolean>} whether the active editor is now presenting */
   async togglePresentation() {
     const ed = this.activeEditor
@@ -889,19 +886,6 @@ export class SieveWorkspace {
     this.#inkConnections.stop()
     this.#inkPageDrawer.stop()
     return Promise.all([saved, this.#calls]).then(() => undefined)
-  }
-
-  /**
-   * Loads the active tab again when it shows `uuid`. A caller that changed what
-   * a tab shows through a bound service the editor does not hear, as the
-   * prompts' RemoveAddendum, asks this once the change is made.
-   * @param {string} uuid what was changed
-   */
-  reloadShown(uuid) {
-    const tab = this.#shown
-    if (tab && tab.mount && uuid === tab.uuid) {
-      this.initEditor(this.#mountEl, tab.uuid, this.activeEditor?.mode, tab.kind)
-    }
   }
 
   /** Registers the app-level editor DOM listeners. Called once at module load. */

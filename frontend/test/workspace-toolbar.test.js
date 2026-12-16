@@ -15,7 +15,6 @@ import { WorkspaceToolbar } from '../src/static/shell/workspace-toolbar.js'
 import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
 import { MarkdownSurface } from '../src/static/lens/document-editor/surfaces/markdown-surface.js'
 import { NoteEditor } from '../src/static/lens/document-editor/note-editor.js'
-import { PromptEditor } from '../src/static/lens/prompt/prompt-editor.js'
 import { BlockLens } from '../src/static/lens/block/block-lens.js'
 import { BlockRecordSurface } from '../src/static/lens/block/block-record-surface.js'
 import { DigitalNoteLens } from '../src/static/lens/ink/digital-note-lens.js'
@@ -669,14 +668,10 @@ describe('the mode toggle', () => {
     expect([ink.lens.mode, ink.el.querySelector('#tb-toggle-mode-btn')?.textContent]).toEqual(['transcript', 'Page'])
   })
 
-  it.each([
-    ['a prompt', () => new PromptEditor('prompt:p', { provider: { getUuid: () => 'prompt:p', getOrder: () => [], getBlock: () => null, subscribe: vi.fn(), unsubscribe: vi.fn(), getContents: vi.fn(), setContents: vi.fn(), flushContents: vi.fn() } }), 'markdown', 'the prompt'],
-    ['a block with no lens of its own', () => new BlockLens('blk-1', { provider: { getUuid: () => 'blk-1', getOrder: () => [], getBlock: () => null, subscribe: vi.fn(), unsubscribe: vi.fn() } }), null, null],
-  ])('is offered by no lens of one mode, so %s puts nothing in the toolbar', (_name, make, mode, seed) => {
-    const lens = make()
+  it('is offered by no lens of one mode, so a block with no lens of its own puts nothing in the toolbar', () => {
+    const lens = new BlockLens('blk-1', { provider: { getUuid: () => 'blk-1', getOrder: () => [], getBlock: () => null, subscribe: vi.fn(), unsubscribe: vi.fn() } })
     const el = host()
     new WorkspaceToolbar(el).show(lens)
-    if (mode) lens.presentSurface(mode, document.createElement('div'), seed)
     expect([lens.modeToggle(), lens.toolbarContents(), el.childElementCount]).toEqual([null, [], 0])
   })
 })

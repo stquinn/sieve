@@ -12,7 +12,7 @@
 // (CallChain) through `call`, `apply` or `applyPasted`, so Go serves a
 // container's calls in the order they were made, and the tab's close is queued
 // after them. A call on anything else (the tab, the dwell, a notebook's ink and
-// tablet, the naming, a prompt, a lookup over what the caller passes) is made
+// tablet, the naming, a lookup over what the caller passes) is made
 // by its caller on the bound service directly.
 //
 // A CALL'S RESULT IS FOLDED BEFORE IT ANSWERS. What a call changed, as Go

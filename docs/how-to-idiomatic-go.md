@@ -45,7 +45,7 @@ func NewNotebookService(st store.Store, …) (NotebookService, error)
 
 ## 3. Other interfaces
 
-- **A page interface** (`PageEditor`, `PageWorkspace`, `PageNotebooks`, `PagePrompts`, …): the
+- **A page interface** (`PageEditor`, `PageWorkspace`, `PageNotebooks`, …): the
   narrow set of methods the page may call, declared beside the service and embedded by the service's
   own interface, which adds its Go-only methods. It is a security boundary, narrower than the
   service's interface. `sieve/bound` declares nothing of its own for such a service: each bound

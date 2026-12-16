@@ -17,8 +17,7 @@ type MetaRow struct {
 }
 
 // NewTemplates parses the UI HTML templates from fsys and wires the template
-// FuncMap: layout indents, url-encoding, meta rows, and the prompt-variable
-// documentation table (see PromptVarDocs). Callers pass the embedded templates
+// FuncMap: layout indents, url-encoding and meta rows. Callers pass the embedded templates
 // FS; the composition root owns the embed, this package owns the presentation.
 func NewTemplates(fsys fs.FS) (*template.Template, error) {
 	tmpl := template.New("").Funcs(template.FuncMap{
@@ -41,7 +40,6 @@ func NewTemplates(fsys fs.FS) (*template.Template, error) {
 		"trimUnit": func(v string) string {
 			return strings.TrimRight(v, "abcdefghijklmnopqrstuvwxyz%")
 		},
-		"promptVars": PromptVarDocs{}.For,
 		"joinArgs": func(args []string) string {
 			return strings.Join(args, " ")
 		},

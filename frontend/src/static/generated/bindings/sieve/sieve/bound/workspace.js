@@ -184,15 +184,14 @@ export function NewDocumentFromTranscript(uuid, pageID) {
  * OpenTab opens a session tab of id and makes it the session's active one, or
  * makes the tab already open of id the session's active one, and answers the
  * session. It leaves the active container as it is: that is the page's to
- * state (Activate) once it shows the tab. id is a prompt's id
- * (ai.PromptEntry.ID) or a container's uuid, which is resolved through the
- * node resolver: a document's tab carries its filed status, the intent the
+ * state (Activate) once it shows the tab. id is a container's uuid, which is
+ * resolved through the node resolver: a document's tab carries its filed status, the intent the
  * user declared for it and the mode it was last shown in, any other node's its
  * kind and title. An id that resolves to nothing is refused, opening nothing.
  * 
  * The tab is the person's hold: a tab it opens for a container takes the hold
- * (EditorService.Open), and one already open takes none, a prompt's never. A
- * container that will not open is refused, opening no tab.
+ * (EditorService.Open), and one already open takes none. A container that
+ * will not open is refused, opening no tab.
  * @param {string} id
  * @returns {$CancellablePromise<editor$0.PageSession>}
  */

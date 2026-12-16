@@ -1887,7 +1887,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 				if err != nil {
 					t.Fatalf("NewStateService: %v", err)
 				}
-				prompts, err := ai.NewPromptService(fs, nil)
+				prompts, err := ai.NewPromptService(fs)
 				if err != nil {
 					t.Fatalf("NewPromptService: %v", err)
 				}

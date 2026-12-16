@@ -192,8 +192,6 @@ type App struct {
 	// through bindChord.
 	chords map[*application.MenuItem]string
 
-	hostname string
-
 	// orch is what opens, switches and closes the library; main sets it before
 	// the application runs.
 	orch    sieve.LifecycleOrchestrator
@@ -208,15 +206,9 @@ type App struct {
 
 // NewApp builds the Wails app backend, which lists library's recents.
 func NewApp(library services.LibraryService) *App {
-	hostname, _ := os.Hostname()
-	if hostname == "" {
-		hostname = "localhost"
-	}
-
 	a := &App{
-		hostname: hostname,
-		library:  library,
-		started:  make(chan struct{}),
+		library: library,
+		started: make(chan struct{}),
 	}
 	a.exit = &appExit{
 		settle: a.settle,
@@ -263,10 +255,6 @@ func (a *App) root() string {
 		return current.Library.Ref
 	}
 	return ""
-}
-
-func (a *App) promptsDir() string {
-	return filepath.Join(a.root(), a.hostname, "prompts")
 }
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────────
@@ -570,7 +558,6 @@ func (a *App) buildMenu() *application.Menu {
 	a.bindChord(view.Add("Toggle Sidebar"), "Mod+Alt+S").OnClick(a.togglePanel(domain.PanelSidebar))
 	a.bindChord(view.Add("Toggle Meta Panel"), "Mod+Alt+I").OnClick(a.togglePanel(domain.PanelMeta))
 	view.Add("Toggle Ask Panel").OnClick(a.togglePanel(domain.PanelAskPanel))
-	view.Add("Toggle Prompts").OnClick(a.togglePanel(domain.PanelPrompts))
 	view.Add("Toggle Line Numbers").OnClick(a.togglePanel(domain.PanelLineNumbers))
 	a.bindChord(view.Add("Toggle Editor Mode"), "Mod+Alt+M").OnClick(cmd(MenuToggleEditorMode))
 	view.AddSeparator()
@@ -762,9 +749,6 @@ func (a *App) PickFile() (*block.ContentEntry, error) {
 // ── File manager ──────────────────────────────────────────────────────────────
 
 func (a *App) ShowInFiles(id string) error {
-	if strings.HasPrefix(id, "prompt:") {
-		return a.showInFiles(a.promptsDir())
-	}
 	if current := a.orch.Current(); current != nil {
 		if c, err := current.Containers.Load(id); err == nil {
 			if stored, ok := c.(storedContainer); ok {

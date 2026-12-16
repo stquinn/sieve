@@ -19,7 +19,6 @@ type SessionHandler struct {
 type SessionLayoutView struct {
 	ShowSidebar     bool
 	ShowMeta        bool
-	ShowPrompts     bool
 	ShowToolbar     bool
 	ShowLineNumbers bool
 	ShowAskPanel    bool
@@ -31,7 +30,6 @@ func NewSessionLayoutView(session domain.Session, tier domain.Tier) SessionLayou
 	return SessionLayoutView{
 		ShowSidebar:     session.ShowSidebar,
 		ShowMeta:        session.ShowMeta,
-		ShowPrompts:     session.ShowPrompts,
 		ShowToolbar:     session.ShowToolbar,
 		ShowLineNumbers: session.ShowLineNumbers,
 		ShowAskPanel:    session.ShowAskPanel,

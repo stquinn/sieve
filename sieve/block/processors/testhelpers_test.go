@@ -138,7 +138,7 @@ func newRecordedAI(t *testing.T) (*ai.AIService, *recordingRunner) {
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
-	prompts, err := ai.NewPromptService(fs, nil)
+	prompts, err := ai.NewPromptService(fs)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}

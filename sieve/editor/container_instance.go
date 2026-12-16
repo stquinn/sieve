@@ -14,12 +14,10 @@ import (
 // ErrNotOpen reports a uuid EditorService holds no container open under.
 var ErrNotOpen = errors.New("no open document")
 
-// ErrNotDocument reports a verb that edits a document, or reads a container as
-// text, asked of a container it does not apply to: a text verb asked of a chat,
-// a notebook or a node, or a block verb asked of a prompt as well. A chat, a
-// notebook or a node is read-only from the client: its blocks change only
-// through the service that owns it, and reach the open container through its
-// functions' adopt or reload.
+// ErrNotDocument reports a verb that edits a document, or reads one as text,
+// asked of a container open as a chat, a notebook or a node. Such a container is
+// read-only from the client: its blocks change only through the service that
+// owns it, and reach the open container through its functions' adopt or reload.
 var ErrNotDocument = errors.New("not a document")
 
 // personHolder is the name the person holds a container open under, from Open
@@ -162,62 +160,6 @@ func (o *oneBlock) set(blk domain.SieveBlock) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.blk = blk
-}
-
-// promptText is the shadow of a prompt open in the editor: its text, and the
-// text a save last wrote or a read last found stored. It holds no blocks. It is
-// dirty while the two differ.
-type promptText struct {
-	mu     sync.Mutex
-	text   string
-	stored string
-}
-
-func (p *promptText) SnapshotBlocks() []domain.SieveBlock { return nil }
-
-func (p *promptText) SnapshotHolder(string) (domain.SieveBlock, bool) {
-	return domain.SieveBlock{}, false
-}
-
-func (p *promptText) TextPlaces() []block.TextPlace { return nil }
-
-// read is the text held, and whether it is dirty.
-func (p *promptText) read() (string, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.text, p.text != p.stored
-}
-
-// adopt makes stored, found stored, the text held, when it is not dirty, and
-// returns the text held.
-func (p *promptText) adopt(stored string) string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.text == p.stored {
-		p.text, p.stored = stored, stored
-	}
-	return p.text
-}
-
-// set makes text the text held, and reports whether it is dirty now and
-// whether that changed.
-func (p *promptText) set(text string) (dirty, flipped bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	was := p.text != p.stored
-	p.text = text
-	dirty = p.text != p.stored
-	return dirty, dirty != was
-}
-
-// written records that a save wrote text and reports whether that left it
-// clean, which it does unless text was set again while it was written.
-func (p *promptText) written(text string) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	was := p.text != p.stored
-	p.stored = text
-	return was && p.text == p.stored
 }
 
 // reloaded is what bringing an open container up to date with its source

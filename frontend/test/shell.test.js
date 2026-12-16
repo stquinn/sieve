@@ -51,7 +51,6 @@ import { Lens } from '../src/static/lens/lens.js'
 import { ProseMirrorEditor } from '../src/static/lens/document-editor/prosemirror-editor.js'
 import { NoteEditor } from '../src/static/lens/document-editor/note-editor.js'
 import { ComposerEditor } from '../src/static/lens/document-editor/composer/composer-editor.js'
-import { PromptEditor } from '../src/static/lens/prompt/prompt-editor.js'
 import { BlockLens } from '../src/static/lens/block/block-lens.js'
 import { DigitalNoteLens } from '../src/static/lens/ink/digital-note-lens.js'
 import { LiveInkLens } from '../src/static/lens/ink/live-ink-lens.js'
@@ -60,7 +59,6 @@ import { LensTable } from '../src/static/shell/lens-table.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
 import { InkProviderAdapter } from '../src/static/container/ink-provider-adapter.js'
 import { ChatProviderAdapter } from '../src/static/container/chat-provider-adapter.js'
-import { WholeContentAdapter } from '../src/static/container/whole-content-adapter.js'
 import { BlockProviderAdapter } from '../src/static/container/block-provider-adapter.js'
 import { AbstractSurface, SurfaceIntent } from '../src/static/lens/abstract-surface.js'
 import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
@@ -121,14 +119,12 @@ function hostMount(uuid = 'u', kind = 'note') {
 
 /**
  * Makes the workspace's mounts run with no real surface and no Go: every
- * NoteEditor and PromptEditor presents FakeSurfaces, and every mount's load
+ * NoteEditor presents FakeSurfaces, and every mount's load
  * answers `answer` over a note's defaults. Answers the load's spy.
  * @param {Record<string, any>} [answer]
  */
 function fakeMounts(answer = {}) {
-  for (const Editor of [NoteEditor, PromptEditor]) {
-    vi.spyOn(Editor.prototype, '_createSurface').mockImplementation((mode) => /** @type {any} */ (new FakeSurface(mode)))
-  }
+  vi.spyOn(NoteEditor.prototype, '_createSurface').mockImplementation((mode) => /** @type {any} */ (new FakeSurface(mode)))
   return vi.spyOn(MountBinding.prototype, 'load')
     .mockResolvedValue(/** @type {any} */ (Object.assign({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, presenting: false }, answer)))
 }
@@ -178,7 +174,7 @@ function fakeProvider(overrides = {}) {
 }
 
 /**
- * A container that speaks whole-content and NOTHING else — a prompt's. The block
+ * A container that speaks whole-content and NOTHING else. The block
  * verbs are absent rather than stubbed: that absence IS the capability
  * declaration a lens reads.
  */
@@ -539,14 +535,6 @@ describe('AbstractEditor (P2.A base, P2.B surfaces)', () => {
     expect(surface.unmountCount).toBe(1)
     expect(ed.surface).toBeNull()
   })
-
-  it('a whole-content container has no mode to flip to — setMode resolves false', async () => {
-    // Not a PromptEditor override: the base reads its CAPABILITY off the provider
-    // it was handed. A container with no block extension is its text and nothing
-    // else, so there is no second shape to present it in.
-    const ed = new PromptEditor('prompt:p', { provider: wholeContentProvider() })
-    await expect(ed.setMode('wysiwyg')).resolves.toBe(false)
-  })
 })
 
 describe('AbstractEditor surface events + domain API (P2.B / P4.F)', () => {
@@ -636,7 +624,7 @@ describe('AbstractEditor surface events + domain API (P2.B / P4.F)', () => {
     expect(seen).toEqual(['doc-changed'])
   })
 
-  it('base setRawContent/createBlock DROP domain output (disconnected prompt behavior)', () => {
+  it('base setRawContent/createBlock DROP domain output (a disconnected lens)', () => {
     const { ed } = rig()
     expect(() => ed.setRawContent('md')).not.toThrow()
     expect(() => ed.createBlock('code', {})).not.toThrow()
@@ -981,7 +969,7 @@ describe('AbstractEditor.presentMode — the host names a mode, the lens fetches
   })
 
   it('a whole-content container has no blocks to fall back to, so the failure reaches the host', async () => {
-    const ed = new FakeSurfaceEditor('prompt:p', { provider: wholeContentProvider() })
+    const ed = new FakeSurfaceEditor('text-1', { provider: wholeContentProvider() })
     ed.provider.getContents.mockRejectedValue(new Error('refused'))
     await expect(ed.presentMode('markdown', document.createElement('div'))).rejects.toThrow('refused')
     expect(ed.made).toHaveLength(0)
@@ -992,7 +980,6 @@ describe('the workspace LensTable — a kind decides the lens, never a uuid', ()
   it.each([
     ['note', NoteEditor, BlockProviderAdapter, true, false],
     ['buffer', NoteEditor, BlockProviderAdapter, true, false],
-    ['prompt', PromptEditor, WholeContentAdapter, false, false],
     ['code', BlockLens, ProviderAdapter, false, false],
     ['digital-note', DigitalNoteLens, InkProviderAdapter, false, false],
     ['ink-live', LiveInkLens, InkProviderAdapter, false, false],
@@ -1186,7 +1173,7 @@ describe('NoteEditor.setMode — the flip is ONE lens using both of its containe
   it('a WHOLE-CONTENT container has no second shape — the flip is refused by TYPE', async () => {
     // The refusal is not a uuid test or a subclass override: the provider carries
     // no block extension, so there is no block tree to present.
-    const ed = new FakeSurfaceEditor('prompt:p', { provider: wholeContentProvider() })
+    const ed = new FakeSurfaceEditor('text-1', { provider: wholeContentProvider() })
     ed.presentSurface('markdown', document.createElement('div'), 'x')
     await expect(ed.setMode('wysiwyg')).resolves.toBe(false)
   })
@@ -1369,26 +1356,6 @@ describe('flushSave routing — in-flight text down, then persist', () => {
     ed.presentSurface('markdown', document.createElement('div'), 'x')
     await expect(ed.flushSave()).resolves.toBeUndefined()
   })
-
-  it('a prompt hands its buffer to Go as a document\'s markdown is handed, and lets go of its edit once handed', () => {
-    vi.useFakeTimers()
-    const provider = wholeContentProvider({ flushContents: vi.fn() })
-    const ed = new (withFakeSurfaces(PromptEditor))('prompt:p', { provider })
-    ed.presentSurface('markdown', document.createElement('div'), 'seed')
-    ed.onSurfaceEvent({ type: 'doc-changed' })
-    ed.setRawContent('prompt body')
-    expect(provider.flushContents).toHaveBeenCalledWith('prompt body')
-    ed.onSurfaceEvent({ type: 'edits-handed' })
-    expect(ed.holdsEdits).toBe(true)
-    vi.advanceTimersByTime(AbstractEditor.HANDED_GRACE_MS)
-    expect(ed.holdsEdits).toBe(false)
-    ed.destroy()
-    vi.useRealTimers()
-  })
-
-  it('PromptEditor mode is markdown by default (fixed)', () => {
-    expect(new PromptEditor('prompt:p', { provider: wholeContentProvider() }).mode).toBe('markdown')
-  })
 })
 
 // ── P2.A fix wave: workspace-owned editor lifecycle (the ONE teardown path) ──────
@@ -1545,25 +1512,6 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
     expect(log).toHaveLength(3)
   })
 
-  it('prompt tabs participate, over a mount that is no container', () => {
-    const log = []
-    const w = loggingWorkspace(log)
-    w.activateDocument('doc-a', edOpts)
-    const promptTab = w.activateDocument('p', edOpts, 'prompt')
-
-    expect(promptTab.editor).toBeInstanceOf(PromptEditor)
-    expect(promptTab.kind).toBe('prompt')
-    expect(promptTab.mount.provider).toBeInstanceOf(WholeContentAdapter)
-    expect(log).toEqual(['open:doc-a', 'close:doc-a', 'open:p'])
-  })
-
-  it('the lens follows the stated kind: a prompt-shaped id stated a note is a note', () => {
-    const w = loggingWorkspace([])
-    const tab = w.activateDocument('prompt:p', edOpts, 'note')
-    expect(tab.editor).toBeInstanceOf(NoteEditor)
-    expect(tab.mount.provider).toBeInstanceOf(BlockProviderAdapter)
-  })
-
   describe("the Ask panel, pinned open for a tab whose mounting says so", () => {
     /** A workspace whose chrome includes the one Ask panel, over its structural DOM. */
     function withPanel() {
@@ -1708,8 +1656,6 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
       const ids = () => [...bar.querySelectorAll('[id]')].map((el) => el.id)
       w.activateDocument('doc-a', edOpts)
       expect(ids()).toEqual(['tb-toggle-mode-btn', 'tb-spellcheck-btn', 'tb-clip-btn', 'tb-attach-btn', 'tb-explain-btn', 'tb-ask-btn', 'tb-help-btn'])
-      w.activateDocument('p', edOpts, 'prompt')
-      expect(bar.childElementCount).toBe(0)
       w.activateDocument('blk-1', edOpts, 'code')
       expect(bar.childElementCount).toBe(0)
       w.activateDocument('doc-a', edOpts)
@@ -1792,13 +1738,13 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   it('initEditor on background reload (same uuid / reloadChannelless) calls restoreScroll without calling activated', async () => {
     const { w, activated, restoreScroll, el } = loadRig({ scroll: 120 })
     w.bootEditorLifecycle()
-    w.initEditor(el, 'doc-a', 'markdown', 'prompt')
+    w.initEditor(el, 'doc-a', 'markdown')
     await settle()
     expect(activated).toHaveBeenCalledTimes(1)
     expect(restoreScroll).not.toHaveBeenCalled()
 
     activated.mockClear()
-    w.reloadShown('doc-a')
+    w.initEditor(el, 'doc-a', 'markdown')
     await settle()
     expect(activated).not.toHaveBeenCalled()
     expect(restoreScroll.mock.calls).toEqual([[120]])
@@ -1811,7 +1757,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     const savedViewState = { caret: 42, range: { from: 42, to: 42 }, selection: { from: 42, to: 42 } }
     Object.defineProperty(w.activeEditor, 'viewState', { get: () => savedViewState })
 
-    w.initEditor(document.createElement('div'), 'doc-b', 'markdown', 'prompt')
+    w.initEditor(document.createElement('div'), 'doc-b', 'markdown')
     expect(w.getTab('doc-a')?.viewState).toBe(savedViewState)
     await settle()
     activated.mockClear()
@@ -2073,7 +2019,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
 
   it.each([
     ['a document with no slide markers', (ed) => { ed.surface.slideMarkers = false }],
-    ['a lens that cannot edit blocks (a prompt)', (ed) => { Object.defineProperty(ed, 'canEditBlocks', { get: () => false }) }],
+    ['a lens that cannot edit blocks', (ed) => { Object.defineProperty(ed, 'canEditBlocks', { get: () => false }) }],
   ])('togglePresentation on %s returns false and sends nothing', async (_name, cripple) => {
     const { w, el, services } = loadRig({})
     w.initEditor(el, 'doc-a')
@@ -2091,26 +2037,8 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     await settle()
     expect(document.body.classList.contains('presenting')).toBe(true)
     global.fetch = vi.fn(() => new Promise(() => {}))
-    w.initEditor(el, 'prompt:b', undefined, 'prompt')
+    w.initEditor(el, 'blk-b', undefined, 'code')
     expect(document.body.classList.contains('presenting')).toBe(false)
-  })
-
-  it.each([
-    ['the prompt changed reloads', 'prompt', 'reload-prompt', 1],
-    ['a prompt not the one changed does not', 'prompt', 'another', 0],
-  ])('reloadShown: %s', (_name, kind, changed, reloads) => {
-    const w = newWorkspace()
-    w.bootEditorLifecycle()
-    global.fetch = vi.fn(() => new Promise(() => {}))
-    const el = document.createElement('div')
-    w.initEditor(el, 'reload-' + kind, undefined, kind)
-    const init = vi.spyOn(w, 'initEditor')
-    w.reloadShown(changed)
-    expect(init).toHaveBeenCalledTimes(reloads)
-    if (reloads) expect(init).toHaveBeenCalledWith(el, 'reload-' + kind, expect.anything(), kind)
-    init.mockRestore()
-    w.initEditor(null, '')
-    vi.unstubAllGlobals()
   })
 
   it('activeEditor mirrors activeTab.editor and is null-safe', () => {
@@ -2120,21 +2048,18 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     expect(w.activeEditor).toBe(tab?.editor)
   })
 
-  it.each([
-    ['a document', 'note', ['edits', 'flush doc-a'], [['doc-a']]],
-    ['a prompt', 'prompt', ['edits', 'flush doc-a'], [['doc-a']]],
-  ])('flushSave resolves quietly with no active editor, else saves %s: its edits handed over, then one Flush, resolving once Go has written it', async (_name, kind, order, flushed) => {
+  it('flushSave resolves quietly with no active editor, else saves a document: its edits handed over, then one Flush, resolving once Go has written it', async () => {
     const services = fakeServices()
     const w = newWorkspace(services)
     await expect(w.flushSave()).resolves.toBeUndefined()
-    const ed = /** @type {any} */ (w.activateDocument('doc-a', {}, kind)).editor
+    const ed = /** @type {any} */ (w.activateDocument('doc-a', {}, 'note')).editor
     /** @type {string[]} */ const did = []
     vi.spyOn(ed, 'flushSave').mockImplementation(() => { did.push('save'); return Promise.resolve() })
     vi.spyOn(ed, 'flushEdits').mockImplementation(() => { did.push('edits') })
     services.editor.Flush.mockImplementation((/** @type {string} */ uuid) => { did.push('flush ' + uuid); return Promise.resolve() })
     await expect(w.flushSave()).resolves.toBeUndefined()
-    expect(did).toEqual(order)
-    expect(services.editor.Flush.mock.calls).toEqual(flushed)
+    expect(did).toEqual(['edits', 'flush doc-a'])
+    expect(services.editor.Flush.mock.calls).toEqual([['doc-a']])
   })
 
   it('onEditorModeEvent: mode-changed toggles the body class', () => {
@@ -2156,15 +2081,15 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   it('initEditor: a superseded in-flight load is dropped (staleness guard)', async () => {
     const services = fakeServices()
     const w = newWorkspace(services)
-    // A prompt is read through the editor BOTH for the host's load and for the
-    // lens's projection, so a prompt is asked more than once and each ask gets
-    // its own settler.
+    // A document in markdown is read through the editor BOTH for the host's load
+    // and for the lens's projection, so it is asked more than once and each ask
+    // gets its own settler.
     /** @type {Record<string, Array<(body: string) => void>>} */
     const pending = {}
     const ask = (/** @type {string} */ id, /** @type {(body: string) => any} */ answered) => new Promise((res) => {
       ;(pending[id] = pending[id] || []).push((body) => res(answered(body)))
     })
-    services.editor.Load.mockImplementation((id) => ask(id, (body) => content(id, { kind: 'prompt', mode: 'markdown', body })))
+    services.editor.Load.mockImplementation((id) => ask(id, (body) => content(id, { kind: 'note', mode: 'markdown', body })))
     services.editor.EnterMarkdown.mockImplementation((id) => ask(id, (body) => body))
     /** Settles every ask made for a uuid, and any the settling provokes. */
     const answer = async (uuid, body) => {
@@ -2176,15 +2101,15 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     }
     const mount = document.createElement('div')
 
-    w.initEditor(mount, 'prompt:a', 'markdown', 'prompt') // load A pending, currentUuid='prompt:a'
-    w.initEditor(mount, 'prompt:b', 'markdown', 'prompt') // supersedes A, currentUuid='prompt:b'
+    w.initEditor(mount, 'doc-a', 'markdown') // load A pending, currentUuid='doc-a'
+    w.initEditor(mount, 'doc-b', 'markdown') // supersedes A, currentUuid='doc-b'
     const edB = w.activeEditor
     const present = vi.spyOn(edB, 'presentSurface').mockImplementation(() => {})
 
-    await answer('prompt:a', 'A') // resolve the STALE load
+    await answer('doc-a', 'A') // resolve the STALE load
     expect(present).not.toHaveBeenCalled() // guard dropped it; edB untouched
 
-    await answer('prompt:b', 'B') // resolve the CURRENT load
+    await answer('doc-b', 'B') // resolve the CURRENT load
     expect(present).toHaveBeenCalledOnce() // current load presented into edB
     // The seed is the container's own projection, never the load answer's body.
     expect(present.mock.calls[0]).toEqual(['markdown', mount, 'B'])
@@ -2193,13 +2118,13 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   it('initEditor: onEditorModeEvent attaches ONCE per editor instance (no re-subscribe on same-uuid re-init)', () => {
     const w = newWorkspace()
     global.fetch = vi.fn(() => new Promise(() => {})) // load never resolves; only the sync subscribe path matters
-    const onEventSpy = vi.spyOn(PromptEditor.prototype, 'onEvent')
+    const onEventSpy = vi.spyOn(NoteEditor.prototype, 'onEvent')
     const mount = document.createElement('div')
 
-    w.initEditor(mount, 'prompt:a', 'markdown', 'prompt')
+    w.initEditor(mount, 'doc-a', 'markdown')
     const afterFirst = onEventSpy.mock.calls.length // Tab.attachEditor + #syncShell subscribed
     expect(afterFirst).toBeGreaterThan(0)
-    w.initEditor(mount, 'prompt:a', 'markdown', 'prompt') // same uuid: editor + subscription KEPT
+    w.initEditor(mount, 'doc-a', 'markdown') // same uuid: editor + subscription KEPT
     expect(onEventSpy.mock.calls.length).toBe(afterFirst) // no new subscription — mode-changed won't double-fire
   })
 })
@@ -2489,26 +2414,23 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
 describe('the wall is the whole surface (issue #96)', () => {
   it('no editor type exposes a transport, a wire verb, or a document position', () => {
     const note = makeNote('n')
-    const prompt = new PromptEditor('prompt:p', { provider: wholeContentProvider() })
-    for (const ed of [note, prompt]) {
-      const it = /** @type {any} */ (ed)
-      // Transport, and the retired editor-owned wire verbs.
-      for (const name of ['wsSend', 'wsSendAndAwait', '_wsSend', '_awaitReply', 'applyServerOp',
-        'applyBlockOps', 'updateText', 'flush', 'enterMarkdown', 'enterWysiwyg', 'retryBlockJob',
-        'copyAsMarkdown', 'softReload']) {
-        expect(typeof it[name]).not.toBe('function')
-      }
-      // And no INDEX arithmetic: an anchor is a block id, and turning one into a
-      // position is the host's, against its own follower model.
-      for (const name of ['insertIndexForBlock', 'commitInsertIndex', 'peekInsertIndex', 'setInsertPos', 'takeInsertPos']) {
-        expect(typeof it[name]).not.toBe('function')
-      }
-      // The surviving lens surface is uniform across the hierarchy.
-      for (const name of ['flushSave', 'createBlock', 'setRawContent', 'reload', 'onChanged']) {
-        expect(typeof it[name]).toBe('function')
-      }
+    const ed = /** @type {any} */ (note)
+    // Transport, and the retired editor-owned wire verbs.
+    for (const name of ['wsSend', 'wsSendAndAwait', '_wsSend', '_awaitReply', 'applyServerOp',
+      'applyBlockOps', 'updateText', 'flush', 'enterMarkdown', 'enterWysiwyg', 'retryBlockJob',
+      'copyAsMarkdown', 'softReload']) {
+      expect(typeof ed[name]).not.toBe('function')
     }
-    note.destroy(); prompt.destroy()
+    // And no INDEX arithmetic: an anchor is a block id, and turning one into a
+    // position is the host's, against its own follower model.
+    for (const name of ['insertIndexForBlock', 'commitInsertIndex', 'peekInsertIndex', 'setInsertPos', 'takeInsertPos']) {
+      expect(typeof ed[name]).not.toBe('function')
+    }
+    // The surviving lens surface is uniform across the hierarchy.
+    for (const name of ['flushSave', 'createBlock', 'setRawContent', 'reload', 'onChanged']) {
+      expect(typeof ed[name]).toBe('function')
+    }
+    note.destroy()
   })
 
   // The caret-reading verbs are a ProseMirror editor's; extract and askAi are a note's.
@@ -2518,7 +2440,6 @@ describe('the wall is the whole surface (issue #96)', () => {
   it.each([
     { lens: 'NoteEditor', make: () => makeNote('n'), proseMirror: true, note: true },
     { lens: 'ComposerEditor', make: () => new ComposerEditor('d', { provider: fakeProvider() }), proseMirror: true, note: false },
-    { lens: 'PromptEditor', make: () => new PromptEditor('prompt:p', { provider: wholeContentProvider() }), proseMirror: false, note: false },
   ])('$lens: the hierarchy decides which caret and note verbs exist', ({ make, proseMirror, note }) => {
     const ed = /** @type {any} */ (make())
     expect(ed).toBeInstanceOf(AbstractEditor)
@@ -2538,7 +2459,7 @@ describe('the wall is the whole surface (issue #96)', () => {
 
   it('capability is READ off the provider, never declared by the type', () => {
     // Hand a NoteEditor a whole-content-only container and its block verbs are
-    // simply absent — which is why a prompt gets a different type rather than a flag.
+    // simply absent.
     const ed = makeNote('n', { provider: wholeContentProvider() })
     expect(ed.canEditBlocks).toBe(false)
     expect(() => ed.createBlock('code', {})).not.toThrow()
@@ -2548,10 +2469,10 @@ describe('the wall is the whole surface (issue #96)', () => {
 
 // ── A container with no block tree: every block verb is absent, not stubbed ──────
 
-describe('a WHOLE-CONTENT lens (the prompt pseudo-document)', () => {
+describe('a WHOLE-CONTENT lens', () => {
   it('createBlock is a silent no-op — there is no block tree to add to', () => {
     const provider = wholeContentProvider()
-    const ed = new PromptEditor('prompt:x', { provider })
+    const ed = new FakeSurfaceEditor('text-x', { provider })
     expect(() => ed.createBlock('code', {})).not.toThrow()
   })
 
@@ -2559,14 +2480,14 @@ describe('a WHOLE-CONTENT lens (the prompt pseudo-document)', () => {
     // Deliberately not setContents: that one means "the text is the document now",
     // and a half-typed break-glass buffer is exactly what must not be re-parsed.
     const provider = wholeContentProvider()
-    const ed = new PromptEditor('prompt:x', { provider })
+    const ed = new FakeSurfaceEditor('text-x', { provider })
     ed.setRawContent('# hello')
     expect(provider.flushContents).toHaveBeenCalledWith('# hello')
     expect(provider.setContents).not.toHaveBeenCalled()
   })
 
   it('a bare lens (no container at all) drops every verb quietly', async () => {
-    const ed = new PromptEditor('prompt:x', { provider: wholeContentProvider() })
+    const ed = new FakeSurfaceEditor('text-x', { provider: wholeContentProvider() })
     expect(() => ed.setRawContent('# x')).not.toThrow()
     expect(() => ed.createBlock('code', {})).not.toThrow()
     await expect(ed.flushSave()).resolves.toBeUndefined()
@@ -2627,7 +2548,7 @@ describe('AbstractEditor.toggleMode (P2.C — binary-flip sugar over setMode)', 
   })
 
   it('a whole-content container: toggleMode resolves false and emits nothing', async () => {
-    const ed = new (withFakeSurfaces(PromptEditor))('prompt:p', { provider: wholeContentProvider() })
+    const ed = new FakeSurfaceEditor('text-1', { provider: wholeContentProvider() })
     ed.presentSurface('markdown', document.createElement('div'), 'x')
     const events = []
     ed.onEvent((ev) => events.push(ev))
@@ -3433,7 +3354,7 @@ describe('SieveWorkspace.copyDocumentAs', () => {
     expect(setText).not.toHaveBeenCalled()
   })
 
-  it.each(['digital-note', 'ink-live', 'code', 'prompt'])('a %s tab holds no document: nothing is asked, copied or shown', async (kind) => {
+  it.each(['digital-note', 'ink-live', 'code'])('a %s tab holds no document: nothing is asked, copied or shown', async (kind) => {
     const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
     const { w, mount } = exporting('# never', kind)
     const flush = vi.spyOn(w, 'flushSave')
@@ -3466,7 +3387,6 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
 
   it.each([
     ['a note', () => makeNote('n'), true, true],
-    ['a prompt', () => new PromptEditor('prompt:p', { provider: wholeContentProvider() }), false, false],
     ['a chat', () => new ChatLens('chat-1', { provider: fakeProvider({ getExchanges: () => [], requestAsk: vi.fn(), nameNow: vi.fn(), rename: vi.fn() }) }), false, true],
     ['a container whose kind has no lens of its own', () => new BlockLens('blk-1', { provider: fakeProvider() }), false, false],
   ])('for %s, activeBlockEditor answers only when it can edit blocks and activeAskableLens only when it can be asked', (_label, make, isBlockEditor, isAskable) => {
@@ -3484,7 +3404,7 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
 
   it.each([
     ['a note', () => makeNote('n'), [[40, 50]]],
-    ['a prompt', () => new PromptEditor('prompt:p', { provider: wholeContentProvider() }), []],
+    ['a lens that edits no blocks', () => new FakeSurfaceEditor('text-1', { provider: wholeContentProvider() }), []],
   ])('a file drop the desktop app tells of is placed by the active block editor, at its point: %s', (_label, make, placed) => {
     const services = fakeServices()
     const ed = make()
@@ -3554,7 +3474,7 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
 
   it.each([
     ['a note', 'doc-1', 'note'],
-    ['a prompt', 'prompt:file', 'prompt'],
+    ['a chat', 'chat-1', 'chat'],
   ])('open opens %s through the bound workspace, and mounts the lens of the tab the session it answers makes active', async (_name, id, kind) => {
     services.workspace.OpenTab.mockResolvedValueOnce(pageSession([id], id, { kind }))
     await ws.open(id)

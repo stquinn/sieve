@@ -192,11 +192,6 @@ func TestContainers_RefreshTabs(t *testing.T) {
 			tab:  domain.Tab{ID: undecided.UUID(), Kind: "live", DisplayName: "Live"},
 			want: domain.Tab{ID: undecided.UUID(), Kind: "live", DisplayName: "Live"},
 		},
-		{
-			name: "a prompt",
-			tab:  domain.Tab{ID: "prompt:explain", Kind: domain.TabKindPrompt, DisplayName: "explain Prompt", Status: "filed"},
-			want: domain.Tab{ID: "prompt:explain", Kind: domain.TabKindPrompt, DisplayName: "explain Prompt", Status: "filed"},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := []domain.Tab{tc.tab}

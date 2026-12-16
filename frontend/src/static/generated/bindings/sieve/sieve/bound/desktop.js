@@ -132,8 +132,8 @@ export function RevealAsset(address) {
 }
 
 /**
- * ShowInFiles reveals in the file manager the file of container id, the
- * prompts folder for a prompt id ("prompt:…"), or the folder id names.
+ * ShowInFiles reveals in the file manager the file of container id, or the
+ * folder id names.
  * @param {string} id
  * @returns {$CancellablePromise<void>}
  */

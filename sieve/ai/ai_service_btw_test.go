@@ -22,7 +22,7 @@ func newSmartTestService(t *testing.T, cap *captureRunner) *AIService {
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	prompts, err := NewPromptService(fs, nil)
+	prompts, err := NewPromptService(fs)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}

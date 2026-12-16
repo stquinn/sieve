@@ -394,16 +394,16 @@ const NOTE_CAPS = Object.freeze({ markdown: true, mentions: true, commands: fals
 /** What a COMPOSER mount publishes: a draft mints no blocks, and `/` is its own. */
 const COMPOSER_CAPS = Object.freeze({ markdown: true, mentions: true, commands: true, blocks: false })
 
-/** A host whose container speaks WHOLE-CONTENT only — a prompt has no block tree. */
-function wyPromptHost(overrides = {}) {
+/** A host whose container speaks WHOLE-CONTENT only: it has no block tree. */
+function wyWholeContentHost(overrides = {}) {
   return wyHost(Object.assign({
     provider: {
       subscribe: vi.fn(), unsubscribe: vi.fn(),
-      getUuid: () => 'prompt:p', getKind: () => 'prompt',
+      getUuid: () => 'text-1', getKind: () => 'code',
       getOrder: () => [], getBlock: () => null,
       getContents: vi.fn(), setContents: vi.fn(), flushContents: vi.fn(),
     },
-    uuid: 'prompt:p',
+    uuid: 'text-1',
   }, overrides))
 }
 
@@ -1567,11 +1567,11 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       expect(pasteKinds(host)).toEqual(['smart'])
     })
 
-    it('a paste into a WHOLE-CONTENT container is left to PM — a prompt has no block tree', () => {
+    it('a paste into a WHOLE-CONTENT container is left to PM — it has no block tree', () => {
       // The exclusion is by TYPE, not by a uuid test: the provider carries no
       // paste query at all, because there is nothing to paste a block into.
-      const host = wyPromptHost()
-      const { props } = mountPaste(host, 'prompt:p')
+      const host = wyWholeContentHost()
+      const { props } = mountPaste(host, 'text-1')
       expect(props.handlePaste({}, { clipboardData: emptyClip(), target: {}, preventDefault: vi.fn() })).toBe(false)
       expect(props.handlePaste({}, {
         clipboardData: uriListClip('file:///a.png\r\n'), target: {}, preventDefault: vi.fn(),
@@ -1785,14 +1785,14 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
     })
 
     it('a container with no block tree places nothing', () => {
-      const { s } = mountPaste(wyPromptHost(), 'prompt:p')
+      const { s } = mountPaste(wyWholeContentHost(), 'text-1')
       expect(s.placeFileDrop(1, 1)).toBe(false)
     })
   })
 
-  it('a drop into a WHOLE-CONTENT container is left to PM — a prompt has no block tree', () => {
-    const host = wyPromptHost()
-    const { props } = mountPaste(host, 'prompt:p')
+  it('a drop into a WHOLE-CONTENT container is left to PM — it has no block tree', () => {
+    const host = wyWholeContentHost()
+    const { props } = mountPaste(host, 'text-1')
     const event = { dataTransfer: dt('file:///a.png\r\n'), clientX: 1, clientY: 1, preventDefault: vi.fn() }
     expect(props.handleDrop({}, event, null, false)).toBe(false)
     expect(host.provider.paste).toBeUndefined()
@@ -1837,7 +1837,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
   })
 
   it('paste in a whole-content container: no round trip at all (returns false)', () => {
-    const { props } = mountPaste(wyPromptHost(), 'prompt:p')
+    const { props } = mountPaste(wyWholeContentHost(), 'text-1')
     const event = { clipboardData: clip({ text: 'plain', items: [] }), target: {}, preventDefault: vi.fn() }
     expect(props.handlePaste({}, event)).toBe(false)
   })
@@ -1959,12 +1959,12 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       const { s } = mountPaste(host, 'doc-1')
       await expect(s.insertLink('')).resolves.toBe(false)
 
-      const promptHost = wyPromptHost()
-      const p = mountPaste(promptHost, 'prompt:p')
+      const wholeContentHost = wyWholeContentHost()
+      const p = mountPaste(wholeContentHost, 'text-1')
       await expect(p.s.insertLink('https://example.com')).resolves.toBe(false)
 
       expect(host.provider.paste).not.toHaveBeenCalled()
-      expect(promptHost.provider.paste).toBeUndefined()
+      expect(wholeContentHost.provider.paste).toBeUndefined()
     })
   })
 })

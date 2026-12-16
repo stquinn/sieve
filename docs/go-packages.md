@@ -80,14 +80,13 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   the instance holding the container open adopts a `content` or `meta` write
   (`ContainerFunctions.adopt`), and then the page is told `editor.ContainerUpdated` or
   `editor.ContainerDeleted`.
-- **Only a document or a prompt is dirty**, and says so with its own event, `editor.DocumentSaveState`
-  (`document:save-state`, `uuid`, `dirty`), published by its `ContainerFunctions` alone each
-  time the answer changes (an edit, an edit taken back, a save written or not written)
-  and for every dirty open one when the page begins to listen (`EditorService.TellDirty`).
-  A document's is `ShadowDocument.Dirty`, the hash of what it would write against
-  `DocumentMeta.ContentHash`, which the store stamps on every write of the body; a prompt's is its
-  text held unlike the text last saved or read stored. A chat and a notebook are written as they
-  change and are never dirty.
+- **Only a document is dirty**, and says so with its own event, `editor.DocumentSaveState`
+  (`document:save-state`, `uuid`, `dirty`), published by the document's `ContainerFunctions` alone each
+  time `ShadowDocument.Dirty` changes (an edit, an edit taken back, a save written or not written)
+  and for every dirty open document when the page begins to listen (`EditorService.TellDirty`).
+  `Dirty` is the hash of what the document would write against `DocumentMeta.ContentHash`, which the
+  store stamps on every write of the body. A chat and a notebook are written as they change and are
+  never dirty.
 - **A claimed job carries its deadline**: the claim (`LiveBlocks.TryDispatch`) stamps the block's
   `jobDeadline` (`block.JobDeadlineAttr`, RFC 3339), the claim's time plus the longest CLI run the
   settings allow (`Settings.LongestCLITimeout`, every per-prompt timeout counted) and a grace. A
@@ -241,7 +240,7 @@ code, diagram, log, prose, smart-image, smart-card, web-clip, ai-block, referenc
 `AIService`; `cli.go` = the CLI runner (`execCLIRunner.Run`) and the per-backend argument
 renderers, the point at which an API backend would be swapped in, and `Run`, one call to it;
 `task.go` = `Task` (one kind of AI job, declared by `PromptService` in `prompts.go`), `Prompt`
-(its layers) and each task's typed data; every run executes in the `Root` of the container it is for, read off the container's node through the Router, so a file the container keeps is a path relative to the CLI's cwd; `PromptService` also stores each task's addendum (`{task}.addendum.md` in the Prompts category), the one text the Prompts dialog edits and layer 4 of the task's prompt; eval helpers; `image_localise`.
+(its layers) and each task's typed data; every run executes in the `Root` of the container it is for, read off the container's node through the Router, so a file the container keeps is a path relative to the CLI's cwd; `PromptService` also stores each task's addendum (`{task}.addendum.md` in the Prompts category), layer 4 of the task's prompt; eval helpers; `image_localise`.
 
 ### `sieve/mcp/`
 
@@ -274,12 +273,10 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 - **An open container is a `ContainerInstance`** (`container_instance.go`): `EditorService` holds one
   map, uuid to instance. The instance holds the container's shadow, behind the one small interface
   every shadow answers (its blocks, the block holding a given one, where its text sits; a node's is
-  `oneBlock`, its one read-only block; a prompt's is `promptText`, its text and no block), what its blocks' jobs run against (the shadow itself, none for
+  `oneBlock`, its one read-only block), what its blocks' jobs run against (the shadow itself, none for
   a node), what is fixed while it is open (its AI abilities, a notebook's reload lock), its
   `ContainerFunctions`, and who holds it open. A document verb asks the instance for its
-  `*block.ShadowDocument` (`ContainerInstance.document`) and any other kind answers `ErrNotDocument`;
-  a text verb (`EnterMarkdown`, `UpdateMarkdown`, `Flush`, and `Load`'s `Body`) asks the functions for
-  `textFunctions`, which a document's and a prompt's are.
+  `*block.ShadowDocument` (`ContainerInstance.document`) and any other kind answers `ErrNotDocument`.
   The verbs (`ApplyOp`, `Paste`, `Extract`, `Flush`, the job machinery) stay on `EditorService` and
   work on the shadow.
 - **Holders are named.** A container is held open by whoever needs it live, each by name: the person
@@ -296,15 +293,14 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 - **What differs by kind is `ContainerFunctions`** (`container_functions.go`): a strategy chosen by
   kind when the container opens, one implementation per kind made once with that kind's service
   (`documentFunctions` over `DocumentService`, `chatFunctions` over `ChatService`,
-  `notebookFunctions` over `NotebookService`, `promptFunctions` over the prompts' addenda
-  (`ai.PagePrompts`), opened by a prompt's id (`prompt:{task}`) before the store is asked,
-  `nodeFunctions` over the node resolver, which in the library is the Live view). It opens the kind, saves, closes, reloads, adopts a write its service
+  `notebookFunctions` over `NotebookService`, `nodeFunctions` over the node resolver, which in the
+  library is the Live view). It opens the kind, saves, closes, reloads, adopts a write its service
   told, removes, reads the stored container, states its traits, and holds the job rules that differ
   (`admitRetry`, what a claim changed, what follows a settle, the stuck rule). None of it reaches back
   into `EditorService`: what an instance must be told or ended for comes back as a fact (`reloaded`:
   blocks to inspect, a block to tell, the container gone) and `EditorService` acts on it
-  (`takeUp`); a settle returns the jobs to dispatch next. The document's and the prompt's functions
-  publish `DocumentSaveState`, the chat's `ChatAnswered`. `notebook.NodeListener.Refresh` is the editor's, and
+  (`takeUp`); a settle returns the jobs to dispatch next. The document's functions publish
+  `DocumentSaveState`, the chat's `ChatAnswered`. `notebook.NodeListener.Refresh` is the editor's, and
   is a reload of the instance open on the node.
 - A person's `Open` brings the container's jobs up to date whether it opened the instance or joined
   one work holds, and so does every save of settings for each container open then
@@ -364,7 +360,7 @@ Every Go service the page calls through the Wails bindings, and nothing else. `S
 field per bound service and `All()` hands them to Wails. Each is a one-line struct embedding the
 service's **page interface**, the interface listing the methods the page may call, declared beside
 the service it belongs to and embedded by that service's own interface: `Editor{editor.PageEditor}`,
-`Workspace{editor.PageWorkspace}`, `Prompts{ai.PagePrompts}`, `Notebooks{notebook.PageNotebooks}`,
+`Workspace{editor.PageWorkspace}`, `Notebooks{notebook.PageNotebooks}`,
 `Library{PageLibrary; services.PageFolders}`. Wails binds the struct's method set, which is the page
 interface's, so a method not in it is neither bound nor generated (`bound_test.go` pins each struct's
 methods to the interfaces it embeds). The service that owns the data satisfies it as it stands, so

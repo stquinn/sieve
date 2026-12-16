@@ -1,7 +1,7 @@
 {{define "meta_panel.html"}}
 <div class="flex flex-col h-full overflow-hidden" data-active-tab="{{.Tab}}">
   {{/* The container shown refetches the panel on every change to it but an edit not yet saved. */}}
-  {{if and .UUID (not .IsPrompt)}}<div hidden data-meta-refresh hx-get="/ui/views/meta?uuid={{.UUID | urlenc}}&tab={{.Tab}}" hx-trigger="sieve:container-updated[detail.uuid=='{{.UUID}}'] from:document" hx-target="#htmx-meta-panel" hx-swap="innerHTML"></div>{{end}}
+  {{if .UUID}}<div hidden data-meta-refresh hx-get="/ui/views/meta?uuid={{.UUID | urlenc}}&tab={{.Tab}}" hx-trigger="sieve:container-updated[detail.uuid=='{{.UUID}}'] from:document" hx-target="#htmx-meta-panel" hx-swap="innerHTML"></div>{{end}}
 
   {{/* Tab header */}}
   <div class="flex items-center justify-between text-[13px] font-semibold uppercase tracking-[0.05em] text-tn-text px-[0.9rem] h-[44px] border-b border-solid border-tn-border shrink-0 bg-tn-bg-dark">
@@ -45,7 +45,6 @@
         {{template "meta_container_tab" .Container}}
       {{else if not .Meta}}
         <div class="text-xs text-tn-subtle px-[0.9rem] py-[0.6rem] italic">No meta</div>
-        {{template "meta_prompt_vars" .}}
       {{else}}
         {{template "meta_tab_content" .}}
       {{end}}
@@ -149,8 +148,6 @@
     <span class="text-tn-text-dim shrink-0 w-[7.5rem] text-[15px] pt-[0.05rem] font-medium">UUID</span>
     <span class="font-mono text-[11px] text-tn-muted break-all select-all flex-1">{{if $m.UUID}}{{$m.UUID}}{{else}}—{{end}}</span>
   </div>
-
-  {{template "meta_prompt_vars" .}}
 </div>
 {{end}}
 
@@ -294,24 +291,6 @@
   </div>
   {{end}}
 </div>
-{{end}}
-
-
-{{define "meta_prompt_vars"}}
-{{if .IsPrompt}}
-{{$vars := promptVars .PromptType}}
-{{if $vars}}
-<div style="padding:0.8rem 0.9rem;border-top:1px solid var(--theme-border)">
-  <div class="text-[11px] text-tn-muted uppercase tracking-[0.05em] mb-2">Template variables</div>
-  {{range $vars}}
-  <div class="flex gap-2 mb-1">
-    <code class="text-tn-blue text-[12px] min-w-[120px]">{{.Name}}</code>
-    <span class="text-tn-text-dim text-[12px]">{{.Desc}}</span>
-  </div>
-  {{end}}
-</div>
-{{end}}
-{{end}}
 {{end}}
 
 

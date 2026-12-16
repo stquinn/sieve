@@ -92,7 +92,7 @@ It imports nothing but the generated models. What each package may import is one
   `Refusal.RefusalStale` answered in its `TextReplaced`) and `closeTabs`. **The chain rule:** a call
   goes through the chain when it reads or changes what the container holds (its blocks, its text,
   its save, an export of it, a job's retry) or when its answer is folded into the model; every
-  other call (tab state, dwell, presenting, ink and the tablet, naming, prompts, a lookup over the
+  other call (tab state, dwell, presenting, ink and the tablet, naming, a lookup over the
   entries passed) is made by its caller directly on the bound service.
 - `ContainerModel` is the client's ONE follower of a container. `getAbilities()` is the load
   answer's `abilities` (the generated `Ability` words; absent is false), passed on by every
@@ -115,9 +115,8 @@ It imports nothing but the generated models. What each package may import is one
   the chain by the rule above. `BlockProviderAdapter` maps the contract's paste kinds onto
   the bound calls (`smart`, `native-clipboard` → `Paste`; `native-drop` → `Drop`; `place` → `Place`;
   `slice` → `PasteSlice`) and answers spelling from `DocumentService.spelling`. `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
-  which of its events (a notebook's `notebook:ink`) become feed events. A prompt is mounted over
-  `WholeContentAdapter`, loaded, edited and saved through the bound editor as a document in markdown
-  is (`Load`, `EnterMarkdown`, `UpdateMarkdown`, `Flush`). `InMemoryContainerProvider`'s `requestRetry` and
+  which of its events (a notebook's `notebook:ink`) become feed events. `WholeContentAdapter` is the
+  text half `BlockProviderAdapter` extends. `InMemoryContainerProvider`'s `requestRetry` and
   `requestRetryHeld` do nothing: a draft runs no job.
 - `SpellControl` (`container/spell-control.js`, owned by `DocumentService` as `spelling`): spelling
   is checked in every document or in none, so its one switch (`enabled`, `check(enabled)`, the
@@ -178,8 +177,7 @@ shows the first match; the container itself when `at` opens nothing.
 
 ### The editor hierarchy
 
-`Lens` → `AbstractEditor` → `ProseMirrorEditor` → `NoteEditor` / `ComposerEditor`. `PromptEditor`
-extends `AbstractEditor` directly.
+`Lens` → `AbstractEditor` → `ProseMirrorEditor` → `NoteEditor` / `ComposerEditor`.
 
 - `AbstractEditor` (`abstract-editor.js`): the surface slot; a mode repertoire declared by the
   subclass; dirty/save/selection. Its seedless modes, which need no content seed, flip without the
@@ -205,7 +203,6 @@ A new lens lands beside the editor, not inside it.
 | `lens/document-editor/` | `ProseMirrorEditor` + `NoteEditor` + the entire PM world: `interaction-policy.js` (`DEFAULT_POLICY`, see `docs/editor-interaction-contract.md`), `context-menu.js` (`EditorContextMenu`: what a right-click in the editor offers, registered on the app's `ContextMenu` for the `editor` context), `summary-edit-dialog.js` (`SummaryEditDialog`, the one-line summary a held file's reference wears), `insert-dialogs.js` (`InsertDialogs`, the URL dialogs behind a document lens's `insertWebClip` / `insertLinkCard`) and `surfaces/` |
 | `lens/document-editor/surfaces/` | THE PM package, the quarantine: wysiwyg/markdown surfaces, `node-views/`, `sieve-block-extension.js`, prose machinery, `code-format-action.js` |
 | `lens/document-editor/composer/` | `ComposerEditor` |
-| `lens/prompt/` | `PromptEditor` |
 | `lens/outline/` | `OutlineLens` |
 | `lens/block/` | `BlockLens`: the read-only fallback for a container whose kind has no lens of its own |
 | `lens/ink/` | `DigitalNoteLens`, `LiveInkLens` (below) |
@@ -701,7 +698,7 @@ lenses and the chat lens draw it in the toolbar.
   container's content by its uuid: loading it and every edit of it, its features, its jobs),
   `workspace` (`bound.Workspace`: the workspace by container uuid or kind: making, renaming,
   deleting and naming a container, the session and its tabs, the commands, mentions and addresses, the
-  spelling dictionary, the page's settings, the panels and their sizes), `prompts` (`bound.Prompts`: a prompt's addendum), `library`
+  spelling dictionary, the page's settings, the panels and their sizes), `library`
   (`bound.Library`: `OpenLibrary`, `CreateLibrary`, and moving a note between folders),
   `notebooks` (`bound.Notebooks`: the live note, a page's ink, opening one on its tablet, syncing
   one again, a diary's today) and `desktop` (`bound.Desktop`: the system browser and clipboard,
@@ -753,7 +750,7 @@ lenses and the chat lens draw it in the toolbar.
 - `FocusDwell` (`shell/focus-dwell.js`): counts the user's dwell on the active tab's container through
   the bound `editor.Focus`, while the user is active. The `Workspace` arms it on every active-tab change.
 - `WorkspaceMenus` (`shell/workspace-menus.js`): what a right-click on a tab or a sidebar item offers
-  (note, folder, prompt, notebook, the Live view, Chats, a chat), each action a bound call or a
+  (note, folder, notebook, the Live view, Chats, a chat), each action a bound call or a
   `Workspace` verb; the rename and delete dialogs are fragments Go renders. It registers on the
   workspace's `ContextMenu`.
 

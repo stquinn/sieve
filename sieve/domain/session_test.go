@@ -72,8 +72,47 @@ func TestParseSession_AskPanelHeight(t *testing.T) {
 	}
 }
 
+// A stored tab that shows a prompt, by its kind or, stored with none, by its
+// "prompt:" id, is closed as it is read, and the active tab is the one closing
+// it chooses. The rest of the session, and the prompts panel's stored fields,
+// read without error.
+func TestParseSession_ClosesPromptTabs(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		stored string
+		tabs   []string
+		active string
+	}{
+		{"a prompt tab before the active one", `{"activeIdx": 2, "tabs": [{"id": "a"}, {"id": "prompt:file", "kind": "prompt"}, {"id": "b"}]}`,
+			[]string{"a", "b"}, "b"},
+		{"the active prompt tab", `{"activeIdx": 1, "tabs": [{"id": "a"}, {"id": "prompt:file", "kind": "prompt"}, {"id": "b"}]}`,
+			[]string{"a", "b"}, "b"},
+		{"the active prompt tab, last", `{"activeIdx": 1, "tabs": [{"id": "a"}, {"id": "prompt:file", "kind": "prompt"}]}`,
+			[]string{"a"}, "a"},
+		{"a prompt tab stored with no kind", `{"activeIdx": 0, "tabs": [{"id": "prompt:file", "mode": "markdown", "status": "filed"}, {"id": "doc-1"}]}`,
+			[]string{"doc-1"}, "doc-1"},
+		{"the only tab a prompt's", `{"activeIdx": 0, "tabs": [{"id": "prompt:file", "kind": "prompt"}]}`,
+			[]string{}, ""},
+		{"a tab of another kind whose id reads as a prompt's", `{"activeIdx": 0, "tabs": [{"id": "prompt:x", "kind": "note"}]}`,
+			[]string{"prompt:x"}, "prompt:x"},
+		{"the prompts panel's fields", `{"activeIdx": 0, "showPrompts": true, "promptsHeight": 240, "tabs": [{"id": "a"}]}`,
+			[]string{"a"}, "a"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := ParseSession([]byte(c.stored))
+			ids := []string{}
+			for _, tab := range s.Tabs {
+				ids = append(ids, tab.ID)
+			}
+			if !slices.Equal(ids, c.tabs) || s.ActiveID() != c.active {
+				t.Errorf("tabs %v active %q, want %v active %q", ids, s.ActiveID(), c.tabs, c.active)
+			}
+		})
+	}
+}
+
 // A tab's kind round-trips, and a session.json predating the field reads as
-// before: a prompt id is a prompt, any other tab a document of its filed status.
+// before: a tab is a document of its filed status.
 // A document's, a chat's and a notebook's tab show a stored container; no other
 // does.
 func TestTab_ContainerKind(t *testing.T) {
@@ -83,7 +122,6 @@ func TestTab_ContainerKind(t *testing.T) {
 	}
 
 	legacy := ParseSession([]byte(`{"tabs": [
-		{"id": "prompt:file", "mode": "markdown", "status": "filed"},
 		{"id": "doc-1", "mode": "wysiwyg", "status": "filed"},
 		{"id": "doc-2", "mode": "wysiwyg", "status": "unfiled"},
 		{"id": "doc-3", "mode": "wysiwyg"}
@@ -92,7 +130,6 @@ func TestTab_ContainerKind(t *testing.T) {
 		kind     ContainerKind
 		document bool
 	}{
-		{TabKindPrompt, false},
 		{KindNote, true},
 		{KindBuffer, true},
 		{KindBuffer, true},
@@ -143,12 +180,12 @@ func TestTab_FollowKeepsItsNameOverANamelessContainer(t *testing.T) {
 }
 
 // Toggling a panel flips its own flag and no other; a panel that is none of
-// the six changes nothing.
+// the five changes nothing.
 func TestSession_TogglePanelFlipsItsOwnFlag(t *testing.T) {
-	flags := func(s Session) [6]bool {
-		return [6]bool{s.ShowSidebar, s.ShowMeta, s.ShowPrompts, s.ShowToolbar, s.ShowLineNumbers, s.ShowAskPanel}
+	flags := func(s Session) [5]bool {
+		return [5]bool{s.ShowSidebar, s.ShowMeta, s.ShowToolbar, s.ShowLineNumbers, s.ShowAskPanel}
 	}
-	for i, panel := range []Panel{PanelSidebar, PanelMeta, PanelPrompts, PanelToolbar, PanelLineNumbers, PanelAskPanel} {
+	for i, panel := range []Panel{PanelSidebar, PanelMeta, PanelToolbar, PanelLineNumbers, PanelAskPanel} {
 		t.Run(string(panel), func(t *testing.T) {
 			s := ParseSession(nil)
 			want := flags(s)
@@ -172,7 +209,7 @@ func TestSession_TogglePanelFlipsItsOwnFlag(t *testing.T) {
 func TestSession_Changes(t *testing.T) {
 	base := func() Session {
 		return Session{ActiveIdx: 0, Tabs: []Tab{{ID: "a", Mode: "wysiwyg", Active: true}, {ID: "b", Mode: "wysiwyg"}},
-			ShowSidebar: true, SidebarWidth: 250, MetaWidth: 300, PromptsHeight: 180, AskPanelHeight: 220}
+			ShowSidebar: true, SidebarWidth: 250, MetaWidth: 300, AskPanelHeight: 220}
 	}
 	for _, tc := range []struct {
 		name   string
@@ -277,8 +314,8 @@ func TestSession_MoveTab(t *testing.T) {
 func TestSession_Resize(t *testing.T) {
 	s := ParseSession(nil)
 	s.Resize(PanelSizes{SidebarWidth: 321, AskPanelHeight: 400})
-	got := PanelSizes{s.SidebarWidth, s.MetaWidth, s.PromptsHeight, s.AskPanelHeight}
-	if want := (PanelSizes{321, 300, 180, 400}); got != want {
+	got := PanelSizes{s.SidebarWidth, s.MetaWidth, s.AskPanelHeight}
+	if want := (PanelSizes{321, 300, 400}); got != want {
 		t.Errorf("sizes %+v, want %+v", got, want)
 	}
 }

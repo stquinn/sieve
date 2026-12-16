@@ -3,7 +3,6 @@ package editor
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"sieve/logger"
@@ -172,18 +171,7 @@ func (ws *workspaceService) updateSession(edit func(*domain.Session)) (domain.Se
 
 // tabFor is the tab that shows id.
 func (ws *workspaceService) tabFor(id string) (domain.Tab, error) {
-	prompts, nodes := ws.prompts, ws.nodes
-	if name, isPrompt := strings.CutPrefix(id, "prompt:"); isPrompt {
-		tab := domain.Tab{ID: id, Kind: domain.TabKindPrompt, Mode: domain.ModeMarkdown, DisplayName: name + " Prompt", Status: domain.StatusFiled}
-		if prompts != nil {
-			for _, p := range prompts.ListPrompts() {
-				if p.ID == id {
-					tab.DisplayName = p.DisplayName
-				}
-			}
-		}
-		return tab, nil
-	}
+	nodes := ws.nodes
 	if nodes == nil {
 		return domain.Tab{}, fmt.Errorf("%w: %s: nothing resolves it", domain.ErrNotContainer, id)
 	}

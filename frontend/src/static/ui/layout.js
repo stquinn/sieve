@@ -8,7 +8,6 @@
         currentHandle = e.target;
         if (!currentHandle.classList.contains('sidebar-handle') &&
             !currentHandle.classList.contains('meta-handle') &&
-            !currentHandle.classList.contains('prompts-handle') &&
             !currentHandle.classList.contains('ask-handle')) return;
 
         isDragging = true;
@@ -18,15 +17,12 @@
         const appRoot = document.getElementById('app-root');
         const sidebarWrapper = document.getElementById('sidebar-wrapper');
         const metaPanel = document.getElementById('htmx-meta-panel');
-        const promptsPanel = document.getElementById('prompts-panel');
         const askPanel = document.getElementById('ask-panel');
 
         if (currentHandle.classList.contains('sidebar-handle')) {
             startWidth = sidebarWrapper.offsetWidth;
         } else if (currentHandle.classList.contains('meta-handle')) {
             startWidth = metaPanel.offsetWidth;
-        } else if (currentHandle.classList.contains('prompts-handle')) {
-            startHeight = promptsPanel.offsetHeight;
         } else if (currentHandle.classList.contains('ask-handle')) {
             startHeight = askPanel.offsetHeight;
         }
@@ -59,12 +55,6 @@
             if (newWidth < 150) newWidth = 150;
             if (newWidth > 600) newWidth = 600;
             setLayoutVar('--meta-w', newWidth + 'px');
-        } else if (currentHandle.classList.contains('prompts-handle')) {
-            const dy = startY - e.clientY; // Dragging up increases height
-            let newHeight = startHeight + dy;
-            if (newHeight < 50) newHeight = 50;
-            if (newHeight > 600) newHeight = 600;
-            setLayoutVar('--prompts-h', newHeight + 'px');
         } else if (currentHandle.classList.contains('ask-handle')) {
             const askPanel = document.getElementById('ask-panel');
             const dy = startY - e.clientY; // handle is at the top → up grows it
@@ -114,18 +104,15 @@
         document.removeEventListener('mouseup', onMouseUp);
 
         const appRoot = document.getElementById('app-root');
-        const promptsPanel = document.getElementById('prompts-panel');
         const askPanel = document.getElementById('ask-panel');
 
         const sidebarWidth = parseInt(getComputedStyle(appRoot).getPropertyValue('--sidebar-w'));
         const metaWidth = parseInt(getComputedStyle(appRoot).getPropertyValue('--meta-w'));
-        const promptsHeight = promptsPanel ? promptsPanel.offsetHeight : 0;
         const askPanelHeight = askPanel ? askPanel.offsetHeight : 0;
 
         window.sieveWorkspace.workspace.Resize({
             sidebarWidth: sidebarWidth,
             metaWidth: metaWidth,
-            promptsHeight: promptsHeight,
             askPanelHeight: askPanelHeight,
         }).catch((err) => console.warn('[layout] the panel sizes were not kept', err));
     }
@@ -133,7 +120,6 @@
     document.addEventListener('mousedown', function(e) {
         if (e.target.classList.contains('sidebar-handle') ||
             e.target.classList.contains('meta-handle') ||
-            e.target.classList.contains('prompts-handle') ||
             e.target.classList.contains('ask-handle')) {
             onMouseDown(e);
         }

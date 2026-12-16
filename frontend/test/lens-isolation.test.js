@@ -251,7 +251,6 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'mark-cursor.js'),
       path.join('lens', 'mark-delivery.js'),
       path.join('lens', 'outline', 'outline-lens.js'),
-      path.join('lens', 'prompt', 'prompt-editor.js'),
     ])
   })
 

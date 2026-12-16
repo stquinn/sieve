@@ -164,7 +164,6 @@ export class TabStrip {
     switch (kind) {
       case ContainerKind.KindNote:
       case ContainerKind.KindBuffer: return 'note'
-      case ContainerKind.TabKindPrompt: return 'prompt'
       case ContainerKind.NotebookKind: return 'notebook'
       case ContainerKind.KindLive: return 'inkLive'
       case ContainerKind.ChatKind: return 'chat'

@@ -856,8 +856,8 @@ export class AbstractEditor extends Lens {
    */
   setMode(target) {
     if (!this._modes.includes(target)) return Promise.resolve(false)
-    // A container with no block extension has one shape to be in as text — a
-    // prompt IS its text — and flips only between views that need no seed.
+    // A container with no block extension has one shape to be in as text, and
+    // flips only between views that need no seed.
     if (!this.canEditBlocks && !this.#seedlessFlip(target)) return Promise.resolve(false)
     if (!this.#surface || target === this.mode) return Promise.resolve(false)
     if (this.#modeFlip) return this.#modeFlip

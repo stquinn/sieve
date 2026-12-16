@@ -333,8 +333,8 @@ export const ContainerChange = {
  * ContainerKind is a container's noun, as a search hit, a resolved node, a
  * session tab and the wire report it: KindNote, KindBuffer, ChatKind or
  * NotebookKind for a stored container, and the kind of anything else a tab
- * shows (TabKindPrompt, KindLive). Its string is the value stored and
- * sent wherever a kind is a plain string.
+ * shows (KindLive). Its string is the value stored and sent wherever a kind is
+ * a plain string.
  * @readonly
  * @enum {string}
  */
@@ -364,11 +364,6 @@ export const ContainerKind = {
      * names.
      */
     NotebookKind: "digital-note",
-
-    /**
-     * TabKindPrompt is the kind of a tab showing a prompt.
-     */
-    TabKindPrompt: "prompt",
 
     /**
      * KindLive is the kind of the Live view, which mirrors the page a tablet
@@ -452,7 +447,7 @@ export const EditorMode = {
     ModeWysiwyg: "wysiwyg",
 
     /**
-     * ModeMarkdown shows a document as its serialized text, and a prompt always.
+     * ModeMarkdown shows a document as its serialized text.
      */
     ModeMarkdown: "markdown",
 };
@@ -776,7 +771,6 @@ export const Panel = {
 
     PanelSidebar: "sidebar",
     PanelMeta: "meta",
-    PanelPrompts: "prompts",
     PanelToolbar: "toolbar",
     PanelLineNumbers: "linenumbers",
     PanelAskPanel: "askpanel",
@@ -784,7 +778,7 @@ export const Panel = {
 
 /**
  * PanelSizes is how big the resizable panels are, in pixels: the sidebar's and the meta panel's
- * widths, the prompts panel's and the ask panel's heights. A size of 0 is one not given.
+ * widths, the ask panel's height. A size of 0 is one not given.
  */
 export class PanelSizes {
     /**
@@ -805,13 +799,6 @@ export class PanelSizes {
              * @type {number}
              */
             this["metaWidth"] = 0;
-        }
-        if (!("promptsHeight" in $$source)) {
-            /**
-             * @member
-             * @type {number}
-             */
-            this["promptsHeight"] = 0;
         }
         if (!("askPanelHeight" in $$source)) {
             /**
@@ -925,7 +912,7 @@ export const SessionPart = {
 
     /**
      * SessionLayout is how big the panels are: the sidebar and meta widths and
-     * the prompts and ask panel heights.
+     * the ask panel height.
      */
     SessionLayout: "layout",
 
@@ -1019,7 +1006,7 @@ export class Tab {
     constructor($$source = {}) {
         if (!("id" in $$source)) {
             /**
-             * UUID (or "prompt:name" for prompts)
+             * UUID
              * @member
              * @type {string}
              */
@@ -1027,9 +1014,9 @@ export class Tab {
         }
         if (/** @type {any} */(false)) {
             /**
-             * Kind is the shown container's own noun: a ContainerKind, a block kind, or
-             * TabKindPrompt. A session written before tabs carried one leaves it empty, so
-             * read it through ContainerKind.
+             * Kind is the shown container's own noun: a ContainerKind or a block kind. A
+             * session written before tabs carried one leaves it empty, so read it through
+             * ContainerKind.
              * @member
              * @type {ContainerKind | undefined}
              */
@@ -1341,12 +1328,6 @@ export const Topic = {
      * The Go zero value for the underlying type of the enum.
      */
     $zero: "",
-
-    /**
-     * TopicPrompts is the prompt library changed, or the prompts panel shown or
-     * hidden.
-     */
-    TopicPrompts: "prompts",
 
     /**
      * TopicSettings is the settings written.

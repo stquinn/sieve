@@ -1,7 +1,7 @@
 // @ts-check
 // WorkspaceMenus — what a right-click on a workspace item offers: a tab, a
 // sidebar note or folder, a notebook and the Live view, the Chats item and a
-// chat, and a prompt. Every action is a bound call or a Workspace verb. The
+// chat. Every action is a bound call or a Workspace verb. The
 // rename and delete dialogs are fragments Go renders; their submits are
 // ContainerActions'.
 
@@ -20,7 +20,6 @@ import { OpenOutcome } from '../generated/bindings/sieve/sieve/ink/models.js'
  * @property {string} [name]
  * @property {UserIntent} [intent] a note's declared intent, the zero intent when none
  * @property {boolean} [isTab]
- * @property {boolean} [isVirtual] a prompt with no addendum
  * @property {string} [deleteRefused] why a notebook may not be deleted, "" when it may
  * @property {boolean} [nameFixed] a notebook its tablet names
  */
@@ -30,7 +29,6 @@ import { OpenOutcome } from '../generated/bindings/sieve/sieve/ink/models.js'
  * @typedef {object} MenuServices
  * @property {Pick<import('./service-context.js').WorkspaceBindings, 'SetUserIntent' | 'NameNow'>} workspace
  * @property {Pick<import('./service-context.js').NotebooksBindings, 'OpenOnTablet' | 'Resync' | 'LiveNote'>} notebooks
- * @property {Pick<import('./service-context.js').PromptsBindings, 'RemoveAddendum'>} prompts
  * @property {Pick<import('./service-context.js').DesktopBindings, 'ShowInFiles'>} desktop
  */
 
@@ -42,7 +40,6 @@ import { OpenOutcome } from '../generated/bindings/sieve/sieve/ink/models.js'
  * @property {(uuid: string) => Promise<any>} closeOthers
  * @property {() => Promise<any>} closeAll
  * @property {() => Promise<any>} newChat
- * @property {(uuid: string) => void} reloadShown
  * @property {(verb: string, uuid: string) => any} fileContainer
  */
 
@@ -70,7 +67,6 @@ export class WorkspaceMenus {
     const builders = {
       note: (ctx) => this.#note(ctx),
       folder: (ctx) => [...this.#header(ctx), this.#rename(ctx, 'folder'), ...this.#libraryItems(ctx, 'folder', 'Folder')],
-      prompt: (ctx) => this.#prompt(ctx),
       tab: (ctx) => [...this.#header(ctx), ...this.#tabItems(ctx.id)],
       notebook: (ctx) => this.#notebook(ctx),
       inkLive: (ctx) => this.#inkLive(ctx),
@@ -160,21 +156,6 @@ export class WorkspaceMenus {
       { type: 'divider' },
       this.#delete(ctx, 'chat', 'Chat'),
       ...(ctx.isTab ? this.#tabItems(ctx.id) : []),
-    ]
-  }
-
-  /** @param {ItemContext} ctx @returns {MenuItem[]} */
-  #prompt(ctx) {
-    const { id } = ctx
-    return [
-      ...this.#header(ctx),
-      { icon: IC.edit, label: 'Edit Prompt', action: () => this.#workspace.open(id) },
-      ...(ctx.isVirtual ? [] : [{ icon: IC.refresh, label: 'Remove Addendum', cls: 'ctx-item--danger', action: () => {
-        this.#services.prompts.RemoveAddendum(id)
-          .then(() => this.#workspace.reloadShown(id))
-          .catch((/** @type {Error} */ err) => this.#say('Could not remove the addendum: ' + err.message, true))
-      } }]),
-      ...(ctx.isTab ? this.#tabItems(id) : []),
     ]
   }
 

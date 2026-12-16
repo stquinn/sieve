@@ -276,7 +276,7 @@ func TestCodeBlockProcessor_RunJob_ai(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	prompts, err := ai.NewPromptService(fs, nil)
+	prompts, err := ai.NewPromptService(fs)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}
@@ -351,7 +351,7 @@ func TestCodeBlockProcessor_RunJob_aiNonAnswerKeepsHeuristic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	prompts, err := ai.NewPromptService(fs, nil)
+	prompts, err := ai.NewPromptService(fs)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}
@@ -410,7 +410,7 @@ func TestCodeBlockProcessor_RunJob_aiFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	prompts, err := ai.NewPromptService(fs, nil)
+	prompts, err := ai.NewPromptService(fs)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}

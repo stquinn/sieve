@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"sieve/sieve/domain"
-	"sieve/sieve/eventtest"
 	"sieve/store"
 )
 
@@ -106,11 +105,11 @@ func (m *mockStore) LoadAsset(cat store.Category, parentKey, assetKey string) (s
 func (m *mockStore) SaveMeta(s store.MetaStorable) (store.MetaStorable, error)        { return nil, nil }
 func (m *mockStore) DeleteAsset(cat store.Category, parentKey, assetKey string) error { return nil }
 
-// A task's addendum is the one text the Prompts dialog edits: stored apart from
+// A task's addendum is the text added to its brief: stored apart from
 // the brief, empty when absent, deleted by saving nothing, and listed as the
 // entry's state.
 func TestPromptService_Addendum(t *testing.T) {
-	ps, err := NewPromptService(newMockStore(), nil)
+	ps, err := NewPromptService(newMockStore())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,25 +180,22 @@ type undeletableStore struct{ *mockStore }
 
 func (undeletableStore) Delete(store.Storable) error { return errors.New("store is read-only") }
 
-// RemoveAddendum removes the addendum of the prompt an entry's id names; each addendum written or
-// removed is told once, and what changes nothing, or fails, is told nothing.
-func TestPromptService_RemoveAddendumAndWhatIsTold(t *testing.T) {
+// RemoveAddendum removes the addendum of the prompt an entry's id names.
+func TestPromptService_RemoveAddendum(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		store   store.Store
 		id      string
 		refused bool
-		told    int
 		left    string
 	}{
-		{"the addendum of a listed prompt", newMockStore(), "prompt:file", false, 2, ""},
-		{"a prompt that names no task", newMockStore(), "prompt:nope", true, 1, "an addendum"},
-		{"an id that is no prompt's", newMockStore(), "file", true, 1, "an addendum"},
-		{"a delete the store refuses", undeletableStore{newMockStore()}, "prompt:file", true, 1, "an addendum"},
+		{"the addendum of a listed prompt", newMockStore(), "prompt:file", false, ""},
+		{"a prompt that names no task", newMockStore(), "prompt:nope", true, "an addendum"},
+		{"an id that is no prompt's", newMockStore(), "file", true, "an addendum"},
+		{"a delete the store refuses", undeletableStore{newMockStore()}, "prompt:file", true, "an addendum"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			told := &eventtest.Recorder{}
-			ps, err := NewPromptService(c.store, told)
+			ps, err := NewPromptService(c.store)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -211,9 +207,6 @@ func TestPromptService_RemoveAddendumAndWhatIsTold(t *testing.T) {
 			}
 			if got, _ := ps.Addendum("prompt:file"); got != c.left {
 				t.Errorf("the addendum left is %q, want %q", got, c.left)
-			}
-			if got := (eventtest.Of[domain.Invalidation]{Recorder: told}).All(); len(got) != c.told || got[0].Topic != domain.TopicPrompts {
-				t.Errorf("published %v, want %d prompts topics", got, c.told)
 			}
 		})
 	}
@@ -229,7 +222,7 @@ func TestNewPromptService_RemovesOldOverrides(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ps, err := NewPromptService(st, nil)
+	ps, err := NewPromptService(st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +240,7 @@ func TestNewPromptService_RemovesOldOverrides(t *testing.T) {
 	}
 }
 
-// The eleven tasks are declared once, in the order the Prompts dialog lists them,
+// The eleven tasks are declared once, in the order ListPrompts lists them,
 // each with its display name, its output and its brief, which carries no
 // placeholder and nothing of what the framework says.
 //
@@ -257,7 +250,7 @@ func TestNewPromptService_RemovesOldOverrides(t *testing.T) {
 // addendum displaces none of the first three. A run carrying the Sieve tools is told of them and, when it
 // answers, of add_to_answer; a run without them hears of no tool.
 func TestPromptService_DeclaresTheTasks(t *testing.T) {
-	ps, err := NewPromptService(newMockStore(), nil)
+	ps, err := NewPromptService(newMockStore())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +417,7 @@ func TestPrompt_LayersInOrderLeavingOutTheEmpty(t *testing.T) {
 // a value holding text such as {history} reaches the prompt as written, and
 // another value is never spliced into it.
 func TestTaskData_RendersEveryValueVerbatim(t *testing.T) {
-	ps, err := NewPromptService(newMockStore(), nil)
+	ps, err := NewPromptService(newMockStore())
 	if err != nil {
 		t.Fatal(err)
 	}

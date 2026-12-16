@@ -46,7 +46,6 @@ func (reg Registry) Mount(r chi.Router) {
 		&HelpHandler{Tmpl: tmpl, Version: reg.Version, Credits: reg.Credits},
 		&SearchHandler{ServiceProvider: sp, Tmpl: tmpl},
 		NewAssetHandler(sp, reg.Themes),
-		&PromptsHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&SessionHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&NoteHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&LibraryHandler{

@@ -56,7 +56,6 @@ describe('TabStrip.paint', () => {
   it.each([
     ['a note', { kind: 'note' }, 'note'],
     ['a buffer', { kind: 'buffer' }, 'note'],
-    ['a prompt', { kind: 'prompt' }, 'prompt'],
     ['a notebook', { kind: 'digital-note' }, 'notebook'],
     ['the Live view', { kind: 'ink-live' }, 'inkLive'],
     ['a chat', { kind: 'chat' }, 'chat'],

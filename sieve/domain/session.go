@@ -13,16 +13,16 @@ type EditorMode string
 const (
 	// ModeWysiwyg shows the container as blocks.
 	ModeWysiwyg EditorMode = "wysiwyg"
-	// ModeMarkdown shows a document as its serialized text, and a prompt always.
+	// ModeMarkdown shows a document as its serialized text.
 	ModeMarkdown EditorMode = "markdown"
 )
 
 // Tab represents one open tab in a session.
 type Tab struct {
-	ID string `json:"id"` // UUID (or "prompt:name" for prompts)
-	// Kind is the shown container's own noun: a ContainerKind, a block kind, or
-	// TabKindPrompt. A session written before tabs carried one leaves it empty, so
-	// read it through ContainerKind.
+	ID string `json:"id"` // UUID
+	// Kind is the shown container's own noun: a ContainerKind or a block kind. A
+	// session written before tabs carried one leaves it empty, so read it through
+	// ContainerKind.
 	Kind   ContainerKind `json:"kind,omitempty"`
 	Scroll int           `json:"scroll"`
 	// Active is stored as it was read and written by nothing: which tab is
@@ -39,14 +39,12 @@ type Tab struct {
 }
 
 // ContainerKind is the kind of what the tab shows: Kind as it is stored. A tab
-// saved without a kind is a prompt tab when its id is a prompt id, and otherwise
-// a document: a filed one is a note, anything else a buffer.
+// saved without a kind shows a document: a filed one is a note, anything else a
+// buffer.
 func (t Tab) ContainerKind() ContainerKind {
 	switch {
 	case t.Kind != "":
 		return t.Kind
-	case strings.HasPrefix(t.ID, "prompt:"):
-		return TabKindPrompt
 	case t.Status == KindNote.FiledStatus():
 		return KindNote
 	default:
@@ -61,7 +59,7 @@ func (t Tab) IsDocument() bool {
 }
 
 // ShowsContainer reports whether the tab shows a stored container: a document,
-// a chat or a notebook, rather than a prompt or a node no store holds.
+// a chat or a notebook, rather than a node no store holds.
 func (t Tab) ShowsContainer() bool {
 	switch kind := t.ContainerKind(); kind {
 	case ChatKind, NotebookKind:
@@ -106,8 +104,6 @@ type Session struct {
 	MetaWidth         int      `json:"metaWidth,omitempty"`
 	ShowSidebar       bool     `json:"showSidebar"`
 	ShowMeta          bool     `json:"showMeta"`
-	ShowPrompts       bool     `json:"showPrompts"`
-	PromptsHeight     int      `json:"promptsHeight,omitempty"`
 	AskPanelHeight    int      `json:"askPanelHeight,omitempty"`
 	OpenFolders       []string `json:"openFolders,omitempty"`
 	LastSettingsPanel string   `json:"lastSettingsPanel,omitempty"`
@@ -128,13 +124,13 @@ func (s Session) Clone() Session {
 
 // ParseSession decodes session JSON bytes into a Session.
 // Nil/empty data or a corrupt file returns a sensible default — caller is
-// responsible for opening a default tab.
+// responsible for opening a default tab. A tab stored showing a prompt
+// (showsPrompt) is closed as CloseTabs closes it, so the active tab becomes the
+// one closing it would have made active.
 func ParseSession(data []byte) Session {
 	s := Session{
 		ShowSidebar:     true,
-		ShowPrompts:     true,
 		ShowLineNumbers: true,
-		PromptsHeight:   180,
 		AskPanelHeight:  220,
 		SidebarWidth:    250,
 		MetaWidth:       300,
@@ -154,7 +150,26 @@ func ParseSession(data []byte) Session {
 	if s.AskPanelHeight <= 0 {
 		s.AskPanelHeight = 220
 	}
+	var prompts []string
+	for _, t := range s.Tabs {
+		if t.showsPrompt() {
+			prompts = append(prompts, t.ID)
+		}
+	}
+	if prompts != nil {
+		s.CloseTabs(prompts)
+	}
 	return s
+}
+
+// promptTabKind is the kind a stored tab showing an AI task's prompt carries.
+// No such tab is shown: ParseSession closes it.
+const promptTabKind = "prompt"
+
+// showsPrompt reports whether the tab was stored showing an AI task's prompt:
+// stored with promptTabKind, or with no kind and a "prompt:" id.
+func (t Tab) showsPrompt() bool {
+	return t.Kind == promptTabKind || t.Kind == "" && strings.HasPrefix(t.ID, "prompt:")
 }
 
 // Marshal serialises the session to indented JSON.
@@ -175,7 +190,7 @@ const (
 	// SessionPanels is which panels are shown: the Show flags.
 	SessionPanels SessionPart = "panels"
 	// SessionLayout is how big the panels are: the sidebar and meta widths and
-	// the prompts and ask panel heights.
+	// the ask panel height.
 	SessionLayout SessionPart = "layout"
 	// SessionView is what no view shows: each tab's scroll position and whether
 	// it is presenting, the window's place and size, the open folders and the
@@ -203,12 +218,12 @@ func (s Session) Changes(after Session) []SessionPart {
 	if tabsDiffer {
 		parts = append(parts, SessionTabs)
 	}
-	if s.ShowSidebar != after.ShowSidebar || s.ShowMeta != after.ShowMeta || s.ShowPrompts != after.ShowPrompts ||
+	if s.ShowSidebar != after.ShowSidebar || s.ShowMeta != after.ShowMeta ||
 		s.ShowToolbar != after.ShowToolbar || s.ShowAskPanel != after.ShowAskPanel || s.ShowLineNumbers != after.ShowLineNumbers {
 		parts = append(parts, SessionPanels)
 	}
 	if s.SidebarWidth != after.SidebarWidth || s.MetaWidth != after.MetaWidth ||
-		s.PromptsHeight != after.PromptsHeight || s.AskPanelHeight != after.AskPanelHeight {
+		s.AskPanelHeight != after.AskPanelHeight {
 		parts = append(parts, SessionLayout)
 	}
 	viewDiffers := s.Window != after.Window || s.LastSettingsPanel != after.LastSettingsPanel ||
@@ -336,19 +351,17 @@ type Panel string
 const (
 	PanelSidebar     Panel = "sidebar"
 	PanelMeta        Panel = "meta"
-	PanelPrompts     Panel = "prompts"
 	PanelToolbar     Panel = "toolbar"
 	PanelLineNumbers Panel = "linenumbers"
 	PanelAskPanel    Panel = "askpanel"
 )
 
 // TogglePanel shows p when the session hides it and hides it when it shows
-// it. A Panel that is none of the six changes nothing.
+// it. A Panel that is none of the five changes nothing.
 func (s *Session) TogglePanel(p Panel) {
 	shown := map[Panel]*bool{
 		PanelSidebar:     &s.ShowSidebar,
 		PanelMeta:        &s.ShowMeta,
-		PanelPrompts:     &s.ShowPrompts,
 		PanelToolbar:     &s.ShowToolbar,
 		PanelLineNumbers: &s.ShowLineNumbers,
 		PanelAskPanel:    &s.ShowAskPanel,
@@ -359,11 +372,10 @@ func (s *Session) TogglePanel(p Panel) {
 }
 
 // PanelSizes is how big the resizable panels are, in pixels: the sidebar's and the meta panel's
-// widths, the prompts panel's and the ask panel's heights. A size of 0 is one not given.
+// widths, the ask panel's height. A size of 0 is one not given.
 type PanelSizes struct {
 	SidebarWidth   int `json:"sidebarWidth"`
 	MetaWidth      int `json:"metaWidth"`
-	PromptsHeight  int `json:"promptsHeight"`
 	AskPanelHeight int `json:"askPanelHeight"`
 }
 
@@ -376,7 +388,6 @@ func (s *Session) Resize(sizes PanelSizes) {
 	}{
 		{sizes.SidebarWidth, &s.SidebarWidth},
 		{sizes.MetaWidth, &s.MetaWidth},
-		{sizes.PromptsHeight, &s.PromptsHeight},
 		{sizes.AskPanelHeight, &s.AskPanelHeight},
 	} {
 		if size.given > 0 {

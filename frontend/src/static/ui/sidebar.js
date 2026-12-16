@@ -85,7 +85,6 @@
     var id = target.dataset.ctxId;
     var isDir = target.dataset.ctxIsDir === 'true';
     var isTab = target.dataset.ctxIsTab === 'true';
-    var isVirtual = target.dataset.ctxIsVirtual === 'true';
     var name = target.dataset.ctxName || '';
     var intent = target.dataset.ctxIntent || '';
     var deleteRefused = target.dataset.ctxDeleteRefused || '';
@@ -95,7 +94,7 @@
     document.dispatchEvent(new CustomEvent('sieve:contextmenu', {
       detail: {
         x: e.clientX, y: e.clientY,
-        context: { type: ctxType, id: id, name: name, intent: intent, isTab: isTab, isVirtual: isVirtual, deleteRefused: deleteRefused, nameFixed: nameFixed }
+        context: { type: ctxType, id: id, name: name, intent: intent, isTab: isTab, deleteRefused: deleteRefused, nameFixed: nameFixed }
       }
     }));
   });

@@ -30,17 +30,15 @@ func (h *MetaHandler) RegisterPaths(r chi.Router) {
 }
 
 type metaPanelData struct {
-	UUID       string
-	Path       string
-	FileName   string
-	Tab        string
-	Meta       *metaViewData
-	Versions   []versionViewData
-	Assets     []assetViewData
-	IsPrompt   bool
-	PromptType string
-	Now        string
-	HasAssets  bool
+	UUID      string
+	Path      string
+	FileName  string
+	Tab       string
+	Meta      *metaViewData
+	Versions  []versionViewData
+	Assets    []assetViewData
+	Now       string
+	HasAssets bool
 	// KeepsAssets reports that what is shown is a container that keeps assets, of
 	// any kind, and so offers the Assets tab.
 	KeepsAssets bool
@@ -269,38 +267,27 @@ func (h *MetaHandler) handleDeleteAsset(w http.ResponseWriter, r *http.Request) 
 // do instead.
 const assetInUseMessage = "Used in this document — delete the block that holds it first"
 
-func (h *MetaHandler) buildMetaPanelData(uuidOrPromptName, tab string) metaPanelData {
-	isPrompt := strings.HasPrefix(uuidOrPromptName, "prompt:")
-	promptType := ""
-	if isPrompt {
-		promptType = strings.TrimPrefix(uuidOrPromptName, "prompt:")
-	}
-
+func (h *MetaHandler) buildMetaPanelData(uuid, tab string) metaPanelData {
 	data := metaPanelData{
-		UUID:       uuidOrPromptName,
-		Tab:        tab,
-		IsPrompt:   isPrompt,
-		PromptType: promptType,
-		Now:        metaFmtTime(time.Now()),
-		InUseHint:  assetInUseMessage,
-	}
-	if isPrompt {
-		return data
+		UUID:      uuid,
+		Tab:       tab,
+		Now:       metaFmtTime(time.Now()),
+		InUseHint: assetInUseMessage,
 	}
 	if h.ServiceProvider.State != nil {
 		session := h.ServiceProvider.State.LoadSession()
-		if shown, open := session.Tab(uuidOrPromptName); open && !shown.IsDocument() {
+		if shown, open := session.Tab(uuid); open && !shown.IsDocument() {
 			if v := h.containerView(shown); v != nil {
 				data.Container, data.FileName = v, v.Name
 			}
-			h.fillAssets(&data, uuidOrPromptName)
+			h.fillAssets(&data, uuid)
 			if data.Tab != "assets" || !data.KeepsAssets {
 				data.Tab = "meta"
 			}
 			return data
 		}
 	}
-	if b, err := h.ServiceProvider.Documents.LoadByUUID(uuidOrPromptName); err == nil {
+	if b, err := h.ServiceProvider.Documents.LoadByUUID(uuid); err == nil {
 		data.UUID = b.UUID()
 		if fname := b.Meta().Filename(); fname != nil {
 			data.FileName = *fname

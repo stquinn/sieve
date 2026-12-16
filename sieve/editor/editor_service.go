@@ -193,10 +193,10 @@ type PageEditor interface {
 // holder of a uuid shares the one instance; the last to let go ends it.
 //
 // As a domain.Lifecycle: Start takes a person's hold (Open) on the container of
-// every tab the session restores, a prompt's tab taking none; a tab whose
-// container will not open is logged and left unheld. Stop ends every instance,
-// whoever holds it (a document's autosave timer is stopped and its shadow
-// flushed) and then waits for every job goroutine to finish. A hold let go
+// every tab the session restores; a tab whose container will not open is
+// logged and left unheld. Stop ends every instance, whoever holds it (a
+// document's autosave timer is stopped and its shadow flushed) and then waits
+// for every job goroutine to finish. A hold let go
 // after it ends nothing, and once Stop returns nothing the service began writes
 // the store.
 //
@@ -205,9 +205,9 @@ type PageEditor interface {
 // services.ContainerRemoved): a content or .meta write has the instance holding
 // the container open adopt the container as stored (a notebook's does; a
 // document's and a chat's content is their own), and then the page is told
-// (ContainerUpdated, ContainerDeleted). Whether an open document or prompt is
-// dirty is its own to publish: each time the answer changes, its functions
-// publish a DocumentSaveState.
+// (ContainerUpdated, ContainerDeleted). Whether an open document is dirty is
+// the document's own to publish: each time the answer of ShadowDocument.Dirty
+// changes, its functions publish a DocumentSaveState.
 //
 // As a notebook.NodeListener: Refresh is node uuid having changed, and the
 // instance open on it reloads it (ContainerFunctions.reload): a node's block is
@@ -364,9 +364,8 @@ type EditorService interface {
 	// A block whose text cannot be written is refused: its kind, or the kind of a
 	// parent above it, accepts no text edits (block.Registry.TextBearers).
 	ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (TextReplaced, error)
-	// TellDirty has every open container that is dirty, a document or a prompt,
-	// publish a DocumentSaveState saying so: what a view that has only now begun
-	// to listen missed.
+	// TellDirty has every open document that is dirty publish a DocumentSaveState
+	// saying so: what a view that has only now begun to listen missed.
 	TellDirty()
 	// UpdateOpenJobs brings the jobs of every container open now up to date
 	// (updateJobs), for a change outside any block that a kind's result
@@ -397,13 +396,12 @@ type editorService struct {
 	jobs       *services.JobTracker // not a processor concern; EditorService tracks job spinners directly
 	engine     *services.JobEngine
 	ai         docFiler // synchronous AI brain; document-lifecycle jobs call it inside their Work
-	// forDocument, forChat, forNotebook, forPrompt and forNode are the functions
-	// of each kind (ContainerFunctions), made once with the service. forChat,
-	// forNotebook and forPrompt are nil while no service owns their kind.
+	// forDocument, forChat, forNotebook and forNode are the functions of each
+	// kind (ContainerFunctions), made once with the service. forChat and
+	// forNotebook are nil while no service owns their kind.
 	forDocument *documentFunctions
 	forChat     *chatFunctions
 	forNotebook *notebookFunctions
-	forPrompt   *promptFunctions
 	forNode     *nodeFunctions
 	mu          sync.RWMutex
 	instances   map[string]*ContainerInstance
@@ -547,9 +545,6 @@ type EditorWiring struct {
 	// Notebooks owns notebooks, which an open notebook's pages are saved and read
 	// through. Without it, a notebook does not open.
 	Notebooks notebook.NotebookService
-	// Prompts owns the AI tasks' addenda, which an open prompt is read and saved
-	// through. Without it, a prompt does not open.
-	Prompts ai.PagePrompts
 	// Containers says which container a uuid names, whatever its kind: what opens
 	// it, and what reads it when it is not open. Without it, a uuid opens only as
 	// the node Nodes gives, and a container that is not open answers as one that
@@ -618,9 +613,6 @@ func NewEditorService(w EditorWiring) EditorService {
 	if w.Notebooks != nil {
 		es.forNotebook = &notebookFunctions{notebooks: w.Notebooks, registry: w.Registry, tier: aiTier(w.Tier)}
 	}
-	if w.Prompts != nil {
-		es.forPrompt = &promptFunctions{prompts: w.Prompts, events: w.Events}
-	}
 	if w.AI != nil {
 		es.ai = w.AI
 	}
@@ -685,12 +677,15 @@ func (es *editorService) containerRemoved(r services.ContainerRemoved) {
 
 func (es *editorService) TellDirty() {
 	es.mu.RLock()
-	open := slices.Collect(maps.Values(es.instances))
-	es.mu.RUnlock()
-	for _, inst := range open {
-		if text, ok := inst.functions.(textFunctions); ok {
-			text.tellIfDirty(inst)
+	var dirty []*block.ShadowDocument
+	for _, inst := range es.instances {
+		if shadow, err := inst.document(); err == nil && shadow.Dirty() {
+			dirty = append(dirty, shadow)
 		}
+	}
+	es.mu.RUnlock()
+	for _, shadow := range dirty {
+		es.forDocument.tellDirty(shadow)
 	}
 }
 
@@ -904,17 +899,11 @@ func (es *editorService) end(uuid, reason string) {
 	}
 }
 
-// open is the instance uuid opens as: a prompt when uuid is a prompt's id, else
-// the container services.Containers says uuid names, opened by its kind's
-// functions, and failing that the node the resolver resolves it to; a uuid the
-// resolver claims opens as its node without a store being asked. The caller
-// holds uuid's lifecycles lock.
+// open is the instance uuid opens as: the container services.Containers says
+// uuid names, opened by its kind's functions, and failing that the node the
+// resolver resolves it to; a uuid the resolver claims opens as its node without
+// a store being asked. The caller holds uuid's lifecycles lock.
 func (es *editorService) open(uuid string) (*ContainerInstance, error) {
-	if es.forPrompt != nil {
-		if inst, ok := es.forPrompt.open(uuid); ok {
-			return inst, nil
-		}
-	}
 	if es.claimed(uuid) {
 		return es.openNode(uuid, fmt.Errorf("%w: %s", domain.ErrNodeNotFound, uuid))
 	}
@@ -1179,27 +1168,12 @@ func (es *editorService) Remove(uuid string, remove func() error) error {
 }
 
 func (es *editorService) UpdateMarkdown(uuid, markdown string) error {
-	inst, text, err := es.textOf(uuid)
+	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return fmt.Errorf("doc-update: %w", err)
 	}
-	text.setText(inst, markdown)
+	shadow.SetMarkdown(markdown)
 	return nil
-}
-
-// textOf returns uuid's open instance and its functions, when it is a container
-// the page edits as text (textFunctions). Nothing open is ErrNotOpen; any other
-// container is ErrNotDocument.
-func (es *editorService) textOf(uuid string) (*ContainerInstance, textFunctions, error) {
-	inst := es.instanceFor(uuid)
-	if inst == nil {
-		return nil, nil, fmt.Errorf("%w for uuid %q", ErrNotOpen, uuid)
-	}
-	text, ok := inst.functions.(textFunctions)
-	if !ok {
-		return nil, nil, fmt.Errorf("uuid %q is a %s, %w", uuid, inst.functions.kind(inst), ErrNotDocument)
-	}
-	return inst, text, nil
 }
 
 func (es *editorService) ApplyOp(uuid string, op block.BlockOp) (Changes, error) {
@@ -1341,14 +1315,12 @@ func (es *editorService) ExportAs(uuid string, format domain.ExportFormat) (stri
 }
 
 func (es *editorService) EnterMarkdown(uuid string) (string, error) {
-	inst, text, err := es.textOf(uuid)
+	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return "", fmt.Errorf("enter-markdown: %w", err)
 	}
-	merged, err := text.enterText(inst)
-	if err != nil {
-		return "", fmt.Errorf("enter-markdown: %w", err)
-	}
+	merged := shadow.ContentForSave() // derives from the tree before the mode switch
+	shadow.EnterMarkdownMode(merged)
 	logger.Info("editor: enter-markdown", "uuid", uuid, "bytes", len(merged))
 	es.updateTab(uuid, func(t *domain.Tab) { t.Mode = domain.ModeMarkdown })
 	return merged, nil
@@ -1387,12 +1359,12 @@ func (es *editorService) updateTab(uuid string, change func(*domain.Tab)) {
 }
 
 func (es *editorService) Flush(uuid string) error {
-	inst, _, err := es.textOf(uuid)
-	if errors.Is(err, ErrNotOpen) {
+	inst := es.instanceFor(uuid)
+	if inst == nil {
 		logger.Warn("editor: flush called but no shadow", "uuid", uuid)
 		return nil
 	}
-	if err != nil {
+	if _, err := inst.document(); err != nil {
 		return fmt.Errorf("flush: %w", err)
 	}
 	return inst.functions.save(inst, "explicit")

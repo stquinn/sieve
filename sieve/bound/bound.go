@@ -15,7 +15,6 @@ package bound
 import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
@@ -52,9 +51,6 @@ type Library struct {
 	services.PageFolders
 }
 
-// Prompts is the prompts as the page calls them, of the library open now.
-type Prompts struct{ ai.PagePrompts }
-
 // Notebooks is the notebooks as the page calls them, of the library open
 // now.
 type Notebooks struct{ notebook.PageNotebooks }
@@ -78,8 +74,8 @@ type PageDesktop interface {
 	// person's attachment ceiling, is refused, with an error saying which;
 	// the bytes of a file over the ceiling are never read.
 	PickFile() (*block.ContentEntry, error)
-	// ShowInFiles reveals in the file manager the file of container id, the
-	// prompts folder for a prompt id ("prompt:…"), or the folder id names.
+	// ShowInFiles reveals in the file manager the file of container id, or the
+	// folder id names.
 	ShowInFiles(id string) error
 	// Open opens what address names, deciding from the address alone what that
 	// is: an http or https URL in the system's browser; a sieve:// address
@@ -121,7 +117,6 @@ type Desktop struct{ PageDesktop }
 type Services struct {
 	Editor    *Editor
 	Workspace *Workspace
-	Prompts   *Prompts
 	Library   *Library
 	Notebooks *Notebooks
 	Desktop   *Desktop
@@ -132,7 +127,6 @@ func (s *Services) All() []application.Service {
 	return []application.Service{
 		application.NewService(s.Editor),
 		application.NewService(s.Workspace),
-		application.NewService(s.Prompts),
 		application.NewService(s.Library),
 		application.NewService(s.Notebooks),
 		application.NewService(s.Desktop),

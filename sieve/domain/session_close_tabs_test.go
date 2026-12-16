@@ -75,17 +75,16 @@ func TestCloseTabs_closeAllEmpties(t *testing.T) {
 }
 
 // Every tab closed is handed back, in the order they stood, whatever it shows:
-// a prompt, a notebook and a document alike, whether its tab names its kind or
+// a notebook, a node and a document alike, whether its tab names its kind or
 // predates kinds.
 func TestCloseTabs_handsBackEveryTabClosed(t *testing.T) {
 	s := Session{Tabs: []Tab{
-		{ID: "prompt:file"},
 		{ID: "A"},
 		{ID: "C", Kind: NotebookKind},
 		{ID: "N", Kind: KindNote},
-		{ID: "P", Kind: TabKindPrompt},
+		{ID: "L", Kind: KindLive},
 	}}
-	closed := s.CloseTabs([]string{"prompt:file", "A", "C", "N", "P"})
+	closed := s.CloseTabs([]string{"A", "C", "N", "L"})
 	if len(s.Tabs) != 0 {
 		t.Fatalf("tabs = %d, want 0", len(s.Tabs))
 	}
@@ -93,7 +92,7 @@ func TestCloseTabs_handsBackEveryTabClosed(t *testing.T) {
 	for _, tab := range closed {
 		ids = append(ids, tab.ID)
 	}
-	if strings.Join(ids, ",") != "prompt:file,A,C,N,P" {
+	if strings.Join(ids, ",") != "A,C,N,L" {
 		t.Fatalf("closed = %v, want every tab", ids)
 	}
 }

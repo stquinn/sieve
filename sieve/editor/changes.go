@@ -138,11 +138,11 @@ type Marks struct {
 
 func (Marks) EventName() domain.EventName { return EventMarks }
 
-// DocumentSaveState is whether the document or prompt open under UUID is dirty:
-// whether it holds content no save has written (block.ShadowDocument.Dirty, a
-// prompt's text unsaved). Its functions publish it each time that answer
-// changes, and for every dirty one when the page begins to listen
-// (EditorService.TellDirty). No other container is ever dirty.
+// DocumentSaveState is whether the document open under UUID is dirty: whether it
+// holds content no save has written (block.ShadowDocument.Dirty). A document's
+// functions publish it each time that answer changes, and for every dirty
+// document when the page begins to listen (EditorService.TellDirty). No other
+// container is ever dirty.
 type DocumentSaveState struct {
 	UUID  string `json:"uuid"`
 	Dirty bool   `json:"dirty"`

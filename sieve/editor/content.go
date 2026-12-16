@@ -17,9 +17,8 @@ type Content struct {
 	Container domain.Container `json:"container"`
 	// Mode is wysiwyg or markdown: the container's .meta's, else its tab's.
 	Mode string `json:"mode"`
-	// Body is the container's whole text as the editor holds it now, the
-	// markdown surface's seed: a document's serialized form, a prompt's text;
-	// "" for any other container.
+	// Body is a document's serialized form as the editor holds it now, the
+	// markdown surface's seed; "" for any other container.
 	Body string `json:"body"`
 	// Blocks are the held blocks, ids as the editor holds them; empty in
 	// markdown mode.
@@ -54,10 +53,8 @@ func (es *editorService) Load(uuid string) (Content, error) {
 	case content.Tab.Mode != "":
 		content.Mode = string(content.Tab.Mode)
 	}
-	if text, ok := inst.functions.(textFunctions); ok {
-		if content.Body, err = text.text(inst); err != nil {
-			return Content{}, fmt.Errorf("load %s: %w", uuid, err)
-		}
+	if shadow, err := inst.document(); err == nil {
+		content.Body = shadow.ContentForSave()
 	}
 	if content.Mode != "markdown" {
 		content.Blocks, _ = block.BlockDocToFrontendBlocks(inst.shadow.SnapshotBlocks())

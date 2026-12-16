@@ -6,13 +6,11 @@ import * as Desktop from "./desktop.js";
 import * as Editor from "./editor.js";
 import * as Library from "./library.js";
 import * as Notebooks from "./notebooks.js";
-import * as Prompts from "./prompts.js";
 import * as Workspace from "./workspace.js";
 export {
     Desktop,
     Editor,
     Library,
     Notebooks,
-    Prompts,
     Workspace
 };

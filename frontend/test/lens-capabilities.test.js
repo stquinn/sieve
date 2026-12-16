@@ -13,7 +13,6 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { AbstractEditor } from '../src/static/lens/abstract-editor.js'
 import { ComposerEditor } from '../src/static/lens/document-editor/composer/composer-editor.js'
 import { NoteEditor } from '../src/static/lens/document-editor/note-editor.js'
-import { PromptEditor } from '../src/static/lens/prompt/prompt-editor.js'
 import { ChatLens } from '../src/static/lens/chat/chat-lens.js'
 import { EditorMode } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
@@ -58,10 +57,10 @@ function blockProvider() {
   }
 }
 
-/** A whole-content-only container, as a prompt's provider is. */
-function promptProvider() {
+/** A whole-content-only container: its text and no block verb. */
+function wholeContentProvider() {
   return {
-    getUuid: () => 'prompt:p', getKind: () => 'prompt', getOrder: () => [], getBlock: () => null,
+    getUuid: () => 'text-1', getKind: () => 'code', getOrder: () => [], getBlock: () => null,
     subscribe: vi.fn(), unsubscribe: vi.fn(),
     getContents: vi.fn(), setContents: vi.fn(), flushContents: vi.fn(),
   }
@@ -107,13 +106,6 @@ describe('the arrangements the app builds', () => {
     })
   })
 
-  it('a PROMPT editor: markdown and mentions; its container has no block half and nowhere to hold an exchange', () => {
-    const prompt = track(new PromptEditor('prompt:p', { provider: promptProvider(), mentionService }))
-    expect(prompt.getCapabilities()).toEqual({
-      markdown: true, mentions: true, commands: false, blocks: false, ask: false,
-    })
-  })
-
   it('a CHAT lens: ask alone — its container takes a question as an exchange of its own', () => {
     expect(track(new ChatLens('chat-1', { provider: chatProvider(), mentionService })).getCapabilities()).toEqual({
       markdown: false, mentions: false, commands: false, blocks: false, ask: true,
@@ -134,12 +126,12 @@ describe('a dependency is CONFIG, and the spec reflects it honestly', () => {
     expect(composer({ commandService: undefined }).getCapabilities()[LensCapability.COMMANDS]).toBe(false)
   })
 
-  it('reads blocks off the container it was given — a note over a prompt container mints none', () => {
-    expect(note({ provider: promptProvider() }).getCapabilities()[LensCapability.BLOCKS]).toBe(false)
+  it('reads blocks off the container it was given — a note over a whole-content container mints none', () => {
+    expect(note({ provider: wholeContentProvider() }).getCapabilities()[LensCapability.BLOCKS]).toBe(false)
   })
 
   it.each([
-    ['a note over a prompt container, which can hold no exchange', () => note({ provider: promptProvider() })],
+    ['a note over a whole-content container, which can hold no exchange', () => note({ provider: wholeContentProvider() })],
     ['a chat lens over a chat that takes no question', () => track(new ChatLens('chat-1', { provider: Object.assign(chatProvider(), { requestAsk: undefined }) }))],
   ])('reports `ask: false` for %s', (_name, make) => {
     expect(make().getCapabilities()[LensCapability.ASK]).toBe(false)
@@ -173,7 +165,7 @@ describe('the spec is computed ONCE and cannot be renegotiated', () => {
   })
 
   it('does not change when the container grows a verb afterwards', () => {
-    const provider = /** @type {any} */ (promptProvider())
+    const provider = /** @type {any} */ (wholeContentProvider())
     const lens = note({ provider })
     expect(lens.getCapabilities()[LensCapability.BLOCKS]).toBe(false)
     provider.requestAddBlock = vi.fn()

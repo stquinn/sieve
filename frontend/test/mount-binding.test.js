@@ -12,7 +12,6 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { documentRig, change, content } from './helpers/service-rig.js'
 import { MountBinding } from '../src/static/shell/mount-binding.js'
 import { BlockProviderAdapter } from '../src/static/container/block-provider-adapter.js'
-import { WholeContentAdapter } from '../src/static/container/whole-content-adapter.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
 import { InkProviderAdapter } from '../src/static/container/ink-provider-adapter.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
@@ -50,7 +49,6 @@ describe('MountBinding', () => {
 
   it.each([
     ['a document', 'note', BlockProviderAdapter],
-    ['a prompt', 'prompt', WholeContentAdapter],
     ['a container whose kind has no lens of its own', 'code', ProviderAdapter],
     ['a digital note', 'digital-note', InkProviderAdapter],
   ])('mounts %s over the provider its Mounting names, announcing its membership', async (_name, kind, provider) => {

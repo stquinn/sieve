@@ -10,7 +10,7 @@ import { FakeEvents } from './helpers/service-rig.js'
 
 
 /** Every topic the app names, in the order the resync fires them. */
-const TOPICS = ['prompts', 'settings', 'library', 'folders', 'assets', 'ink']
+const TOPICS = ['settings', 'library', 'folders', 'assets', 'ink']
 
 /** Every part of the session, as a resync names them. */
 const PARTS = ['tabs', 'panels', 'layout', 'view']
@@ -54,8 +54,8 @@ describe('InvalidationService — what every view is told', () => {
   it('re-dispatches each topic told as sieve:invalidate-{topic}', () => {
     service()
     events.emit('workspace:invalidate', { topic: 'folders' })
-    events.emit('workspace:invalidate', { topic: 'prompts' })
-    expect(seen.map((e) => e.name)).toEqual(['sieve:invalidate-folders', 'sieve:invalidate-prompts'])
+    events.emit('workspace:invalidate', { topic: 'assets' })
+    expect(seen.map((e) => e.name)).toEqual(['sieve:invalidate-folders', 'sieve:invalidate-assets'])
   })
 
   it('re-dispatches the jobs with the snapshot as its detail', () => {

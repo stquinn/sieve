@@ -33,7 +33,7 @@ type PageSession struct {
 
 // PageTab is one tab of a PageSession.
 type PageTab struct {
-	// ID is the tab's id: a container's uuid, or a prompt's id.
+	// ID is the tab's id: the uuid of what it shows.
 	ID string `json:"id"`
 	// Kind is what the tab shows (domain.Tab.ContainerKind).
 	Kind domain.ContainerKind `json:"kind"`
@@ -58,7 +58,6 @@ type PageTab struct {
 type PagePanels struct {
 	Sidebar     bool `json:"sidebar"`
 	Meta        bool `json:"meta"`
-	Prompts     bool `json:"prompts"`
 	Toolbar     bool `json:"toolbar"`
 	AskPanel    bool `json:"askPanel"`
 	LineNumbers bool `json:"lineNumbers"`
@@ -80,12 +79,11 @@ func (ws *workspaceService) PageSessionOf(session domain.Session) PageSession {
 		Tabs:   make([]PageTab, 0, len(tabs)),
 		Active: session.ActiveID(),
 		Panels: PagePanels{
-			Sidebar: session.ShowSidebar, Meta: session.ShowMeta, Prompts: session.ShowPrompts,
+			Sidebar: session.ShowSidebar, Meta: session.ShowMeta,
 			Toolbar: session.ShowToolbar, AskPanel: session.ShowAskPanel, LineNumbers: session.ShowLineNumbers,
 		},
 		Sizes: domain.PanelSizes{
-			SidebarWidth: session.SidebarWidth, MetaWidth: session.MetaWidth,
-			PromptsHeight: session.PromptsHeight, AskPanelHeight: session.AskPanelHeight,
+			SidebarWidth: session.SidebarWidth, MetaWidth: session.MetaWidth, AskPanelHeight: session.AskPanelHeight,
 		},
 	}
 	for _, t := range tabs {

@@ -35,7 +35,7 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	prompts, err := ai.NewPromptService(fs, nil)
+	prompts, err := ai.NewPromptService(fs)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}

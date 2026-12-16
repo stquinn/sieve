@@ -633,7 +633,6 @@ func TestSessionLayoutView_RendersTheSessionFlags(t *testing.T) {
 	}{
 		{"data-sidebar", func(s *domain.Session, v bool) { s.ShowSidebar = v }},
 		{"data-meta", func(s *domain.Session, v bool) { s.ShowMeta = v }},
-		{"data-prompts", func(s *domain.Session, v bool) { s.ShowPrompts = v }},
 		{"data-toolbar", func(s *domain.Session, v bool) { s.ShowToolbar = v }},
 		{"data-line-numbers", func(s *domain.Session, v bool) { s.ShowLineNumbers = v }},
 		{"data-askpanel", func(s *domain.Session, v bool) { s.ShowAskPanel = v }},
@@ -769,8 +768,8 @@ func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 	waitFor(t, func() bool { return transitions.Load() > before }, "closing a buffer files it")
 }
 
-// A session written before tabs carried a kind is given the page as it was always read: a prompt
-// id is a prompt, every other tab a document of its filed status.
+// A session written before tabs carried a kind is given the page as it was always read: every tab
+// a document of its filed status.
 func TestSession_ASessionWithoutKindsIsReadAsBefore(t *testing.T) {
 	_, sp, _ := newItemServerCountingJobs(t)
 	buf, err := sp.Documents.New(domain.KindBuffer)
@@ -781,7 +780,6 @@ func TestSession_ASessionWithoutKindsIsReadAsBefore(t *testing.T) {
 		*s = domain.Session{Tabs: []domain.Tab{
 			{ID: buf.UUID(), Mode: "wysiwyg", Status: "unfiled"},
 			{ID: "01a1adb4-6ba7-752e-888e-a38846df8200", Mode: "wysiwyg", Status: "filed"},
-			{ID: "prompt:file", Mode: "markdown", Status: "filed"},
 		}}
 	}); err != nil {
 		t.Fatalf("UpdateSession: %v", err)
@@ -790,7 +788,7 @@ func TestSession_ASessionWithoutKindsIsReadAsBefore(t *testing.T) {
 	for _, tab := range sp.Workspace.Session().Tabs {
 		kinds = append(kinds, tab.Kind)
 	}
-	if want := []domain.ContainerKind{domain.KindBuffer, domain.KindNote, domain.TabKindPrompt}; !slices.Equal(kinds, want) {
+	if want := []domain.ContainerKind{domain.KindBuffer, domain.KindNote}; !slices.Equal(kinds, want) {
 		t.Errorf("the tabs are given the page as %v, want %v", kinds, want)
 	}
 }
@@ -1278,7 +1276,7 @@ func TestMetaPanel_OffersHistoryOnlyWhereThereIsSome(t *testing.T) {
 	}{
 		{"a note with versions, History asked", doc.UUID(), "history", true, "history"},
 		{"a note with versions, Meta asked", doc.UUID(), "meta", true, "meta"},
-		{"a prompt, History asked", "prompt:note-meta", "history", false, "meta"},
+		{"a uuid naming nothing, History asked", "01a1adb4-6ba7-752e-888e-a38846df8201", "history", false, "meta"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, body := do(t, http.MethodGet, srv.URL+"/ui/views/meta?uuid="+url.QueryEscape(tc.uuid)+"&tab="+tc.tab, "", "")

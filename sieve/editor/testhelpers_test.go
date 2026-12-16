@@ -427,7 +427,7 @@ func answeredBy(t *testing.T, reg *block.Registry, st store.Store, ds *services.
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
-	prompts, err := ai.NewPromptService(st, nil)
+	prompts, err := ai.NewPromptService(st)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}
@@ -966,51 +966,4 @@ func (h *heardContainers) await(t *testing.T, within time.Duration) savedFact {
 		t.Fatalf("no save announced within %s", within)
 		return savedFact{}
 	}
-}
-
-// promptsKept is ai.PagePrompts over the addenda a test keeps, by prompt id: an id it does not
-// hold names no prompt. Each SaveAddendum is kept in saves.
-type promptsKept struct {
-	mu    sync.Mutex
-	texts map[string]string
-	saves []string
-}
-
-// newPromptsKept keeps an empty addendum for each of ids.
-func newPromptsKept(ids ...string) *promptsKept {
-	p := &promptsKept{texts: map[string]string{}}
-	for _, id := range ids {
-		p.texts[id] = ""
-	}
-	return p
-}
-
-func (p *promptsKept) Addendum(id string) (string, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	text, ok := p.texts[id]
-	if !ok {
-		return "", fmt.Errorf("%q is not a prompt", id)
-	}
-	return text, nil
-}
-
-func (p *promptsKept) SaveAddendum(id, body string) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if _, ok := p.texts[id]; !ok {
-		return fmt.Errorf("%q is not a prompt", id)
-	}
-	p.texts[id] = body
-	p.saves = append(p.saves, body)
-	return nil
-}
-
-func (p *promptsKept) RemoveAddendum(id string) error { return p.SaveAddendum(id, "") }
-
-// saved is each addendum SaveAddendum was given, in order.
-func (p *promptsKept) saved() []string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return slices.Clone(p.saves)
 }

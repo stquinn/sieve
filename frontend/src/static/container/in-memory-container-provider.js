@@ -20,7 +20,7 @@ import { ContractViolation } from '../contract/sieve-block.js'
 import { Ident } from '../ident/ident.js'
 import { ChangeKind } from '../generated/bindings/sieve/sieve/editor/models.js'
 
-// The container's kind as a DATA word, alongside 'note' and 'prompt': what is
+// The container's kind as a DATA word, alongside 'note': what is
 // being edited is a message under composition, not a document.
 const DRAFT_KIND = 'draft'
 

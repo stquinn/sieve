@@ -11,7 +11,7 @@ import { DocumentService } from '../../src/static/container/document-service.js'
 import { ContainerModelFeed } from '../../src/static/container/container-model-feed.js'
 import { ContainerModel } from '../../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../../src/static/container/block-provider-adapter.js'
-import { Editor, Desktop, Library, Notebooks, Prompts, Workspace } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
+import { Editor, Desktop, Library, Notebooks, Workspace } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
 import { ChangeKind } from '../../src/static/generated/bindings/sieve/sieve/editor/models.js'
 import { PasteOutcome } from '../../src/static/generated/bindings/sieve/sieve/block/models.js'
 import { Status } from '../../src/static/generated/bindings/sieve/sieve/command/models.js'
@@ -143,8 +143,8 @@ export function pageSession(ids, active = ids[ids.length - 1] || '', tab = {}) {
   return {
     tabs: ids.map((id) => ({ id, kind: 'note', name: '', status: '', intent: '', mode: 'wysiwyg', presenting: false, scroll: 0, lastViewed: 0, ...tab })),
     active,
-    panels: { sidebar: false, meta: false, prompts: false, toolbar: false, askPanel: false, lineNumbers: false },
-    sizes: { sidebarWidth: 0, metaWidth: 0, promptsHeight: 0, askPanelHeight: 0 },
+    panels: { sidebar: false, meta: false, toolbar: false, askPanel: false, lineNumbers: false },
+    sizes: { sidebarWidth: 0, metaWidth: 0, askPanelHeight: 0 },
   }
 }
 
@@ -199,7 +199,6 @@ export function fakeServices() {
       RunCommand: (/** @type {any} */ inv) => Promise.resolve({ id: 'run-' + inv.cmd, cmd: inv.cmd, status: Status.StatusPending }),
       PageSettings: () => Promise.resolve({ spellcheckEnabled: true, commands: [], assetUrlPrefix: '/ui/assets/' }),
     })),
-    prompts: /** @type {any} */ (fakeBinding(Prompts, { Addendum: () => Promise.resolve('') })),
     notebooks: /** @type {any} */ (fakeBinding(Notebooks, {
       LiveNote: () => Promise.resolve(''),
       DiaryToday: () => Promise.resolve(''),

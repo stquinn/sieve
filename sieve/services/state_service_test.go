@@ -216,7 +216,6 @@ func TestStateService_ConcurrentSessionChangesAllKeepTheirField(t *testing.T) {
 	}{
 		{"sidebar width", func(s *domain.Session, v int) { s.SidebarWidth = v }, func(s domain.Session) int { return s.SidebarWidth }},
 		{"meta width", func(s *domain.Session, v int) { s.MetaWidth = v }, func(s domain.Session) int { return s.MetaWidth }},
-		{"prompts height", func(s *domain.Session, v int) { s.PromptsHeight = v }, func(s domain.Session) int { return s.PromptsHeight }},
 		{"ask panel height", func(s *domain.Session, v int) { s.AskPanelHeight = v }, func(s domain.Session) int { return s.AskPanelHeight }},
 		{"window x", func(s *domain.Session, v int) { s.Window.X = v }, func(s domain.Session) int { return s.Window.X }},
 		{"window y", func(s *domain.Session, v int) { s.Window.Y = v }, func(s domain.Session) int { return s.Window.Y }},

@@ -245,7 +245,6 @@ The resulting order for one keystroke, highest first:
 | Mount | Claims | Everything else |
 |---|---|---|
 | Note / document (`NoteEditor`) | **nothing** | the matrix above, unchanged |
-| Prompt (`PromptEditor`) | **nothing** | the matrix above, unchanged |
 | Composer (`ComposerEditor`) | `Mod+Enter` → send the message; bare `ArrowUp` / `ArrowDown` only when its host recalls a question asked (below) | the matrix above, unchanged, `ArrowUp` / `ArrowDown` included whenever the host does not recall |
 | Block container whose kind has no lens (`BlockLens`) | **nothing** | none of the matrix: there is no editing surface. The block is drawn read-only by its kind's renderer, which keeps its read affordances (selection, copy, pan, filters) and drops every edit |
 | Digital Note (`DigitalNoteLens`) | `Mod+Enter` → switch between `page` and `transcript`; bare `PageUp` → previous page, bare `PageDown` → next page, in either mode; on a whiteboard shown as a page also the bare arrows → move the window, `+`/`=` and `-`/`_` → zoom | none of the matrix: there is no editing surface (below) |
@@ -340,13 +339,12 @@ that reach the host, through the lens host's `ask.open()` and `help.show()`.
 modes, which steps to the lens's next mode exactly as Toggle Editor Mode (`Mod+Alt+M`) does; it is
 drawn with the face the lens gives the mode in force, saying what pressing it shows. A note shows
 the Markdown icon (`View Markdown Source`) in WYSIWYG and the eye (`Return to WYSIWYG`) in Markdown;
-a Digital Note shows `Transcript` on the page and `Page` in its transcript. A prompt, a block with no
-lens of its own and the Live view have one mode and offer no toggle.
+a Digital Note shows `Transcript` on the page and `Page` in its transcript. A block with no lens of
+its own and the Live view have one mode and offer no toggle.
 
 | Lens | Start | Middle | End |
 |---|---|---|---|
 | Note / document (`NoteEditor`) | the WYSIWYG surface's formatting groups (none in Markdown), then the mode toggle and Spell check; insert code, diagram, web clip, attach; Explain, Ask; Help | | |
-| Prompt (`PromptEditor`) | nothing | | |
 | Block container whose kind has no lens (`BlockLens`) | nothing | | |
 | Digital Note, page | the pager (`‹`, the page drop-down, `›`, `n unseen`) and, for a template it cannot draw, its notice | the scale drop-down on a fixed page, or `−` `+` `100%` `Fit all` on a whiteboard; then `⤢` (Expand) while the page is drawn or has an image | what came of the last action, `Open on device`, `Copy page`, `Live ↗`; then the mode toggle, last |
 | Digital Note, transcript | the pager | | what came of the last action, `Open on device`, `New document` (once there is a transcript of the page as it is); then the mode toggle, last |
@@ -1224,7 +1222,6 @@ paste, several blocks in drag order.
 | External text or link drag | Claimed. With no file in the bucket, Go reads the files the text the page could read names — `file:` URIs and bare absolute paths, each kept only when it is a regular file on disk — and otherwise pastes that text as a paste of it would be. WebKitGTK often lets the page read nothing of these, and then nothing happens. |
 | A row dragged from the Assets tab (`application/x-sieve-asset`, carrying the row's paste entries) | Claimed. While it is over the editor, an insertion line (a widget decoration) marks the top-level block boundary nearest the pointer — the half of the block under it picks before or after — and the stock drop cursor is hidden. The drop sends the row's entries as a `place` paste — matched like `smart`, sharing rather than copying a file a block already holds, and never marked a smart paste — anchored after the boundary's block; it never lands inside a block and never consumes an empty paragraph. |
 | Internal PM drag (`slice`/`moved` set) | Not claimed — PM handles it natively (block reorder, moved selections). |
-| Into a prompt pseudo-document | Not claimed — a prompt is a plain file with no block tree. |
 
 An external file drop's placement follows the block-insertion rule above, at
 the DROP coordinate rather than the caret: the index is PEEKED (side-effect-free) before the round trip and
@@ -1361,7 +1358,6 @@ An item that only writes the session or the settings, and About and Quit, act in
 | Mod+Q | File › Quit (non-Mac) | `wailsruntime.Quit` |
 | Mod+Alt+S | View › Toggle Sidebar | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
 | Mod+Alt+I | View › Toggle Meta Panel | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
-| (menu-click only) | View › Toggle Prompts | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
 | (menu-click only) | View › Toggle Line Numbers | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
 | Mod+Alt+M | View › Toggle Editor Mode | `window.sieveWorkspace?.activeTab?.editor?.toggleMode()` |
 | Mod+F | Edit › Find › Find and Replace… (mac: Find › …) | `window.sieveWorkspace?.toggleFind()` |
@@ -2164,7 +2160,7 @@ writes none; the markdown export keeps `<!-- SLIDE MARKER -->`, which renders as
 | Gesture | Result |
 |---|---|
 | Mod+Alt+P / View › Toggle Presentation Mode | enters or leaves Presentation Mode — the only ways out, since the tab bar is hidden; there is no Esc binding |
-| Toggle in a prompt, or a document with no markers | nothing happens and nothing is sent |
+| Toggle in a container that is no document, or a document with no markers | nothing happens and nothing is sent |
 | PageDown / Mod+ArrowDown while presenting | caret to the first position of the next slide; on the last slide, swallowed |
 | PageUp / Mod+ArrowUp while presenting | caret to the first position of the previous slide; on the first slide, swallowed |
 | Mod+Home / Mod+End while presenting | caret to the first position of the first / last slide; a bare Home/End still moves along the line |

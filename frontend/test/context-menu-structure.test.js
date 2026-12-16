@@ -994,14 +994,14 @@ describe('the notebook and Live menus', () => {
   })
 })
 
-describe('the note and prompt menus', () => {
+describe('the note menu', () => {
   /** @type {CustomEvent[]} */ let said
   const say = (/** @type {Event} */ e) => said.push(/** @type {CustomEvent} */ (e))
   beforeEach(() => {
     said = []
     document.addEventListener('sieve:status-message', say)
     Object.assign(services, fakeServices())
-    Object.assign(workspace, { open: vi.fn(), reloadShown: vi.fn() })
+    Object.assign(workspace, { open: vi.fn() })
   })
   afterEach(() => { document.removeEventListener('sieve:status-message', say) })
 
@@ -1026,13 +1026,6 @@ describe('the note and prompt menus', () => {
     itemNamed(openOn({ type: 'note', id: 'n1', name: 'Plans', intent: '' }), 'Mark as Keep').click()
     await settle()
     expect(said.at(-1)?.detail).toEqual({ text: 'Could not mark the note: no document n1', error: true })
-  })
-
-  it('Remove Addendum removes the prompt\'s addendum through the bound prompts, then reloads the prompt where it is shown', async () => {
-    itemNamed(openOn({ type: 'prompt', id: 'prompt:file', name: 'Filing' }), 'Remove Addendum').click()
-    await settle()
-    expect(services.prompts.RemoveAddendum.mock.calls).toEqual([['prompt:file']])
-    expect(workspace.reloadShown.mock.calls).toEqual([['prompt:file']])
   })
 })
 

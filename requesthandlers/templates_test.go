@@ -48,7 +48,6 @@ func TestTemplates_EachViewRefetchesOnItsEvents(t *testing.T) {
 	}{
 		{"the settings dialog, closed by its form's own post alone", "templates/settings.html", `hx-on::after-request="if (event.detail.successful && event.detail.elt === this) document.getElementById('settings-dialog').close()"`},
 		{"the tree", "index.html", `id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="` + treeRefresh + `"`},
-		{"the prompts", "index.html", `hx-get="/ui/views/prompts" hx-trigger="load, sieve:invalidate-prompts from:document, notes:changed from:body"`},
 		{"the Meta panel", "index.html", `hx-trigger="load, sieve:session-updated[detail.parts.includes('tabs')] from:document, sieve:invalidate-assets from:document, sieve:container-membership-changed from:document, notes:changed from:body"`},
 		{"the Meta panel's container", "templates/meta_panel.html", `hx-trigger="sieve:container-updated[detail.uuid=='{{.UUID}}'] from:document"`},
 		{"the Notebooks item", "templates/sidebar.html", `hx-get="/ui/views/sidebar/ink" hx-trigger="` + notebooksRefresh + `"`},

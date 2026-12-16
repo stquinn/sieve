@@ -15,8 +15,8 @@ var ErrNotContainer = errors.New("container: uuid names no container")
 // ContainerKind is a container's noun, as a search hit, a resolved node, a
 // session tab and the wire report it: KindNote, KindBuffer, ChatKind or
 // NotebookKind for a stored container, and the kind of anything else a tab
-// shows (TabKindPrompt, KindLive). Its string is the value stored and
-// sent wherever a kind is a plain string.
+// shows (KindLive). Its string is the value stored and sent wherever a kind is
+// a plain string.
 type ContainerKind string
 
 const (
@@ -29,8 +29,6 @@ const (
 	// NotebookKind is a notebook's kind, which its content file's kind line also
 	// names.
 	NotebookKind ContainerKind = "digital-note"
-	// TabKindPrompt is the kind of a tab showing a prompt.
-	TabKindPrompt ContainerKind = "prompt"
 	// KindLive is the kind of the Live view, which mirrors the page a tablet
 	// is writing.
 	KindLive ContainerKind = "ink-live"

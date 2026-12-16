@@ -420,9 +420,8 @@ export class Content {
         }
         if (!("body" in $$source)) {
             /**
-             * Body is the container's whole text as the editor holds it now, the
-             * markdown surface's seed: a document's serialized form, a prompt's text;
-             * "" for any other container.
+             * Body is a document's serialized form as the editor holds it now, the
+             * markdown surface's seed; "" for any other container.
              * @member
              * @type {string}
              */
@@ -494,11 +493,11 @@ export class Content {
 }
 
 /**
- * DocumentSaveState is whether the document or prompt open under UUID is dirty:
- * whether it holds content no save has written (block.ShadowDocument.Dirty, a
- * prompt's text unsaved). Its functions publish it each time that answer
- * changes, and for every dirty one when the page begins to listen
- * (EditorService.TellDirty). No other container is ever dirty.
+ * DocumentSaveState is whether the document open under UUID is dirty: whether it
+ * holds content no save has written (block.ShadowDocument.Dirty). A document's
+ * functions publish it each time that answer changes, and for every dirty
+ * document when the page begins to listen (EditorService.TellDirty). No other
+ * container is ever dirty.
  */
 export class DocumentSaveState {
     /**
@@ -616,13 +615,6 @@ export class PagePanels {
              * @type {boolean}
              */
             this["meta"] = false;
-        }
-        if (!("prompts" in $$source)) {
-            /**
-             * @member
-             * @type {boolean}
-             */
-            this["prompts"] = false;
         }
         if (!("toolbar" in $$source)) {
             /**
@@ -798,7 +790,7 @@ export class PageTab {
     constructor($$source = {}) {
         if (!("id" in $$source)) {
             /**
-             * ID is the tab's id: a container's uuid, or a prompt's id.
+             * ID is the tab's id: the uuid of what it shows.
              * @member
              * @type {string}
              */
