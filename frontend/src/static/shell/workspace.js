@@ -181,7 +181,7 @@ export class SieveWorkspace {
     this.#invalidationService = new InvalidationService(services.events, services.desktop)
     this.#saveStates = new SaveStates(services.events)
     this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
-    this.#lensHost = new WorkspaceLensHost(this, services.desktop, typeof document !== 'undefined' ? document : null)
+    this.#lensHost = new WorkspaceLensHost(this, services.desktop, services.editor, typeof document !== 'undefined' ? document : null)
     this.#macroCatalog = new MacroCatalog()
     this.#toolbar = new WorkspaceToolbar(typeof document !== 'undefined' ? document.getElementById('editor-toolbar') : null)
     if (typeof document !== 'undefined') {

@@ -199,6 +199,7 @@ export class NotebookSurface extends AbstractSurface {
   /** @type {boolean} whether the note is a diary */ #diary = false
 
   /** @type {string|null} the page the reader is on */ #shown = null
+  /** @type {import('../../contract/lens-host.js').LensHost|null} */ #lensHost = null
   /** @type {InkPageRenderer|null} the renderer of the page shown */ #page = null
   /** @type {boolean} whether a page, or the note's having none, has been shown */ #painted = false
   /** @type {Set<string>} pages with ink not seen since it arrived */ #unseen = new Set()
@@ -218,9 +219,11 @@ export class NotebookSurface extends AbstractSurface {
    *   from mount to unmount
    * @param {NotebookSurfaceHost} host
    * @param {{mode?: string, view?: ReaderView|null, transcribes?: boolean,
-   *   inkPages?: import('../../contract/ink-container-provider.js').InkPagePort|null}} [options]
+   *   inkPages?: import('../../contract/ink-container-provider.js').InkPagePort|null,
+   *   lensHost?: import('../../contract/lens-host.js').LensHost|null}} [options]
    *   the mode shown first, where an earlier surface over the note left the
    *   reader, whether its pages may be transcribed, and the host's InkPagePort
+   *   and LensHost, handed to each page's renderer
    */
   constructor(provider, host, options = {}) {
     super()
@@ -229,6 +232,7 @@ export class NotebookSurface extends AbstractSurface {
     this.#mode = options.mode === NotebookSurface.Mode.TRANSCRIPT ? NotebookSurface.Mode.TRANSCRIPT : NotebookSurface.Mode.PAGE
     this.#transcribes = options.transcribes === true
     this.#inkPages = options.inkPages || null
+    this.#lensHost = options.lensHost || null
     rendererStyles.register(NotebookSurface)
     const view = options.view || null
     this.#scale = view && NotebookSurface.#isScale(view.scale) ? view.scale : NotebookSurface.Scale.PAGE
@@ -870,6 +874,7 @@ export class NotebookSurface extends AbstractSurface {
       readOnly: !this.#transcribes,
       drawnBlocks: this.#drawn,
       inkPages: this.#inkPages,
+      lensHost: this.#lensHost,
       mode: this.#rendererMode(),
       wholeSurface: true,
       scale: this.#scale,

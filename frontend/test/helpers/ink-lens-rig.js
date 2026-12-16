@@ -227,9 +227,6 @@ export class FakeInkProvider {
     })
   }
 
-  /** @param {string} blockId */
-  requestRetry(blockId) { this.calls.push('requestRetry ' + blockId) }
-
   /** @param {string} pageId */
   newDocumentFromTranscript(pageId) {
     this.calls.push('newDocumentFromTranscript ' + pageId)
@@ -418,9 +415,6 @@ export class NotebookWire {
 
   /** @returns {boolean} whether a model of the notebook is open */
   get open() { return this.feed.get(this.uuid) !== null }
-
-  /** @returns {string[]} the blocks whose job was asked to run again, in order */
-  get retried() { return this.services.editor.RetryBlockJob.mock.calls.filter((c) => c[0] === this.uuid).map((c) => c[1]) }
 
   /** Lets the notebook's load and its pages' asks be answered. */
   async connect() { await NotebookWire.#drain() }

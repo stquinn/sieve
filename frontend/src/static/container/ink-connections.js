@@ -197,11 +197,6 @@ class NotebookPageLink {
     return !!connection && connection.provider.canTranscribe()
   }
 
-  transcribe() {
-    const connection = this.#bound()
-    if (connection && this.#pageId !== null) connection.provider.requestRetry(this.#pageId)
-  }
-
   /** @returns {NotebookConnection|null} the connection answering; null before bind and once ended */
   #bound() { return this.#connection && !this.#ended ? this.#connection : null }
 

@@ -123,7 +123,8 @@ export class AiBlockRenderer extends BlockRenderer {
     this.#attachmentsEl.setAttribute('contenteditable', 'false')
     this.#stopEl = document.createElement('div')
     this.#stopEl.className = 'ai-block__stop'
-    this.#stopEl.appendChild(new StopControl(() => this.stop()).element)
+    const job = this.canStop ? this.job : null
+    if (job) this.#stopEl.appendChild(new StopControl(job).element)
     footer.append(this.#statusEl, this.#stopEl, this.#attachmentsEl)
     const attrs = /** @type {AiBlockAttrs} */ (this.block.payload)
     this.#fillStatus()

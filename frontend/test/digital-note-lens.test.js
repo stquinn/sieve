@@ -22,6 +22,7 @@ import { OpenOutcome } from '../src/static/generated/bindings/sieve/sieve/ink/mo
 import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 import { closeLightbox } from '../src/static/ui/media-lightbox.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 import {
   ASPECT, DOTS, asDiary, bandData, FakeInkProvider, headingOf, Frames, GRID, Resizes, UUID, begin, drag, expectWindow, exportPage, key, layOut, layer, mark, noteAttrs, pen, pencil, points, press, renderer, settle, shownWindow, strokeEls, svgOf, tabletWindow, view, viewBoxOf, wheel,
   copiedImages, transcribed, TRANSCRIPT_BLOCKS, item, tap, toolbarFor, toolbarIds, placesOf, faceOf, optionsOf, choose, rightClick, menuOf, inkPagesOver,
@@ -45,15 +46,19 @@ async function presented(opts = {}) {
     page: exportPage(opts.strokes || [pen('s1')], opts.template, days ? days[i] ?? '' : undefined), seq: 10, key: opts.key, drawing: opts.drawing,
   }))
   const inkPages = inkPagesOver(provider)
-  const lens = new DigitalNoteLens(UUID, { provider, inkPages, viewState: opts.viewState })
+  const lensHost = new FakeLensHost()
+  const lens = new DigitalNoteLens(UUID, { provider, inkPages, lensHost, viewState: opts.viewState })
   if (opts.reveal) lens.reveal(opts.reveal, opts.seek)
   const root = document.createElement('div')
   document.body.appendChild(root)
   const { bar, toolbar } = toolbarFor(lens)
   await lens.presentMode('wysiwyg', root)
   await settle()
-  return { provider, inkPages, lens, root, bar, toolbar, surface: /** @type {NotebookSurface} */ (lens.surface) }
+  return { provider, inkPages, lensHost, lens, root, bar, toolbar, surface: /** @type {NotebookSurface} */ (lens.surface) }
 }
+
+/** The pages whose job the lens ran again, in order. @param {{lensHost: FakeLensHost}} shown @returns {string[]} */
+const transcribing = (shown) => (shown.lensHost.editor?.RetryBlockJob.mock.calls || []).map(([uuid, id]) => uuid === UUID ? id : uuid + '/' + id)
 
 /** @param {HTMLElement} bar @returns {string|undefined} the page drop-down's closed face */
 const position = (bar) => faceOf(bar, 'tb-page-select')
@@ -1343,7 +1348,7 @@ describe('DigitalNoteLens', () => {
     })
 
     it.each([
-      ['untranscribed, it is transcribed', null, ['requestRetry p1']],
+      ['untranscribed, it is transcribed', null, ['p1']],
       ['transcribed, it is shown as it is', transcribed(), []],
       ['being transcribed, it is left to finish', { status: 'DISPATCHED' }, []],
     ])('Transcribe this page, on the page, shows its transcript; %s', async (_name, page, retries) => {
@@ -1352,7 +1357,7 @@ describe('DigitalNoteLens', () => {
       fromMenu(shown, 'Transcribe this page')
       await settle()
       expect([shown.lens.mode, document.activeElement === shown.root.querySelector('.ink-page')]).toEqual([NotebookSurface.Mode.TRANSCRIPT, true])
-      expect(shown.provider.calls.filter((c) => c.startsWith('requestRetry'))).toEqual(retries)
+      expect(transcribing(shown)).toEqual(retries)
     })
 
     it('Transcribe again in the transcript transcribes the page, as the button beside it does', async () => {
@@ -1364,7 +1369,7 @@ describe('DigitalNoteLens', () => {
       fromMenu(shown, 'Transcribe again')
       press(shown.root, 'transcribe')
       await settle()
-      expect(shown.provider.calls.filter((c) => c.startsWith('requestRetry'))).toEqual(['requestRetry p1', 'requestRetry p1'])
+      expect(transcribing(shown)).toEqual(['p1', 'p1'])
     })
 
     it('offers no Refresh name and summary without the describe ability', async () => {
@@ -1385,7 +1390,7 @@ describe('DigitalNoteLens', () => {
         key(shown.root, 'PageDown')
         await settle()
         expect(String(shown.root.querySelector('.ink-transcript__notice')?.textContent)).toBe(InkPageRenderer.Words.NONE)
-        expect(shown.provider.calls.filter((c) => c.startsWith('requestRetry'))).toEqual([])
+        expect(transcribing(shown)).toEqual([])
       })
 
       it.each([
@@ -1632,9 +1637,10 @@ describe('DigitalNoteLens', () => {
     })
 
     it('transcribes the page when asked, and draws what the page then holds; a change of another page redraws nothing', async () => {
-      const { provider, root, surface } = await transcript_()
+      const shown = await transcript_()
+      const { provider, root, surface } = shown
       press(root, 'transcribe')
-      expect(provider.calls).toContain('requestRetry p1')
+      expect(transcribing(shown)).toEqual(['p1'])
       provider.setPage('p1', { status: 'DISPATCHED' })
       expect([working(root), button(root, 'transcribe')]).toEqual([InkPageRenderer.Words.RUNNING, ''])
       const page = /** @type {InkPageRenderer} */ (surface.pageRenderer)

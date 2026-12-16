@@ -112,7 +112,6 @@ let blocks = BLOCKS
 let order = ORDER
 
 const pushed = vi.fn() // every attr a renderer asked the host to set
-const retried = vi.fn() // every block whose job a renderer asked the host to run again
 const raised = vi.fn() // every event the surface raised to its host
 /** @type {FakeLensHost} the lens host its renderers are handed */ let lensHost
 /** every ask of which kinds a block could become; answers none unless a test says otherwise */
@@ -121,7 +120,7 @@ const offered = vi.fn((/** @type {string} */ _kind, /** @type {any[]} */ _entrie
 const provider = Object.freeze({
   getUuid: () => 'doc-1', getKind: () => 'note',
   getOrder: () => order, getBlock: (/** @type {string} */ id) => blocks[id] || null,
-  subscribe() {}, unsubscribe() {}, requestSetBlock: pushed, requestRetry: retried, flush() {}, detectExtractions: offered,
+  subscribe() {}, unsubscribe() {}, requestSetBlock: pushed, flush() {}, detectExtractions: offered,
 })
 
 /** @type {any} */ let surface = null
@@ -132,7 +131,6 @@ beforeEach(() => {
   blocks = BLOCKS
   order = ORDER
   pushed.mockClear()
-  retried.mockClear()
   raised.mockClear()
   lensHost = new FakeLensHost()
   offered.mockClear()
@@ -630,13 +628,13 @@ describe('a page in a note', () => {
     const retry = menuItems().find((it) => it.label === InkPageRenderer.Words.TRY_AGAIN)
     retry.action()
     await wire.answerPages()
-    expect(wire.retried).toEqual(['np1'])
+    expect(lensHost.editor?.RetryBlockJob.mock.calls).toEqual([[wire.uuid, 'np1']])
     const { transcript, transcript_key } = BLOCKS.p1.attrs
     wire.pageChanged('np1', { status: 'COMPLETE', error: '', transcript, transcript_key })
     expect([shownMode(), document.querySelector(TRANSCRIPT_SHOWN)?.textContent]).toEqual(['transcript', expect.stringContaining('a handwritten pageword')])
     expect(pushed.mock.calls.slice(1)).toEqual([['p1', cached(transcript, transcript_key)]])
     echo()
-    expect([pushed.mock.calls.length, retried.mock.calls, labels(menuItems()).includes(InkPageRenderer.Words.TRY_AGAIN)]).toEqual([2, [], false])
+    expect([pushed.mock.calls.length, lensHost.editor?.RetryBlockJob.mock.calls.length, labels(menuItems()).includes(InkPageRenderer.Words.TRY_AGAIN)]).toEqual([2, 1, false])
     s.setMarkResult(Feature.FeatureFind, { count: 1, blocks: [{ blockId: 'pt1', marks: [mark('pageword', 0, 'prose')] }] })
     expect(fake.find().all).toEqual(['pageword'])
   })

@@ -1,7 +1,7 @@
 // @ts-check
 // chat-provider-adapter.test.js — a chat's provider: its exchanges read as the
-// follower model holds them, and a question asked, an unanswered exchange
-// retried, a running one stopped and the chat named now or by hand as calls on the bound editor and workspace. The read minimum and the feed are
+// follower model holds them, and a question asked and the chat named now or by
+// hand as calls on the bound editor and workspace. The read minimum and the feed are
 // the base adapter's (provider-adapter.test.js).
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
@@ -114,40 +114,5 @@ describe('ChatProviderAdapter', () => {
     const refusing = /** @type {any} */ (services)[service][method]
     refusing.mockImplementation(() => Promise.reject(new Error('This chat has no answer to name it from yet.')))
     await expect(call(chat)).rejects.toThrow('This chat has no answer to name it from yet.')
-  })
-
-  it('requestRetry runs the exchange\'s job again, and drops an id the chat does not hold', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { chat, editor } = rig()
-    chat.requestRetry(X2)
-    chat.requestRetry('0198c1a0-0000-7000-8000-0000000000ff')
-    await settle()
-    expect(editor.RetryBlockJob.mock.calls).toEqual([[CHAT, X2]])
-    expect(warn).toHaveBeenCalledTimes(1)
-  })
-
-  it('requestStop stops the exchange\'s job, drops an id the chat does not hold, and says a refusal only to the log', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { chat, editor } = rig()
-    chat.requestStop(X2)
-    chat.requestStop('0198c1a0-0000-7000-8000-0000000000ff')
-    await settle()
-    expect(editor.StopBlockJob.mock.calls).toEqual([[CHAT, X2]])
-    expect(warn).toHaveBeenCalledTimes(1)
-    editor.StopBlockJob.mockImplementation(() => Promise.reject(new Error('no job is running')))
-    expect(chat.requestStop(X2)).toBeUndefined()
-    await settle()
-    expect(warn).toHaveBeenCalledTimes(2)
-  })
-
-  it('requestRetryHeld runs the held block\'s job again, and drops it when the chat does not hold the exchange', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { chat, editor } = rig()
-    chat.requestRetryHeld(X1, CODE)
-    chat.requestRetryHeld('0198c1a0-0000-7000-8000-0000000000ff', CODE)
-    chat.requestRetryHeld(X1, '')
-    await settle()
-    expect(editor.RetryBlockJob.mock.calls).toEqual([[CHAT, CODE]])
-    expect(warn).toHaveBeenCalledTimes(2)
   })
 })

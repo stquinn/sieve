@@ -15,10 +15,10 @@ import { ContractViolation } from '../contract/sieve-block.js'
 /** @typedef {import('../contract/chat-container-provider.js').ChatQuestionBlock} ChatQuestionBlock */
 
 /**
- * The bound services a chat is asked, retried and named through, as the host's
- * service context offers them.
+ * The bound services a chat is asked and named through, as the host's service
+ * context offers them.
  * @typedef {object} ChatServices
- * @property {Pick<typeof import('../generated/bindings/sieve/sieve/bound/editor.js'), 'AppendExchange' | 'RetryBlockJob' | 'StopBlockJob'>} editor
+ * @property {Pick<typeof import('../generated/bindings/sieve/sieve/bound/editor.js'), 'AppendExchange'>} editor
  * @property {Pick<typeof import('../generated/bindings/sieve/sieve/bound/workspace.js'), 'Rename' | 'NameNow'>} workspace
  */
 
@@ -62,43 +62,6 @@ export class ChatProviderAdapter extends ProviderAdapter {
     const uuid = this.getUuid()
     this.#documents.apply(uuid, () => this.#services.editor.AppendExchange(uuid, /** @type {any[]} */ (question)))
       .catch((err) => console.warn('[chat-provider] requestAsk failed', uuid, err))
-  }
-
-  /** @param {string} exchangeId */
-  requestRetry(exchangeId) {
-    if (!this.getBlock(exchangeId)) {
-      console.warn('[chat-provider] requestRetry: unknown exchange id, dropped', exchangeId)
-      return
-    }
-    this.#retry(exchangeId)
-  }
-
-  /** @param {string} exchangeId @param {string} blockId */
-  requestRetryHeld(exchangeId, blockId) {
-    if (!this.getBlock(exchangeId) || !blockId) {
-      console.warn('[chat-provider] requestRetryHeld: unknown exchange id or no block, dropped', exchangeId, blockId)
-      return
-    }
-    this.#retry(blockId)
-  }
-
-  /** @param {string} exchangeId */
-  requestStop(exchangeId) {
-    if (!this.getBlock(exchangeId)) {
-      console.warn('[chat-provider] requestStop: unknown exchange id, dropped', exchangeId)
-      return
-    }
-    const uuid = this.getUuid()
-    this.#documents.call(uuid, () => this.#services.editor.StopBlockJob(uuid, exchangeId))
-      .catch((err) => console.warn('[chat-provider] stop failed', uuid, exchangeId, err))
-  }
-
-  /** Re-runs a block's job; its progress arrives as the block changing.
-   *  @param {string} blockId */
-  #retry(blockId) {
-    const uuid = this.getUuid()
-    this.#documents.call(uuid, () => this.#services.editor.RetryBlockJob(uuid, blockId))
-      .catch((err) => console.warn('[chat-provider] retry failed', uuid, blockId, err))
   }
 
   /** @returns {Promise<void>} */

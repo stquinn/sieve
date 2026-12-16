@@ -76,6 +76,9 @@ const showsEmpty = (root) => !(/** @type {HTMLElement} */ (root.querySelector('.
 /** @param {Element} el @param {string} intent */
 const control = (el, intent) => /** @type {HTMLButtonElement} */ (el.querySelector('[data-intent="' + intent + '"]'))
 
+/** An answer's Retry. @param {Element} el @returns {HTMLButtonElement} */
+const retryOf = (el) => /** @type {HTMLButtonElement} */ (el.querySelector('.' + ChatMessage.RETRY_CLASS))
+
 /** A fixed now, as a local time, and a local time on its calendar. */
 const NOW = new Date(2026, 10, 28, 12, 0, 0)
 const local = (/** @type {number[]} */ ...parts) => new Date(2026, 10, ...(/** @type {[number]} */ (parts))).toISOString()
@@ -119,7 +122,7 @@ describe('ChatLens', () => {
     const exchanges = ChatShowcase.exchanges()
     expect(messages(root).map((m) => m.getAttribute('data-id'))).toEqual(exchanges.flatMap((x) => [x.id, x.id]))
     const answers = exchanges.map((x) => message(root, x.id, 'answer'))
-    expect(answers.map((a) => [!!a.querySelector('.chat-message__body > .ai-block__element'), !!control(a, 'retry'), !!a.querySelector('.pending-slot')]))
+    expect(answers.map((a) => [!!a.querySelector('.chat-message__body > .ai-block__element'), !!retryOf(a), !!a.querySelector('.pending-slot')]))
       .toEqual([[true, false, false], [true, false, false], [false, true, false], [false, false, true]])
     expect(exchanges.map((x) => message(root, x.id, 'question').querySelector('.chat-message__time')?.textContent !== '')).toEqual([true, true, true, true])
     expect(answers.map((a) => a.querySelector('.chat-message__time')?.textContent !== '')).toEqual([true, true, false, false])
@@ -175,12 +178,11 @@ describe('ChatLens', () => {
     expect(message(root, X2, 'answer').querySelector('.pending-slot')).toBeNull()
   })
 
-  it('Retry on a failed answer asks the chat to run it again', async () => {
-    const { root, chat } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')]), exchange(X2, 'TIMEOUT', 'second?')])
-    const retry = vi.spyOn(chat, 'requestRetry')
-    expect(control(message(root, X1, 'answer'), 'retry')).toBeNull()
-    control(message(root, X2, 'answer'), 'retry').click()
-    expect(retry.mock.calls).toEqual([[X2]])
+  it('Retry on a failed answer runs its exchange\'s job again in the chat, through the host\'s editor', async () => {
+    const { root, lensHost } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')]), exchange(X2, 'TIMEOUT', 'second?')])
+    expect(retryOf(message(root, X1, 'answer'))).toBeNull()
+    retryOf(message(root, X2, 'answer')).click()
+    expect(lensHost.editor?.RetryBlockJob.mock.calls).toEqual([[CHAT, X2]])
   })
 
   // A chat runs again only its last exchange. Each answer draws Retry from its
@@ -192,38 +194,33 @@ describe('ChatLens', () => {
     const { root, go } = await presented([exchange(X1, 'ERROR', 'first?', [], day(25)), exchange(X2, 'STOPPED', 'second?', [prose('so far')], day(26))])
     const hidden = () => Array.from(root.querySelectorAll(ChatThreadSurface.EARLIER_RETRY))
     expect(column(root).filter((entry) => entry.startsWith('day:')).length).toBe(2)
-    expect([control(message(root, X1, 'answer'), 'retry'), control(message(root, X2, 'answer'), 'retry')].every(Boolean)).toBe(true)
-    expect(hidden()).toEqual([control(message(root, X1, 'answer'), 'retry')])
+    expect([retryOf(message(root, X1, 'answer')), retryOf(message(root, X2, 'answer'))].every(Boolean)).toBe(true)
+    expect(hidden()).toEqual([retryOf(message(root, X1, 'answer'))])
     expect(ChatThreadSurface.styles.replace(/\s+/g, ' ')).toContain(ChatThreadSurface.EARLIER_RETRY + ' { display: none; }')
 
     const draw = vi.spyOn(ChatMessage.prototype, 'draw')
     go.arrives(X3, exchange(X3, 'PENDING', 'third?', [], day(27)).attrs)
     expect(draw.mock.calls.map(([x]) => x.id)).toEqual([X3, X3])
-    expect(hidden()).toEqual([control(message(root, X1, 'answer'), 'retry'), control(message(root, X2, 'answer'), 'retry')])
+    expect(hidden()).toEqual([retryOf(message(root, X1, 'answer')), retryOf(message(root, X2, 'answer'))])
   })
 
-  it('Stop on the answer being written asks the chat to stop its job', async () => {
+  it('Stop on the answer being written stops its exchange\'s job in the chat, through the host\'s editor', async () => {
     const running = exchange(X1, 'DISPATCHED', 'first?', [], { createdAt: '2026-11-27T13:58:09Z', jobDeadline: new Date(Date.now() + 60 * 1000).toISOString() })
-    const { root, chat, services } = await presented([running])
-    const stop = vi.spyOn(chat, 'requestStop')
-    control(message(root, X1, 'answer'), 'stop').click()
-    expect(stop.mock.calls).toEqual([[X1]])
-    await settle()
-    expect(services.editor.StopBlockJob.mock.calls).toEqual([[CHAT, X1]])
+    const { root, lensHost } = await presented([running])
+    const stop = /** @type {HTMLButtonElement} */ (message(root, X1, 'answer').querySelector('.chat-message__answering .block-retry__button'))
+    stop.click()
+    expect(lensHost.editor?.StopBlockJob.mock.calls).toEqual([[CHAT, X1]])
   })
 
-  it('Retry on a failed block of an answer asks the chat to run that block again, through its exchange', async () => {
+  it('Retry on a failed block of an answer runs that block\'s job in the chat, through the host\'s editor', async () => {
     const CHILD = '0198c1a0-0000-7000-8000-0000000000d1'
     const failed = { kind: 'code', attrs: { id: CHILD, language: 'go', source: 'x := 1', status: 'ERROR' } }
-    const { root, chat, services } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one'), failed])])
-    const held = vi.spyOn(chat, 'requestRetryHeld')
+    const { root, lensHost } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one'), failed])])
     const retries = message(root, X1, 'answer').querySelectorAll('.block-retry__button')
     expect([retries.length, message(root, X1, 'question').querySelectorAll('.block-retry').length]).toEqual([1, 0])
     const retry = /** @type {HTMLButtonElement} */ (retries[0])
     retry.click()
-    expect(held.mock.calls).toEqual([[X1, CHILD]])
-    await settle()
-    expect(services.editor.RetryBlockJob.mock.calls).toEqual([[CHAT, CHILD]])
+    expect(lensHost.editor?.RetryBlockJob.mock.calls).toEqual([[CHAT, CHILD]])
   })
 
   it.each([

@@ -66,8 +66,7 @@ export class ChatLens extends AbstractEditor {
    */
   constructor(uuid, options = {}) {
     super(uuid, options)
-    if (typeof this.provider.getExchanges !== 'function' || typeof this.provider.requestRetry !== 'function' ||
-      typeof this.provider.requestRetryHeld !== 'function' || typeof this.provider.requestStop !== 'function' ||
+    if (typeof this.provider.getExchanges !== 'function' ||
       typeof this.provider.nameNow !== 'function' || typeof this.provider.rename !== 'function') {
       throw new ContractViolation('ChatLens: construct with a ChatContainerProvider')
     }
@@ -253,28 +252,6 @@ export class ChatLens extends AbstractEditor {
       .map((/** @type {any} */ exchange) => QuestionList.written(exchange && exchange.attrs && exchange.attrs.question))
       .filter((question) => question.length > 0))
   }
-
-  /**
-   * Asks the chat to run this exchange's job again. The chat declines, silently,
-   * an exchange with a later question after it, one that has an answer and one
-   * being answered.
-   * @param {string} exchangeId
-   */
-  retry(exchangeId) { this.provider.requestRetry(exchangeId) }
-
-  /**
-   * Asks the chat to stop the job answering this exchange. The chat declines,
-   * silently, an exchange no job is answering.
-   * @param {string} exchangeId
-   */
-  stop(exchangeId) { this.provider.requestStop(exchangeId) }
-
-  /**
-   * Asks the chat to run again the job of `blockId`, a block of the answer of
-   * the exchange `exchangeId`.
-   * @param {string} exchangeId @param {string} blockId
-   */
-  retryHeld(exchangeId, blockId) { this.provider.requestRetryHeld(exchangeId, blockId) }
 
   /**
    * Puts `text` on the clipboard, and with it the blocks it is the text of: a

@@ -19,6 +19,7 @@ import { InMemoryContainerProvider } from '../src/static/container/in-memory-con
 import { QuestionList, QuestionRel } from '../src/static/renderers/question-list.js'
 import { Ident } from '../src/static/ident/ident.js'
 import { PanelPlacement } from '../src/static/shell/trigger-host.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 // The owner modules that run vendor calls at IMPORT time and would crash under
 // the bare test/setup.js TipTap seed. Nothing here mounts a surface.
@@ -73,6 +74,18 @@ describe('ComposerMount — the lens it opens', () => {
       const editor = mount.open()
       expect(editor).not.toBeNull()
       expect(/** @type {any} */ (editor).triggerPlacement).toBeInstanceOf(PanelPlacement)
+      mount.destroy()
+    } finally { present.mockRestore() }
+  })
+
+  it('hands the composer the host it was given without its editor: a draft runs no job, so offers no Retry or Stop', () => {
+    const present = vi.spyOn(ComposerEditor.prototype, 'presentSurface').mockImplementation(() => null)
+    try {
+      const host = new FakeLensHost()
+      const mount = new ComposerMount(document.createElement('div'), { lensHost: host })
+      const given = /** @type {any} */ (mount.open()).lensHost
+      expect([given.editor, given.desktop, given.tabs, given.look, given.ask, given.help])
+        .toEqual([null, host.desktop, host.tabs, host.look, host.ask, host.help])
       mount.destroy()
     } finally { present.mockRestore() }
   })

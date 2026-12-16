@@ -122,9 +122,6 @@ describe.each(ARRANGEMENTS)('$name provider — the verbs a lens may call', ({ m
     expect(provider.requestReplaceBlock('p1', 'prose', {})).toBeUndefined()
     expect(provider.requestRemoveBlock('c1')).toBeUndefined()
     expect(provider.requestSetOrder(['p2', 'p1', 'c1'])).toBeUndefined()
-    expect(provider.requestRetry('c1')).toBeUndefined()
-    expect(provider.requestRetryHeld('c1', 'child')).toBeUndefined()
-    expect(provider.requestStop('c1')).toBeUndefined()
     expect(provider.requestPersist()).toBeUndefined()
     expect(provider.flush('p1', 'x')).toBeUndefined()
   })
@@ -237,9 +234,8 @@ describe('the in-memory provider IS the authority — a draft has nothing behind
     expect(provider.getBlock('c1').attrs.source).toBe('x = 3')
   })
 
-  it('persists nowhere and retries nothing, quietly', () => {
+  it('persists nowhere, quietly', () => {
     provider.requestPersist()
-    provider.requestRetry('c1')
     expect(lens.cues).toEqual([])
   })
 

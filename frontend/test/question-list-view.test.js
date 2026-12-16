@@ -213,7 +213,6 @@ describe('the ai-block question — the showcase note, drawn', () => {
     })
     const provider = { calls: /** @type {string[]} */ ([]), getUuid: () => SELF,
       requestSetBlock() { provider.calls.push('set') },
-      requestRetry() { provider.calls.push('retry') },
       flush() { provider.calls.push('flush') } }
     try {
       const processed = blocks[0].question.find((/** @type {any} */ el) => el.attrs && el.attrs.parsedAssetRef)
@@ -317,12 +316,11 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
     expect(rows[0].textContent).toContain('A1,B1')
   })
 
-  it('a failed element of a question shows no Retry, even in an ai-block that was handed a port: a question is not run again', () => {
-    const port = { retry: vi.fn() }
+  it('a failed element of a question shows no Retry, even in an ai-block under a host with an editor: a question is not run again', () => {
     const renderer = new AiBlockRenderer(new SieveBlock('ai-block', {
       id: '0198c1a0-0000-7000-8000-000000000020', type: 'ASK', status: 'COMPLETE',
       question: [{ kind: 'code', attrs: { id: 'q-code', language: 'go', source: 'x := 1', status: 'ERROR' } }],
-    }), /** @type {any} */ ({ getUuid: () => SELF }), undefined, { blockRetry: port })
+    }), /** @type {any} */ ({ getUuid: () => SELF }), undefined, { lensHost: new FakeLensHost() })
     const dom = renderer.render()
     expect(dom.querySelectorAll('.ai-block__question .ai-block__element').length).toBe(1)
     expect(dom.querySelectorAll('.block-retry').length).toBe(0)
@@ -374,9 +372,9 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
   // kind's mutating affordance turns out to be, the list constructs the renderer
   // read-only so the kind disables it. Fired here through a kind's real chrome.
   it('an action fired inside the list changes nothing — the elements are read-only', () => {
+    const host = new FakeLensHost()
     const provider = { calls: /** @type {string[]} */ ([]), getUuid: () => SELF,
       requestSetBlock() { provider.calls.push('set') },
-      requestRetry() { provider.calls.push('retry') },
       flush() { provider.calls.push('flush') } }
     const renderer = new AiBlockRenderer(new SieveBlock('ai-block', {
       id: '0198c1a0-0000-7000-8000-000000000020', type: 'ASK', status: 'COMPLETE', answer: [{ kind: 'prose', attrs: { content: 'an answer' } }],
@@ -384,7 +382,7 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
         { kind: 'log', attrs: { id: 'el-1', source: 'WARN a' } },
         { kind: 'diagram', attrs: { id: 'el-2', mode: 'edit', source: 'graph TD; a-->b' } },
       ],
-    }), /** @type {any} */ (provider))
+    }), /** @type {any} */ (provider), undefined, { lensHost: host })
     const dom = renderer.render()
     document.body.appendChild(dom)
 
@@ -394,7 +392,7 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
     for (const el of Array.from(question.querySelectorAll('*'))) {
       /** @type {HTMLElement} */ (el).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     }
-    expect(provider.calls).toEqual([])
+    expect([provider.calls, host.editor?.RetryBlockJob.mock.calls]).toEqual([[], []])
   })
 
   // A kind may inject content long after it was composed, and it is not always

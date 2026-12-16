@@ -175,41 +175,6 @@ export class BlockProviderAdapter extends ProviderAdapter {
   }
 
   /**
-   * Re-runs whatever async work the block declares. Kind-blind: what retry means for
-   * a flavour is the processor's business. Void — the outcome is the block's status
-   * attrs changing, which arrives as `onChanged`.
-   * @param {string} blockId
-   */
-  requestRetry(blockId) {
-    if (!this.#model.getBlock(blockId)) return this.#drop('requestRetry', blockId)
-    this.#retry(blockId)
-  }
-
-  /**
-   * Stops the block's running job. Void: the outcome is the block arriving
-   * STOPPED as `onChanged`; a block with no job running is declined by Go and
-   * logged.
-   * @param {string} blockId
-   */
-  requestStop(blockId) {
-    if (!this.#model.getBlock(blockId)) return this.#drop('requestStop', blockId)
-    const uuid = this.getUuid()
-    this.#settle(this.#documents.call(uuid, () => this.#services.editor.StopBlockJob(uuid, blockId)), 'requestStop')
-  }
-
-  /**
-   * Re-runs the job of a block held inside `holderId`. Only the holder is checked
-   * here: a child is not in the follower's flat model, and Go resolves it at any
-   * depth.
-   * @param {string} holderId @param {string} blockId
-   */
-  requestRetryHeld(holderId, blockId) {
-    if (!this.#model.getBlock(holderId)) return this.#drop('requestRetryHeld', holderId)
-    if (!blockId) return this.#drop('requestRetryHeld: no held block', holderId)
-    this.#retry(blockId)
-  }
-
-  /**
    * Writes what belongs in a marked run's place. The anchor is the mark exactly
    * as the host handed it over, its grain included — Go resolves it at that
    * grain in the block's current text — so a run the user has since typed over
@@ -372,13 +337,6 @@ export class BlockProviderAdapter extends ProviderAdapter {
   #applyOp(op) {
     const uuid = this.getUuid()
     return this.#documents.apply(uuid, () => this.#services.editor.ApplyOp(uuid, /** @type {any} */ (op)))
-  }
-
-  /** Re-runs a block's job; its progress arrives as the block changing.
-   *  @param {string} blockId */
-  #retry(blockId) {
-    const uuid = this.getUuid()
-    this.#settle(this.#documents.call(uuid, () => this.#services.editor.RetryBlockJob(uuid, blockId)), 'requestRetry')
   }
 
   /**

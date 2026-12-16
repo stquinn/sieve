@@ -1,7 +1,8 @@
 // @ts-check
 // WorkspaceLensHost — the workspace's LensHost (contract/lens-host.js): the
 // services every lens the workspace mounts, and every renderer those lenses
-// draw, is handed: the bound desktop itself, and services over the workspace.
+// draw, is handed: the bound desktop and editor themselves, and services over
+// the workspace.
 
 import { MenuCommands } from './menu-commands.js'
 import { MenuVerb, Topic } from './service-context.js'
@@ -57,6 +58,7 @@ class WorkspaceLook {
 export class WorkspaceLensHost {
   /** @type {LensHostWorkspace} */ #workspace
   /** @type {import('../contract/lens-host.js').DesktopService} */ #desktop
+  /** @type {import('../contract/lens-host.js').EditorService} */ #editor
   /** @type {Readonly<import('../contract/lens-host.js').TabsService>} */ #tabs
   /** @type {WorkspaceLook} */ #look
   /** @type {Readonly<import('../contract/lens-host.js').AskService>} */ #ask
@@ -65,12 +67,14 @@ export class WorkspaceLensHost {
   /**
    * @param {LensHostWorkspace} workspace
    * @param {import('../contract/lens-host.js').DesktopService} desktop the bound desktop, handed to lenses as it is
+   * @param {import('../contract/lens-host.js').EditorService} editor the bound editor, handed to lenses as it is
    * @param {EventTarget|null} invalidations where the invalidation of a topic is
    *   published (InvalidationService); none means the look never changes
    */
-  constructor(workspace, desktop, invalidations) {
+  constructor(workspace, desktop, editor, invalidations) {
     this.#workspace = workspace
     this.#desktop = desktop
+    this.#editor = editor
     this.#tabs = Object.freeze({
       open: (/** @type {string} */ address, /** @type {string|undefined} */ seek) => { if (address) this.#workspace.openAddress(address, seek) },
     })
@@ -80,6 +84,8 @@ export class WorkspaceLensHost {
   }
 
   get desktop() { return this.#desktop }
+
+  get editor() { return this.#editor }
 
   get tabs() { return this.#tabs }
 

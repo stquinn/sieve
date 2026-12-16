@@ -2,7 +2,8 @@
 // StopControl: the control that stops a block's job while it runs — a button
 // reading Stop, with RetryControl's button face. It is kind-blind: the view
 // drawing a block places it while the block's job is running (offered) and the
-// view can stop the block. It carries no block identity in its DOM.
+// view holds the block's job (BlockJob), which pressing it stops. It carries no
+// block identity in its DOM.
 
 import { RetryControl } from './retry-control.js'
 import { isJobStale } from './job-status.js'
@@ -19,9 +20,9 @@ export class StopControl {
 
   /** @type {HTMLButtonElement} */ #element
 
-  /** @param {() => void} stop what pressing Stop does */
-  constructor(stop) {
-    this.#element = RetryControl.button('Stop', 'Stop this block\'s job', stop)
+  /** @param {import('./block-job.js').BlockJob} job the job pressing Stop stops */
+  constructor(job) {
+    this.#element = RetryControl.button('Stop', 'Stop this block\'s job', () => job.stop())
   }
 
   /** @returns {HTMLButtonElement} the control, for the drawing view to place */

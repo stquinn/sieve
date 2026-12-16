@@ -2,8 +2,9 @@
 // RetryControl: the one control a child block is given by the view composing it
 // — a short line saying its job failed, timed out or was stopped, and Retry. It
 // is kind-blind: the composing view places it beside an unfinished child whose
-// kind draws no Retry of its own (BlockRenderer.drawsOwnRetry), and only when it
-// was handed a BlockRetryPort. It carries no block identity in its DOM. Its
+// kind draws no Retry of its own (BlockRenderer.drawsOwnRetry) and whose job it
+// holds (BlockJob), which pressing Retry runs again. It carries no block
+// identity in its DOM. Its
 // button's face (button()) is the face of every block job control.
 
 import { rendererStyles } from './renderer-style-registry.js'
@@ -86,9 +87,9 @@ export class RetryControl {
   /**
    * @param {unknown} status the unfinished block's status: TIMEOUT says it timed
    *   out, STOPPED that it was stopped, anything else that it failed
-   * @param {() => void} retry what pressing Retry does
+   * @param {import('./block-job.js').BlockJob} job the job pressing Retry runs again
    */
-  constructor(status, retry) {
+  constructor(status, job) {
     rendererStyles.register(RetryControl)
     const row = document.createElement('div')
     row.className = RetryControl.ROOT_CLASS
@@ -96,7 +97,7 @@ export class RetryControl {
     const text = document.createElement('span')
     text.className = RetryControl.ROOT_CLASS + '__text'
     text.textContent = /** @type {Record<string, string>} */ (RetryControl.#SAYS)[String(status)] || 'This block failed.'
-    row.append(text, RetryControl.button('Retry', 'Run this block again', retry))
+    row.append(text, RetryControl.button('Retry', 'Run this block again', () => job.retry()))
     this.#element = row
   }
 

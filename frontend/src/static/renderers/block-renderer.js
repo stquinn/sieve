@@ -14,7 +14,7 @@
 //                        records the claim, skips the hook, and update() skips
 //                        the region permanently.
 //       - options      : { readOnly, drawnBlocks, container, inkPages,
-//                        blockRetry } — see below. A renderer handed a DrawnBlocks (drawn-blocks.js)
+//                        runsJob, lensHost } — see below. A renderer handed a DrawnBlocks (drawn-blocks.js)
 //                        adds itself under its block's id when it renders and
 //                        removes itself in destroy(); an override of destroy()
 //                        calls super.destroy(). `container` is the uuid of the
@@ -23,13 +23,15 @@
 //                        `inkPages` is the host's InkPagePort, through which a
 //                        notebook's page is drawn from its address; a renderer
 //                        that draws child blocks hands it on to theirs.
-//                        `blockRetry` is the BlockRetryPort a child block is
-//                        handed by the view composing it: the one outbound
-//                        verb of a block drawn without a provider.
+//                        `runsJob` says a block drawn read-only is a live block
+//                        of its container whose job may be run again (an
+//                        element of an answer), set by the view composing it.
 //                        `lensHost` is the LensHost of the lens drawing the
 //                        block (contract/lens-host.js): its desktop, which
-//                        opens an address, and its look, whose change says to
-//                        draw again what was drawn from it. A renderer handed
+//                        opens an address, its editor, through which the
+//                        block's job is run again or stopped (job), and its
+//                        look, whose change says to draw again what was drawn
+//                        from it. A renderer handed
 //                        none has the inert one; a renderer that draws child
 //                        blocks hands it on.
 //
@@ -48,10 +50,10 @@
 //   record has no block of its own to write to.
 //
 //   The base does the general half: every outbound verb (_pushAttrs,
-//   _pushContent, retry, stop) is inert, except that retry reaches a `blockRetry`
-//   port when one was handed. A kind does the visible half by consulting
+//   _pushContent, retry) is inert, except that retry runs the job of a block
+//   handed `runsJob`. A kind does the visible half by consulting
 //   `this.readOnly` where it builds an affordance that edits or mutates, and
-//   `this.canRetry` where it builds a Retry of its own.
+//   `this.canRetry` and `this.canStop` where it builds a Retry or a Stop.
 //
 //   render()  — base TEMPLATE (subclasses NEVER override): the shell, then per
 //               region [consult handler → else invoke the build hook] in canonical
@@ -61,7 +63,7 @@
 //   update(block) — THE inbound truth channel. A kind-authored override MUST call
 //               super.update(block) first, then patch via recorded slot refs.
 //
-//   Core semantic API (setMode · setContent · retry · stop · expand) — consumers NEVER
+//   Core semantic API (setMode · setContent · retry · expand) — consumers NEVER
 //   see an attribute name or wire value. Kind-specific verbs live on the
 //   subclass, self-invoked by its own chrome or called by a consumer that
 //   constructed the concrete type. Never instanceof-sniffed.
@@ -77,6 +79,7 @@ import { renderSanctionedMarkdown } from './sanctioned-markdown.js'
 import { applyHighlighting } from './highlighting.js'
 import { SieveBlock, ContractViolation } from '../contract/sieve-block.js'
 import { INERT_LENS_HOST } from '../contract/lens-host.js'
+import { BlockJob } from './block-job.js'
 import { expandBlock } from '../ui/media-lightbox.js'
 
 export { ContractViolation }
@@ -88,7 +91,7 @@ export const REGION = Object.freeze({ HEADER: 'header', TITLE: 'title', BODY: 'b
  * What a host says of how a block is drawn (see the head of this file).
  * @typedef {{readOnly?: boolean, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null, container?: string,
  *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null,
- *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null,
+ *   runsJob?: boolean,
  *   lensHost?: import('../contract/lens-host.js').LensHost|null}} RenderOptions
  */
 
@@ -129,7 +132,7 @@ export class BlockRenderer {
   /** @type {import('./drawn-blocks.js').DrawnBlocks|null} */ #drawnBlocks = null
   /** @type {string} */ #container = ''
   /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */ #inkPages = null
-  /** @type {import('../contract/container-provider.js').BlockRetryPort|null} */ #blockRetry = null
+  /** @type {boolean} */ #runsJob = false
   /** @type {import('../contract/lens-host.js').LensHost} */ #lensHost = INERT_LENS_HOST
   /** @type {Set<string>} */ #external = new Set()
   /** @type {HTMLElement|null} */ #root = null
@@ -162,7 +165,7 @@ export class BlockRenderer {
     this.#drawnBlocks = (options && options.drawnBlocks) || null
     this.#container = String((options && options.container) || '')
     this.#inkPages = (options && options.inkPages) || null
-    this.#blockRetry = (options && options.blockRetry) || null
+    this.#runsJob = !!(options && options.runsJob)
     this.#lensHost = (options && options.lensHost) || INERT_LENS_HOST
   }
 
@@ -176,17 +179,23 @@ export class BlockRenderer {
   get readOnly() { return this.#readOnly }
 
   /**
-   * Can retry() reach anything: a writable provider, or a BlockRetryPort?
-   * @returns {boolean}
+   * The block's job, run through the host's editor (BlockJob); null when the
+   * host carries none or the block is drawn from no container.
+   * @returns {BlockJob|null}
    */
-  get canRetry() { return (!!this.#provider && !this.#readOnly) || !!this.#blockRetry }
+  get job() { return BlockJob.of(this.#lensHost.editor, this._container, this.id) }
 
   /**
-   * Can stop() reach anything: a writable provider? A block drawn through a
-   * BlockRetryPort cannot be stopped.
-   * @returns {boolean}
+   * May a person run the block's job again: it has a job, and the block is
+   * drawn to work on, or handed `runsJob`? @returns {boolean}
    */
-  get canStop() { return !!this.#provider && !this.#readOnly }
+  get canRetry() { return (!this.#readOnly || this.#runsJob) && this.job !== null }
+
+  /**
+   * May a person stop the block's job: it has a job, and the block is drawn to
+   * work on? @returns {boolean}
+   */
+  get canStop() { return !this.#readOnly && this.job !== null }
 
   /** Whether this renderer's kind draws its own Retry (`drawsOwnRetry`). @returns {boolean} */
   get drawsOwnRetry() { return /** @type {typeof BlockRenderer} */ (this.constructor).drawsOwnRetry }
@@ -349,17 +358,9 @@ export class BlockRenderer {
   setContent(text) { this._pushContent(text) }
 
   /** Re-run the block's backend job. Kind-blind — Go knows what retry means.
-   *  Through a writable provider, else through the `blockRetry` port; with
-   *  neither it is inert. */
+   *  Inert unless canRetry. */
   retry() {
-    if (this.#provider && !this.#readOnly) this.#provider.requestRetry(this.id)
-    else if (this.#blockRetry) this.#blockRetry.retry(this.id)
-  }
-
-  /** Stop the block's running backend job. Kind-blind; through a writable
-   *  provider only, else inert. */
-  stop() {
-    if (this.canStop) /** @type {import('../contract/container-provider.js').BlockContainerProvider} */ (this.#provider).requestStop(this.id)
+    if (this.canRetry) /** @type {BlockJob} */ (this.job).retry()
   }
 
   /**

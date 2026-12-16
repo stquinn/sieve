@@ -172,18 +172,6 @@ export class InMemoryContainerProvider {
   /** A draft persists nowhere, so there is nothing to commit. */
   requestPersist() {}
 
-  /** Nothing here runs async work on a block's behalf, so there is nothing to run again.
-   *  @param {string} _blockId */
-  requestRetry(_blockId) {}
-
-  /** Nothing here runs async work on a held block's behalf either.
-   *  @param {string} _holderId @param {string} _blockId */
-  requestRetryHeld(_holderId, _blockId) {}
-
-  /** Nothing here runs a job, so there is nothing to stop.
-   *  @param {string} _blockId */
-  requestStop(_blockId) {}
-
   /**
    * The container position a child anchored after `afterBlockId` takes. Omitted
    * and an id the draft does not hold both APPEND; `null` is the front, which is

@@ -92,6 +92,7 @@ import { SieveBlock } from '../../../contract/sieve-block.js'
 import { INERT_LENS_HOST } from '../../../contract/lens-host.js'
 import { BlockSelection } from '../block-selection.js'
 import { RetryControl } from '../../../renderers/retry-control.js'
+import { BlockJob } from '../../../renderers/block-job.js'
 import { SieveIcons } from '../../../base/icons.js'
 import { ContextMenu } from '../../../renderers/context-menu.js'
 import { Action } from '../../../generated/bindings/sieve/sieve/block/models.js'
@@ -661,54 +662,26 @@ class NodeViewRegistry {
     }
   }
 
-  // The BlockRetryPort an ELEMENT is handed: bound to the top-level block
-  // holding it, which is read when Retry is pressed, and spoken through the
-  // mounted container's provider. Null when that provider has no
-  // requestRetryHeld.
-  /** @param {any} editorPane @param {any} getPos
-   *  @returns {import('../../../contract/container-provider.js').BlockRetryPort|null} */
-  static #heldRetryPort(editorPane, getPos) {
-    var provider = editorPane && editorPane.blockProvider
-    if (!provider || typeof provider.requestRetryHeld !== 'function') return null
-    return Object.freeze({
-      retry: function (/** @type {string} */ blockId) {
-        var holder = NodeViewRegistry.#holderAt(editorPane, getPos)
-        if (holder) provider.requestRetryHeld(holder, blockId)
-      },
-    })
-  }
-
-  // The id of the top-level block holding the node at getPos(); '' when the
-  // position no longer resolves.
-  /** @param {any} editorPane @param {any} getPos @returns {string} */
-  static #holderAt(editorPane, getPos) {
-    try {
-      var $pos = editorPane.state.doc.resolve(getPos())
-      return $pos.depth >= 1 ? String($pos.node(1).attrs.id || '') : ''
-    } catch (err) {
-      return ''
-    }
-  }
-
   // Keeps one RetryControl at the end of an element's view while its node is
-  // unfinished and its kind draws no Retry of its own, through every update the
-  // view takes; a view without update is rebuilt by ProseMirror on a change.
-  // The control's own DOM changes are no mutation of the document.
+  // unfinished, its kind draws no Retry of its own and `jobOf` gives it a job,
+  // through every update the view takes; a view without update is rebuilt by
+  // ProseMirror on a change. The control's own DOM changes are no mutation of
+  // the document.
   /** @param {any} view @param {any} node
-   *  @param {import('../../../contract/container-provider.js').BlockRetryPort} port */
-  static #offerRetry(view, node, port) {
+   *  @param {(id: string) => BlockJob|null} jobOf the job of the block `id` names */
+  static #offerRetry(view, node, jobOf) {
     if (view.renderer && view.renderer.drawsOwnRetry) return
     /** @type {HTMLElement|null} */
     var control = null
     var shown = ''
     var sync = function (/** @type {any} */ n) {
-      var status = RetryControl.unfinished(n.attrs.status) ? String(n.attrs.status) : ''
+      var job = RetryControl.unfinished(n.attrs.status) ? jobOf(String(n.attrs.id || '')) : null
+      var status = job ? String(n.attrs.status) : ''
       if (status === shown) return
       shown = status
       if (control) { control.remove(); control = null }
-      if (!status) return
-      var id = n.attrs.id
-      control = new RetryControl(status, function () { port.retry(id) }).element
+      if (!job) return
+      control = new RetryControl(status, job).element
       view.dom.appendChild(control)
     }
     sync(node)
@@ -860,15 +833,17 @@ class NodeViewRegistry {
           // An element has no controls of its own but Retry: what is done to it
           // is done through the block hosting it. It gets no provider, no
           // identity in its DOM, no chrome, and none of the framework's block
-          // verbs, so a gesture on it resolves to its host. It is handed the
-          // BlockRetryPort bound to the top-level block holding it, and while
-          // it is failed and its kind draws no Retry of its own, the framework
-          // places one RetryControl in it.
+          // verbs, so a gesture on it resolves to its host. It is told
+          // `runsJob`, and while it is failed, its kind draws no Retry of its
+          // own and the host's editor can run its job, the framework places one
+          // RetryControl in it.
           var elementMode = NodeViewRegistry.isElementPosition(editorPane, getPos)
-          var blockRetry = elementMode ? NodeViewRegistry.#heldRetryPort(editorPane, getPos) : null
-          var renderOptions = Object.freeze({ readOnly: elementMode, drawnBlocks: editorPane.drawnBlocks || null,
-            inkPages: editorPane.inkPages || null, blockRetry: blockRetry,
-            lensHost: editorPane.lensHost || INERT_LENS_HOST })
+          var lensHost = editorPane.lensHost || INERT_LENS_HOST
+          var containerUuid = editorPane.blockProvider ? editorPane.blockProvider.getUuid() : ''
+          var jobOf = function (/** @type {string} */ id) { return BlockJob.of(lensHost.editor, containerUuid, id) }
+          var renderOptions = Object.freeze({ readOnly: elementMode, runsJob: elementMode,
+            container: containerUuid, drawnBlocks: editorPane.drawnBlocks || null,
+            inkPages: editorPane.inkPages || null, lensHost: lensHost })
 
           var blockCtx = {
             id: node.attrs.id,
@@ -906,12 +881,6 @@ class NodeViewRegistry {
             updateAttributes: function (patch) {
               var p = blockCtx.provider
               if (p) p.requestSetBlock(node.attrs.id, patch)
-            },
-            retry: function () {
-              // Go's retry handler writes PENDING and echoes immediately, and
-              // the echo is the paint.
-              var p = blockCtx.provider
-              if (p) p.requestRetry(node.attrs.id)
             },
             refreshHeader: function () { if (renderHeaderBar) renderHeaderBar() },
           }
@@ -1021,7 +990,8 @@ class NodeViewRegistry {
                 }},
               ])
 
-              var retryItem = NodeViewRegistry.#runAgainItem(n, renderer, view.dom, function () { blockCtx.retry() })
+              var job = jobOf(String(n.attrs.id || ''))
+              var retryItem = job ? NodeViewRegistry.#runAgainItem(n, renderer, view.dom, function () { job.retry() }) : null
               if (retryItem) items = items.concat([{ type: 'divider' }, retryItem])
 
               var x = e.clientX, y = e.clientY
@@ -1086,13 +1056,11 @@ class NodeViewRegistry {
               // rule this block's follows, run through the block holding it.
               // Only a structured element has a job.
               nested.editor = hostSource.editor
-              var heldProvider = editorPane.blockProvider
               var element = nested.sourceNode
-              var elementRetry = (heldProvider && typeof heldProvider.requestRetryHeld === 'function' &&
-                  element.type && String(element.type.name).indexOf('sieve-') === 0)
-                ? NodeViewRegistry.#runAgainItem(element, self.adapterFor(element.attrs.kind), hit.dom, function () {
-                    heldProvider.requestRetryHeld(n.attrs.id, element.attrs.id)
-                  })
+              var elementJob = (element.type && String(element.type.name).indexOf('sieve-') === 0)
+                ? jobOf(String(element.attrs.id || '')) : null
+              var elementRetry = elementJob
+                ? NodeViewRegistry.#runAgainItem(element, self.adapterFor(element.attrs.kind), hit.dom, function () { elementJob.retry() })
                 : null
               // Both sections are awaited, so the menu opens whole and nothing
               // moves under the pointer once it is shown.
@@ -1129,7 +1097,7 @@ class NodeViewRegistry {
             })
           }
 
-          if (blockRetry && view.dom) NodeViewRegistry.#offerRetry(view, node, blockRetry)
+          if (elementMode && view.dom) NodeViewRegistry.#offerRetry(view, node, jobOf)
 
           // The anonymiser outlives the build, so it is released with the view.
           if (anonymiser) {

@@ -107,7 +107,7 @@ describe('InkConnections', () => {
     if (mount) mount.close()
   })
 
-  it.each(NOTEBOOKS)('gives a link to a page of a notebook %s the page\'s attrs, follows its transcript, its job\'s status and error, and asks the notebook to transcribe it', async (_name, mounted) => {
+  it.each(NOTEBOOKS)('gives a link to a page of a notebook %s the page\'s attrs, follows its transcript, its job\'s status and error, until it is released', async (_name, mounted) => {
     const wire = new NotebookWire(['p1', 'p2'])
     const mount = mounted ? await mountIn(wire) : null
     const reader = listener()
@@ -137,13 +137,8 @@ describe('InkConnections', () => {
       ['PENDING', '', 1, 4],
       ['PENDING', '', 1, 4],
     ])
-    link.transcribe()
-    await settle()
-    expect(wire.retried).toEqual(['p2'])
     link.release()
-    link.transcribe()
-    await settle()
-    expect([wire.retried.length, link.attrs, link.notebook, link.canTranscribe()]).toEqual([1, null, null, false])
+    expect([link.attrs, link.notebook, link.canTranscribe()]).toEqual([null, null, false])
     if (mount) mount.close()
   })
 

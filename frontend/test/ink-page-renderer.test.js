@@ -11,6 +11,7 @@ import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
 import { documentAssetUrl } from '../src/static/renderers/asset-urls.js'
 import { closeLightbox } from '../src/static/ui/media-lightbox.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 import {
   FakeInkProvider, Frames, NotebookWire, Resizes, begin, drag, expectWindow, exportPage, inkPagesOver, layOut, layer, noteAttrs, originOf, pen, points, settle, shownWindow, strokeEls, svgOf, wheel,
 } from './helpers/ink-lens-rig.js'
@@ -35,15 +36,16 @@ const M = InkPageRenderer.MODE
  *  @param {boolean} [transcribes] */
 const noteProvider = (transcribes = true) => ({
   getUuid: () => DOC, canTranscribe: () => transcribes,
-  requestRetry: vi.fn(), requestSetBlock: vi.fn(), flush: vi.fn(), subscribeFeed: vi.fn(), unsubscribeFeed: vi.fn(),
+  requestSetBlock: vi.fn(), flush: vi.fn(), subscribeFeed: vi.fn(), unsubscribeFeed: vi.fn(),
 })
 
 /** @param {SieveBlock} block @param {import('../src/static/renderers/ink-page-renderer.js').InkPageOptions & {transcribes?: boolean}} [options] */
 function mount(block, options = {}) {
   const provider = noteProvider(options.transcribes)
-  const renderer = new InkPageRenderer(block, /** @type {any} */ (provider), undefined, options)
+  const lensHost = new FakeLensHost()
+  const renderer = new InkPageRenderer(block, /** @type {any} */ (provider), undefined, { lensHost, ...options })
   const dom = renderer.render()
-  return { renderer, provider, dom, ...parts(dom) }
+  return { renderer, provider, lensHost, dom, ...parts(dom) }
 }
 
 /** The parts of a page drawn as `dom`. @param {HTMLElement} dom */
@@ -176,10 +178,10 @@ describe('InkPageRenderer', () => {
     expect(m.dom.textContent).toContain('Buy milk')
   })
 
-  it('asks its provider to retry the page when Transcribe is pressed', () => {
+  it('runs the page\'s job in its container when Transcribe is pressed', () => {
     const m = mount(page())
     m.transcribe().click()
-    expect(m.provider.requestRetry).toHaveBeenCalledWith(PAGE)
+    expect(m.lensHost.editor?.RetryBlockJob.mock.calls).toEqual([[DOC, PAGE]])
   })
 
   it.each([
@@ -201,7 +203,7 @@ describe('InkPageRenderer', () => {
     expect(m.transcribe().hidden).toBe(true)
     expect(m.notice().textContent).toBe(W.NONE)
     m.renderer.retry()
-    expect(m.provider.requestRetry).not.toHaveBeenCalled()
+    expect(m.lensHost.editor?.RetryBlockJob).not.toHaveBeenCalled()
   })
 
   it('draws New document only when the host set it, and says when one could not be made', async () => {
@@ -374,13 +376,14 @@ describe('InkPageRenderer', () => {
       arrange(provider, note)
       const data = /** @type {any} */ (provider.getBlock(PAGE))
       const inkPages = inkPagesOver(provider)
+      const lensHost = new FakeLensHost()
       const renderer = new InkPageRenderer(new SieveBlock('ink-page', { ...data.attrs, ...over, id: PAGE }), /** @type {any} */ (note), undefined,
-        { mode: M.INK, inkPages, ...options })
+        { mode: M.INK, inkPages, lensHost, ...options })
       const dom = renderer.render()
       document.body.appendChild(dom)
       await settle()
       if (bounds === 'unbounded') layOut(dom, { width: 1000, height: 500 })
-      return { provider, note, renderer, dom, inkPages }
+      return { provider, note, renderer, dom, inkPages, lensHost }
     }
 
     /** What a note's copy of a page says once it was asked to transcribe it in the note. */
@@ -431,7 +434,7 @@ describe('InkPageRenderer', () => {
       ['failed, its notebook unable to transcribe', { status: 'ERROR', error: 'The model failed.' }, false, ['failed', 'The model failed.', '', M.INK, '']],
       ['never transcribed, its notebook unable to transcribe', {}, false, ['', W.NONE, '', M.INK, '']],
     ])('with a ready link, says what its notebook holds of a page %s, in place of its own copy', async (_name, source, transcribes, said) => {
-      const { provider, note, renderer, dom } = await inked({ mode: undefined }, 'fixed', STALE_COPY, (p) => {
+      const { provider, note, renderer, dom, lensHost } = await inked({ mode: undefined }, 'fixed', STALE_COPY, (p) => {
         p.abilities.transcribe = transcribes
         p.setPage(PAGE, source)
       })
@@ -439,8 +442,8 @@ describe('InkPageRenderer', () => {
       if (said[2]) parts(dom).transcribe().click()
       if (!transcribes) renderer.retry()
       const cached = { ...cachedOf(/** @type {any} */ (provider.getBlock(PAGE)).attrs), status: '', error: '' }
-      expect([provider.calls.filter((c) => c.startsWith('requestRetry')), note.requestRetry.mock.calls, note.requestSetBlock.mock.calls])
-        .toEqual([said[2] ? [`requestRetry ${PAGE}`] : [], [], [[PAGE, cached]]])
+      expect([lensHost.editor?.RetryBlockJob.mock.calls, note.requestSetBlock.mock.calls])
+        .toEqual([said[2] ? [[provider.getUuid(), PAGE]] : [], [[PAGE, cached]]])
     })
 
     const OLDER = Object.freeze({ transcript: [{ kind: 'prose', attrs: { id: 't0', content: 'Buy bread' } }], transcript_key: 'k0' })
@@ -468,7 +471,7 @@ describe('InkPageRenderer', () => {
     })
 
     it('follows what its notebook holds of the page as it changes, caching it in its block when it changed, and keeps what it last held once its link is lost', async () => {
-      const { provider, note, renderer, dom, inkPages } = await inked({ mode: undefined }, 'fixed', STALE_COPY)
+      const { provider, note, renderer, dom, inkPages, lensHost } = await inked({ mode: undefined }, 'fixed', STALE_COPY)
       const echo = echoes(renderer, note)
       echo()
       const seen = [says(renderer, dom)]
@@ -491,7 +494,7 @@ describe('InkPageRenderer', () => {
         ['stale', W.STALE, '', M.TRANSCRIPT, 'Buy milk'],
       ])
       expect(parts(dom).transcript().textContent).toContain('Buy milk')
-      expect([provider.calls.filter((c) => c.startsWith('requestRetry')), note.requestRetry.mock.calls, note.requestSetBlock.mock.calls]).toEqual([[], [], [
+      expect([lensHost.editor?.RetryBlockJob.mock.calls, note.requestSetBlock.mock.calls]).toEqual([[], [
         [PAGE, { ...cachedOf({}), status: '', error: '' }],
         [PAGE, cachedOf(TRANSCRIBED)],
       ]])

@@ -107,11 +107,6 @@ export class InkNoteSyncing extends Error {
  * - `canTranscribe` and `canDescribe` say whether the host can transcribe a
  *   page and name the note, which it can while an AI is configured; each is
  *   fixed while the container is open.
- * - `requestRetry` runs the job of a page the note holds again, which is its
- *   transcript; the outcome arrives as the page's attrs changing. A page it does
- *   not hold is dropped, and while no AI is configured the host refuses it.
- * - `requestRetryHeld` is refused, always: a notebook runs only a page's job,
- *   never the job of a block a page holds.
  * - `newDocumentFromTranscript` makes an ordinary new document holding a copy of
  *   the page's transcript, linked to nothing, and resolves its uuid; it REJECTS when
  *   the page has no transcript, and when the host cannot answer. Nothing of the
@@ -132,8 +127,6 @@ export class InkNoteSyncing extends Error {
  *   openOnTablet: (pageId: string) => Promise<InkOpeningResult>,
  *   canTranscribe: () => boolean,
  *   canDescribe: () => boolean,
- *   requestRetry: (blockId: string) => void,
- *   requestRetryHeld: (holderId: string, blockId: string) => void,
  *   newDocumentFromTranscript: (pageId: string) => Promise<string>,
  *   refreshDescription: () => Promise<void>,
  * }} InkContainerProvider
@@ -169,9 +162,6 @@ export class InkNoteSyncing extends Error {
  * - `canTranscribe` says whether the page's notebook can transcribe it
  *   (InkContainerProvider.canTranscribe); false until `ready` and once the link
  *   ended.
- * - `transcribe` asks the page's notebook to run the page's job again, which
- *   is its transcript (InkContainerProvider.requestRetry); the outcome arrives
- *   as `attrs` changing. Before `ready` and once the link ended it is dropped.
  * - `ready` resolves once the host knows the page and the holder hears its
  *   notebook's feed; it is already resolved, and `pageId` already set, when the
  *   host knew the page at once. It never rejects.
@@ -194,7 +184,6 @@ export class InkNoteSyncing extends Error {
  *   readonly ready: Promise<void>,
  *   readonly lost: Promise<void>,
  *   canTranscribe: () => boolean,
- *   transcribe: () => void,
  *   release: () => void,
  * }} InkPageLink
  */

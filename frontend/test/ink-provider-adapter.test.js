@@ -47,23 +47,6 @@ describe('InkProviderAdapter', () => {
     expect(provider.getBlock('p1')?.kind).toBe('ink-page')
   })
 
-  it('requestRetry runs the job of a page it holds, and drops one it does not', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { provider, editor } = rig()
-    provider.requestRetry('p1')
-    provider.requestRetry('ghost')
-    await settle()
-    expect(editor.RetryBlockJob.mock.calls).toEqual([[UUID, 'p1']])
-  })
-
-  it('requestRetryHeld is refused, even for a page it holds: a notebook runs only a page\'s job', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { provider, editor } = rig()
-    provider.requestRetryHeld('p1', 't1')
-    await settle()
-    expect(editor.RetryBlockJob).not.toHaveBeenCalled()
-  })
-
   it('loadPage resolves the page Go answered and the seq it reflects, frozen where it is', async () => {
     const { provider, notebooks } = rig()
     const page = { note: { pageAspect: 0.75 }, strokes: [STROKE] }

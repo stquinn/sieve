@@ -6,6 +6,7 @@
 // (The note lens swaps an empty PM-managed body via buildBody.)
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
 import { FakeHighlights } from './helpers/fake-highlights.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 import MarkdownIt from 'markdown-it'
 import { AiBlockRenderer } from '../src/static/renderers/ai-block-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
@@ -338,30 +339,33 @@ describe('AiBlockRenderer — the answer the body shows', () => {
   })
 
   // Stop shows under the status while the job runs, and only to a renderer that
-  // can stop the block: one with a writable provider.
+  // can stop the block: one drawn to work on, from its container, under a host
+  // with an editor.
   it.each([
     ['running', { status: 'DISPATCHED' }, 'writable', true],
     ['running, read-only', { status: 'DISPATCHED' }, 'read-only', false],
     ['running, with no provider', { status: 'DISPATCHED' }, 'none', false],
+    ['running, under a host with no editor', { status: 'DISPATCHED' }, 'no editor', false],
     ['waiting to run', { status: 'PENDING' }, 'writable', false],
     ['given up on', { status: 'DISPATCHED', jobDeadline: new Date(Date.now() - 10 * 60 * 1000).toISOString() }, 'writable', false],
     ['stopped', { status: 'STOPPED' }, 'writable', false],
     ['complete', { status: 'COMPLETE' }, 'writable', false],
   ])('Stop, %s: offered %s', (_name, attrs, provided, offered) => {
-    const provider = provided === 'none' ? undefined : /** @type {any} */ ({ getUuid: () => DOC, requestStop: vi.fn() })
-    const renderer = new AiBlockRenderer(blk({ id: 'ai-s1', jobDeadline: new Date(Date.now() + 60 * 1000).toISOString(), ...attrs }), provider, null, { readOnly: provided === 'read-only' })
+    const provider = provided === 'none' ? undefined : /** @type {any} */ ({ getUuid: () => DOC })
+    const host = new FakeLensHost({ editor: provided !== 'no editor' })
+    const renderer = new AiBlockRenderer(blk({ id: 'ai-s1', jobDeadline: new Date(Date.now() + 60 * 1000).toISOString(), ...attrs }), provider, null, { readOnly: provided === 'read-only', lensHost: host })
     const dom = renderer.render()
     const stop = /** @type {HTMLElement} */ (dom.querySelector('.sieve-block__footer .ai-block__stop'))
     expect(stop.hidden).toBe(!offered)
     if (!offered) return
     /** @type {HTMLButtonElement} */ (stop.querySelector('button')).click()
-    expect(provider.requestStop.mock.calls).toEqual([['ai-s1']])
+    expect(host.editor?.StopBlockJob.mock.calls).toEqual([[DOC, 'ai-s1']])
   })
 
   it('Stop goes once the job stops', () => {
-    const provider = /** @type {any} */ ({ getUuid: () => DOC, requestStop: vi.fn() })
+    const provider = /** @type {any} */ ({ getUuid: () => DOC })
     const due = new Date(Date.now() + 60 * 1000).toISOString()
-    const renderer = new AiBlockRenderer(blk({ id: 'ai-s2', status: 'DISPATCHED', jobDeadline: due }), provider)
+    const renderer = new AiBlockRenderer(blk({ id: 'ai-s2', status: 'DISPATCHED', jobDeadline: due }), provider, null, { lensHost: new FakeLensHost() })
     const dom = renderer.render()
     renderer.update(blk({ id: 'ai-s2', status: 'STOPPED', jobDeadline: due }))
     expect(/** @type {HTMLElement} */ (dom.querySelector('.ai-block__stop')).hidden).toBe(true)

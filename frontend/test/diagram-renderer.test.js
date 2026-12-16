@@ -596,7 +596,7 @@ describe('DiagramRenderer — plantuml passive display branch', () => {
 
   it('COMPLETE with a legacy relative svgAsset resolves against provider container and fetches', async () => {
     const f = countingFetch('<svg id="puml-rel"></svg>')
-    const fakeProvider = { getUuid: () => 'doc-uuid', requestSetBlock() {}, flush() {}, requestRetry() {} }
+    const fakeProvider = { getUuid: () => 'doc-uuid', requestSetBlock() {}, flush() {} }
     const renderer = new DiagramRenderer(blk({
       id: 'di-rel', source: '@startuml\nA->B\n@enduml', diagramType: 'plantuml', mode: 'render',
       status: 'COMPLETE', svgAsset: '/di-rel.svg', createdAt: NOW(),

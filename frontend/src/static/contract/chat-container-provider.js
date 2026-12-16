@@ -24,19 +24,6 @@
  * - `requestAsk` asks `question` as a new exchange after the last. Void: the
  *   exchange arrives as an `onChanged` naming it, and an empty question asks
  *   nothing.
- * - `requestRetry` runs the job of the chat's last exchange again while it has
- *   no answer: failed, timed out, stopped or never run. Void: the exchange
- *   arrives again PENDING, and the last of a batch runs the batch. The host
- *   declines, silently, an exchange with a later question after it, one that
- *   has an answer, one being answered, and an id the chat does not hold.
- * - `requestStop` stops the job answering `exchangeId`, the DISPATCHED exchange
- *   (the last of its batch). Void: the exchange arrives STOPPED, keeping what
- *   its answer holds. The host declines, silently, an exchange no job is
- *   answering, and drops an id the chat does not hold.
- * - `requestRetryHeld` runs again the job of `blockId`, a block of the answer of
- *   the exchange `exchangeId`. Void: the block arrives again PENDING inside the
- *   exchange. An exchange the chat does not hold is dropped, and the host
- *   declines, silently, a block the exchange does not hold.
  * - `nameNow` asks for the chat to be named now — its name, unless a person
  *   named it, and its summary, keywords and categories described again from its
  *   answered exchanges — and resolves once the host has accepted the request (one
@@ -52,9 +39,6 @@
  * @typedef {import('./container-provider.js').ContainerProvider & {
  *   getExchanges: () => ReadonlyArray<Readonly<import('./container-provider.js').BlockData>>,
  *   requestAsk: (question: ReadonlyArray<ChatQuestionBlock>) => void,
- *   requestRetry: (exchangeId: string) => void,
- *   requestRetryHeld: (exchangeId: string, blockId: string) => void,
- *   requestStop: (exchangeId: string) => void,
  *   nameNow: () => Promise<void>,
  *   rename: (name: string) => Promise<void>,
  * }} ChatContainerProvider

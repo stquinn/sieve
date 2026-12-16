@@ -42,26 +42,27 @@ the fragments Go renders.
   what a host hands a renderer to reach one page's ink by the page's `origin` as an `InkPageLink`,
   which also gives the notebook's uuid, facts, name and pages and the page's attrs there, tells a
   holder that read them (`InkPageListener.onNotebookChanged`) when the name, the pages or the
-  page's attrs change, says whether the notebook can transcribe (`canTranscribe`) and asks it to
-  transcribe the page (`transcribe`))
-  / `ChatContainerProvider` (`chat-container-provider.js`: `getExchanges`, `requestAsk`,
-  `requestRetry`, `requestRetryHeld`, `requestStop`).
-- `BlockRetryPort` (`container-provider.js`): what a host hands the view drawing a block's child
-  blocks, bound to the block holding them; its one verb, `retry(blockId)`, runs a child's job again.
-  A host builds it over the provider's `requestRetryHeld(holderId, blockId)`, which every block and
-  chat provider has: it drops a holder the container does not hold and sends the child's id on the
-  ordinary retry call, and the ink provider refuses it (a notebook runs only a page's job).
+  page's attrs change, and says whether the notebook can transcribe (`canTranscribe`))
+  / `ChatContainerProvider` (`chat-container-provider.js`: `getExchanges`, `requestAsk`).
+  No provider runs or stops a block's job: those are the `LensHost`'s `editor` (below), because
+  neither is ordered with the container's edits and saves.
 - `ContainerUpdateListener`.
 - `ContainerFeedListener` (`container-feed-listener.js`): host → lens, what happens to a container
   that is not its state.
 - `LensHost` (`lens-host.js`): what a host hands every lens it mounts (`lensHost` option, the
   editor's `lensHost`) and the lens hands every renderer it draws (`lensHost` render option). It
-  carries only what ANY lens may need, as five services fixed at construction:
+  carries only what ANY lens may need, as six services fixed at construction:
   - `desktop` — the bound `Desktop` service itself, typed by its generated module and never
     imported by a lens: `RevealAsset(address)`, `ExportAsset(address)` and `PickFile()`, which
     resolves the one file the person chose as a `PickedFile` (a paste's `ContentEntry`), null when
     nothing was chosen, and rejects with Go's reason when the file is refused. A lens that asks
     handles a rejection where it asks.
+  - `editor` — the bound `Editor` service itself, the same way, as `EditorService`:
+    `RetryBlockJob(uuid, id)` and `StopBlockJob(uuid, id)`, a block named by the container it is
+    drawn from and its id. Neither is an edit, so neither is ordered behind the container's edits;
+    a verb that must be stays behind the provider. Null for a host whose blocks have no job to
+    run: the inert host and a draft's, so neither Retry nor Stop is offered there. A renderer
+    reaches it only as its `job` (`BlockJob`, `renderers/`).
   - `tabs` — `open(address, seek?)` (void; an address is opaque: what opening it means is the
     host's to decide, and the workspace's asks Go).
   - `look` — `getVersion()` and the redraw signal, `subscribe(listener)` / `unsubscribe(listener)`
@@ -73,7 +74,8 @@ the fragments Go renders.
   is on the host. Formatting and inserts, web clip, attach, Explain and Ask are the lens's own verbs,
   the one its toolbar, slash menu and context menu all reach; spelling is the document provider's
   (`BlockContainerProvider.isSpellChecked` / `requestSpellCheck`). `INERT_LENS_HOST` is the host of
-  a lens or renderer mounted with none: frozen, each service inert, `PickFile` resolving null.
+  a lens or renderer mounted with none: frozen, each service inert, `PickFile` resolving null, no
+  `editor`.
   Nothing behind the wall reads a page global or hears a `document` event for what a `LensHost` says.
 - `SelectionListener`, the typed `SieveBlock`, and `ContractViolation`.
 
@@ -116,8 +118,7 @@ It imports nothing but the generated models. What each package may import is one
   the bound calls (`smart`, `native-clipboard` → `Paste`; `native-drop` → `Drop`; `place` → `Place`;
   `slice` → `PasteSlice`) and answers spelling from `DocumentService.spelling`. `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
   which of its events (a notebook's `notebook:ink`) become feed events. `BlockProviderAdapter` is a
-  document's provider, the block verbs and the container-as-text trio both. `InMemoryContainerProvider`'s `requestRetry`,
-  `requestRetryHeld` and `requestStop` do nothing: a draft runs no job.
+  document's provider, the block verbs and the container-as-text trio both.
 - `SpellControl` (`container/spell-control.js`, owned by `DocumentService` as `spelling`): spelling
   is checked in every document or in none, so its one switch (`enabled`, `check(enabled)`, the
   bound `SetWorkspaceFeature`) is shared by every document's provider, whose `isSpellChecked` /
@@ -262,7 +263,8 @@ and the page the tablet is writing. It keeps no sheet.
 - Transcribing and Refresh name and summary are offered only while the provider's `canTranscribe`
   and `canDescribe` say so (the load answer's `transcribe` and `describe` abilities); without
   `transcribe` each page renderer is built read-only and the Transcript toggle shows only when some
-  page has a transcript.
+  page has a transcript. Each page renderer is handed the lens's `LensHost`, whose `editor` runs a
+  page's transcription (its job).
 - Find: the surface holds one `MarkDelivery` over the `DrawnBlocks` it hands each page's renderer,
   so the count covers every page and a page drawn later is handed its marks. Its `bring` turns to the
   page whose `transcript` holds the block and shows the transcript through the lens's `setMode`
@@ -308,11 +310,12 @@ unmount) rewrites them without redrawing a message. While any answer is being wr
 (`ChatMessage.answering`) a second timer, `PENDING_TICK_MS` (one second), tells each such answer
 the time (`showElapsed(now)`) so its pending slot counts; it runs only while one is (`ticking`), is
 started and stopped as a repaint finds one or none, and stops on unmount. It tells the last exchange's answer it is the
-latest. A message's Retry reaches `requestRetry`, and its Stop `requestStop` through the lens's
-`stop`; the thread's stylesheet hides the Retry of every answer but the column's last child
-(`ChatThreadSurface.EARLIER_RETRY`), since a chat runs again only its last exchange. The answer of each exchange is handed a
-`BlockRetryPort` bound to that exchange, so a failed block's Retry reaches `requestRetryHeld`
-through the lens's `retryHeld`; its Copy is written to the clipboard by the lens,
+latest. Each message is handed the lens's `LensHost`, and an answer's Stop and Retry, and the
+Retry of a failed block of it, run the exchange's or the block's job through its `editor`
+(`BlockJob`), as an ai-block's do; no intent for either reaches the lens. The thread's stylesheet
+hides the Retry of every answer but the column's last child (`ChatThreadSurface.EARLIER_RETRY`,
+over `ChatMessage.RETRY_CLASS`), since a chat runs again only its last exchange. A message's Copy is
+written to the clipboard by the lens,
 blocks through `BlockClipboard` (`renderers/copy-block.js`), which a note's copy writes through too
 (`ClipboardSlice` works out what a selection covers; `BlockClipboard` is what a copied block is).
 Its scroll joins the session scroll every tab keeps, through the surface's `feedScroll` /
@@ -367,7 +370,7 @@ It takes part in the Ask panel as every lens does, and knows no panel:
   chat made is opened in a tab, which is the workspace's (`Workspace.newChat`), and no provider
   verb reaches the workspace. What acts on one message (Copy, Quote, Retry) stays on the message.
 - **Provider verbs.** `ChatContainerProvider` (`contract/chat-container-provider.js`) is
-  `getExchanges`, `requestAsk`, `requestRetry`, `requestRetryHeld`, `requestStop`, `nameNow` and `rename`. `ChatProviderAdapter`
+  `getExchanges`, `requestAsk`, `nameNow` and `rename`. `ChatProviderAdapter`
   implements the last two over the bound services it is constructed with beside the
   DocumentService (`MountBinding` hands it the workspace's `ServiceContext`):
   `editor.NameNow` and `editor.Rename`; a chat's new name reaches the model as the workspace's
@@ -387,9 +390,13 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   with `reveal`. Handed a `DrawnBlocks` in its options, it adds itself under its block's id when it
   renders and removes itself in `destroy()`. Its `inkPages` option is the host's `InkPagePort`; a
   renderer drawing child blocks (`QuestionListView`, `BlockRecordView`, `ChatMessage`) hands it on.
-  Its `blockRetry` option is a `BlockRetryPort`: a renderer with no writable provider retries
-  through it, and one with neither is inert (`canRetry` says which). `stop()` stops the block's
-  running job through a writable provider (`requestStop`) and is otherwise inert (`canStop`). Its `lensHost` option is the
+  Its `job` is the block's job (`BlockJob`, `block-job.js`): the `LensHost`'s `editor`, the uuid
+  of the container it is drawn from (`_container`: its provider's, else its `container` option)
+  and its id; null without an editor or a container. `BlockJob.retry()` and `stop()` call
+  `RetryBlockJob` and `StopBlockJob` and say a refusal to the log. `canRetry` is a job and a block
+  drawn to work on, or one told `runsJob` (an element of an answer, drawn read-only); `canStop` is
+  a job and a block drawn to work on; `retry()` runs the job when `canRetry`. The Stop and Retry
+  controls are handed the `BlockJob` itself. Its `lensHost` option is the
   `LensHost` (`_lensHost`, the inert one when none was handed), handed on like `inkPages`;
   `DiagramRenderer` redraws a rendered diagram on its redraw signal and keys what it remembers by
   its look version. A kind that draws its own Retry
@@ -404,8 +411,8 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
 - `RendererStyleRegistry`, `StatusBadge` (its buckets include `stopped`, no failure), `LineGutter`.
 - `StopControl` (`stop-control.js`): the Stop button, with `RetryControl`'s button face
   (`RetryControl.button`); `StopControl.offered(attrs)` is the one rule for when a job can be
-  stopped (`DISPATCHED`, not stale). The ai-block draws it in its footer; a chat's answer draws its
-  own Stop beside the pending slot by the same rule.
+  stopped (`DISPATCHED`, not stale). The ai-block draws it in its footer and a chat's answer
+  beside its pending slot, each over its `BlockJob`.
 - A block's status is read and written as the generated `BlockStatus` constants
   (`generated/bindings/sieve/sieve/domain/models.js`), never a spelled word; staleness
   (`job-status.js`) looks the block's `jobId` up in the jobs snapshot.
@@ -413,16 +420,16 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   block, read-only. A host hands it `QuestionList.drawn(question, container)`: the body slot and
   every reference that declares `displayAs` (a quote), in authored order. It draws an answer's
   blocks too (a chat's answer, a popup's), each through a `BlockRecordView`. Only a view drawing a
-  chat's ANSWER is handed a `blockRetry` port; a question's view (the ai-block's title, a chat's
-  question), a transcript's and a popup answer's are handed none, so their blocks show no Retry.
+  chat's ANSWER is told `runsJob`; a question's view (the ai-block's title, a chat's question), a
+  transcript's and a popup answer's are not, so their blocks show no Retry.
 - `BlockRecordView`: one whole block drawn read-only by its kind's renderer, handed the
-  `drawnBlocks`, `inkPages` and `blockRetry` it was given. Given a port, it places one
+  `drawnBlocks`, `inkPages`, `runsJob` and `lensHost` it was given. When the renderer `canRetry`, it places one
   `RetryControl` (`retry-control.js`: "This block failed." / "This block timed out." / "This block
   was stopped." and Retry, `block-retry`) under a block whose status is `ERROR`, `TIMEOUT` or
   `STOPPED` (`RetryControl.unfinished`) and whose kind does not
   `drawsOwnRetry`; it is drawn again from attrs on each change, so the control goes with the
   failure. The document lens places the same control on a failed element of an answer, kind-blind,
-  at the NodeView factory, over a port bound to the top-level block holding it.
+  at the NodeView factory, over the element's own `BlockJob` in the document mounted.
 - `ReferenceRenderer` draws a reference as its chip, or, when `displayAs` is
   `ReferenceRenderer.DisplayAs.QUOTE`, as a blockquote of its cached quote text
   (`cache[ReferenceRenderer.QUOTE_KEY]`, plain text) whose rule is doubled; where it is from is its
@@ -432,12 +439,12 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   (`new ChatMessage(side, container, intents)`, `side` `question` or `answer`). A question is drawn
   in the speaker surface with its attachments as chips; an answer open, its blocks read-only, each
   with its own Copy, and the pending slot (with Stop while its job runs) or what ended it and Retry
-  under them. Under the message,
+  under them, each over the exchange's `BlockJob` and drawn only when it has one. Under the message,
   in one row, its time (`showTime`, shown only while `at` is set: a question's `createdAt`, a
   completed answer's `completedAt`) and its actions, Copy and Quote, shown on hover or focus and
   kept shown by `setLatest`. A question draws its quotes in place among its blocks. Every intent is reported through a callback it is
   handed: `copy`, `quote` (`{exchangeId, side, text}`, the selection inside it or its opening),
-  `retry`, `stop`, and `open(uri, seek?)` for an attachment chip and any block whose renderer offers an open
+  and `open(uri, seek?)` for an attachment chip and any block whose renderer offers an open
   intent: `BlockRecordView` and `QuestionListView` take an optional `open` and forward a renderer's
   `onOpen` target to it as the address and, when the target carries one, its `seek`, naming no
   kind (`ReferenceRenderer`'s target carries a quote's text as `seek`). `holds(quoted)` says whether
@@ -497,8 +504,9 @@ question's answer, which its `answeredBy` names) is not drawn, so the question's
   `drawing` (what the copy caches) and its `status` and `error` (the notebook's job, never kept in a
   copy) are the link's `attrs`, taken again each time the link says they changed, and everything
   reading them (the mode, `copyText()`, expand's title and image, the find reveal, the row's words)
-  reads those; Transcribe goes to the link's `transcribe`, offered while the page is not read-only
-  and the link's `canTranscribe`. Each time it takes the source and its block's cached attrs differ
+  reads those; Transcribe runs the page's job in the notebook the link names (`BlockJob` over the
+  link's `notebook` and `pageId`), offered while the page is not read-only and the link's
+  `canTranscribe`. Each time it takes the source and its block's cached attrs differ
   (the transcript by `transcript_key`, or the block holding a transcript the source does not), or the
   block holds a `status` other than `COMPLETE` or an `error`, it writes the source's five cached attrs
   to its block in one `_pushAttrs`, with `status` and `error` cleared when the block held either; it
@@ -609,8 +617,9 @@ lenses and the chat lens draw it in the toolbar.
   WYSIWYG surface through the pane's render options); the Ask panel's composer and the command popup
   are not given it, and a page drawn there shows its image; it `adopt`s each mount's provider, `drop`s it before
   the mount closes, and tells it of a deleted container. It builds the one `WorkspaceLensHost`
-  (`shell/workspace-lens-host.js`) and hands it as `lensHost` to each lens it mounts and to the Ask
-  panel's composer; the command popup draws with none. Its `tabs.open` is `openAddress`, which
+  (`shell/workspace-lens-host.js`) over the bound `Desktop` and `Editor` and hands it as `lensHost`
+  to each lens it mounts and to the Ask panel's composer, which hands its drafts the same host with
+  no `editor`; the command popup draws with none. Its `tabs.open` is `openAddress`, which
   hands the address to the bound desktop's `Open`: Go decides what it names and opens it (a web
   page in the browser, an asset's file with the system's handler, else the container's tab, whose
   leaf the answer names), and when it answers a tab the workspace reads the session, shows the

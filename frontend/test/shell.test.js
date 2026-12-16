@@ -157,9 +157,6 @@ function fakeProvider(overrides = {}) {
     requestRemoveBlock: vi.fn(),
     requestSetOrder: vi.fn(),
     requestTransform: vi.fn(),
-    requestRetry: vi.fn(),
-    requestRetryHeld: vi.fn(),
-    requestStop: vi.fn(),
     requestPersist: vi.fn(),
     paste: vi.fn(() => Promise.resolve({ outcome: 'none' })),
     detectExtractions: vi.fn(() => Promise.resolve([])),
@@ -182,7 +179,7 @@ function fakeProvider(overrides = {}) {
 function wholeContentProvider(overrides = {}) {
   const p = fakeProvider(overrides)
   for (const verb of ['requestAddBlock', 'requestSetBlock', 'requestRemoveBlock',
-    'requestSetOrder', 'requestTransform', 'requestRetry', 'requestPersist',
+    'requestSetOrder', 'requestTransform', 'requestPersist',
     'paste', 'detectExtractions', 'flush']) delete p[verb]
   return p
 }
@@ -1937,7 +1934,7 @@ describe('SieveWorkspace editor lifecycle', () => {
       const chat = new ChatLens('chat-x', {
         provider: /** @type {any} */ ({
           getOrder: () => [], subscribe: () => {}, unsubscribe: () => {}, getUuid: () => 'chat-x',
-          getExchanges: () => [], requestRetry: () => {}, requestRetryHeld: () => {}, requestStop: () => {}, nameNow: () => {}, rename: () => {},
+          getExchanges: () => [], nameNow: () => {}, rename: () => {},
         }),
         focusComposer: focusComposerSpy,
       })

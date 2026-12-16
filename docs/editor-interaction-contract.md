@@ -585,10 +585,12 @@ saying `This page has no image, so there is nothing to transcribe it from.`
 **Stop on an ai-block in a note.** While an ai-block's job runs (`DISPATCHED`, not given up on) and
 the block is drawn writable, its footer shows **Stop** under its status ("thinking"), drawn as the
 Retry control's button (`StopControl`, `renderers/stop-control.js`); it claims no key. Pressing it
-stops the job (`requestStop`): once its run has ended (until then it is drawn running, and a second
+stops the job (`StopBlockJob` on the lens host's editor, naming the block's container and the
+block): once its run has ended (until then it is drawn running, and a second
 press changes nothing) the block settles `STOPPED`, keeping what its answer holds, with a
 neutral badge and "Stopped. Right-click to Retry." (or, holding no answer, a body saying so), and its
-block menu offers `Retry`. A block drawn read-only or as an element offers no Stop.
+block menu offers `Retry`. A block drawn read-only or as an element offers no Stop, and nor does a
+block under a host with no editor (a draft's), which offers no Retry either.
 
 A page block copied out of a note carries every attr a page has on its node (`name`, `origin`,
 `strokes`, `image`, `drawing`, `bounds`, `template`, `transcript`, `transcript_key`, `status`, `error`,
@@ -687,7 +689,7 @@ Nothing in it edits, removes, reorders, extracts or files an exchange, and nothi
 - **Stop.** While an exchange's job runs (`DISPATCHED`, not given up on) its answer shows **Stop**
   beside the pending slot, worded and drawn as the answer's Retry is. A batch of questions runs
   under its last exchange, the only one `DISPATCHED`, so Stop is there. Pressing it stops the job
-  (`requestStop`); once its run has ended the exchange settles `STOPPED`, keeping what its answer
+  (`StopBlockJob` on the lens host's editor); once its run has ended the exchange settles `STOPPED`, keeping what its answer
   holds (nothing the run writes after the press lands), and says
   "Stopped." with Retry in the neutral look of the row, not an error's. A queued exchange
   (`PENDING`) offers no Stop.
@@ -1553,7 +1555,8 @@ no kind opts in or out of it.
 failed, timed out or been stopped (`ERROR`, `TIMEOUT`, `STOPPED`), the view composing it places one small
 Retry control with it ("This block failed." / "This block timed out." / "This block was stopped.",
 then **Retry**), and takes it away once the element is no longer unfinished. Pressing it
-runs that element's job again, through the block holding it. It is placed
+runs that element's own job again (`RetryBlockJob` on the lens host's editor, naming the
+container and the element; Go finds the element inside the block holding it). It is placed
 kind-blind, by the composer (the NodeView factory here, `BlockRecordView` in the
 chat), except that a kind drawing a Retry of its own (a web clip) keeps its own
 and gets no second one. A question's elements are a record of what was asked and
@@ -1587,10 +1590,10 @@ the page's own drawing names the page alone. An element held this way offers no 
 The element section ends with the element's **run-again item**, by the one rule a
 block's own menu follows, whatever its kind: the kind's own `retryItem` when it has
 one, else **Retry** while the element's job failed or is stale and **Replay** once
-it is `COMPLETE`; nothing while it runs. Retry and Replay run that element's job
-again through the block holding it (`requestRetryHeld(host, element)`); Go runs a
-finished element again as it does a finished block. A mount whose provider has no
-`requestRetryHeld` offers none. An element with no extraction offer but a run-again
+it is `COMPLETE`; nothing while it runs. Retry and Replay run that element's own job
+again (`RetryBlockJob(container, element)` on the lens host's editor); Go runs a
+finished element again as it does a finished block. A host with no editor (a draft's)
+offers no run-again item, to an element or to the block holding it. An element with no extraction offer but a run-again
 item still gets its section, headed and holding that item alone; one with neither
 gets none. Only an element of the ANSWER is named this way: a question's elements
 are drawn in the host's title, outside its content, so a right-click there names the

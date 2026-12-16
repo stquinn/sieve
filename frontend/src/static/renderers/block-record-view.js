@@ -4,9 +4,10 @@
 // and mutating affordances. No renderer is given a provider, so every outbound
 // verb but retry is inert twice over.
 //
-// Handed a BlockRetryPort, the view hands it to the renderer, and, while the
-// block it drew is unfinished (ERROR, TIMEOUT or STOPPED) and its kind draws no Retry of its
-// own, places one RetryControl under the block. The view is drawn again from
+// Told `runsJob`, the view hands it to the renderer, and, while the block it
+// drew is unfinished (ERROR, TIMEOUT or STOPPED), its kind draws no Retry of its
+// own and its job can be run (BlockRenderer.canRetry), places one RetryControl
+// under the block, holding the block's job. The view is drawn again from
 // attrs when the block changes, so the control goes once the block is no longer
 // failed.
 //
@@ -29,11 +30,11 @@ import { RetryControl } from './retry-control.js'
 import { INERT_LENS_HOST } from '../contract/lens-host.js'
 
 /**
- * What a record view is told: the DrawnBlocks, the InkPagePort, the
- * BlockRetryPort and the LensHost every renderer it draws with is handed.
+ * What a record view is told: the DrawnBlocks, the InkPagePort, `runsJob` and
+ * the LensHost every renderer it draws with is handed.
  * @typedef {{drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null,
  *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null,
- *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null,
+ *   runsJob?: boolean,
  *   lensHost?: import('../contract/lens-host.js').LensHost|null}} RecordOptions
  */
 
@@ -41,22 +42,22 @@ export class BlockRecordView {
   /** @type {string} */ #container
   /** @type {import('./drawn-blocks.js').DrawnBlocks|null} */ #drawnBlocks
   /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */ #inkPages
-  /** @type {import('../contract/container-provider.js').BlockRetryPort|null} */ #blockRetry
+  /** @type {boolean} */ #runsJob
   /** @type {import('../contract/lens-host.js').LensHost} */ #lensHost
   /** @type {import('./block-renderer.js').BlockRenderer|null} */ #renderer = null
 
   /**
    * @param {string} [container] the uuid of the container the block lives in
    * @param {RecordOptions} [options]
-   *   `drawnBlocks`, `inkPages`, `blockRetry` and `lensHost` are handed to every
-   *   renderer this view draws with; without `blockRetry` no Retry is placed,
+   *   `drawnBlocks`, `inkPages`, `runsJob` and `lensHost` are handed to every
+   *   renderer this view draws with; without `runsJob` no Retry is placed,
    *   and without `lensHost` what a drawn block asks to open opens nothing.
    */
   constructor(container, options = {}) {
     this.#container = String(container || '')
     this.#drawnBlocks = options.drawnBlocks || null
     this.#inkPages = options.inkPages || null
-    this.#blockRetry = options.blockRetry || null
+    this.#runsJob = !!options.runsJob
     this.#lensHost = options.lensHost || INERT_LENS_HOST
   }
 
@@ -71,7 +72,7 @@ export class BlockRecordView {
     const Renderer = getBlockRenderer(kind)
     if (!Renderer) return null
     const renderer = new Renderer(new SieveBlock(kind, this.#resolved(attrs || {})), null, undefined,
-      { readOnly: true, drawnBlocks: this.#drawnBlocks, container: this.#container, inkPages: this.#inkPages, blockRetry: this.#blockRetry, lensHost: this.#lensHost })
+      { readOnly: true, drawnBlocks: this.#drawnBlocks, container: this.#container, inkPages: this.#inkPages, runsJob: this.#runsJob, lensHost: this.#lensHost })
     const dom = renderer.render()
     if (BlockRecordView.#writeOwnText(renderer, attrs || {})) renderer.update(renderer.block)
     this.#forwardOpen(renderer)
@@ -81,14 +82,15 @@ export class BlockRecordView {
   }
 
   /**
-   * Places a RetryControl under an unfinished block, when this view was handed a
-   * port and the block's kind draws no Retry of its own.
+   * Places a RetryControl under an unfinished block whose job can be run again
+   * and whose kind draws no Retry of its own.
    * @param {import('./block-renderer.js').BlockRenderer} renderer @param {HTMLElement} dom
    * @param {Record<string, any>} attrs
    */
   #offerRetry(renderer, dom, attrs) {
-    if (!this.#blockRetry || renderer.drawsOwnRetry || !RetryControl.unfinished(attrs.status)) return
-    dom.appendChild(new RetryControl(attrs.status, () => renderer.retry()).element)
+    const job = renderer.canRetry ? renderer.job : null
+    if (!job || renderer.drawsOwnRetry || !RetryControl.unfinished(attrs.status)) return
+    dom.appendChild(new RetryControl(attrs.status, job).element)
   }
 
   /** @param {any} renderer */

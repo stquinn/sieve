@@ -48,7 +48,8 @@ const WHOLE_FENCE = /^```([^\s`]*)[ \t]*\r?\n([\s\S]*?)\r?\n?```$/
  * @property {object|null} [mentionService]  the `@` typeahead's peer
  * @property {object|null} [macroCatalog]    what the `{` picker offers
  * @property {object|null} [commandService]  the `/` picker's peer
- * @property {import('../contract/lens-host.js').LensHost|null} [lensHost]  the host's own verbs and redraw signal
+ * @property {import('../contract/lens-host.js').LensHost|null} [lensHost]  the host's own verbs and redraw signal;
+ *   a draft's lens is handed it without its editor, since a draft has no job to run
  */
 
 /**
@@ -151,7 +152,17 @@ export class ComposerMount {
    */
   constructor(el, deps = {}) {
     this.#el = el || null
-    this.#deps = deps || {}
+    const given = deps || {}
+    this.#deps = Object.assign({}, given, { lensHost: given.lensHost ? ComposerMount.#draftHost(given.lensHost) : null })
+  }
+
+  /**
+   * The LensHost a draft's lens is handed: `host` with no editor.
+   * @param {import('../contract/lens-host.js').LensHost} host
+   * @returns {import('../contract/lens-host.js').LensHost}
+   */
+  static #draftHost(host) {
+    return Object.freeze({ desktop: host.desktop, editor: null, tabs: host.tabs, look: host.look, ask: host.ask, help: host.help })
   }
 
   /** @returns {ComposerEditor|null} the live lens, or null before the first open */

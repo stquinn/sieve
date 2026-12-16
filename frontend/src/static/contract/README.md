@@ -31,7 +31,6 @@ one deliberate exception — see `container-provider.js`.
 | `requestRemoveBlock(blockId)` | verb | this block should leave the container |
 | `requestSetOrder(order)` | verb | this is the order the container's children should be in |
 | `requestTransform(blockId, targetKind, operation, entries)` | verb | play back an offer `detectExtractions` produced |
-| `requestRetry(blockId)` | verb | run this block's work again |
 | `requestReplaceText(blockId, anchor, replacement)` | verb | this is what belongs where that mark points |
 | `requestPersist()` | verb | put what you already hold on disk, now |
 | `paste(payload, afterBlockId)` | query | what should be made of this clipboard/drop/gesture? |
@@ -133,19 +132,23 @@ first keystroke, and it recognises the block's arrival by the plain id it chose.
   stroke added or removed above that seq, the live records, the live page).
 - `chat-container-provider.js` — `ChatContainerProvider`, a chat's provider:
   the read minimum plus `getExchanges()` (every exchange, an ai-block, in
-  order), `requestAsk(question)` (a list of blocks asked as a new exchange) and
-  `requestRetry(exchangeId)` (an unanswered exchange run again).
+  order) and `requestAsk(question)` (a list of blocks asked as a new exchange).
+  An exchange's job, like any block's, is run again and stopped through the
+  `LensHost`'s `editor`, not the provider.
 - `selection-listener.js` — the one channel that flows the other way: a
   lens's selection/focus/caret advertisement, host-consumed.
 - `lens-host.js` — `LensHost`, what a host hands every lens it mounts and the
-  lens every renderer it draws: only what any lens may need, as five
+  lens every renderer it draws: only what any lens may need, as six
   services. `desktop` is the bound `Desktop` service itself (a lens types it, never imports it):
   `RevealAsset`, `ExportAsset` and `PickFile` (a paste's content entry, null when cancelled, a
-  rejection when Go refuses the file); `tabs` opens an opaque address (`open(address, seek?)`);
+  rejection when Go refuses the file); `editor` is the bound `Editor` the same way, as
+  `RetryBlockJob` and `StopBlockJob` (a block's job run again or stopped, named by its
+  container's uuid and its id; neither is ordered with the container's edits, which is why it is
+  not the provider's), and null where no block has a job to run (a draft's host); `tabs` opens an opaque address (`open(address, seek?)`);
   `look` is the version of
   the host's look and the `subscribe` / `unsubscribe` signal that what was
   drawn from it is stale; `ask` opens the host's Ask panel; `help` shows its
-  shortcuts. `INERT_LENS_HOST` is the host of what is mounted with none.
+  shortcuts. `INERT_LENS_HOST` is the host of what is mounted with none, with no `editor`.
 - `lens-capabilities.js` — the words a lens publishes about itself and an
   offerable entry names as its requirement: `markdown`, `mentions`,
   `commands`, `blocks`, and `ask` (the lens can be asked: `askAi` puts a

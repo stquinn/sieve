@@ -27,7 +27,8 @@
 // and has its link as its source once the link is ready. Its transcript, name,
 // image and drawing (CACHED) and its job's state and error (LIVE) are what the
 // notebook holds of the page, taken from the link when it is ready and each
-// time it tells them changed; Transcribe asks the notebook through the link,
+// time it tells them changed; Transcribe runs the page's job in the notebook the
+// link names, through the LensHost's editor (BlockJob),
 // offered while the notebook can transcribe. The copy's block is a cache of the
 // CACHED attrs: each time the source is taken and the block's differ from it,
 // or the block holds a job's state or error, one write through the provider
@@ -81,8 +82,8 @@
 // of this page redraws the header and the image, the transcript side only when
 // what it draws changed, and the ink only when what the drawing depends on
 // changed or it is not drawn. Without the right to change the page the host builds it read-only,
-// which leaves no Transcribe button and leaves retry() only the port it may be
-// handed (BlockRenderer.retry). The renderer knows
+// which leaves no Transcribe button and leaves retry() what BlockRenderer.retry
+// allows a read-only block. The renderer knows
 // the page alone, never where it is held.
 //
 // Who owns plain scrolling is the host's to say. A host that gives the page its
@@ -95,6 +96,7 @@
 // page's scale (InkSheet.LEVELS) in either.
 
 import { BlockRenderer } from './block-renderer.js'
+import { BlockJob } from './block-job.js'
 import { QuestionListView } from './question-list-view.js'
 import { ActionStatus } from './action-status.js'
 import { resolveImageSrc } from './asset-urls.js'
@@ -802,16 +804,18 @@ export class InkPageRenderer extends BlockRenderer {
   onNotebookChanged() { this.#heard() }
 
   /**
-   * Asks for the page to be transcribed: of its notebook, through its link, while its source speaks for
-   * it, and else of its provider (BlockRenderer.retry) while the container it is drawn from can transcribe.
-   * Nothing is asked while no Transcribe is offered for a page whose source speaks for it.
+   * Asks for the page to be transcribed: of its notebook, the one its link names, while its source
+   * speaks for it, and else of the container it is drawn from (BlockRenderer.retry) while that can
+   * transcribe. Nothing is asked while no Transcribe is offered for a page whose source speaks for it.
    */
   retry() {
     if (this.#source === null) {
       if (this._canTranscribe) super.retry()
       return
     }
-    if (this.#transcribes && this.#link) this.#link.transcribe()
+    const link = this.#link
+    const job = this.#transcribes && link ? BlockJob.of(this._lensHost.editor, link.notebook || '', link.pageId || '') : null
+    if (job) job.retry()
   }
 
   /**

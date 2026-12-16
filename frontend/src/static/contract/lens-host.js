@@ -27,6 +27,16 @@
  */
 
 /**
+ * The bound editor, as a lens may call it: running a block's job again and
+ * stopping it, each naming the block by the uuid of the container it is drawn
+ * from and its id. Neither is an edit, so neither waits on the container's
+ * edits. Each answers once Go has taken the call, `StopBlockJob` with the
+ * block's status as it then stands, and rejects with Go's reason when refused;
+ * the outcome arrives as the block changing.
+ * @typedef {Pick<typeof import('../generated/bindings/sieve/sieve/bound/editor.js'), 'RetryBlockJob'|'StopBlockJob'>} EditorService
+ */
+
+/**
  * The host's tabs: what a lens asks of the page when what it shows names
  * another place. The effect arrives as whatever it changes (a tab shown, a
  * place revealed in it), never as an answer.
@@ -72,6 +82,8 @@
 /**
  * @typedef {object} LensHost
  * @property {Readonly<DesktopService>} desktop
+ * @property {Readonly<EditorService>|null} editor null for a host whose blocks
+ *   have no job to run (a draft's), so none is offered
  * @property {Readonly<TabsService>} tabs
  * @property {Readonly<LookService>} look
  * @property {Readonly<AskService>} ask
@@ -80,7 +92,7 @@
 
 /**
  * The host of a lens or renderer mounted with none: nothing opens, nothing is
- * revealed or exported, no file is picked, the look never changes and no listener is ever told to redraw, no
+ * revealed or exported, no file is picked, no block's job is run, the look never changes and no listener is ever told to redraw, no
  * panel opens and no help is shown. A host that cannot offer some service
  * spreads this and supplies the rest.
  * @type {Readonly<LensHost>}
@@ -91,6 +103,7 @@ export const INERT_LENS_HOST = Object.freeze({
     ExportAsset: () => Promise.resolve(),
     PickFile: () => Promise.resolve(null),
   }),
+  editor: null,
   tabs: Object.freeze({ open: () => {} }),
   look: Object.freeze({
     getVersion: () => 0,
