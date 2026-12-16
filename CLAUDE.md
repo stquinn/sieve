@@ -32,7 +32,7 @@ This file is in every session's context. **Budget: under 20 KB** (`wc -c CLAUDE.
 | What | Where |
 |------|-------|
 | Wails App struct + lifecycle; the typed events the page hears | `app.go`; `main.go` constructs `App`, `JobTracker` |
-| Composition root (DI: wires ports, registers processors) | `sieve/service_provider.go` (package `sieve`) |
+| Composition root (DI wiring) | `sieve/service_provider.go` (package `sieve`) |
 | Domain types (persistent) | `sieve/domain/` — SieveBlock, Container, Document, Chat, Notebook, Address, Buffer, Note, Session, Settings |
 | Services (persistence) | `sieve/services/` — DocumentService, AssetService, StateService, JobTracker, JobEngine, LibraryService, ChatService, … |
 | Notebooks (a container of `ink-page` blocks, store type `notebook`, file `{uuid}.notebook`) | `sieve/domain/notebook.go`, `sieve/notebook/` (`NotebookService`), `sieve/block/notebook_codec.go`, `shadow_notebook.go` |
@@ -54,10 +54,11 @@ This file is in every session's context. **Budget: under 20 KB** (`wc -c CLAUDE.
 | File watcher | `watcher/` |
 | CI / release workflows; bundles; credits | `.forgejo/workflows/` — **`docs/how-to-build-and-release.md`**, `docs/how-to-test-ci-locally.md` |
 | **Editor interaction contract (NORMATIVE)** | `docs/editor-interaction-contract.md` |
-| **How to write idiomatic JS (NORMATIVE for new JS)** | `docs/how-to-idiomatic-js.md` |
-| How to build a Sieve block / a fenced block | `docs/how-to-intelligent-fenced-blocks.md` (`how-to-sieve-block-framework.md` is STALE) |
+| **Idiomatic JS (NORMATIVE for new JS)** | `docs/how-to-idiomatic-js.md` |
+| How to build a container / add a feature | `docs/how-to-build-a-container.md` |
+| How to build a fenced block | `docs/how-to-intelligent-fenced-blocks.md` (`how-to-sieve-block-framework.md` is STALE) |
 | Feature backlog | `docs/FEATURE-BACKLOG.md` |
-| Legacy tech-debt register: READ-ONLY, never add to it. New tech debt is a Forgejo issue | `docs/TECH-DEBT.md` |
+| Legacy tech-debt register: READ-ONLY. New tech debt is a Forgejo issue | `docs/TECH-DEBT.md` |
 
 **Docs layout.** `docs/` root = long-lived contracts, behaviour specs, living registers, how-tos. `docs/design/` = design history: brainstorms, `specs/`, `archive/`. A spec in `docs/design/specs/` is thin (problem, decision, architecture, rationale) and its header carries `Tracked: #N` while work is active. **Plans are Forgejo issues, NOT files** (an epic issue + per-phase issues for large work; drafted in scratchpad, posted via `tea api`, reviewed on the issue); never add to `docs/design/plans/`. A completed or superseded spec is stamped with a status banner and `git mv`'d to `docs/design/archive/specs/` in the change that closes its issue.
 
