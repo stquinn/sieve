@@ -56,11 +56,14 @@ the fragments Go renders.
   that is not its state.
 - `LensHost` (`lens-host.js`): what a host hands every lens it mounts (`lensHost` option, the
   editor's `lensHost`) and the lens hands every renderer it draws (`lensHost` render option). It
-  carries only what ANY lens may need, as four frozen services fixed at construction:
-  - `desktop` — `open(address, seek?)`, `reveal(address)`, `export(address)` (void; an address is
-    opaque: what opening it means is the host's to decide, and the workspace's asks Go) and
-    `pickFile()`, which resolves the one file the person chose as a `PickedFile` (a paste's
-    `ContentEntry`), or null when nothing was chosen or it was refused; it never rejects.
+  carries only what ANY lens may need, as five services fixed at construction:
+  - `desktop` — the bound `Desktop` service itself, typed by its generated module and never
+    imported by a lens: `RevealAsset(address)`, `ExportAsset(address)` and `PickFile()`, which
+    resolves the one file the person chose as a `PickedFile` (a paste's `ContentEntry`), null when
+    nothing was chosen, and rejects with Go's reason when the file is refused. A lens that asks
+    handles a rejection where it asks.
+  - `tabs` — `open(address, seek?)` (void; an address is opaque: what opening it means is the
+    host's to decide, and the workspace's asks Go).
   - `look` — `getVersion()` and the redraw signal, `subscribe(listener)` / `unsubscribe(listener)`
     with a `RedrawListener`'s `onRedraw`: what was drawn from the host's look is stale.
   - `ask` — `open()`: the host's Ask panel, over whatever the lens's selection names.
@@ -70,7 +73,7 @@ the fragments Go renders.
   is on the host. Formatting and inserts, web clip, attach, Explain and Ask are the lens's own verbs,
   the one its toolbar, slash menu and context menu all reach; spelling is the document provider's
   (`BlockContainerProvider.isSpellChecked` / `requestSpellCheck`). `INERT_LENS_HOST` is the host of
-  a lens or renderer mounted with none: frozen, each service inert, `pickFile` resolving null.
+  a lens or renderer mounted with none: frozen, each service inert, `PickFile` resolving null.
   Nothing behind the wall reads a page global or hears a `document` event for what a `LensHost` says.
 - `SelectionListener`, the typed `SieveBlock`, and `ContractViolation`.
 
@@ -594,14 +597,13 @@ lenses and the chat lens draw it in the toolbar.
   are not given it, and a page drawn there shows its image; it `adopt`s each mount's provider, `drop`s it before
   the mount closes, and tells it of a deleted container. It builds the one `WorkspaceLensHost`
   (`shell/workspace-lens-host.js`) and hands it as `lensHost` to each lens it mounts and to the Ask
-  panel's composer; the command popup draws with none. Its `desktop.open` is `openAddress`, which
+  panel's composer; the command popup draws with none. Its `tabs.open` is `openAddress`, which
   hands the address to the bound desktop's `Open`: Go decides what it names and opens it (a web
   page in the browser, an asset's file with the system's handler, else the container's tab, whose
   leaf the answer names), and when it answers a tab the workspace reads the session, shows the
-  tab it makes active, and its lens reveals the leaf. A lens's `open-container` intent names a uuid only. `desktop.reveal` and
-  `desktop.export` are the desktop's `RevealAsset` and `ExportAsset`; `desktop.pickFile` is the
-  bound `PickFile`, Go's native chooser, which reads the chosen file as a paste's content entry
-  under the person's attachment ceiling: a refusal is told in an alert and answered as null.
+  tab it makes active, and its lens reveals the leaf. A lens's `open-container` intent names a uuid only. `desktop` is the bound
+  `Desktop`: `PickFile` is Go's native chooser, which reads the chosen file as a paste's content
+  entry under the person's attachment ceiling; the note lens tells a refusal in an alert.
   `ask.open` opens the Ask panel and `help.show` the shortcuts dialog the menu shows
   (`MenuCommands.showDialog`). The look's redraw signal fires when the `settings` topic goes
   stale (the theme is a setting).

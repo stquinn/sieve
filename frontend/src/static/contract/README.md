@@ -140,9 +140,11 @@ first keystroke, and it recognises the block's arrival by the plain id it chose.
 - `selection-listener.js` — the one channel that flows the other way: a
   lens's selection/focus/caret advertisement, host-consumed.
 - `lens-host.js` — `LensHost`, what a host hands every lens it mounts and the
-  lens every renderer it draws: only what any lens may need, as four frozen
-  services. `desktop` opens, reveals and exports an opaque address and picks a
-  file (`pickFile`, a paste's content entry or null); `look` is the version of
+  lens every renderer it draws: only what any lens may need, as five
+  services. `desktop` is the bound `Desktop` service itself (a lens types it, never imports it):
+  `RevealAsset`, `ExportAsset` and `PickFile` (a paste's content entry, null when cancelled, a
+  rejection when Go refuses the file); `tabs` opens an opaque address (`open(address, seek?)`);
+  `look` is the version of
   the host's look and the `subscribe` / `unsubscribe` signal that what was
   drawn from it is stale; `ask` opens the host's Ask panel; `help` shows its
   shortcuts. `INERT_LENS_HOST` is the host of what is mounted with none.

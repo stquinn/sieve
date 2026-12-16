@@ -458,7 +458,7 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
     view.fill(el, [{ kind: 'reference', attrs }])
     const face = /** @type {HTMLElement} */ (el.querySelector(drawn))
     face.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(lensHost.desktop.open.mock.calls).toEqual(opens)
+    expect(lensHost.tabs.open.mock.calls).toEqual(opens)
     view.destroy()
   })
 

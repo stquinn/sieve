@@ -126,7 +126,7 @@ export class ChatMessage {
 
   /** @type {MessageSide} */ #side
   /** @type {MessageIntents} */ #intents
-  /** @type {Readonly<import('../contract/lens-host.js').DesktopService>} where a chip's address opens */ #desktop
+  /** @type {Readonly<import('../contract/lens-host.js').TabsService>} where a chip's address opens */ #tabs
   /** @type {string} */ #container
   /** @type {HTMLElement} */ #root
   /** @type {HTMLElement} */ #body
@@ -163,7 +163,7 @@ export class ChatMessage {
    *   `drawnBlocks` is where each of the message's blocks is, under its own id,
    *   while it is drawn; `inkPages` and `lensHost` are handed to each block's renderer;
    *   `blockRetry`, bound to the exchange, is handed to each block of an
-   *   answer, and a question ignores it; `lensHost`'s desktop opens what a chip
+   *   answer, and a question ignores it; `lensHost`'s tabs open what a chip
    *   or a block asks to open, and without it nothing opens
    */
   constructor(side, container, intents, options = {}) {
@@ -183,7 +183,7 @@ export class ChatMessage {
     const drawnBlocks = options.drawnBlocks || null
     const inkPages = options.inkPages || null
     const lensHost = options.lensHost || INERT_LENS_HOST
-    this.#desktop = lensHost.desktop
+    this.#tabs = lensHost.tabs
     const blockRetry = side === ChatMessage.Side.ANSWER ? (options.blockRetry || null) : null
     this.#view = new QuestionListView(this.#container, { drawnBlocks, inkPages, blockRetry, lensHost })
 
@@ -470,7 +470,7 @@ export class ChatMessage {
     const attrs = element.attrs || {}
     const uri = String(attrs.uri || '').trim()
     const chip = new ReferenceChip({ uri: uri, label: ReferenceRenderer.labelFor(attrs), tooltip: uri })
-    chip.onActivate((address) => this.#desktop.open(address))
+    chip.onActivate((address) => this.#tabs.open(address))
     return chip.element
   }
 

@@ -31,6 +31,6 @@ describe('SmartCardNodeView — Open URL', () => {
     const node = { type: { name: 'sieve-smart-card' }, attrs: { id: 'sc-1', kind: 'smart-card', href } }
     const items = adapter.buildContextMenuItems({ node, lensHost })
     items.find((/** @type {any} */ i) => i.label === 'Open URL').action()
-    expect(lensHost.desktop.open.mock.calls).toEqual(opened)
+    expect(lensHost.tabs.open.mock.calls).toEqual(opened)
   })
 })

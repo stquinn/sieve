@@ -1,6 +1,6 @@
 // @ts-check
 // fake-lens-host.js — FakeLensHost: a LensHost (contract/lens-host.js) whose
-// every verb is a recording mock, whose pickFile answers the file it was built
+// every verb is a recording mock, whose PickFile answers the file it was built
 // with, and whose look a test changes with redraw().
 
 import { vi } from 'vitest'
@@ -13,15 +13,15 @@ export class FakeLensHost {
   /** @type {number} */ #look = 0
   /** @type {Set<RedrawListener>} */ #listeners = new Set()
 
-  /** @param {{picked?: PickedFile|null}} [options] the file `pickFile` answers; none answers null */
+  /** @param {{picked?: PickedFile|null}} [options] the file `PickFile` answers; none answers null */
   constructor(options = {}) {
     const picked = options.picked || null
     this.desktop = Object.freeze({
-      open: vi.fn(),
-      reveal: vi.fn(),
-      export: vi.fn(),
-      pickFile: vi.fn(() => Promise.resolve(picked)),
+      RevealAsset: vi.fn(() => Promise.resolve()),
+      ExportAsset: vi.fn(() => Promise.resolve()),
+      PickFile: vi.fn(() => Promise.resolve(picked)),
     })
+    this.tabs = Object.freeze({ open: vi.fn() })
     this.look = Object.freeze({
       getVersion: () => this.#look,
       subscribe: (/** @type {RedrawListener} */ listener) => { this.#listeners.add(listener) },

@@ -557,7 +557,7 @@ describe('ChatMessage — its actions', () => {
     const { el, lensHost } = drawn(Q, {})
     const chip = /** @type {HTMLElement} */ (el.querySelector('.chat-message__attachments .sieve-reference-chip'))
     chip.click()
-    expect(lensHost.desktop.open.mock.calls).toEqual([['sieve://0198c1a0-0000-7000-8000-00000000d0c1']])
+    expect(lensHost.tabs.open.mock.calls).toEqual([['sieve://0198c1a0-0000-7000-8000-00000000d0c1']])
   })
 
   it.each([
@@ -573,7 +573,7 @@ describe('ChatMessage — its actions', () => {
     document.body.appendChild(message.element)
     const body = /** @type {HTMLElement} */ (message.element.querySelector('.chat-message__body .reference-block__body'))
     body.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(lensHost.desktop.open.mock.calls).toEqual(calls)
+    expect(lensHost.tabs.open.mock.calls).toEqual(calls)
   })
 
   it('Quote is a plain action: every press reports, and nothing about the message is pressed or toggled', () => {

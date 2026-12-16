@@ -812,7 +812,7 @@ describe('ChatLens — its selection and its ask', () => {
     const rich = ChatShowcase.exchange(ChatShowcase.PART.RICH)
     const { lensHost, root } = await presented([rich])
     gesture(message(root, rich.id, /** @type {any} */ (side)))
-    expect(lensHost.desktop.open.mock.calls).toEqual([[uri]])
+    expect(lensHost.tabs.open.mock.calls).toEqual([[uri]])
   })
 
   it('a file an answer holds, double-clicked, asks the lens host\'s desktop to open its address', async () => {
@@ -821,7 +821,7 @@ describe('ChatLens — its selection and its ask', () => {
     const { lensHost, root } = await presented([exchange(X1, 'COMPLETE', 'a file?', [held])])
     const chip = /** @type {HTMLElement} */ (message(root, X1, 'answer').querySelector('.reference-block__body'))
     chip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(lensHost.desktop.open.mock.calls).toEqual([[uri]])
+    expect(lensHost.tabs.open.mock.calls).toEqual([[uri]])
   })
 
   it('a quote in a question, double-clicked, asks the lens host\'s desktop to open its address and seek there the text it quotes', async () => {
@@ -831,7 +831,7 @@ describe('ChatLens — its selection and its ask', () => {
     const { lensHost, root } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')]), asked])
     const drawn = /** @type {HTMLElement} */ (message(root, X2, 'question').querySelector('.reference-block__quote'))
     drawn.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(lensHost.desktop.open.mock.calls).toEqual([[uri, 'one']])
+    expect(lensHost.tabs.open.mock.calls).toEqual([[uri, 'one']])
   })
 })
 

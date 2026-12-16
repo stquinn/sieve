@@ -94,13 +94,13 @@ export class BlockRecordView {
   /** @param {any} renderer */
   #forwardOpen(renderer) {
     if (typeof renderer.onOpen !== 'function') return
-    const desktop = this.#lensHost.desktop
+    const tabs = this.#lensHost.tabs
     renderer.onOpen((/** @type {{uri?: string, seek?: string}} */ target) => {
       const uri = String((target && target.uri) || '')
       const seek = String((target && target.seek) || '')
       if (!uri) return
-      if (seek) desktop.open(uri, seek)
-      else desktop.open(uri)
+      if (seek) tabs.open(uri, seek)
+      else tabs.open(uri)
     })
   }
 

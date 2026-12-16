@@ -607,7 +607,7 @@ describe('a page in a note', () => {
     items.find((it) => it.label === InkPageRenderer.Words.OPEN_IN_NOTEBOOK).action()
     const open = /** @type {HTMLElement} */ (page.querySelector(`.ink-page-block__control[title="${InkPageRenderer.Words.OPEN_IN_NOTEBOOK}"]`))
     open.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }))
-    expect(lensHost.desktop.open.mock.calls).toEqual([[wire.origin('np1')], [wire.origin('np1')]])
+    expect(lensHost.tabs.open.mock.calls).toEqual([[wire.origin('np1')], [wire.origin('np1')]])
   })
 
   it('naming its origin, shows its notebook\'s transcript and job, caches the transcript in the note, which find then matches, and its block menu\'s Try again asks the notebook', async () => {

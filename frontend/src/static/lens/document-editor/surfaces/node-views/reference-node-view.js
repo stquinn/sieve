@@ -7,12 +7,12 @@
 //
 // THE OPEN GESTURE. The renderer fans out "the user opened this reference" with
 // the block's target and names no mechanism. Here that becomes the lens host's
-// desktop `open`, handed the target's address and the text it seeks there (a
+// tabs' `open`, handed the target's address and the text it seeks there (a
 // quote's text) when it carries one. The address is OPAQUE on this side: no
 // scheme test, no split, no pin rule; what opening it means (the container, or
 // a file handed to the system) is the host's to decide. For a file (one this
 // block holds, or an asset it points at) the context menu also offers Show in
-// Files and Export, the desktop's `reveal` and `export`.
+// Files and Export, the desktop's `RevealAsset` and `ExportAsset`.
 //
 // `kind` IS RESERVED. BASE_ATTRS declares `kind` on every sieve-* node as the
 // BLOCK's kind, so no processor may name an attr that: the collision would be
@@ -43,7 +43,7 @@ import { INERT_LENS_HOST } from '../../../../contract/lens-host.js'
     var dom = renderer.render()
 
     var lensHost = (ctx && ctx.renderOptions && ctx.renderOptions.lensHost) || INERT_LENS_HOST
-    renderer.onOpen(function (target) { if (target) lensHost.desktop.open(target.uri, target.seek) })
+    renderer.onOpen(function (target) { if (target) lensHost.tabs.open(target.uri, target.seek) })
 
     // The block-chrome host (gutter line number + drag handle) is injected as the
     // block's first child, so its events bubble here. A handle drag is a reorder;
@@ -138,23 +138,27 @@ import { INERT_LENS_HOST } from '../../../../contract/lens-host.js'
         items.push({
           icon: IC.externalLink,
           label: 'Open File',
-          action: function () { lensHost.desktop.open(target.uri, target.seek) },
+          action: function () { lensHost.tabs.open(target.uri, target.seek) },
         })
         items.push({
           icon: IC.folder,
           label: 'Show in Files',
-          action: function () { lensHost.desktop.reveal(target.uri) },
+          action: function () {
+            if (target.uri) lensHost.desktop.RevealAsset(target.uri).catch(function (err) { console.warn('[reference] the file reveals nothing:', target.uri, err) })
+          },
         })
         items.push({
           icon: IC.promote || IC.externalLink,
           label: 'Export…',
-          action: function () { lensHost.desktop.export(target.uri) },
+          action: function () {
+            if (target.uri) lensHost.desktop.ExportAsset(target.uri).catch(function (err) { console.warn('[reference] the file exports nothing:', target.uri, err) })
+          },
         })
       } else {
         items.push({
           icon: IC.externalLink,
           label: 'Open Reference',
-          action: function () { lensHost.desktop.open(target.uri, target.seek) },
+          action: function () { lensHost.tabs.open(target.uri, target.seek) },
         })
       }
       items.push({

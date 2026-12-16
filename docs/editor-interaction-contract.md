@@ -978,7 +978,7 @@ outline already marks one.
    footer shows, or a target, which is pointing and has no entry of its own.
    What opening means is decided by ONE rule, off the block's single address:
    whether the block points at something or holds a file, its address goes to
-   the lens host's `desktop.open` (the workspace's `openAddress` → the bound
+   the lens host's `tabs.open` (the workspace's `openAddress` → the bound
    desktop's `Open`, which resolves it through the Router and decides what
    opening it is: a container's tab, a held file with the system's handler, a
    web page in the browser) — the same path ai-block chips take. The renderer
@@ -2028,7 +2028,7 @@ The picker offers three kinds of entry, each declared where its capability lives
 |---|---|---|
 | Code, Diagram, Log | the renderer class, as `static insertSpec()` | the token is deleted and the server creates an empty block of that kind |
 | Web Clip | the document lens (`NoteEditor.insertVerbs`), its own `insertWebClip`, which owns the URL dialog | the token is deleted, then the dialog opens |
-| Attach File | the document lens (`NoteEditor.insertVerbs`), its own `attachFile` — the verb its toolbar button runs | the token is deleted, then the anchor is captured and the host's `desktop.pickFile` opens the native file chooser; the chosen file is pasted through the lens's provider after the anchor, and the paste pipeline decides the block |
+| Attach File | the document lens (`NoteEditor.insertVerbs`), its own `attachFile` — the verb its toolbar button runs | the token is deleted, then the anchor is captured and the host's `desktop.PickFile` opens the native file chooser; the chosen file is pasted through the lens's provider after the anchor, and the paste pipeline decides the block |
 | Table, Quote, Divider | the WYSIWYG surface, as class-level presets — the toolbar's native insert group, offered through a second door | the token is deleted, then the surface runs the toolbar's own command (`insertTable`, `toggleBlockquote`, `setHorizontalRule`) |
 | Slide marker | the WYSIWYG surface, a class-level preset (`{slide`) | the token is deleted, then the surface inserts a `slideMarker` node at the caret |
 | Fence | the WYSIWYG surface, as a class-level preset — a NATIVE code block, distinct from the Sieve Code block above it | the token is deleted, then the surface runs `setCodeBlock`, tagged with the token's argument as `language` when one was typed (`{fence=go`), untagged otherwise |

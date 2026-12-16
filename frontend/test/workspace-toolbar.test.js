@@ -590,7 +590,7 @@ describe("NoteEditor's verbs", () => {
     const { editor, lensHost, provider } = shownNote('wysiwyg', new FakeLensHost({ picked }))
     /** @type {string[]} */ const order = []
     vi.spyOn(editor, 'captureImageInsert').mockImplementation(() => { order.push('anchor'); return 'b2' })
-    lensHost.desktop.pickFile.mockImplementation(() => { order.push('pick'); return Promise.resolve(picked) })
+    lensHost.desktop.PickFile.mockImplementation(() => { order.push('pick'); return Promise.resolve(picked) })
     await editor.attachFile()
     expect([order, provider.paste.mock.calls]).toEqual([['anchor', 'pick'], [[{ kind: 'smart', entries: [picked] }, 'b2']]])
   })
@@ -599,6 +599,17 @@ describe("NoteEditor's verbs", () => {
     const { editor, provider } = shownNote('wysiwyg', new FakeLensHost({ picked: null }))
     await editor.attachFile()
     expect(provider.paste).not.toHaveBeenCalled()
+  })
+
+  it('attachFile tells the person why a file was refused, and pastes nothing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const { editor, lensHost, provider } = shownNote()
+    lensHost.desktop.PickFile.mockImplementation(() => Promise.reject(new Error('"huge.pdf" is 30.0 MB, larger than the 25.0 MB limit for an attached file')))
+    await editor.attachFile()
+    expect([alert.mock.calls, provider.paste.mock.calls]).toEqual([[['"huge.pdf" is 30.0 MB, larger than the 25.0 MB limit for an attached file']], []])
+    warn.mockRestore()
+    alert.mockRestore()
   })
 
   it('insertWebClip opens the Insert from URL dialog, its URL as given', () => {
@@ -612,7 +623,7 @@ describe("NoteEditor's verbs", () => {
 
   it('a lens that cannot make blocks asks for no URL and no file', async () => {
     const lensHost = new FakeLensHost()
-    const pickFile = lensHost.desktop.pickFile
+    const pickFile = lensHost.desktop.PickFile
     const { editor } = shownNote('wysiwyg', lensHost, /** @type {any} */ (proseOnly()))
     editor.insertWebClip()
     editor.insertLinkCard()

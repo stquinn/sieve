@@ -162,7 +162,8 @@ export class NoteEditor extends ProseMirrorEditor {
    * Asks the host for a file and pastes it after the block the caret is in;
    * which block it becomes is the container's paste to decide. The anchor is
    * read before the host is asked, since its picker takes the caret away, and
-   * a picker that is cancelled leaves the document as it was. Settles once the
+   * a picker that is cancelled, or whose file Go refuses (the person is told
+   * why), leaves the document as it was. Settles once the
    * paste is answered, or at once when the lens cannot make blocks or nothing
    * was picked.
    * @returns {Promise<void>}
@@ -171,7 +172,14 @@ export class NoteEditor extends ProseMirrorEditor {
     if (!this.canEditBlocks) return Promise.resolve()
     const provider = /** @type {import('../../contract/container-provider.js').BlockContainerProvider} */ (this.provider)
     const afterBlockId = /** @type {string|null} */ (this.captureImageInsert())
-    return this.lensHost.desktop.pickFile()
+    return this.lensHost.desktop.PickFile()
+      .then(
+        (file) => file || null,
+        (err) => {
+          console.warn('[note-editor] no file was picked', err)
+          if (typeof window !== 'undefined') window.alert(String((err && err.message) || err))
+          return null
+        })
       .then((file) => file ? provider.paste({ kind: 'smart', entries: [file] }, afterBlockId) : null)
       .then(() => {}, (err) => { console.error('[note-editor] attach failed', err) })
   }

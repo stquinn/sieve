@@ -39,9 +39,9 @@ import { SieveIcons } from '../../../../base/icons.js'
 
     interactionPolicy: { caretStop: true },
 
-    // Asks the lens host's desktop to open href; none means the inert host.
+    // Asks the lens host's tabs to open href; none means the inert host.
     openURL: function (lensHost, href) {
-      if (href) (lensHost || INERT_LENS_HOST).desktop.open(href)
+      if (href) (lensHost || INERT_LENS_HOST).tabs.open(href)
     },
 
     // Pure display-only metadata card — no editable body. A true atom: the framework

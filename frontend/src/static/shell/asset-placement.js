@@ -29,7 +29,7 @@ import { ASSET_DRAG_TYPE } from '../contract/container-provider.js'
 
 export class AssetPlacement {
   /** @type {{activeTab: any, activeBlockEditor: () => any}} */ #ws
-  /** @type {Readonly<import('../contract/lens-host.js').DesktopService>} */ #desktop
+  /** @type {Readonly<import('../contract/lens-host.js').LensHost>} */ #lensHost
   /** @type {EventTarget} */ #root
   /** @type {(e: Event) => void} */ #onClick
   /** @type {(e: Event) => void} */ #onDragStart
@@ -38,12 +38,12 @@ export class AssetPlacement {
 
   /**
    * @param {{activeTab: any, activeBlockEditor: () => any}} ws the workspace whose active tab receives placements
-   * @param {Readonly<import('../contract/lens-host.js').DesktopService>} desktop what opens, reveals and exports a row's asset
+   * @param {Readonly<import('../contract/lens-host.js').LensHost>} lensHost what opens, reveals and exports a row's asset
    * @param {EventTarget} [root] the stable ancestor listened on (the document in the app)
    */
-  constructor(ws, desktop, root) {
+  constructor(ws, lensHost, root) {
     this.#ws = ws
-    this.#desktop = desktop
+    this.#lensHost = lensHost
     this.#root = root || document
     this.#onClick = (e) => this.#click(/** @type {MouseEvent} */ (e))
     this.#onDragStart = (e) => this.#dragStart(/** @type {DragEvent} */ (e))
@@ -116,8 +116,13 @@ export class AssetPlacement {
     if (exportBtn) {
       const row = exportBtn.closest('[data-asset-row]')
       const address = row?.getAttribute('data-asset-address') || ''
-      if (address) this.#desktop.export(address)
+      if (address) this.#export(address)
     }
+  }
+
+  /** Asks the desktop to save a copy of the file `address` names. @param {string} address */
+  #export(address) {
+    this.#lensHost.desktop.ExportAsset(address).catch((err) => console.warn('[asset-placement] the file exports nothing:', address, err))
   }
 
   /** @param {MouseEvent} e */
@@ -127,7 +132,7 @@ export class AssetPlacement {
     const address = row?.getAttribute('data-asset-address') || ''
     if (!address) return
     e.preventDefault()
-    this.#desktop.open(address)
+    this.#lensHost.tabs.open(address)
   }
 
   /** @param {DragEvent} e */
@@ -155,19 +160,21 @@ export class AssetPlacement {
     items.push({
       label: 'Open',
       action: () => {
-        if (address) this.#desktop.open(address)
+        if (address) this.#lensHost.tabs.open(address)
       },
     })
     items.push({
       label: 'Show in Files',
       action: () => {
-        if (address) this.#desktop.reveal(address)
+        if (address) {
+          this.#lensHost.desktop.RevealAsset(address).catch((err) => console.warn('[asset-placement] the file reveals nothing:', address, err))
+        }
       },
     })
     items.push({
       label: 'Export…',
       action: () => {
-        if (address) this.#desktop.export(address)
+        if (address) this.#export(address)
       },
     })
     items.push({

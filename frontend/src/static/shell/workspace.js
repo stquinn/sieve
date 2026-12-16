@@ -1207,7 +1207,7 @@ export class SieveWorkspace {
     if (!this.#findDialog) this.#findDialog = new FindDialog(this)
     if (!this.#statusBar) this.#statusBar = new StatusBar(this, this.#saveStates)
     if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
-    if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this, this.#lensHost.desktop).attach()
+    if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this, this.#lensHost).attach()
     if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.workspace, this).attach()
     const strip = document.getElementById('htmx-tabbar')
     if (!this.#strip && strip) {

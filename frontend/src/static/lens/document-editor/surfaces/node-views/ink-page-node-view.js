@@ -36,7 +36,7 @@ class InkPageView {
     this.#renderer = new InkPageRenderer(this.#blockFor(node), (ctx && ctx.provider) || null, undefined, options)
     this.#renderer.render()
     const lensHost = (ctx && ctx.renderOptions && ctx.renderOptions.lensHost) || INERT_LENS_HOST
-    this.#renderer.onOpen((target) => { lensHost.desktop.open(target.uri) })
+    this.#renderer.onOpen((target) => { lensHost.tabs.open(target.uri) })
     live.track(this.#id, this.#renderer)
   }
 

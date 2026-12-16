@@ -3634,32 +3634,16 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   // The LensHost every lens is mounted with: its desktop is the bound desktop,
   // its ask and help are the workspace's, and the settings topic going stale is
   // its look's redraw signal.
-  it.each([
-    ['open', ['sieve://doc/b7', 'quoted'], 'Open', [['sieve://doc/b7']]],
-    ['reveal', ['sieve://doc/key'], 'RevealAsset', [['sieve://doc/key']]],
-    ['export', ['sieve://doc/key'], 'ExportAsset', [['sieve://doc/key']]],
-  ])('the lens host\'s desktop.%s makes the bound desktop\'s %s call', async (verb, args, bound, calls) => {
+  it('the lens host\'s tabs.open makes the bound desktop\'s Open call, and nothing for an empty address', async () => {
     services.desktop.Open.mockResolvedValue(/** @type {any} */ ({ tab: null, leaf: '' }))
-    ws.lensHost.desktop[verb](...args)
+    ws.lensHost.tabs.open('sieve://doc/b7', 'quoted')
+    ws.lensHost.tabs.open('')
     await settle()
-    expect(/** @type {any} */ (services.desktop)[bound].mock.calls).toEqual(calls)
+    expect(services.desktop.Open.mock.calls).toEqual([['sieve://doc/b7']])
   })
 
-  it('the lens host\'s desktop.pickFile answers the file the bound native chooser read, and null when it was cancelled', async () => {
-    const entry = { mime: 'image/png', data: 'data:image/png;base64,AA', context: { filename: 'a.png' } }
-    services.desktop.PickFile.mockResolvedValueOnce(/** @type {any} */ (entry)).mockResolvedValueOnce(null)
-    await expect(ws.lensHost.desktop.pickFile()).resolves.toEqual(entry)
-    await expect(ws.lensHost.desktop.pickFile()).resolves.toBe(null)
-    expect(services.desktop.PickFile).toHaveBeenCalledTimes(2)
-  })
-
-  it('the lens host\'s desktop.pickFile says why a file was refused, and answers null rather than rejecting', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
-    services.desktop.PickFile.mockRejectedValueOnce(new Error('"huge.pdf" is 30.0 MB, larger than the 25.0 MB limit for an attached file'))
-    await expect(ws.lensHost.desktop.pickFile()).resolves.toBe(null)
-    expect(alert.mock.calls).toEqual([['"huge.pdf" is 30.0 MB, larger than the 25.0 MB limit for an attached file']])
-    warn.mockRestore()
+  it('the lens host\'s desktop is the bound desktop itself', () => {
+    expect(ws.lensHost.desktop).toBe(services.desktop)
   })
 
   it('the lens host\'s ask opens the workspace\'s Ask panel', () => {
