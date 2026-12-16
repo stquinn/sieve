@@ -409,8 +409,8 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   block id: `add` records a drawer, `redrawn(id)` tells watchers the held one drew again. A child
   block (a question or answer element) is in it under its own id. It holds no blocks and no marks.
 - `RendererStyleRegistry`, `StatusBadge` (its buckets include `stopped`, no failure), `LineGutter`.
-- `StopControl` (`stop-control.js`): the Stop button, with `RetryControl`'s button face
-  (`RetryControl.button`); `StopControl.offered(attrs)` is the one rule for when a job can be
+- `StopControl` (`stop-control.js`): the Stop button, a square stop icon (`SieveIcons.stop`) named
+  "Stop", with `RetryControl`'s button face (`RetryControl.button`); `StopControl.offered(attrs)` is the one rule for when a job can be
   stopped (`DISPATCHED`, not stale). The ai-block draws it in its footer and a chat's answer
   beside its pending slot, each over its `BlockJob`.
 - A block's status is read and written as the generated `BlockStatus` constants

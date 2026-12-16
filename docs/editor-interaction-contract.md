@@ -583,8 +583,9 @@ any block is. Find reaches its transcript and opens it for a match as below. A p
 saying `This page has no image, so there is nothing to transcribe it from.`
 
 **Stop on an ai-block in a note.** While an ai-block's job runs (`DISPATCHED`, not given up on) and
-the block is drawn writable, its footer shows **Stop** under its status ("thinking"), drawn as the
-Retry control's button (`StopControl`, `renderers/stop-control.js`); it claims no key. Pressing it
+the block is drawn writable, its footer shows **Stop** under its status ("thinking"): a square stop
+icon on the Retry control's button face, whose tooltip and accessible name are "Stop" (`StopControl`,
+`renderers/stop-control.js`); it claims no key. Pressing it
 stops the job (`StopBlockJob` on the lens host's editor, naming the block's container and the
 block): once its run has ended (until then it is drawn running, and a second
 press changes nothing) the block settles `STOPPED`, keeping what its answer holds, with a
@@ -687,7 +688,8 @@ Nothing in it edits, removes, reorders, extracts or files an exchange, and nothi
   block's job again (*An ELEMENT raises no menu of its own*, below), on every exchange; a block of
   a question shows none.
 - **Stop.** While an exchange's job runs (`DISPATCHED`, not given up on) its answer shows **Stop**
-  beside the pending slot, worded and drawn as the answer's Retry is. A batch of questions runs
+  beside the pending slot: the same control as an ai-block's, a square stop icon named "Stop", on
+  the face of the answer's Retry. A batch of questions runs
   under its last exchange, the only one `DISPATCHED`, so Stop is there. Pressing it stops the job
   (`StopBlockJob` on the lens host's editor); once its run has ended the exchange settles `STOPPED`, keeping what its answer
   holds (nothing the run writes after the press lands), and says

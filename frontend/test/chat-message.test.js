@@ -414,6 +414,7 @@ describe('ChatMessage — while the answer is written, and once it ended unfinis
     expect(!!stop).toBe(offered)
     if (!stop) return
     expect(stop.closest('.chat-message__answering')?.querySelector('.pending-slot')).not.toBeNull()
+    expect([stop.title, stop.getAttribute('aria-label'), stop.textContent, !!stop.querySelector('svg rect')]).toEqual(['Stop', 'Stop', '', true])
     stop.click()
     expect(lensHost.editor?.StopBlockJob.mock.calls).toEqual([[CHAT, EXCHANGE]])
     for (const spy of Object.values(spies)) expect(spy).not.toHaveBeenCalled()

@@ -358,7 +358,9 @@ describe('AiBlockRenderer — the answer the body shows', () => {
     const stop = /** @type {HTMLElement} */ (dom.querySelector('.sieve-block__footer .ai-block__stop'))
     expect(stop.hidden).toBe(!offered)
     if (!offered) return
-    /** @type {HTMLButtonElement} */ (stop.querySelector('button')).click()
+    const button = /** @type {HTMLButtonElement} */ (stop.querySelector('button'))
+    expect([button.title, button.getAttribute('aria-label'), button.textContent, !!button.querySelector('svg rect')]).toEqual(['Stop', 'Stop', '', true])
+    button.click()
     expect(host.editor?.StopBlockJob.mock.calls).toEqual([[DOC, 'ai-s1']])
   })
 

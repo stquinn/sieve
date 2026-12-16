@@ -27,6 +27,8 @@ export const SieveIcons = Object.freeze(Object.fromEntries(Object.entries({
   // The tick a menu marks its CURRENT choice with, where every sibling in the
   // list is an equal alternative.
   check:       '<polyline points="20 6 9 17 4 12"/>',
+  // The square a control that stops something running wears.
+  stop:        '<rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor"/>',
   edit:        '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>',
   folder:      '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
   close:       '<path d="M18 6L6 18"/><path d="M6 6l12 12"/>',
