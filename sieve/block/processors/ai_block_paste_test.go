@@ -193,7 +193,7 @@ func TestAIBlockPaste_elementsGetFreshIDs(t *testing.T) {
 				if el.ID == "q-1" || el.ID == "a-1" || el.ID == "a-2" || el.ID == "a-3" || el.ID == "" || el.Attrs["id"] != el.ID {
 					t.Errorf("%s element kept or broke its id: ID=%q attrs[id]=%v", el.Kind, el.ID, el.Attrs["id"])
 				}
-				if el.Kind == block.KindDiagram && (el.StringAttr("svgAsset") != "" || el.StringAttr("renderedHash") != "" || el.Status() != block.BlockStatusPending) {
+				if el.Kind == block.KindDiagram && (el.StringAttr("svgAsset") != "" || el.StringAttr("renderedHash") != "" || el.Status() != domain.BlockStatusPending) {
 					t.Errorf("the diagram copy is %v, want no drawing and PENDING", el.Attrs)
 				}
 			}

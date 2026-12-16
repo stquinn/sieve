@@ -10,8 +10,11 @@
 // a block's attrs, whereas job tracking is STATEFUL — two live id sets replaced
 // on every snapshot.
 
-/** The attrs of a block that say whether its job is stale.
- * @typedef {{ id?: string, status?: string, jobDeadline?: string|null }} JobAttrs */
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
+
+/** The attrs of a block that say whether its job is stale: `jobId` is the id of
+ * the job Go stamped on the block at the claim, the id the jobs snapshot holds.
+ * @typedef {{ jobId?: string, status?: string, jobDeadline?: string|null }} JobAttrs */
 
 class JobStatusTracker {
   /** @type {Set<string>} */ #active = new Set()
@@ -41,14 +44,14 @@ class JobStatusTracker {
 
   /**
    * A block's job is stale when the block is DISPATCHED, the snapshot holds its
-   * job neither active nor queued, and the deadline Go stamped on it at the
-   * claim (`jobDeadline`) has passed or is absent. A PENDING block is never
+   * job (`jobId`) neither active nor queued, and the deadline Go stamped on it
+   * at the claim (`jobDeadline`) has passed or is absent. A PENDING block is never
    * stale: Go has not claimed its run yet.
    * @param {JobAttrs} attrs
    */
   isStale(attrs) {
-    if (attrs.status !== 'DISPATCHED') return false
-    if (this.isActive(attrs.id) || this.isQueued(attrs.id)) return false
+    if (attrs.status !== BlockStatus.BlockStatusDispatched) return false
+    if (this.isActive(attrs.jobId) || this.isQueued(attrs.jobId)) return false
     return !attrs.jobDeadline || Date.now() >= Date.parse(attrs.jobDeadline)
   }
 }

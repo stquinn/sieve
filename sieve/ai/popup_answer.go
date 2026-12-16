@@ -68,7 +68,7 @@ func (p popupAnswer) heading(what, joiner, cmd, content string, ctx command.Cont
 // dispatcher's to stamp, so it carries none here.
 func (p popupAnswer) job(label, typ string, question interface{}, prompt, content string, ctx command.Context, inv *command.InvocationContext) command.Job {
 	attrs := map[string]interface{}{
-		"status":    "PENDING",
+		"status":    string(domain.BlockStatusPending),
 		"createdAt": time.Now().UTC().Format(time.RFC3339),
 		"question":  question,
 		"type":      typ,
@@ -102,7 +102,7 @@ func (popupAnswer) complete(pending map[string]interface{}, answer Answer) comma
 	for k, v := range pending {
 		done[k] = v
 	}
-	done["status"] = "COMPLETE"
+	done["status"] = string(domain.BlockStatusComplete)
 	if !answer.Written {
 		done["answer"] = []interface{}{
 			map[string]interface{}{

@@ -107,7 +107,7 @@ func (s *inkSieve) view() string { return s.sp.Notebooks.LiveView().UUID() }
 
 // naming wires describer as the describer of the notes, their naming jobs run on engine and their
 // pages drawn by drawer.
-func naming(describer notebook.NoteDescriber, engine *services.JobEngine, drawer notebook.PageDrawer) func(*notebook.Wiring) {
+func naming(describer notebook.NoteDescriber, engine services.JobEngine, drawer notebook.PageDrawer) func(*notebook.Wiring) {
 	return func(w *notebook.Wiring) {
 		w.Describer, w.Engine, w.Drawer = describer, engine, drawer
 	}

@@ -160,7 +160,7 @@ func TestBlockDoc_ApplyOp_UpdateAttrsAndAliases(t *testing.T) {
 func TestBlockDoc_ApplyOp_AChildIsUpdatedNotRestructured(t *testing.T) {
 	reg := newTestRegistry()
 	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
-	host := domain.NewSieveBlock(block.KindAIBlock, "ai-1", map[string]interface{}{"status": block.BlockStatusComplete})
+	host := domain.NewSieveBlock(block.KindAIBlock, "ai-1", map[string]interface{}{"status": string(domain.BlockStatusComplete)})
 	child := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "old"})
 	host.SetElements(block.AnswerAttr, domain.Elements{child})
 	s := shadowHolding(reg, []domain.SieveBlock{host})

@@ -8,6 +8,7 @@
 // isJobStale itself lives in ./job-status.js.
 
 import { isJobStale } from './job-status.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {'pending'|'stale'|'complete'|'stopped'|'timeout'|'error'} StatusBadgeState */
 
@@ -21,13 +22,13 @@ export class StatusBadge {
    * @returns {StatusBadgeState}
    */
   static classify(attrs) {
-    const s = attrs.status || 'PENDING'
-    if (s === 'PENDING' || s === 'DISPATCHED') {
+    const s = attrs.status || BlockStatus.BlockStatusPending
+    if (s === BlockStatus.BlockStatusPending || s === BlockStatus.BlockStatusDispatched) {
       return isJobStale(attrs) ? 'stale' : 'pending'
     }
-    if (s === 'COMPLETE') return 'complete'
-    if (s === 'STOPPED') return 'stopped'
-    if (s === 'TIMEOUT') return 'timeout'
+    if (s === BlockStatus.BlockStatusComplete) return 'complete'
+    if (s === BlockStatus.BlockStatusStopped) return 'stopped'
+    if (s === BlockStatus.BlockStatusTimeout) return 'timeout'
     return 'error'
   }
 }

@@ -1,6 +1,10 @@
 package ai
 
 import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -220,6 +224,41 @@ func TestExecCLIRunner_ResponseLabelCarriesTheNote(t *testing.T) {
 		if got := (execCLIRunner{}).responseLabel("ask", 12, 34, tc.note); got != tc.want {
 			t.Errorf("%s: label = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// A CLI run through an AIRun that ends while the CLI runs has its process ended, and fails as
+// stopped, never as a timeout. The stand-in CLI, no AI CLI, says it has started and then sleeps for
+// longer than any test runs, so only its process being ended lets the run return.
+func TestExecCLIRunner_AnEndedRunEndsItsProcess(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skipf("no sleep to stand in for a CLI: %v", err)
+	}
+	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
+	if err := exec.Command("mkfifo", started).Run(); err != nil {
+		t.Skipf("no mkfifo: %v", err)
+	}
+	cli := filepath.Join(dir, "slow-cli")
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\necho started > "+started+"\nexec "+sleep+" 3600\n"), 0o755); err != nil {
+		t.Fatalf("write the stand-in CLI: %v", err)
+	}
+	ended := (&AIService{}).NewRun()
+	run := runFor("claude", domain.DefaultContainmentProfile())
+	run.CLI.Binary, run.CLI.TimeoutSecs, run.Cwd, run.stop = cli, 3600, dir, ended.Service().stop
+
+	failed := make(chan error, 1)
+	go func() {
+		_, err := (execCLIRunner{}).Run(run, nil)
+		failed <- err
+	}()
+	if _, err := os.ReadFile(started); err != nil {
+		t.Fatalf("waiting for the CLI to start: %v", err)
+	}
+	ended.End()
+	if err := <-failed; !errors.Is(err, errStopped) {
+		t.Errorf("the run = %v, want errStopped", err)
 	}
 }
 

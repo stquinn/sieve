@@ -1313,7 +1313,7 @@ func TestInspectionEngine_SpellingRunsOnlyWhereTextCanBeWritten(t *testing.T) {
 // the old one in the next result.
 func TestInspectionEngine_AnAnswerIsReinspectedAsItStreams(t *testing.T) {
 	ex := answeredExchange("the question", "the first answer")
-	ex.Attrs["status"] = block.BlockStatusDispatched
+	ex.Attrs["status"] = string(domain.BlockStatusDispatched)
 	c := openInspected(t, true, "", "", ex)
 	clock, notifier := staged(c.engine)
 	c.find(t, clock, "the")

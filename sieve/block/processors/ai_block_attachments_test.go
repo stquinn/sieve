@@ -37,7 +37,7 @@ func TestAIBlock_AttachmentsRoundTripByteStable(t *testing.T) {
 		"question": "How does @Auth Design handle this?",
 		"ref":      "blk-3",
 		"type":     "ASK",
-		"status":   block.BlockStatusPending,
+		"status":   string(domain.BlockStatusPending),
 	})
 	blk.SetAttachments(domain.Attachments{
 		{URI: "sieve://9f2b3c4d-1a2b-4c5d-8e9f-a1b2c3d4e5f6", Title: "Auth Design"},

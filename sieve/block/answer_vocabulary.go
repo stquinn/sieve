@@ -125,7 +125,7 @@ func (r *Registry) BuildAnswerElement(container, contentType string, attrs map[s
 		}
 	}
 	blk := domain.NewSieveBlock(kindName, id, p.InitAttrs(id, overrides))
-	if blk.Status() == BlockStatusPending && p.DescribeJob(JobContext{Ctx: context.Background(), Block: &blk}) == nil {
+	if blk.Status() == domain.BlockStatusPending && p.DescribeJob(JobContext{Ctx: context.Background(), Block: &blk}) == nil {
 		return domain.SieveBlock{}, fmt.Errorf("%s refused: this block would wait on work no job does; its card: %s",
 			card.ContentType, r.cardsJSON(card))
 	}
@@ -151,7 +151,7 @@ func (*Registry) acquire(p BlockProcessor, entries []ContentEntry, container, id
 // Waits reports whether el, an element BuildAnswerElement built, lands waiting
 // on work its kind's job does.
 func (*Registry) Waits(el domain.SieveBlock) bool {
-	return el.Status() == BlockStatusPending
+	return el.Status() == domain.BlockStatusPending
 }
 
 // cardsJSON renders cards as the JSON a refusal carries.

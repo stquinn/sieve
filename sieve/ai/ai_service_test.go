@@ -4,8 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
@@ -124,6 +128,7 @@ func TestAIService_DescribeImage_resolvesTheSrcThroughTheResolver(t *testing.T) 
 // ended.
 // written is how many answer elements EndRun reports for the last token issued.
 type fakeDocMCPEndpoint struct {
+	mu         sync.Mutex
 	url        string
 	lastDoc    string
 	lastEx     domain.Exchange
@@ -133,6 +138,8 @@ type fakeDocMCPEndpoint struct {
 }
 
 func (f *fakeDocMCPEndpoint) EndpointFor(ex domain.Exchange, writes bool) (string, string, []string, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lastDoc, f.lastEx, f.lastWrites = ex.Container, ex, writes
 	verbs := []string{"search"}
 	if writes {
@@ -142,6 +149,8 @@ func (f *fakeDocMCPEndpoint) EndpointFor(ex domain.Exchange, writes bool) (strin
 }
 
 func (f *fakeDocMCPEndpoint) EndRun(token string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.ended = append(f.ended, token)
 	if token != "tok-doc-"+f.lastDoc {
 		return 0
@@ -298,6 +307,65 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 			}
 		})
 	}
+}
+
+// endedRuns is the tokens of the runs ended so far, in order.
+func (f *fakeDocMCPEndpoint) endedRuns() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ended)
+}
+
+// heldRunner is a CLIRunner whose CLI runs until release is closed, however its run ends, as a CLI
+// slow to die does, and then succeeds.
+type heldRunner struct {
+	release chan struct{}
+	ran     *atomic.Int32
+}
+
+func (r heldRunner) Run(Run, ResponseNote) (string, error) {
+	r.ran.Add(1)
+	<-r.release
+	return "an answer", nil
+}
+
+// A call made through a run that ends while its CLI runs has its token ended at once, before the
+// CLI has returned, and once, and fails whatever the CLI then answers; a call made through the run
+// after it ended is refused without running the CLI.
+func TestAIService_AnEndedRunEndsItsTokenAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ex := domain.Exchange{Container: "0197b1f4-5a5a-7000-8000-00000000f101", Block: "0197b1f4-5a5a-7000-8000-00000000f102"}
+		svc := newSmartTestService(t, &captureRunner{})
+		release, ran := make(chan struct{}), &atomic.Int32{}
+		svc.SetRunner(heldRunner{release: release, ran: ran})
+		mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
+		svc.SetMCPEndpoint(mcpEp)
+		run := svc.NewRun()
+		failed := make(chan error, 1)
+		go func() {
+			_, err := run.Service().RunChat(ChatData{Question: "q"}, ex)
+			failed <- err
+		}()
+		synctest.Wait()
+		if ended := mcpEp.endedRuns(); len(ended) != 0 {
+			t.Fatalf("runs ended before the run did: %q", ended)
+		}
+		run.End()
+		synctest.Wait()
+		if ended, want := mcpEp.endedRuns(), []string{"tok-doc-" + ex.Container}; !slices.Equal(ended, want) {
+			t.Errorf("runs ended while the CLI still ran = %q, want %q", ended, want)
+		}
+		close(release)
+		if err := <-failed; !errors.Is(err, errStopped) {
+			t.Errorf("the call of the ended run = %v, want errStopped", err)
+		}
+		if ended := mcpEp.endedRuns(); len(ended) != 1 {
+			t.Errorf("runs ended = %q, want the one run, once", ended)
+		}
+		if _, err := run.Service().RunAsk("c", "", "q", ex); !errors.Is(err, errStopped) || ran.Load() != 1 {
+			t.Errorf("a call after the run ended = %v, the CLI run %d times; want errStopped, once", err, ran.Load())
+		}
+	})
 }
 
 // newFilingTestService is a Smart-tier AIService whose documents are a real

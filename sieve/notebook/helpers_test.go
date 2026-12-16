@@ -188,7 +188,7 @@ func (s *notebookService) publishTo(events domain.EventPublisher) {
 
 // newTestEngine is a job engine whose pools have two workers each, reporting to tracker, stopped
 // when the test ends.
-func newTestEngine(t testing.TB, tracker *services.JobTracker) *services.JobEngine {
+func newTestEngine(t testing.TB, tracker *services.JobTracker) services.JobEngine {
 	t.Helper()
 	engine := services.NewJobEngine(nil, 2, tracker)
 	t.Cleanup(engine.Stop)

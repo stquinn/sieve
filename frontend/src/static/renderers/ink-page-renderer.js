@@ -107,6 +107,7 @@ import { INK_RULES } from './ink-renderer.js'
 import { NotebookFacts } from './notebook-facts.js'
 import { PageNames } from './page-names.js'
 import { InkChange } from '../generated/bindings/sieve/sieve/notebook/models.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {import('../contract/sieve-block.js').SieveBlock} SieveBlock */
 /** @typedef {import('../contract/ink-container-provider.js').InkPageLink} InkPageLink */
@@ -590,12 +591,12 @@ export class InkPageRenderer extends BlockRenderer {
     const S = InkPageRenderer.Status
     const attrs = this.#shown
     const transcribed = String(attrs.transcript_key || '') !== ''
-    switch (String(attrs.status || 'COMPLETE')) {
-      case 'DISPATCHED': return S.RUNNING
-      case 'ERROR':
-      case 'TIMEOUT': return S.FAILED
-      case 'PENDING':
-      case 'STOPPED': return transcribed ? S.STALE : ''
+    switch (String(attrs.status || BlockStatus.BlockStatusComplete)) {
+      case BlockStatus.BlockStatusDispatched: return S.RUNNING
+      case BlockStatus.BlockStatusError:
+      case BlockStatus.BlockStatusTimeout: return S.FAILED
+      case BlockStatus.BlockStatusPending:
+      case BlockStatus.BlockStatusStopped: return transcribed ? S.STALE : ''
       default: return transcribed ? S.READY : ''
     }
   }
@@ -1125,7 +1126,7 @@ export class InkPageRenderer extends BlockRenderer {
     const stale = InkPageRenderer.#CACHED.some((key) => key !== 'transcript' && text(held[key]) !== source[key]) ||
       (source.transcript.length === 0 && InkPageRenderer.transcriptOf(held).length > 0)
     const status = text(held.status)
-    const jobHeld = (status !== '' && status !== 'COMPLETE') || text(held.error) !== ''
+    const jobHeld = (status !== '' && status !== BlockStatus.BlockStatusComplete) || text(held.error) !== ''
     if (!stale && !jobHeld) return
     /** @type {Record<string, any>} */
     const patch = {}

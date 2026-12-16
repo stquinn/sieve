@@ -38,6 +38,10 @@ func (f *fakeTranscriber) Tier() domain.Tier {
 	return f.tier
 }
 
+func (f *fakeTranscriber) Job(id string, work func(transcribe func(string, domain.Address) (domain.PageTranscript, error)) (any, error)) services.Job {
+	return services.NewJob(id, func() (any, error) { return work(f.TranscribePage) })
+}
+
 func (f *fakeTranscriber) TranscribePage(_ string, page domain.Address) (domain.PageTranscript, error) {
 	f.mu.Lock()
 	f.read = append(f.read, page)
@@ -108,7 +112,7 @@ func (f *fakePageJobs) RetryBlockJob(uuid, id string) error {
 		return err
 	}
 	return f.notes.updatePage(uuid, p, func(pg *domain.SieveBlock) {
-		pg.Attrs["status"] = block.BlockStatusPending
+		pg.Attrs["status"] = string(domain.BlockStatusPending)
 		pg.Attrs["createdAt"] = time.Now().UTC().Format(time.RFC3339)
 		pg.Attrs["error"] = ""
 	})
@@ -152,7 +156,7 @@ func (f *fakePageJobs) hold(uuid string, blocks ...domain.SieveBlock) {
 // runJob runs job, the job of a page, as the job framework runs it: its Work; when that succeeds, its
 // Apply landed by land; and then its Settled. It answers what Work failed with.
 func (f *fakePageJobs) runJob(job *block.ProcessorJob, land func(apply func(*domain.SieveBlock))) error {
-	result, err := job.Work()
+	result, err := job.Job.Run()
 	if err == nil {
 		land(func(blk *domain.SieveBlock) { job.Apply(result, blk) })
 	}
@@ -307,7 +311,7 @@ func (rig *transcriptsRig) page(p link.ID) domain.SieveBlock {
 }
 
 // status is the status of p's job as its kind reads it.
-func (rig *transcriptsRig) status(p link.ID) string {
+func (rig *transcriptsRig) status(p link.ID) domain.BlockStatus {
 	pg := rig.page(p)
 	return newTestPageKind().Status(&pg)
 }
@@ -350,7 +354,7 @@ func (rig *transcriptsRig) shape(blocks []domain.SieveBlock) []string {
 	for _, b := range blocks {
 		switch b.Kind {
 		case block.KindDiagram:
-			out = append(out, fmt.Sprintf("diagram %s %q %s", b.StringAttr("diagramType"), b.StringAttr("source"), b.StringAttr("status")))
+			out = append(out, fmt.Sprintf("diagram %s %q %s", b.StringAttr("diagramType"), b.StringAttr("source"), b.Status()))
 		default:
 			out = append(out, fmt.Sprintf("%s %q", b.Kind, b.Content()))
 		}
@@ -373,7 +377,7 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
 			pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
-		if pg := rig.page(page(1)); rig.status(page(1)) != block.BlockStatusComplete || newTestPageKind().Transcribed(&pg) {
+		if pg := rig.page(page(1)); rig.status(page(1)) != domain.BlockStatusComplete || newTestPageKind().Transcribed(&pg) {
 			t.Fatalf("before transcript: %v", pg.Attrs)
 		}
 		key := rig.key(page(1))
@@ -384,7 +388,7 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 		rig.run(page(1))
 		ready := rig.page(page(1))
 		blocks := rig.blocksOf(ready)
-		if rig.status(page(1)) != block.BlockStatusComplete || ready.StringAttr(AttrTranscriptKey) != key || ready.Attrs["error"] != nil {
+		if rig.status(page(1)) != domain.BlockStatusComplete || ready.StringAttr(AttrTranscriptKey) != key || ready.Attrs["error"] != nil {
 			t.Fatalf("after transcribing: %v", ready.Attrs)
 		}
 		want := []string{
@@ -407,7 +411,7 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 		}
 
 		rig.ask(page(1))
-		if again := rig.page(page(1)); len(rig.jobs.take()) != 0 || rig.status(page(1)) != block.BlockStatusComplete ||
+		if again := rig.page(page(1)); len(rig.jobs.take()) != 0 || rig.status(page(1)) != domain.BlockStatusComplete ||
 			again.Attrs["createdAt"] != ready.Attrs["createdAt"] {
 			t.Errorf("asked again: %v", again.Attrs)
 		}
@@ -424,7 +428,7 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 			t.Errorf("a page the note does not have: %v", err)
 		}
 		rig.run(page(1))
-		if replayed := rig.page(page(1)); rig.status(page(1)) != block.BlockStatusComplete || len(rig.transcriber.calls()) != 2 ||
+		if replayed := rig.page(page(1)); rig.status(page(1)) != domain.BlockStatusComplete || len(rig.transcriber.calls()) != 2 ||
 			replayed.StringAttr(AttrTranscriptKey) != key || len(rig.blocksOf(replayed)) != len(want) {
 			t.Errorf("run again: %v, %d transcripts", replayed.Attrs, len(rig.transcriber.calls()))
 		}
@@ -446,7 +450,7 @@ func TestPageTranscripts_APageThatChangedWaitsUntilTranscribedAgain(t *testing.T
 			t.Fatal(err)
 		}
 		stale := rig.page(page(1))
-		if rig.status(page(1)) != block.BlockStatusPending || stale.StringAttr(AttrTranscriptKey) != old.StringAttr(AttrTranscriptKey) ||
+		if rig.status(page(1)) != domain.BlockStatusPending || stale.StringAttr(AttrTranscriptKey) != old.StringAttr(AttrTranscriptKey) ||
 			stale.StringAttr(AttrTranscriptKey) == rig.key(page(1)) ||
 			strings.Join(rig.shape(rig.blocksOf(stale)), "\n") != strings.Join(rig.shape(rig.blocksOf(old)), "\n") ||
 			rig.blocksOf(stale)[0].ID != rig.blocksOf(old)[0].ID {
@@ -454,7 +458,7 @@ func TestPageTranscripts_APageThatChangedWaitsUntilTranscribedAgain(t *testing.T
 		}
 
 		fresh := rig.transcribe(page(1))
-		if rig.status(page(1)) != block.BlockStatusComplete || fresh.StringAttr(AttrTranscriptKey) != rig.key(page(1)) || len(rig.transcriber.calls()) != 3 {
+		if rig.status(page(1)) != domain.BlockStatusComplete || fresh.StringAttr(AttrTranscriptKey) != rig.key(page(1)) || len(rig.transcriber.calls()) != 3 {
 			t.Fatalf("transcribe again: %v, %d transcripts", fresh.Attrs, len(rig.transcriber.calls()))
 		}
 		want := rig.sorted(
@@ -521,14 +525,14 @@ func TestPageTranscripts_APageMadeFromAnImageIsTranscribedWhereItIsHeld(t *testi
 				rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
 				doc := ident.New()
 				image := "sieve://" + doc + "/photo.png"
-				pg := domain.SieveBlock{ID: id, Kind: KindInkPage, Attrs: map[string]interface{}{"id": id, "status": block.BlockStatusComplete}}
+				pg := domain.SieveBlock{ID: id, Kind: KindInkPage, Attrs: map[string]interface{}{"id": id, "status": string(domain.BlockStatusComplete)}}
 				if !tc.noImage {
 					pg.Attrs[AttrPageImage] = image
 				}
 				if tc.key != "" {
 					pg.Attrs[AttrTranscriptKey] = strings.ReplaceAll(tc.key, "{image}", image)
 				}
-				if job := rig.transcripts.job(doc, pg); job == nil || job.Label != "Transcribing an image" {
+				if job := rig.transcripts.job("job", doc, pg); job == nil || job.Label != "Transcribing an image" {
 					t.Fatalf("the job is %+v", job)
 				}
 				err := rig.jobs.runHeld(doc, &pg)
@@ -542,7 +546,7 @@ func TestPageTranscripts_APageMadeFromAnImageIsTranscribedWhereItIsHeld(t *testi
 				if err != nil {
 					t.Fatal(err)
 				}
-				if pg.StringAttr(AttrTranscriptKey) != image || len(rig.blocksOf(pg)) != len(theTranscript.Parts) || pg.Status() != block.BlockStatusComplete {
+				if pg.StringAttr(AttrTranscriptKey) != image || len(rig.blocksOf(pg)) != len(theTranscript.Parts) || pg.Status() != domain.BlockStatusComplete {
 					t.Errorf("the page is %v", pg.Attrs)
 				}
 				if len(calls) != 1 || calls[0].String() != image {
@@ -565,7 +569,7 @@ func TestPageTranscripts_AnImagePageTranscribedAgainDropsTheSVGsNothingHolds(t *
 		rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
 		doc := ident.New()
 		pg := domain.SieveBlock{ID: id, Kind: KindInkPage, Attrs: map[string]interface{}{"id": id, AttrPageImage: "sieve://" + doc + "/whiteboard.jpg",
-			"status": block.BlockStatusComplete}}
+			"status": string(domain.BlockStatusComplete)}}
 		if err := rig.jobs.runHeld(doc, &pg); err != nil {
 			t.Fatal(err)
 		}
@@ -593,7 +597,7 @@ func TestPageTranscripts_AnImagePageTranscribedAgainDropsTheSVGsNothingHolds(t *
 // running already is no failure; any other refusal of the job is the ask's.
 func TestPageTranscripts_APagesJobIsNamedForItsNoteAndPage(t *testing.T) {
 	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
-	if job := rig.transcripts.job(rig.uuid(), rig.page(page(1))); job.Label != "Transcribing Ideas, page 1" || job.Category != block.CategoryAI {
+	if job := rig.transcripts.job("job", rig.uuid(), rig.page(page(1))); job.Label != "Transcribing Ideas, page 1" || job.Category != block.CategoryAI {
 		t.Errorf("the job is %q in %q", job.Label, job.Category)
 	}
 	refused := errors.New("refused")
@@ -688,7 +692,7 @@ func TestPageTranscripts_AJobLandsTheTranscriptOfTheKeyItDrew(t *testing.T) {
 		rig.transcriber.set(func(f *fakeTranscriber) { f.during = func() { rig.append(strokeAdd(page(1), stroke(2))) } })
 		rig.run(page(1))
 		pg := rig.pageAttrs(page(1))
-		if rig.status(page(1)) != block.BlockStatusPending || pg[AttrTranscriptKey] != drawn || len(newTestPageKind().Children(&domain.SieveBlock{Attrs: pg})) != 3 {
+		if rig.status(page(1)) != domain.BlockStatusPending || pg[AttrTranscriptKey] != drawn || len(newTestPageKind().Children(&domain.SieveBlock{Attrs: pg})) != 3 {
 			t.Errorf("a page written on while its job ran: %v", pg)
 		}
 
@@ -703,15 +707,15 @@ func TestPageTranscripts_AJobLandsTheTranscriptOfTheKeyItDrew(t *testing.T) {
 
 		rig.transcriber.set(func(f *fakeTranscriber) { f.err = nil })
 		rig.transcribe(page(1))
-		if pg := rig.pageAttrs(page(1)); pg["status"] != block.BlockStatusComplete || pg[AttrTranscriptKey] != rig.key(page(1)) || pg["error"] != nil {
+		if pg := rig.pageAttrs(page(1)); pg["status"] != string(domain.BlockStatusComplete) || pg[AttrTranscriptKey] != rig.key(page(1)) || pg["error"] != nil {
 			t.Errorf("transcribed again: %v", pg)
 		}
 		calls := len(rig.transcriber.calls())
-		if err := rig.svc.updatePage(rig.uuid(), page(1), func(p *domain.SieveBlock) { p.Attrs["status"] = block.BlockStatusPending }); err != nil {
+		if err := rig.svc.updatePage(rig.uuid(), page(1), func(p *domain.SieveBlock) { p.Attrs["status"] = string(domain.BlockStatusPending) }); err != nil {
 			t.Fatal(err)
 		}
 		rig.ask(page(1))
-		if rig.status(page(1)) != block.BlockStatusComplete || len(rig.transcriber.calls()) != calls || len(rig.jobs.take()) != 0 {
+		if rig.status(page(1)) != domain.BlockStatusComplete || len(rig.transcriber.calls()) != calls || len(rig.jobs.take()) != 0 {
 			t.Errorf("a PENDING page at its key: %v, %d calls", rig.pageAttrs(page(1)), len(rig.transcriber.calls()))
 		}
 	})
@@ -724,7 +728,7 @@ func TestPageTranscripts_APageWithNothingToReadIsTranscribedOnce(t *testing.T) {
 		rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
 		rig.transcriber.set(func(f *fakeTranscriber) { f.transcript = domain.PageTranscript{} })
 		for range 2 {
-			if pg := rig.transcribe(page(1)); rig.status(page(1)) != block.BlockStatusComplete || pg.StringAttr(AttrTranscriptKey) != rig.key(page(1)) ||
+			if pg := rig.transcribe(page(1)); rig.status(page(1)) != domain.BlockStatusComplete || pg.StringAttr(AttrTranscriptKey) != rig.key(page(1)) ||
 				len(rig.blocksOf(pg)) != 0 {
 				t.Fatalf("a page with nothing on it: %v", pg.Attrs)
 			}
@@ -736,7 +740,7 @@ func TestPageTranscripts_APageWithNothingToReadIsTranscribedOnce(t *testing.T) {
 		if err := rig.replica.Settle(); err != nil {
 			t.Fatal(err)
 		}
-		if stored := rig.status(page(1)); stored != block.BlockStatusPending {
+		if stored := rig.status(page(1)); stored != domain.BlockStatusPending {
 			t.Errorf("written on since: %s", stored)
 		}
 	})
@@ -752,7 +756,7 @@ func TestPageTranscripts_ARenamedNoteKeepsItsTranscripts(t *testing.T) {
 		if key := rig.key(page(1)); key != was.StringAttr(AttrTranscriptKey) {
 			t.Errorf("after a rename the page's key is %s, its transcript's %s", key, was.StringAttr(AttrTranscriptKey))
 		}
-		if again := rig.transcribe(page(1)); len(rig.transcriber.calls()) != 1 || rig.status(page(1)) != block.BlockStatusComplete {
+		if again := rig.transcribe(page(1)); len(rig.transcriber.calls()) != 1 || rig.status(page(1)) != domain.BlockStatusComplete {
 			t.Errorf("transcribed again: %v, %d calls", again.Attrs, len(rig.transcriber.calls()))
 		}
 	})
@@ -809,7 +813,7 @@ func TestPageTranscripts_ReplicaSavesAndTranscriptsRunTogether(t *testing.T) {
 		for _, p := range []link.ID{page(1), page(2)} {
 			pg := rig.page(p)
 			status := rig.status(p)
-			if (status == block.BlockStatusComplete && pg.StringAttr(AttrTranscriptKey) != rig.key(p)) ||
+			if (status == domain.BlockStatusComplete && pg.StringAttr(AttrTranscriptKey) != rig.key(p)) ||
 				pg.Attrs["bounds"] == nil || !newTestPageKind().Transcribed(&pg) {
 				t.Errorf("page %s ends %v at key %v, its key now %s", p, status, pg.Attrs[AttrTranscriptKey], rig.key(p))
 			}
@@ -915,7 +919,7 @@ func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.
 		if err := rig.svc.updatePage(rig.uuid(), page(4), func(p *domain.SieveBlock) {
 			p.SetElements(AttrTranscript, transcript)
 			p.Attrs[AttrTranscriptKey] = "4444444444444444"
-			p.Attrs["status"] = block.BlockStatusPending
+			p.Attrs["status"] = string(domain.BlockStatusPending)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -943,16 +947,16 @@ func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.
 
 		p1, p2, p3, p4 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)), rig.pageAttrs(page(3)), rig.pageAttrs(page(4))
 		if blocks := newTestPageKind().Children(&domain.SieveBlock{Attrs: p1}); len(blocks) != 1 || blocks[0].Content() != "at its key" ||
-			blocks[0].ID != "019a0000-0000-7000-8000-000000000011" || p1[AttrTranscriptKey] != key1 || p1["status"] != block.BlockStatusComplete {
+			blocks[0].ID != "019a0000-0000-7000-8000-000000000011" || p1[AttrTranscriptKey] != key1 || p1["status"] != string(domain.BlockStatusComplete) {
 			t.Errorf("page 1: %v", p1)
 		}
-		if p2["status"] != block.BlockStatusPending || p2[AttrTranscriptKey] != "0000000000000000" || p2[AttrTranscriptKey] == key2 {
+		if p2["status"] != string(domain.BlockStatusPending) || p2[AttrTranscriptKey] != "0000000000000000" || p2[AttrTranscriptKey] == key2 {
 			t.Errorf("page 2: %v", p2)
 		}
 		if _, has := p3["status"]; has {
 			t.Errorf("page 3, whose file does not parse: %v", p3)
 		}
-		if p4["status"] != block.BlockStatusPending || p4[AttrTranscriptKey] != "4444444444444444" || p4[AttrPageImage] != domain.NewLeafAddress(rig.uuid(), image).String() {
+		if p4["status"] != string(domain.BlockStatusPending) || p4[AttrTranscriptKey] != "4444444444444444" || p4[AttrPageImage] != domain.NewLeafAddress(rig.uuid(), image).String() {
 			t.Errorf("page 4: %v", p4)
 		}
 		if got, want := rig.transcriptAssets(), rig.sorted(broken, stray); strings.Join(got, " ") != strings.Join(want, " ") {
@@ -978,7 +982,7 @@ func TestPageTranscripts_ReconcileCompletesAPendingPageAtItsKey(t *testing.T) {
 			if err := rig.svc.updatePage(rig.uuid(), p, func(pg *domain.SieveBlock) {
 				pg.SetElements(AttrTranscript, transcript)
 				pg.Attrs[AttrTranscriptKey] = key
-				pg.Attrs["status"] = block.BlockStatusPending
+				pg.Attrs["status"] = string(domain.BlockStatusPending)
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -986,10 +990,10 @@ func TestPageTranscripts_ReconcileCompletesAPendingPageAtItsKey(t *testing.T) {
 
 		rig.transcripts.Reconcile()
 
-		if status := rig.status(page(1)); status != block.BlockStatusComplete {
+		if status := rig.status(page(1)); status != domain.BlockStatusComplete {
 			t.Errorf("a PENDING page at its key: %v", status)
 		}
-		if status := rig.status(page(2)); status != block.BlockStatusPending {
+		if status := rig.status(page(2)); status != domain.BlockStatusPending {
 			t.Errorf("a PENDING page that changed: %v", status)
 		}
 	})
@@ -1009,7 +1013,7 @@ func TestPageTranscripts_ReconcileRecoversAPageLeftBeingTranscribed(t *testing.T
 		if err := rig.svc.updatePage(rig.uuid(), page(1), func(pg *domain.SieveBlock) { pg.Attrs["transcript_status"] = "running" }); err != nil {
 			t.Fatal(err)
 		}
-		if status := rig.status(page(1)); status != block.BlockStatusDispatched {
+		if status := rig.status(page(1)); status != domain.BlockStatusDispatched {
 			t.Fatalf("a page stored running reads %v", status)
 		}
 
@@ -1066,19 +1070,19 @@ func TestPageTranscripts_TranscribesADuePageWithoutBeingAsked(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		page   link.ID
-		status string
+		status domain.BlockStatus
 		asked  bool
 		// current is that the page's transcript is of the key it has now; after is its status then, when
 		// it is not tc.status.
 		current bool
-		after   string
+		after   domain.BlockStatus
 	}{
 		{"never transcribed, with ink", page(1), "", true, false, ""},
-		{"waiting again, with ink", page(1), block.BlockStatusPending, true, false, ""},
-		{"waiting again, its transcript current", page(1), block.BlockStatusPending, false, true, block.BlockStatusComplete},
-		{"transcribed", page(1), block.BlockStatusComplete, false, false, ""},
-		{"being transcribed", page(1), block.BlockStatusDispatched, false, false, ""},
-		{"failed", page(1), block.BlockStatusError, false, false, ""},
+		{"waiting again, with ink", page(1), domain.BlockStatusPending, true, false, ""},
+		{"waiting again, its transcript current", page(1), domain.BlockStatusPending, false, true, domain.BlockStatusComplete},
+		{"transcribed", page(1), domain.BlockStatusComplete, false, false, ""},
+		{"being transcribed", page(1), domain.BlockStatusDispatched, false, false, ""},
+		{"failed", page(1), domain.BlockStatusError, false, false, ""},
 		{"no ink", page(2), "", false, false, ""},
 	} {
 		for _, tr := range autoTriggers {
@@ -1086,9 +1090,9 @@ func TestPageTranscripts_TranscribesADuePageWithoutBeingAsked(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					rig := newAutoRig(t, true, domain.TierSmart, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
 						pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
-					set := map[link.ID]string{tc.page: tc.status}
+					set := map[link.ID]domain.BlockStatus{tc.page: tc.status}
 					if tc.page != page(1) {
-						set[page(1)] = block.BlockStatusComplete
+						set[page(1)] = domain.BlockStatusComplete
 					}
 					key := "earlier"
 					if tc.current {
@@ -1099,13 +1103,13 @@ func TestPageTranscripts_TranscribesADuePageWithoutBeingAsked(t *testing.T) {
 							continue
 						}
 						if err := rig.svc.updatePage(rig.uuid(), p, func(pg *domain.SieveBlock) {
-							pg.Attrs["status"] = status
+							pg.Attrs["status"] = string(status)
 							pg.Attrs[AttrTranscriptKey] = key
 						}); err != nil {
 							t.Fatal(err)
 						}
 					}
-					if dealt := tr.fire(rig, tc.page); dealt != (tc.status != block.BlockStatusDispatched || tr.name != "settled") {
+					if dealt := tr.fire(rig, tc.page); dealt != (tc.status != domain.BlockStatusDispatched || tr.name != "settled") {
 						t.Errorf("a settled note dealt with = %t", dealt)
 					}
 					if asked := rig.jobs.take(); slices.Equal(asked, []string{tc.page.String()}) != tc.asked || len(asked) > 1 {
@@ -1116,7 +1120,7 @@ func TestPageTranscripts_TranscribesADuePageWithoutBeingAsked(t *testing.T) {
 						if tc.after != "" {
 							want = tc.after
 						}
-						if got := rig.pageAttrs(tc.page)["status"]; got != nil && got != want {
+						if got := rig.pageAttrs(tc.page)["status"]; got != nil && got != string(want) {
 							t.Errorf("status became %v, want %q", got, want)
 						}
 					}
@@ -1220,7 +1224,7 @@ func TestPageTranscripts_ASettledNoteLeavesTheRestOfAnOldNotebook(t *testing.T) 
 		if asked := rig.jobs.take(); !slices.Equal(asked, []string{page(1).String()}) {
 			t.Fatalf("asked for %v, want page 1", asked)
 		}
-		if err := rig.svc.updatePage(rig.uuid(), page(1), func(pg *domain.SieveBlock) { pg.Attrs["status"] = block.BlockStatusDispatched }); err != nil {
+		if err := rig.svc.updatePage(rig.uuid(), page(1), func(pg *domain.SieveBlock) { pg.Attrs["status"] = string(domain.BlockStatusDispatched) }); err != nil {
 			t.Fatal(err)
 		}
 		rig.transcriber.set(func(f *fakeTranscriber) {

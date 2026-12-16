@@ -40,7 +40,7 @@ func TestSubmitBlockJob_AppliesThenFinishesOnSuccess(t *testing.T) {
 		done := make(chan error, 1)
 		job := block.ProcessorJob{
 			Category: block.CategoryAI, Label: "Refining…",
-			Work: func() (any, error) { mu.Lock(); order = append(order, "work"); mu.Unlock(); return "go", nil },
+			Job: services.NewJob("job", func() (any, error) { mu.Lock(); order = append(order, "work"); mu.Unlock(); return "go", nil }),
 			Apply: func(result any, b *domain.SieveBlock) {
 				mu.Lock()
 				order = append(order, "apply")
@@ -74,7 +74,7 @@ func TestSubmitBlockJob_ErrorSkipsApply(t *testing.T) {
 		done := make(chan error, 1)
 		job := block.ProcessorJob{
 			Category: block.CategoryAI,
-			Work:     func() (any, error) { return nil, errors.New("boom") },
+			Job:      services.NewJob("job", func() (any, error) { return nil, errors.New("boom") }),
 			Apply:    func(any, *domain.SieveBlock) { applied = true },
 		}
 		es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: "Boom…"}, blk, func(err error) { done <- err })
@@ -90,7 +90,7 @@ func TestSubmitBlockJob_ErrorSkipsApply(t *testing.T) {
 func TestSubmitBlockJob_panicsOnEmptyLabel(t *testing.T) {
 	es, _ := newTestEditorServiceWithProseBlock(t)
 	blk := &domain.SieveBlock{ID: "b1", Attrs: map[string]interface{}{}}
-	job := block.ProcessorJob{Category: block.CategoryAI, Label: "Refining…", Work: func() (any, error) { return nil, nil }}
+	job := block.ProcessorJob{Category: block.CategoryAI, Label: "Refining…", Job: services.NewJob("job", func() (any, error) { return nil, nil })}
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("submitBlockJob must panic when meta.Label is empty")
@@ -98,20 +98,4 @@ func TestSubmitBlockJob_panicsOnEmptyLabel(t *testing.T) {
 	}()
 	// meta.Label is empty — a submitted ProcessorJob must declare a non-empty Label.
 	es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: ""}, blk, func(error) {})
-}
-
-func TestSubmitBlockJob_NilWorkStillApplies(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		es := newEngineEditor(t)
-		blk := &domain.SieveBlock{ID: "b1", Attrs: map[string]interface{}{}}
-		done := make(chan error, 1)
-		job := block.ProcessorJob{Category: block.CategoryAI, Label: "Settling…", Apply: func(_ any, b *domain.SieveBlock) { b.Attrs["applied"] = true }}
-		es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: "Settling…"}, blk, func(err error) { done <- err })
-		if err := settledWith(t, done); err != nil {
-			t.Errorf("nil Work should be success, got %v", err)
-		}
-		if blk.Attrs["applied"] != true {
-			t.Fatalf("Apply should run for nil Work")
-		}
-	})
 }

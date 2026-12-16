@@ -25,6 +25,7 @@ import { commandPopupStyles } from './command-popup.styles.js'
 import { CommandResultRenderer } from '../renderers/command-result-renderer.js'
 import { QuestionListView } from '../renderers/question-list-view.js'
 import { REGION } from '../renderers/block-renderer.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {{ cmd: string, text: string, error?: string, docUuid?: string }} CommandMeta */
 
@@ -170,8 +171,8 @@ export class CommandPopup {
     if (!this.#titleEl) return
     const cmdName = this.#meta.cmd || 'command'
     let suffix
-    if (this.#block ? this.#block.status === 'ERROR' : this.#meta.error) suffix = ' failed'
-    else if (!this.#block || this.#block.status === 'PENDING') suffix = ' …'
+    if (this.#block ? this.#block.status === BlockStatus.BlockStatusError : this.#meta.error) suffix = ' failed'
+    else if (!this.#block || this.#block.status === BlockStatus.BlockStatusPending) suffix = ' …'
     else suffix = ' answer'
     this.#titleEl.textContent = '/' + cmdName + suffix
   }

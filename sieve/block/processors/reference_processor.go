@@ -12,6 +12,7 @@ import (
 	"sieve/logger"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 )
 
 // referenceSummaryChars caps a held file's excerpt: a summary is one line under
@@ -108,7 +109,7 @@ func (p *ReferenceProcessor) InitAttrs(id string, overrides map[string]interface
 		"uri":               "", // the one address, whether this block holds or points
 		"rel":               "", // the authored role a consumer classifies on (block.RelTarget/RelAttach); empty falls through to the address rule
 		"displayAs":         "", // how the reference is drawn: ReferenceDisplayQuote, or empty for the chip
-		"status":            block.BlockStatusPending,
+		"status":            string(domain.BlockStatusPending),
 		"createdAt":         time.Now().UTC().Format(time.RFC3339),
 		"completedAt":       "",
 		"error":             "",
@@ -133,7 +134,7 @@ func (p *ReferenceProcessor) InitAttrs(id string, overrides map[string]interface
 	// Decided after the overrides: whether there is work to do is a fact about the
 	// seeded block, not about the defaults.
 	if p.resolvable(attrs) {
-		attrs["status"] = block.BlockStatusPending
+		attrs["status"] = string(domain.BlockStatusPending)
 	} else {
 		p.complete(attrs)
 	}
@@ -191,7 +192,7 @@ func (p *ReferenceProcessor) resolvable(attrs map[string]interface{}) bool {
 // complete seals the face. status and completedAt must be stamped together — a
 // block claiming COMPLETE with no time on it is self-contradictory on disk.
 func (p *ReferenceProcessor) complete(attrs map[string]interface{}) {
-	attrs["status"] = block.BlockStatusComplete
+	attrs["status"] = string(domain.BlockStatusComplete)
 	attrs["completedAt"] = time.Now().UTC().Format(time.RFC3339)
 }
 
@@ -534,7 +535,7 @@ func (p *ReferenceProcessor) DescribeJob(jctx block.JobContext) *block.Processor
 	if !p.resolvable(jctx.Block.Attrs) {
 		return nil
 	}
-	return p.resolveJob(p.uri(jctx.Block.Attrs))
+	return p.resolveJob(jctx.JobID, p.uri(jctx.Block.Attrs))
 }
 
 // referenceFace is the resolve job's result: what the coordinate names, or why
@@ -550,12 +551,12 @@ type referenceFace struct {
 // resolveJob dereferences a coordinate to the face the chip wears. It runs on
 // the default pool: a resolve is a registry lookup, not AI work. Past the parse
 // this kind does nothing with addresses — one Resolve, no scheme test, no
-// fallback.
-func (p *ReferenceProcessor) resolveJob(uri string) *block.ProcessorJob {
+// fallback. id is the job's id.
+func (p *ReferenceProcessor) resolveJob(id, uri string) *block.ProcessorJob {
 	return &block.ProcessorJob{
 		Category: block.CategoryDefault,
 		Label:    "Resolving reference…",
-		Work: func() (any, error) {
+		Job: services.NewJob(id, func() (any, error) {
 			addr, err := domain.ParseAddress(uri)
 			if err != nil {
 				// A malformed uri is not a broken job: no retry makes it parse, so
@@ -576,7 +577,7 @@ func (p *ReferenceProcessor) resolveJob(uri string) *block.ProcessorJob {
 				return nil, err
 			}
 			return referenceFace{node: node}, nil
-		},
+		}),
 		Apply: func(result any, b *domain.SieveBlock) {
 			f := result.(referenceFace)
 			if f.dangling != "" {

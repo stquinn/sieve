@@ -240,7 +240,7 @@ func (p *ProseProcessor) MarkdownRepresentation(blk domain.SieveBlock, _ string)
 func (p *ProseProcessor) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
 	// Prose has no async work (DescribeJob is always nil), so it is born COMPLETE —
 	// the complete-vs-pending predicate is unconditional, mirroring DescribeJob.
-	attrs := map[string]interface{}{"id": id, "status": block.BlockStatusComplete}
+	attrs := map[string]interface{}{"id": id, "status": string(domain.BlockStatusComplete)}
 	for k, v := range overrides {
 		if k == "id" {
 			continue

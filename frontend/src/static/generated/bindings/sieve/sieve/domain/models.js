@@ -156,6 +156,58 @@ export class BlockMarks {
 }
 
 /**
+ * BlockStatus is where a block's job stands, stored as the string its "status"
+ * attr holds. A block with no job has none ("").
+ * @readonly
+ * @enum {string}
+ */
+export const BlockStatus = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * BlockStatusPending is a block whose job is due and not yet claimed.
+     */
+    BlockStatusPending: "PENDING",
+
+    /**
+     * BlockStatusDispatched is a block whose job is claimed and running.
+     */
+    BlockStatusDispatched: "DISPATCHED",
+
+    /**
+     * BlockStatusComplete is a block whose job finished.
+     */
+    BlockStatusComplete: "COMPLETE",
+
+    /**
+     * BlockStatusError is a block whose job failed.
+     */
+    BlockStatusError: "ERROR",
+
+    /**
+     * BlockStatusTimeout is a block whose job's work timed out.
+     */
+    BlockStatusTimeout: "TIMEOUT",
+
+    /**
+     * BlockStatusFolded is a chat exchange asked while another was being
+     * answered and answered together with the exchanges queued after it: it
+     * carries no answer of its own, and its answeredBy attr names the exchange
+     * whose answer covers it.
+     */
+    BlockStatusFolded: "FOLDED",
+
+    /**
+     * BlockStatusStopped is a block whose job a person stopped while it was
+     * queued or running. It keeps whatever the job wrote before the stop.
+     */
+    BlockStatusStopped: "STOPPED",
+};
+
+/**
  * Candidate is one hit of a search, and the one hit type every consumer reads:
  * what the picker, the sidebar, the quick switcher and MCP show, and what an
  * accepted mention persists. A source may only offer what it can also

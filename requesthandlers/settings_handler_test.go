@@ -554,7 +554,7 @@ func (k settingsReader) OutOfDate(b domain.SieveBlock) bool {
 func (k settingsReader) DescribeJob(block.JobContext) *block.ProcessorJob {
 	made := k.reading(k.state.LoadSettings())
 	return &block.ProcessorJob{Label: "Reading the settings…", Apply: func(_ any, b *domain.SieveBlock) {
-		b.Attrs["madeFor"], b.Attrs["status"] = made, block.BlockStatusComplete
+		b.Attrs["madeFor"], b.Attrs["status"] = made, string(domain.BlockStatusComplete)
 	}}
 }
 
@@ -603,7 +603,7 @@ func TestSettingsSaveRoutes_BringOpenJobsUpToDate(t *testing.T) {
 			}
 			before := reader.reading(sp.State.LoadSettings())
 			made, err := sp.Editor.ApplyOp(doc.UUID(), block.BlockOp{Type: block.OpCreateBlock, Kind: reader.Kind(),
-				Attrs: map[string]interface{}{"status": block.BlockStatusComplete, "madeFor": before}})
+				Attrs: map[string]interface{}{"status": string(domain.BlockStatusComplete), "madeFor": before}})
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}

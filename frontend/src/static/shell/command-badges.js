@@ -13,6 +13,7 @@ import { CommandPopup } from './command-popup.js'
 import { rendererStyles } from '../renderers/renderer-style-registry.js'
 import { commandBadgesStyles } from './command-badges.styles.js'
 import { Status } from '../generated/bindings/sieve/sieve/command/models.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /**
  * @typedef {object} BadgeEntry
@@ -93,7 +94,7 @@ export class CommandBadges {
       if (entry.block) {
         // Merge the error into a FRESH block of the SAME kind (never a
         // hardcoded 'ai-block'); the block keeps its identity.
-        entry.block = new SieveBlock(entry.block.kind, Object.assign({}, entry.block.payload, { status: 'ERROR', error: r.error || '' }))
+        entry.block = new SieveBlock(entry.block.kind, Object.assign({}, entry.block.payload, { status: BlockStatus.BlockStatusError, error: r.error || '' }))
       } else {
         // No block ever arrived — do NOT fabricate an ai-block. Carry the error
         // on the meta so the popup renders a generic, kind-less error view.

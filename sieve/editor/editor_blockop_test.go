@@ -24,7 +24,7 @@ type onChangeProbeProcessor struct {
 }
 
 func (p *onChangeProbeProcessor) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
-	attrs := map[string]interface{}{"id": id, "status": block.BlockStatusComplete}
+	attrs := map[string]interface{}{"id": id, "status": string(domain.BlockStatusComplete)}
 	for k, v := range overrides {
 		attrs[k] = v
 	}
@@ -134,8 +134,8 @@ func TestHandleBlockOp_childUpdateIsToldAsItsHolder(t *testing.T) {
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
 	uuid := openNewDocument(t, es, ds)
-	child := domain.NewSieveBlock("probe", "", map[string]interface{}{"status": block.BlockStatusComplete, "keep": "original"})
-	host := domain.NewSieveBlock("mock-ask", "", map[string]interface{}{"status": block.BlockStatusComplete})
+	child := domain.NewSieveBlock("probe", "", map[string]interface{}{"status": string(domain.BlockStatusComplete), "keep": "original"})
+	host := domain.NewSieveBlock("mock-ask", "", map[string]interface{}{"status": string(domain.BlockStatusComplete)})
 	host.SetElements(block.AnswerAttr, domain.Elements{child})
 	hostID, _, err := created(es, uuid, host.Kind, host.Attrs)
 	if err != nil {
@@ -510,21 +510,21 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 		attrs map[string]interface{}
 	}{
 		{kind: block.KindProse, attrs: map[string]interface{}{"content": "```go\nx := 1\n```"}},
-		{kind: "code", attrs: map[string]interface{}{"language": "mermaid", "source": "graph TD\n  A --> B", "status": block.BlockStatusComplete, "completedAt": "2026-11-26T10:00:00Z"}},
-		{kind: "diagram", attrs: map[string]interface{}{"language": "mermaid", "source": "graph TD\n  A --> B", "status": block.BlockStatusComplete, "completedAt": "2026-11-26T10:00:00Z"}},
+		{kind: "code", attrs: map[string]interface{}{"language": "mermaid", "source": "graph TD\n  A --> B", "status": string(domain.BlockStatusComplete), "completedAt": "2026-11-26T10:00:00Z"}},
+		{kind: "diagram", attrs: map[string]interface{}{"language": "mermaid", "source": "graph TD\n  A --> B", "status": string(domain.BlockStatusComplete), "completedAt": "2026-11-26T10:00:00Z"}},
 		{kind: "reference", attrs: map[string]interface{}{
-			"uri": "sieve://0198c1a0-0001-7000-8000-000000000001", "status": block.BlockStatusComplete, "completedAt": "2026-11-26T10:00:00Z",
+			"uri": "sieve://0198c1a0-0001-7000-8000-000000000001", "status": string(domain.BlockStatusComplete), "completedAt": "2026-11-26T10:00:00Z",
 			"cache": map[string]interface{}{"title": "Auth design", "mime": "sieve/note", "cachedAt": "2026-11-26T10:00:00Z"},
 		}},
 		{kind: "ai-block", attrs: map[string]interface{}{
-			"status": block.BlockStatusComplete, "completedAt": "2026-11-26T10:00:00Z",
+			"status": string(domain.BlockStatusComplete), "completedAt": "2026-11-26T10:00:00Z",
 			block.QuestionAttr: []interface{}{map[string]interface{}{"kind": block.KindProse, "attrs": map[string]interface{}{"content": "What is it?"}}},
 			block.AnswerAttr:   []interface{}{map[string]interface{}{"kind": block.KindProse, "attrs": map[string]interface{}{"content": "It is **this**."}}},
 		}},
-		{kind: "log", attrs: map[string]interface{}{"source": "2026-11-26T10:00:02Z ERROR pool exhausted", "parsedAssetRef": "sieve://0198c1a0-0001-7000-8000-0000000000aa/log-parsed", "logFormatName": "ISO", "status": block.BlockStatusComplete, "completedAt": "2026-11-26T10:00:00Z"}},
-		{kind: "smart-card", attrs: map[string]interface{}{"href": "https://go.dev/doc/effective_go", "title": "Effective Go", "siteName": "go.dev", "status": block.BlockStatusComplete, "completedAt": "2026-11-26T10:00:00Z"}},
-		{kind: "web-clip", attrs: map[string]interface{}{"source": "https://go.dev/blog/go1.22", "mode": "summarise", "title": "Go 1.22 is released", "content": "## Go 1.22\n\nLoop variables are per-iteration.", "status": block.BlockStatusComplete, "completedAt": "2026-11-26T10:00:00Z"}},
-		{kind: "smart-image", attrs: map[string]interface{}{"src": "sieve://0198c1a0-0001-7000-8000-0000000000aa/chart.png", "width": "4", "height": "3", "summary": "A bar chart of pool use.", "alt": "bar chart", "status": block.BlockStatusComplete}},
+		{kind: "log", attrs: map[string]interface{}{"source": "2026-11-26T10:00:02Z ERROR pool exhausted", "parsedAssetRef": "sieve://0198c1a0-0001-7000-8000-0000000000aa/log-parsed", "logFormatName": "ISO", "status": string(domain.BlockStatusComplete), "completedAt": "2026-11-26T10:00:00Z"}},
+		{kind: "smart-card", attrs: map[string]interface{}{"href": "https://go.dev/doc/effective_go", "title": "Effective Go", "siteName": "go.dev", "status": string(domain.BlockStatusComplete), "completedAt": "2026-11-26T10:00:00Z"}},
+		{kind: "web-clip", attrs: map[string]interface{}{"source": "https://go.dev/blog/go1.22", "mode": "summarise", "title": "Go 1.22 is released", "content": "## Go 1.22\n\nLoop variables are per-iteration.", "status": string(domain.BlockStatusComplete), "completedAt": "2026-11-26T10:00:00Z"}},
+		{kind: "smart-image", attrs: map[string]interface{}{"src": "sieve://0198c1a0-0001-7000-8000-0000000000aa/chart.png", "width": "4", "height": "3", "summary": "A bar chart of pool use.", "alt": "bar chart", "status": string(domain.BlockStatusComplete)}},
 	}
 	type row struct {
 		name    string

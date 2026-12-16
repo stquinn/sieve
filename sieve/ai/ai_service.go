@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -55,6 +56,9 @@ type AIService struct {
 	storePath string
 	runner    CLIRunner   // exec seam; stubbable in tests
 	mcp       MCPEndpoint // internal Sieve MCP endpoint; nil until wired
+	// stop is done once the AIRun this service is the Service of has ended; nil
+	// for a service of no run.
+	stop context.Context
 }
 
 func NewAIService(state services.StateService, prompts *PromptService, documents *services.DocumentService, nodes domain.NodeResolver, storePath string) *AIService {
@@ -138,8 +142,12 @@ func (s *AIService) withScratch(p domain.ContainmentProfile, scratchDir string) 
 // is issued for the run alone and ended once the CLI has exited, however it
 // exited, and the response log is told when the final message was discarded
 // for a written answer. The Answer says whether the model wrote ex's answer
-// through the MCP.
+// through the MCP. Made through an AIRun that has ended, it is refused, and one
+// under way when its run ends has its token ended at once and returns errStopped.
 func (s *AIService) run(settings domain.Settings, name string, data TaskData, cwd string, ex domain.Exchange) (Answer, error) {
+	if s.stopped() {
+		return Answer{}, errStopped
+	}
 	task, err := s.prompts.Task(name)
 	if err != nil {
 		return Answer{}, err
@@ -147,7 +155,11 @@ func (s *AIService) run(settings domain.Settings, name string, data TaskData, cw
 	binary, dialect := settings.ResolveCLI()
 	profile, token, scratchDir := s.profileFor(ex, task.Writes())
 	held := s.runOf(token)
+	if s.stop != nil {
+		defer context.AfterFunc(s.stop, func() { held.end() })()
+	}
 	run := Run{
+		stop:       s.stop,
 		Task:       task,
 		CLI:        CLI{Binary: binary, Dialect: dialect, Model: settings.Model, TimeoutSecs: s.timeoutFor(settings, name)},
 		Profile:    profile,
@@ -157,10 +169,18 @@ func (s *AIService) run(settings domain.Settings, name string, data TaskData, cw
 	run.Prompt = s.prompts.Prompt(task, data, ex.Container, scratchDir, run.carriesSieveTools())
 	text, err := s.runner.Run(run, held.responseNote)
 	written := held.end()
+	if s.stopped() {
+		return Answer{}, errStopped
+	}
 	if err != nil {
 		return Answer{}, err
 	}
 	return Answer{Text: text, Written: written > 0}, nil
+}
+
+// stopped reports whether the AIRun this service is the Service of has ended.
+func (s *AIService) stopped() bool {
+	return s.stop != nil && s.stop.Err() != nil
 }
 
 // mcpRun is a run's hold on its MCP token. It ends once: when the response log

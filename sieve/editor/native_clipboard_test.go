@@ -47,7 +47,7 @@ func (p *fakeImageKind) Kind() string          { return p.FencedDeserializer.Kin
 func (p *fakeImageKind) Mode() block.BlockMode { return block.BlockModeBlock }
 
 func (p *fakeImageKind) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
-	attrs := map[string]interface{}{"id": id, "status": block.BlockStatusComplete}
+	attrs := map[string]interface{}{"id": id, "status": string(domain.BlockStatusComplete)}
 	for k, v := range overrides {
 		attrs[k] = v
 	}
@@ -362,7 +362,7 @@ func TestDraftPaste(t *testing.T) {
 				if want := "sieve://" + container + "/" + tc.wantKey[i]; b.Attrs["src"] != want {
 					t.Errorf("src = %v, want the absolute %q", b.Attrs["src"], want)
 				}
-				if b.Attrs["status"] != block.BlockStatusComplete {
+				if b.Attrs["status"] != string(domain.BlockStatusComplete) {
 					t.Errorf("status = %v, want COMPLETE: no job runs on a draft", b.Attrs["status"])
 				}
 				if b.Attrs["width"] != "1" || b.Attrs["height"] != "1" {

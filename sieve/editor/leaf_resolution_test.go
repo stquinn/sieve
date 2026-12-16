@@ -347,7 +347,7 @@ func TestNotesSource_ResolvesAChildByItsOwnID(t *testing.T) {
 	withCodeProcessor(t, reg)
 	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 	src, ds := newTestNotesSource(t, reg)
-	host := domain.NewSieveBlock(block.KindAIBlock, testLowerBlockUUID, map[string]interface{}{"status": block.BlockStatusComplete})
+	host := domain.NewSieveBlock(block.KindAIBlock, testLowerBlockUUID, map[string]interface{}{"status": string(domain.BlockStatusComplete)})
 	host.SetElements(block.AnswerAttr, domain.Elements{
 		domain.NewSieveBlock(block.KindProse, testOtherBlockUUID, map[string]interface{}{"content": "Back off exponentially."}),
 	})

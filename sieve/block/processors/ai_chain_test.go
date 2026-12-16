@@ -438,11 +438,11 @@ func chatFixture(n int, unanswered ...int) block.ChatView {
 	view := block.NewChatView(chatUUID, nil, reg)
 	for i := 1; i <= n; i++ {
 		ex := chainAskIn(chatUUID, chatTurnID(i), fmt.Sprintf("Question %d?", i))
-		ex.Attrs["status"] = block.BlockStatusComplete
+		ex.Attrs["status"] = string(domain.BlockStatusComplete)
 		ex.SetElements(block.AnswerAttr, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": fmt.Sprintf("Answer %d.", i)})})
 		for _, u := range unanswered {
 			if u == i {
-				ex.Attrs["status"] = block.BlockStatusError
+				ex.Attrs["status"] = string(domain.BlockStatusError)
 				delete(ex.Attrs, block.AnswerAttr)
 			}
 		}
@@ -455,7 +455,7 @@ func chatFixture(n int, unanswered ...int) block.ChatView {
 // as a chat's TryDispatch leaves it: FOLDED, no answer, pointing at into.
 func foldInto(view block.ChatView, folded, into int) block.ChatView {
 	ex := view.Exchanges[folded-1]
-	ex.Attrs["status"] = block.BlockStatusFolded
+	ex.Attrs["status"] = string(domain.BlockStatusFolded)
 	ex.Attrs[block.AnsweredByAttr] = leafAddress(chatUUID, chatTurnID(into))
 	delete(ex.Attrs, block.AnswerAttr)
 	return view
@@ -595,7 +595,7 @@ func TestDescribeJob_TheViewDecidesTheTask(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			blk := tc.exchange.Clone()
 			job := p.DescribeJob(block.JobContext{UUID: tc.view.Container(), Doc: tc.view, Block: &blk})
-			if _, err := job.Work(); err != nil {
+			if _, err := job.Job.Run(); err != nil {
 				t.Fatalf("Work: %v", err)
 			}
 			run := runner.lastRun()

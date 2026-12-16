@@ -10,7 +10,7 @@ import (
 // chatExchange is an ai-block asking question, answered with answer when it is
 // not "".
 func chatExchange(question, answer string) domain.SieveBlock {
-	b := domain.NewSieveBlock(KindAIBlock, "", map[string]interface{}{"status": BlockStatusComplete, "type": "ASK"})
+	b := domain.NewSieveBlock(KindAIBlock, "", map[string]interface{}{"status": string(domain.BlockStatusComplete), "type": "ASK"})
 	b.SetElements(QuestionAttr, domain.Elements{domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": question})})
 	if answer != "" {
 		b.SetElements(AnswerAttr, domain.Elements{domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": answer})})

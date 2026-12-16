@@ -66,11 +66,14 @@ func TestChatShowcase_HoldsTheFourExchangesInCanonicalForm(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	want := []struct{ status, question, answer string }{
-		{block.BlockStatusComplete, "prose", "prose"},
-		{block.BlockStatusComplete, "prose,code,reference", "prose,code,reference"},
+	want := []struct {
+		status           domain.BlockStatus
+		question, answer string
+	}{
+		{domain.BlockStatusComplete, "prose", "prose"},
+		{domain.BlockStatusComplete, "prose,code,reference", "prose,code,reference"},
 		{"ERROR", "prose", ""},
-		{block.BlockStatusPending, "prose", ""},
+		{domain.BlockStatusPending, "prose", ""},
 	}
 	if len(exchanges) != len(want) {
 		t.Fatalf("the chat holds %d exchanges, want %d", len(exchanges), len(want))
@@ -89,7 +92,7 @@ func TestChatShowcase_HoldsTheFourExchangesInCanonicalForm(t *testing.T) {
 		if x.StringAttr("createdAt") == "" {
 			t.Errorf("exchange %d carries no time it was asked", i)
 		}
-		if answered := x.StringAttr("completedAt") != ""; answered != (w.status == block.BlockStatusComplete) {
+		if answered := x.StringAttr("completedAt") != ""; answered != (w.status == domain.BlockStatusComplete) {
 			t.Errorf("exchange %d is %s and carries a completion time: %v", i, x.Status(), answered)
 		}
 	}

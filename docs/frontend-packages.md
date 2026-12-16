@@ -406,6 +406,9 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   (`RetryControl.button`); `StopControl.offered(attrs)` is the one rule for when a job can be
   stopped (`DISPATCHED`, not stale). The ai-block draws it in its footer; a chat's answer draws its
   own Stop beside the pending slot by the same rule.
+- A block's status is read and written as the generated `BlockStatus` constants
+  (`generated/bindings/sieve/sieve/domain/models.js`), never a spelled word; staleness
+  (`job-status.js`) looks the block's `jobId` up in the jobs snapshot.
 - `QuestionListView`: lens-agnostic drawing of a question's body slot — every element a whole
   block, read-only. A host hands it `QuestionList.drawn(question, container)`: the body slot and
   every reference that declares `displayAs` (a quote), in authored order. It draws an answer's

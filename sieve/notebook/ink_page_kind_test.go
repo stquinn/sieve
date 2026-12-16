@@ -58,20 +58,21 @@ func TestInkPageKind_StatusDueAndMarkDue(t *testing.T) {
 	transcribed := map[string]interface{}{AttrTranscriptKey: "k"}
 	for _, tc := range []struct {
 		name   string
-		status string
+		status domain.BlockStatus
 		attrs  map[string]interface{}
-		read   string
+		read   domain.BlockStatus
 		due    bool
-		marked string
+		marked domain.BlockStatus
 	}{
-		{"never transcribed", "", nil, block.BlockStatusComplete, true, ""},
-		{"transcribed", block.BlockStatusComplete, transcribed, block.BlockStatusComplete, false, block.BlockStatusPending},
-		{"waiting again", block.BlockStatusPending, transcribed, block.BlockStatusPending, true, block.BlockStatusPending},
-		{"waiting, never transcribed", block.BlockStatusPending, nil, block.BlockStatusPending, true, block.BlockStatusPending},
-		{"being transcribed", block.BlockStatusDispatched, transcribed, block.BlockStatusDispatched, false, block.BlockStatusDispatched},
-		{"failed, transcribed before", block.BlockStatusError, transcribed, block.BlockStatusError, false, block.BlockStatusPending},
-		{"failed, never transcribed", block.BlockStatusError, nil, block.BlockStatusError, false, ""},
-		{"timed out", block.BlockStatusTimeout, transcribed, block.BlockStatusTimeout, false, block.BlockStatusPending},
+		{"never transcribed", "", nil, domain.BlockStatusComplete, true, ""},
+		{"transcribed", domain.BlockStatusComplete, transcribed, domain.BlockStatusComplete, false, domain.BlockStatusPending},
+		{"waiting again", domain.BlockStatusPending, transcribed, domain.BlockStatusPending, true, domain.BlockStatusPending},
+		{"waiting, never transcribed", domain.BlockStatusPending, nil, domain.BlockStatusPending, true, domain.BlockStatusPending},
+		{"being transcribed", domain.BlockStatusDispatched, transcribed, domain.BlockStatusDispatched, false, domain.BlockStatusDispatched},
+		{"failed, transcribed before", domain.BlockStatusError, transcribed, domain.BlockStatusError, false, domain.BlockStatusPending},
+		{"failed, never transcribed", domain.BlockStatusError, nil, domain.BlockStatusError, false, ""},
+		{"timed out", domain.BlockStatusTimeout, transcribed, domain.BlockStatusTimeout, false, domain.BlockStatusPending},
+		{"stopped", domain.BlockStatusStopped, transcribed, domain.BlockStatusStopped, false, domain.BlockStatusPending},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			kind := newTestPageKind()
@@ -80,7 +81,7 @@ func TestInkPageKind_StatusDueAndMarkDue(t *testing.T) {
 				pg.Attrs[k] = v
 			}
 			if tc.status != "" {
-				pg.Attrs["status"] = tc.status
+				pg.Attrs["status"] = string(tc.status)
 			}
 			if got := kind.Status(&pg); got != tc.read {
 				t.Errorf("Status = %q, want %q", got, tc.read)
@@ -89,10 +90,10 @@ func TestInkPageKind_StatusDueAndMarkDue(t *testing.T) {
 				t.Errorf("Due = %t, want %t", got, tc.due)
 			}
 			kind.MarkDue(&pg)
-			if got := pg.StringAttr("status"); got != tc.marked {
+			if got := pg.Status(); got != tc.marked {
 				t.Errorf("marked due: status %q, want %q", got, tc.marked)
 			}
-			waiting := tc.read == block.BlockStatusPending || tc.read == block.BlockStatusDispatched
+			waiting := tc.read.Running()
 			if _, kept := pg.Attrs["error"]; kept != waiting {
 				t.Errorf("marked due: error kept %t", kept)
 			}
@@ -123,7 +124,7 @@ func TestInkPageKind_ACopyHasNoJobWhereItIsHeld(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			kind := newTestPageKind()
-			pg := domain.SieveBlock{ID: page(1).String(), Kind: KindInkPage, Attrs: map[string]interface{}{"status": block.BlockStatusPending}}
+			pg := domain.SieveBlock{ID: page(1).String(), Kind: KindInkPage, Attrs: map[string]interface{}{"status": string(domain.BlockStatusPending)}}
 			if tc.origin != "" {
 				pg.Attrs[AttrPageOrigin] = tc.origin
 			}
@@ -142,7 +143,7 @@ func TestInkPageKind_ACopyHasNoJobWhereItIsHeld(t *testing.T) {
 func TestInkPageKind_APageIsPastedAsItself(t *testing.T) {
 	kind := newTestPageKind()
 	attrs := map[string]interface{}{
-		"id": page(1).String(), "name": "Plans", "status": block.BlockStatusPending, "error": "",
+		"id": page(1).String(), "name": "Plans", "status": string(domain.BlockStatusPending), "error": "",
 		AttrPageOrigin:    "sieve://0198c1a0-0001-7000-8000-0000000000a1/" + page(1).String(),
 		AttrPageStrokes:   "sieve://0198c1a0-0001-7000-8000-0000000000a1/strokes-" + page(1).String() + ".jsonl",
 		AttrPageImage:     "sieve://0198c1a0-0001-7000-8000-0000000000a1/page-1.png",
@@ -217,14 +218,14 @@ func TestInkPageKind_BuildContext(t *testing.T) {
 		{"named", map[string]interface{}{"name": " Plans ", AttrPageImage: image, AttrTranscript: transcript(), AttrTranscriptKey: "k"}, notebook,
 			"name: Plans\n" + inNotebook + read},
 		{"written on since its transcript", map[string]interface{}{AttrPageImage: image, AttrTranscript: transcript(), AttrTranscriptKey: "k",
-			"status": block.BlockStatusPending}, notebook,
+			"status": string(domain.BlockStatusPending)}, notebook,
 			inNotebook + "\nIts transcript is out of date: the page as written is the image in its assets." + read},
 		{"only an image", map[string]interface{}{AttrPageImage: image}, other,
 			elsewhere + "\nNot transcribed yet: the page as written is the image in its assets."},
 		{"only a transcript", map[string]interface{}{AttrTranscript: transcript()}, other,
 			strings.TrimPrefix(read, "\n\n")},
 		{"written on since its transcript, with no image", map[string]interface{}{AttrTranscript: transcript(), AttrTranscriptKey: "k",
-			"status": block.BlockStatusPending}, other,
+			"status": string(domain.BlockStatusPending)}, other,
 			"Its transcript is out of date." + read},
 		{"nothing", map[string]interface{}{}, notebook, "Not transcribed yet."},
 		{"a copy names its origin and its notebook", map[string]interface{}{AttrPageOrigin: domain.NewLeafAddress(notebook, id).String(),
@@ -317,7 +318,7 @@ func TestInkPageKind_APageInADocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := shape(t, parsed)
-	if len(parsed) != 3 || want["name"] != "Plans" || want[AttrTranscriptKey] != "k" || want["status"] != block.BlockStatusPending ||
+	if len(parsed) != 3 || want["name"] != "Plans" || want[AttrTranscriptKey] != "k" || want["status"] != string(domain.BlockStatusPending) ||
 		len(want[AttrTranscript].([]interface{})) != 2 || !strings.HasSuffix(want[AttrPageImage].(string), "/page-1.png") ||
 		!reflect.DeepEqual(want["view"], map[string]interface{}{"mode": "ink", "window": map[string]interface{}{"fitting": false, "x0": 0.25, "y0": -1.5, "zoom": 2.0}}) {
 		t.Fatalf("parsed %d blocks, the page %v", len(parsed), want)
@@ -407,7 +408,7 @@ func TestInkPageKind_AnImageIsTurnedIntoAPage(t *testing.T) {
 				}
 				return
 			}
-			want := map[string]interface{}{AttrPageImage: tc.want, "status": block.BlockStatusPending}
+			want := map[string]interface{}{AttrPageImage: tc.want, "status": string(domain.BlockStatusPending)}
 			if !offer.Has(block.ActionTransform) || offer.Has(block.ActionPaste) || !reflect.DeepEqual(got, want) {
 				t.Errorf("offered %v, transformed to %v, want %v", offer.Actions, got, want)
 			}

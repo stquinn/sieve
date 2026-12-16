@@ -22,6 +22,7 @@ import (
 	"golang.org/x/net/html/atom"
 
 	"sieve/logger"
+	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 )
@@ -70,7 +71,7 @@ func (p *SmartImageProcessor) InitAttrs(id string, overrides map[string]interfac
 		// under them and most do not, so the choice is per-block and remembered.
 		// Default off — an auto-generated line is never shown unasked (#73).
 		"showSummary":       false,
-		"status":            block.BlockStatusComplete,
+		"status":            string(domain.BlockStatusComplete),
 		"supportsEmbedding": true,
 	}
 	for k, v := range overrides {
@@ -83,7 +84,7 @@ func (p *SmartImageProcessor) InitAttrs(id string, overrides map[string]interfac
 	// arrives with its description (a copy) is already complete.
 	if src, _ := attrs["src"].(string); src != "" {
 		if summary, _ := attrs["summary"].(string); summary == "" {
-			attrs["status"] = block.BlockStatusPending
+			attrs["status"] = string(domain.BlockStatusPending)
 		}
 		attrs["createdAt"] = time.Now().UTC().Format(time.RFC3339)
 	}
@@ -583,7 +584,7 @@ func (p *SmartImageProcessor) BuildContext(blk domain.SieveBlock, doc block.Cont
 
 // DescribeJob is AI-only, or nil when there is no src to describe. The predicate
 // mirrors InitAttrs (PENDING iff src != ""): an src-less image is born COMPLETE and
-// never dispatched. The image file is already saved; Work calls DescribeImage and
+// never dispatched. The image file is already saved; its Job, made from the AI base, calls DescribeImage and
 // Apply writes the description attrs. The error path (status ERROR/TIMEOUT) is the
 // framework's job, so Apply is success-only.
 func (p *SmartImageProcessor) DescribeJob(jctx block.JobContext) *block.ProcessorJob {
@@ -596,22 +597,22 @@ func (p *SmartImageProcessor) DescribeJob(jctx block.JobContext) *block.Processo
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    "Describing image…",
-		Work: func() (any, error) {
+		Job: ai.NewJob(p.svc.AI, jctx.JobID, func(run *ai.AIService) (any, error) {
 			logger.Info("smart-image: calling DescribeImage", "block", id, "src", src)
-			desc, err := p.svc.AI.DescribeImage(uuid, src, id)
+			desc, err := run.DescribeImage(uuid, src, id)
 			if err != nil {
 				logger.Warn("smart-image: DescribeImage failed", "block", id, "err", err)
 				return nil, err
 			}
 			logger.Info("smart-image: DescribeImage complete", "block", id, "summary_len", len(desc.Summary))
 			return desc, nil
-		},
+		}),
 		Apply: func(result any, b *domain.SieveBlock) {
 			desc := result.(domain.ImageDesc)
 			b.Attrs["summary"] = desc.Summary
 			b.Attrs["alt"] = desc.Alt
 			b.Attrs["detect"] = desc.Detect
-			b.Attrs["status"] = block.BlockStatusComplete
+			b.Attrs["status"] = string(domain.BlockStatusComplete)
 		},
 	}
 }

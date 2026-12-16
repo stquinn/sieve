@@ -32,7 +32,7 @@ func TestEditorService_ExportAs_LeavesOutAIBlocks(t *testing.T) {
 	}
 	defer es.Close(uuid)
 	if _, err := es.ApplyOp(uuid, block.BlockOp{Type: "create-block", Kind: block.KindAIBlock, BlockID: fixtureID("ai-1"),
-		Attrs: map[string]interface{}{"status": block.BlockStatusComplete,
+		Attrs: map[string]interface{}{"status": string(domain.BlockStatusComplete),
 			block.QuestionAttr: []interface{}{map[string]interface{}{"kind": block.KindProse, "attrs": map[string]interface{}{"content": "What is asked?"}}},
 			block.AnswerAttr:   []interface{}{map[string]interface{}{"kind": block.KindProse, "attrs": map[string]interface{}{"content": "What is answered."}}},
 		}}); err != nil {

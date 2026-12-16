@@ -85,7 +85,7 @@ func TestServiceProvider_TheReconcilesNeverRunAtTheSameTime(t *testing.T) {
 		var running, most atomic.Int32
 		for _, label := range []string{"page logs", "transcripts"} {
 			engine.Submit(services.JobDescriptor{Category: notebook.ReconcileJobCategory, Meta: domain.JobInfo{JobID: label, Label: label},
-				Work: func() (any, error) {
+				Job: services.NewJob("job", func() (any, error) {
 					now := running.Add(1)
 					if now > most.Load() {
 						most.Store(now)
@@ -93,7 +93,7 @@ func TestServiceProvider_TheReconcilesNeverRunAtTheSameTime(t *testing.T) {
 					<-release
 					running.Add(-1)
 					return nil, nil
-				}})
+				})})
 		}
 		synctest.Wait()
 		close(release)
@@ -435,7 +435,7 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 	}
 	answeredChat := madeChat.(*domain.Chat)
 	answeredBlock := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{
-		"status": block.BlockStatusComplete,
+		"status": string(domain.BlockStatusComplete),
 	})
 	answeredBlock.SetElements(block.QuestionAttr, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "What is Sieve?"})})
 	answeredBlock.SetElements(block.AnswerAttr, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "A local-first editor."})})
@@ -790,7 +790,7 @@ func TestServiceProvider_ASyncedPageAskedForIsTranscribed(t *testing.T) {
 	}
 	pg, _ := nb.Page(tabletPage.String())
 	transcript := notebook.NewInkPageKind(s.Registry).Children(&pg)
-	if len(transcript) != 1 || transcript[0].Content() != "Order the oak worktop" || pg.Status() != block.BlockStatusComplete ||
+	if len(transcript) != 1 || transcript[0].Content() != "Order the oak worktop" || pg.Status() != domain.BlockStatusComplete ||
 		!strings.Contains(pg.StringAttr(notebook.AttrPageImage), pg.StringAttr(notebook.AttrTranscriptKey)) {
 		t.Errorf("the page is %v", pg.Attrs)
 	}
@@ -825,7 +825,7 @@ func TestServiceProvider_APagesTranscriptIsCopiedIntoADocumentOfItsOwn(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pg, _ := nb.Page(tabletPage.String()); pg.Status() != block.BlockStatusComplete || len(transcriber.ran()) != 1 {
+	if pg, _ := nb.Page(tabletPage.String()); pg.Status() != domain.BlockStatusComplete || len(transcriber.ran()) != 1 {
 		t.Errorf("the note's transcript after New document: %q, runs %v", pg.Status(), transcriber.ran())
 	}
 

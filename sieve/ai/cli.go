@@ -49,6 +49,9 @@ type Run struct {
 	Profile    domain.ContainmentProfile
 	Cwd        string
 	LibraryDir string
+	// stop is done once the AIRun the CLI is run through has ended, which ends
+	// the CLI process; nil outside an AIRun.
+	stop context.Context
 }
 
 // ResponseNote says what became of a run's final message, when that is not
@@ -86,7 +89,11 @@ func floorCwd(cwd, libraryDir string) string {
 // files). The note directory is the cwd and needs no grant.
 func (r execCLIRunner) Run(run Run, note ResponseNote) (string, error) {
 	op, timeoutSecs := run.Task.Name, run.CLI.TimeoutSecs
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSecs)*time.Second)
+	parent := run.stop
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, time.Duration(timeoutSecs)*time.Second)
 	defer cancel()
 
 	// cwd is never unset: an AI op always operates on a note/buffer, or failing
@@ -120,6 +127,10 @@ func (r execCLIRunner) Run(run Run, note ResponseNote) (string, error) {
 	err := cmd.Run()
 	elapsedMs := time.Since(started).Milliseconds()
 
+	if parent.Err() != nil {
+		logger.Info("ai cli stopped ▸ "+op, "cli", run.CLI.Binary, "elapsed_ms", elapsedMs)
+		return "", errStopped
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		logger.Error("ai cli FAILED ▸ "+op, "cli", run.CLI.Binary, "timeout_s", timeoutSecs, "elapsed_ms", elapsedMs)
 		return "", fmt.Errorf("cli timeout after %d seconds", timeoutSecs)

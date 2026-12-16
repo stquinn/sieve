@@ -90,7 +90,7 @@ type NoteNamer struct {
 	notes     *notebookService
 	images    PageImager
 	describer NoteDescriber
-	engine    *services.JobEngine
+	engine    services.JobEngine
 	now       func() time.Time
 	// afterFunc calls f once d has passed, unless the stop it returns is called first.
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
@@ -140,7 +140,7 @@ var _ Listener = (*NoteNamer)(nil)
 // newNoteNamer is the namer of notes's Digital Notes, which draws their pages through images,
 // describes them through describer and runs its jobs on engine. It listens to notes from now on,
 // and runs while notes runs.
-func newNoteNamer(notes *notebookService, images PageImager, describer NoteDescriber, engine *services.JobEngine) *NoteNamer {
+func newNoteNamer(notes *notebookService, images PageImager, describer NoteDescriber, engine services.JobEngine) *NoteNamer {
 	n := &NoteNamer{
 		notes: notes, images: images, describer: describer, engine: engine, now: time.Now, held: map[string]*namedNote{},
 		afterFunc: func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
@@ -418,8 +418,8 @@ func (n *NoteNamer) name(uuid string) {
 func (n *NoteNamer) submit(uuid string, seq uint32, pages int) {
 	n.engine.Submit(services.JobDescriptor{
 		Category: block.CategoryAI,
-		Meta:     domain.JobInfo{JobID: "name-note:" + uuid, Label: n.label(uuid), DocID: uuid},
-		Work:     func() (any, error) { return n.describe(uuid, pages) },
+		Meta:     domain.JobInfo{Label: n.label(uuid), DocID: uuid},
+		Job:      services.NewJob("name-note:"+uuid, func() (any, error) { return n.describe(uuid, pages) }),
 		OnFinished: func(result any) {
 			d := result.(domain.NoteMetadata)
 			if err := n.notes.keepDescription(uuid, seq, d); err != nil {

@@ -54,7 +54,7 @@ func newNotebookRig(t *testing.T) notebookRig {
 func (r notebookRig) page(id string) domain.SieveBlock {
 	attrs := map[string]interface{}{"id": id, "bounds": "fixed"}
 	if id == shadowPage1 {
-		attrs["status"], attrs["error"] = BlockStatusError, "once"
+		attrs["status"], attrs["error"] = string(domain.BlockStatusError), "once"
 		attrs[fakePageTranscript] = []interface{}{
 			map[string]interface{}{"kind": fakePageText, "attrs": map[string]interface{}{"id": shadowWords, "content": "tiles"}},
 		}
@@ -106,7 +106,7 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 	}{
 		{"nothing", nil, nil, nil},
 		{"a page's status", func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-			pages[1].Attrs["status"] = BlockStatusDispatched
+			pages[1].Attrs["status"] = string(domain.BlockStatusDispatched)
 			return pages
 		}, nil, []string{"updated " + shadowPage2 + " DISPATCHED"}},
 		{"a status and error cleared", func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
@@ -137,7 +137,7 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 		}, nil, []string{"order [" + shadowPage2 + " " + shadowPage1 + "]"}},
 		{"everything at once", func(r notebookRig, facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			facts["note_title"] = "Renamed"
-			pages[1].Attrs["status"] = BlockStatusDispatched
+			pages[1].Attrs["status"] = string(domain.BlockStatusDispatched)
 			return []domain.SieveBlock{r.page(shadowPage3), pages[1]}
 		}, nil, []string{"removed " + shadowPage1, "created " + shadowPage3 + " 0",
 			"updated " + shadowPage2 + " DISPATCHED"}},
@@ -199,7 +199,7 @@ func TestShadowNotebook_HoldsItsPagesSteady(t *testing.T) {
 		t.Errorf("a bare page is held as %v", bare.Attrs)
 	}
 	transcribed, _ := shadow.SnapshotBlock(shadowPage1)
-	if transcribed.Attrs["status"] != BlockStatusError || len(transcribed.Elements(fakePageTranscript)) != 1 || bare.Attrs["status"] != BlockStatusComplete {
+	if transcribed.Attrs["status"] != string(domain.BlockStatusError) || len(transcribed.Elements(fakePageTranscript)) != 1 || bare.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("a transcribed page is held as %v", transcribed.Attrs)
 	}
 	if page, _ := nb.Page(shadowPage2); page.Attrs["name"] != nil {
@@ -233,12 +233,12 @@ func TestShadowNotebook_ATranscriptsBlockAndItsJob(t *testing.T) {
 	if !ok || snap.ID != shadowWords || snap.Content() != "tiles" {
 		t.Fatalf("SnapshotForJob = %+v, %v", snap, ok)
 	}
-	shadow.PatchBlock(domain.SieveBlock{ID: shadowPage2, Attrs: map[string]interface{}{"status": BlockStatusDispatched}})
+	shadow.PatchBlock(domain.SieveBlock{ID: shadowPage2, Attrs: map[string]interface{}{"status": string(domain.BlockStatusDispatched)}})
 	nv, ok := view.(NotebookView)
 	if !ok || nv.Name != "Ideas" || nv.Summary != "About kitchens." || view.Container() != shadowNotebookUUID {
 		t.Fatalf("view = %+v", view)
 	}
-	if page, ok := view.Block(shadowPage2); !ok || page.Attrs["status"] != BlockStatusComplete {
+	if page, ok := view.Block(shadowPage2); !ok || page.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("the view's page 2 is %v, %v: it saw a later change", page.Attrs, ok)
 	}
 	if words, ok := view.Block(shadowWords); !ok || words.Content() != "tiles" {
@@ -273,7 +273,7 @@ func TestShadowNotebook_KeepsItsJobsWritesUntilStored(t *testing.T) {
 	if err := shadow.Requeue(shadowPage2); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := shadow.TryDispatch(shadowPage2, time.Now()); !ok {
+	if _, ok := shadow.TryDispatch(shadowPage2, "job", time.Now()); !ok {
 		t.Fatal("a queued page was not claimed")
 	}
 	if err := shadow.Requeue(shadowPage2); err == nil {
@@ -292,7 +292,7 @@ func TestShadowNotebook_KeepsItsJobsWritesUntilStored(t *testing.T) {
 	if err != nil || len(changes) != 0 {
 		t.Errorf("adopting the notebook as stored told %v, %v", changes, err)
 	}
-	if page, _ := shadow.SnapshotBlock(shadowPage2); page.Status() != BlockStatusDispatched {
+	if page, _ := shadow.SnapshotBlock(shadowPage2); page.Status() != domain.BlockStatusDispatched {
 		t.Errorf("a claim was undone by an adoption: %v", page.Attrs)
 	}
 
@@ -310,7 +310,7 @@ func TestShadowNotebook_KeepsItsJobsWritesUntilStored(t *testing.T) {
 	if words := page1.Elements(fakePageTranscript); len(words) != 1 || words[0].Content() != "grout" || page1.Attrs["error"] != nil {
 		t.Errorf("page 1 stored as %v", page1.Attrs)
 	}
-	if page2.Status() != BlockStatusDispatched || page2.StringAttr("createdAt") == "" || page2.Attrs["error"] != "" {
+	if page2.Status() != domain.BlockStatusDispatched || page2.StringAttr("createdAt") == "" || page2.Attrs["error"] != "" {
 		t.Errorf("page 2 stored as %v", page2.Attrs)
 	}
 	if page3.Status() != "" {
@@ -325,7 +325,7 @@ func TestShadowNotebook_KeepsItsJobsWritesUntilStored(t *testing.T) {
 	reset := rig.notebook(nil)
 	edit, _ = shadow.Unstored()
 	edit(reset)
-	if page, _ := reset.Page(shadowPage2); page.Status() != BlockStatusPending {
+	if page, _ := reset.Page(shadowPage2); page.Status() != domain.BlockStatusPending {
 		t.Errorf("a stuck page's reset stored as %v", page.Attrs)
 	}
 }
@@ -383,16 +383,16 @@ func TestShadowNotebook_UpdateJobsResetsOnlyItsStuckPages(t *testing.T) {
 	rig := newNotebookRig(t)
 	const drawn = "0197b1f4-5555-7000-8000-00000000eeee"
 	shadow := NewShadowNotebook(rig.notebook(func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-		pages[0].Attrs["status"] = BlockStatusPending
+		pages[0].Attrs["status"] = string(domain.BlockStatusPending)
 		pages[0].Attrs[fakePageTranscript] = []interface{}{map[string]interface{}{"kind": fakeDatedKind,
-			"attrs": map[string]interface{}{"id": drawn, "status": BlockStatusComplete, fakeDatedAttr: "then"}}}
-		pages[1].Attrs["status"] = BlockStatusDispatched
+			"attrs": map[string]interface{}{"id": drawn, "status": string(domain.BlockStatusComplete), fakeDatedAttr: "then"}}}
+		pages[1].Attrs["status"] = string(domain.BlockStatusDispatched)
 		return pages
 	}), rig.registry)
 	if due := shadow.UpdateJobs(0, nil); !slices.Equal(due, []string{shadowPage2}) {
 		t.Errorf("due = %v, want only the stuck page", due)
 	}
-	if el, _ := shadow.SnapshotBlock(drawn); el.Status() != BlockStatusComplete {
+	if el, _ := shadow.SnapshotBlock(drawn); el.Status() != domain.BlockStatusComplete {
 		t.Errorf("an out-of-date element of a page was armed: %v", el.Attrs)
 	}
 }

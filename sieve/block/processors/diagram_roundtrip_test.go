@@ -39,7 +39,7 @@ func serializeDiagram(t *testing.T, source string) string {
 			"id":          "019ff758-7aaf-79b1-a2e3-4221af4bb71a",
 			"diagramType": "mermaid",
 			"mode":        "edit",
-			"status":      block.BlockStatusComplete,
+			"status":      string(domain.BlockStatusComplete),
 			"source":      source,
 			"title":       diagramTitle,
 		},

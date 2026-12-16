@@ -136,7 +136,7 @@ func (k InkPageKind) DescribeJob(ctx block.JobContext) *block.ProcessorJob {
 	if k.transcripts == nil {
 		return nil
 	}
-	return k.transcripts.job(ctx.UUID, *ctx.Block)
+	return k.transcripts.job(ctx.JobID, ctx.UUID, *ctx.Block)
 }
 
 // InitAttrs is overrides with id pinned.
@@ -155,7 +155,7 @@ func (k InkPageKind) InitAttrs(id string, overrides map[string]interface{}) map[
 func (k InkPageKind) SteadyAttrs() map[string]interface{} {
 	return map[string]interface{}{
 		"name": "", AttrPageOrigin: "", AttrPageStrokes: "", AttrPageImage: "", AttrPageDrawing: "",
-		AttrTranscript: []interface{}{}, AttrTranscriptKey: "", "status": block.BlockStatusComplete, "error": "",
+		AttrTranscript: []interface{}{}, AttrTranscriptKey: "", "status": string(domain.BlockStatusComplete), "error": "",
 	}
 }
 
@@ -249,7 +249,7 @@ func (k InkPageKind) Transform(entries []block.ContentEntry, uuid string, _ stri
 		if err != nil || addr.Container == "" {
 			continue
 		}
-		return map[string]interface{}{AttrPageImage: addr.String(), "status": block.BlockStatusPending}
+		return map[string]interface{}{AttrPageImage: addr.String(), "status": string(domain.BlockStatusPending)}
 	}
 	return nil
 }
@@ -322,7 +322,7 @@ func (k InkPageKind) TranscriptState(page *domain.SieveBlock) string {
 	held := k.Transcribed(page) || len(k.Children(page)) > 0
 	state := ""
 	switch {
-	case held && k.Status(page) == block.BlockStatusPending:
+	case held && k.Status(page) == domain.BlockStatusPending:
 		state = "Its transcript is out of date"
 	case !held:
 		state = "Not transcribed yet"
@@ -342,19 +342,19 @@ func (k InkPageKind) Transcribed(page *domain.SieveBlock) bool {
 }
 
 // Status is the status of page's job; COMPLETE for a page with none.
-func (k InkPageKind) Status(page *domain.SieveBlock) string {
+func (k InkPageKind) Status(page *domain.SieveBlock) domain.BlockStatus {
 	if status := page.Status(); status != "" {
 		return status
 	}
-	return block.BlockStatusComplete
+	return domain.BlockStatusComplete
 }
 
 // Due reports whether page waits to be transcribed: PENDING, or never transcribed and with no job.
 func (k InkPageKind) Due(page *domain.SieveBlock) bool {
 	switch k.Status(page) {
-	case block.BlockStatusPending:
+	case domain.BlockStatusPending:
 		return true
-	case block.BlockStatusComplete:
+	case domain.BlockStatusComplete:
 		return !k.Transcribed(page)
 	}
 	return false
@@ -364,9 +364,7 @@ func (k InkPageKind) Due(page *domain.SieveBlock) bool {
 // it has a transcript, which it keeps, and otherwise with no job; with no error either way. A page
 // waiting or being transcribed is left as it is.
 func (k InkPageKind) MarkDue(page *domain.SieveBlock) {
-	switch k.Status(page) {
-	case block.BlockStatusComplete, block.BlockStatusError, block.BlockStatusTimeout:
-	default:
+	if !k.Status(page).Settled() {
 		return
 	}
 	delete(page.Attrs, "error")
@@ -374,5 +372,5 @@ func (k InkPageKind) MarkDue(page *domain.SieveBlock) {
 		delete(page.Attrs, "status")
 		return
 	}
-	page.Attrs["status"] = block.BlockStatusPending
+	page.Attrs["status"] = string(domain.BlockStatusPending)
 }

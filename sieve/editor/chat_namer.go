@@ -62,7 +62,7 @@ type ChatNamer struct {
 	chats     *services.ChatService
 	registry  *block.Registry // the processors of the library, through which an exchange is read
 	describer ChatDescriber
-	engine    *services.JobEngine
+	engine    services.JobEngine
 	jobs      *services.JobTracker // nil is no job of any chat running
 	settings  ChatSettings
 	now       func() time.Time
@@ -90,7 +90,7 @@ var (
 // runs its jobs on engine, reads whether a chat has a job running from jobs, reads the settle
 // time from settings, and hears each ChatAnswered and each write of a chat on events (nil hears
 // none). ChatService tells each name it keeps. It names nothing until Start.
-func NewChatNamer(chats *services.ChatService, registry *block.Registry, describer ChatDescriber, engine *services.JobEngine, jobs *services.JobTracker, settings ChatSettings, events domain.EventBus) *ChatNamer {
+func NewChatNamer(chats *services.ChatService, registry *block.Registry, describer ChatDescriber, engine services.JobEngine, jobs *services.JobTracker, settings ChatSettings, events domain.EventBus) *ChatNamer {
 	n := &ChatNamer{
 		chats: chats, registry: registry, describer: describer, engine: engine, jobs: jobs, settings: settings,
 		now: time.Now, naming: map[string]bool{}, failed: map[string]int{},
@@ -268,8 +268,8 @@ func (n *ChatNamer) submit(uuid, name string) {
 	}
 	n.engine.Submit(services.JobDescriptor{
 		Category: block.CategoryAI,
-		Meta:     domain.JobInfo{JobID: chatNamingJob + uuid, Label: "Naming " + name, DocID: uuid},
-		Work: func() (any, error) {
+		Meta:     domain.JobInfo{Label: "Naming " + name, DocID: uuid},
+		Job: services.NewJob(chatNamingJob+uuid, func() (any, error) {
 			chat, err := n.chats.Load(uuid)
 			if err != nil {
 				return nil, err
@@ -280,7 +280,7 @@ func (n *ChatNamer) submit(uuid, name string) {
 				return nil, failedDescription{answered: len(turns), err: err}
 			}
 			return described{d: d, answered: len(turns)}, nil
-		},
+		}),
 		OnFinished: func(result any) {
 			r := result.(described)
 			if _, err := n.chats.Describe(uuid, r.d, r.answered); err != nil {

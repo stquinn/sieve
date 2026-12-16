@@ -39,12 +39,12 @@ func TestAIBlock_DocTarget_ExcludesPriorAnswerButThreadKeepsIt(t *testing.T) {
 		domain.NewSieveBlock(block.KindProse, proseID, map[string]interface{}{"content": proseText}),
 		// Completed prior ask, asked about the whole doc.
 		domain.NewSieveBlock("ai-block", priorID, map[string]interface{}{
-			"id": priorID, "ref": "doc", "type": "ASK", "status": block.BlockStatusComplete,
+			"id": priorID, "ref": "doc", "type": "ASK", "status": string(domain.BlockStatusComplete),
 			"question": "what colour is the sky?", "response": priorAnswer,
 		}),
 		// The follow-up (ACTION) block: threads off the prior ask.
 		domain.NewSieveBlock("ai-block", followID, map[string]interface{}{
-			"id": followID, "ref": priorID, "type": "ASK", "status": block.BlockStatusPending,
+			"id": followID, "ref": priorID, "type": "ASK", "status": string(domain.BlockStatusPending),
 			"question": "expand on that",
 		}),
 	}

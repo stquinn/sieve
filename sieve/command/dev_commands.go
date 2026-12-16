@@ -53,7 +53,7 @@ func (c *UUIDCommand) Build(text string, ctx Context) (Job, error) {
 
 			return Block{Kind: "command-result", Attrs: map[string]interface{}{
 				"cmd":         "uuid",
-				"status":      "COMPLETE",
+				"status":      string(domain.BlockStatusComplete),
 				"title":       "🔑 UUID v4",
 				"response":    resp,
 				"primary":     uuid,
@@ -115,7 +115,7 @@ func (c *HashCommand) Build(text string, ctx Context) (Job, error) {
 
 			return Block{Kind: "command-result", Attrs: map[string]interface{}{
 				"cmd":         "hash",
-				"status":      "COMPLETE",
+				"status":      string(domain.BlockStatusComplete),
 				"title":       "🔐 SHA-256 Hash",
 				"response":    resp,
 				"primary":     hexHash,
@@ -205,7 +205,7 @@ func (c *Base64Command) Build(text string, ctx Context) (Job, error) {
 
 			return Block{Kind: "command-result", Attrs: map[string]interface{}{
 				"cmd":         "base64",
-				"status":      "COMPLETE",
+				"status":      string(domain.BlockStatusComplete),
 				"title":       title,
 				"response":    resp,
 				"primary":     primary,
@@ -256,7 +256,7 @@ func (c *EnvCommand) Build(text string, ctx Context) (Job, error) {
 			// falls back to the rendered markdown table.
 			return Block{Kind: "command-result", Attrs: map[string]interface{}{
 				"cmd":         "env",
-				"status":      "COMPLETE",
+				"status":      string(domain.BlockStatusComplete),
 				"title":       "🖥️ Runtime Environment",
 				"response":    resp,
 				"createdAt":   createdAt,
@@ -339,7 +339,7 @@ func (c *JWTCommand) Build(text string, ctx Context) (Job, error) {
 
 			return Block{Kind: "command-result", Attrs: map[string]interface{}{
 				"cmd":         "jwt",
-				"status":      "COMPLETE",
+				"status":      string(domain.BlockStatusComplete),
 				"title":       "🔑 JWT Decoded",
 				"response":    resp,
 				"primary":     payloadJSON,

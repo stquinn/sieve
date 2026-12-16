@@ -7,6 +7,7 @@ export {
     AssetRoute,
     Attachment,
     BlockMarks,
+    BlockStatus,
     Candidate,
     ContainerChange,
     ContainerKind,

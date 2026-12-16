@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -299,7 +300,7 @@ func clonedPages(pages []domain.SieveBlock) []domain.SieveBlock {
 
 // newTestEngine is a job engine reporting to tracker, its pools sized as NewJobEngine sizes them,
 // stopped when the test ends.
-func newTestEngine(t *testing.T, sizes map[string]int, defaultN int, tracker *services.JobTracker) *services.JobEngine {
+func newTestEngine(t *testing.T, sizes map[string]int, defaultN int, tracker *services.JobTracker) services.JobEngine {
 	t.Helper()
 	engine := services.NewJobEngine(sizes, defaultN, tracker)
 	t.Cleanup(engine.Stop)
@@ -326,7 +327,7 @@ func newTestChats(t *testing.T, reg *block.Registry) (*services.ChatService, *fa
 // answeredExchange is a completed ai-block whose question and answer are each one
 // prose element.
 func answeredExchange(question, answer string) domain.SieveBlock {
-	b := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{"status": block.BlockStatusComplete})
+	b := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{"status": string(domain.BlockStatusComplete)})
 	b.SetElements(block.QuestionAttr, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": question})})
 	b.SetElements(block.AnswerAttr, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": answer})})
 	return b
@@ -615,14 +616,53 @@ type heldJobs struct {
 	runs  map[string]int
 }
 
-// heldJobKinds are the kinds of container whose blocks have jobs, each built as a heldJobs.
+// stoppableJob is a job whose work is work and which can be stopped: a stop ends its Run at once,
+// its work left to return in its own time and what it returns dropped.
+type stoppableJob struct {
+	services.JobBase
+	work    func() (any, error)
+	stopped chan struct{}
+	once    sync.Once
+}
+
+func newStoppableJob(id string, work func() (any, error)) *stoppableJob {
+	return &stoppableJob{JobBase: services.JobBase{JobID: id}, work: work, stopped: make(chan struct{})}
+}
+
+func (j *stoppableJob) Run() (any, error) {
+	type outcome struct {
+		result any
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		result, err := j.work()
+		done <- outcome{result, err}
+	}()
+	select {
+	case o := <-done:
+		return o.result, o.err
+	case <-j.stopped:
+		return nil, errors.New("stopped")
+	}
+}
+
+func (j *stoppableJob) Stop() error {
+	j.once.Do(func() { close(j.stopped) })
+	return nil
+}
+
+// heldJobKinds are the kinds of container whose blocks have jobs, each built as a heldJobs. In a
+// kind that runs each job alone both blocks' jobs may be run again, each by itself; a chat runs again
+// only its last exchange, ids[0], and never queues a second run behind it.
 var heldJobKinds = []struct {
-	name  string
-	build func(t *testing.T) *heldJobs
+	name        string
+	build       func(t *testing.T) *heldJobs
+	runsEachJob bool
 }{
-	{"a document", heldDocumentJobs},
-	{"a chat", heldChatJobs},
-	{"a notebook", heldNotebookJobs},
+	{"a document", heldDocumentJobs, true},
+	{"a chat", heldChatJobs, false},
+	{"a notebook", heldNotebookJobs, true},
 }
 
 // newHeldJobs is an editor wired as the composition root wires it over a gatedSaves store, and the
@@ -721,7 +761,7 @@ func (hj *heldJobs) stored(t *testing.T, id string) domain.SieveBlock {
 }
 
 // heldDocumentJobs is a document of two blocks of a kind whose job writes result: landed, each
-// failed and waiting to be run again.
+// failed and waiting to be run again; their jobs can be stopped.
 func heldDocumentJobs(t *testing.T) *heldJobs {
 	t.Helper()
 	hj, ds, _, _ := newHeldJobs(t)
@@ -731,9 +771,9 @@ func heldDocumentJobs(t *testing.T) *heldJobs {
 			id := jctx.Block.ID
 			return &block.ProcessorJob{
 				Label: "Waiting…",
-				Work:  func() (any, error) { hj.wait(id); return nil, nil },
+				Job:   newStoppableJob(jctx.JobID, func() (any, error) { hj.wait(id); return nil, nil }),
 				Apply: func(_ any, b *domain.SieveBlock) {
-					b.Attrs["status"], b.Attrs["result"] = block.BlockStatusComplete, "landed"
+					b.Attrs["status"], b.Attrs["result"] = string(domain.BlockStatusComplete), "landed"
 				},
 			}
 		},
@@ -748,7 +788,7 @@ func heldDocumentJobs(t *testing.T) *heldJobs {
 	}
 	var ids [2]string
 	for i := range ids {
-		if ids[i], _, err = created(hj.es, doc.UUID(), "gated", map[string]interface{}{"status": block.BlockStatusError}); err != nil {
+		if ids[i], _, err = created(hj.es, doc.UUID(), "gated", map[string]interface{}{"status": string(domain.BlockStatusError)}); err != nil {
 			t.Fatalf("creating a block: %v", err)
 		}
 	}
@@ -759,7 +799,7 @@ func heldDocumentJobs(t *testing.T) *heldJobs {
 }
 
 // heldChatJobs is a chat of two exchanges, each unanswered and failed, whose model answers
-// "landed".
+// "landed". ids[0] is the later exchange, the one the chat runs again.
 func heldChatJobs(t *testing.T) *heldJobs {
 	t.Helper()
 	hj, ds, chats, _ := newHeldJobs(t)
@@ -772,25 +812,26 @@ func heldChatJobs(t *testing.T) *heldJobs {
 	for _, q := range []string{"First?", "Second?"} {
 		ex := answeredExchange(q, "")
 		ex.SetElements(block.AnswerAttr, nil)
-		ex.Attrs["status"] = block.BlockStatusError
+		ex.Attrs["status"] = string(domain.BlockStatusError)
 		exchanges = append(exchanges, ex)
 	}
 	c.SetExchanges(exchanges)
 	if _, err := chats.Save(c); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	hj.gated(c.UUID(), [2]string{exchanges[0].ID, exchanges[1].ID})
+	hj.gated(c.UUID(), [2]string{exchanges[1].ID, exchanges[0].ID})
 	hj.landed = func(b domain.SieveBlock) bool {
-		return b.Status() == block.BlockStatusComplete && fmt.Sprint(answerTexts(b)) == "[landed]"
+		return b.Status() == domain.BlockStatusComplete && fmt.Sprint(answerTexts(b)) == "[landed]"
 	}
 	return hj
 }
 
-// heldNotebookJobs is the notebook storeIdeas stores, whose pages' jobs transcribe them at key k2.
+// heldNotebookJobs is the notebook storeIdeas stores, whose pages' jobs transcribe them at key k2
+// and can be stopped.
 func heldNotebookJobs(t *testing.T) *heldJobs {
 	t.Helper()
 	hj, _, _, notebooks := newHeldJobs(t)
-	transcribing(t, hj.es.registry).set(func(f *fakeTranscription) { f.hold = hj.wait })
+	transcribing(t, hj.es.registry).set(func(f *fakeTranscription) { f.hold, f.stoppable = hj.wait, true })
 	hj.writes = &notebooks.gates
 	hj.gated(storeIdeas(t, notebooks), [2]string{notebookPage1, notebookPage2})
 	hj.landed = func(b domain.SieveBlock) bool { return b.StringAttr(notebook.AttrTranscriptKey) == "k2" }

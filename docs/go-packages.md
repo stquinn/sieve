@@ -90,11 +90,29 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   `Dirty` is the hash of what the document would write against `DocumentMeta.ContentHash`, which the
   store stamps on every write of the body. A chat and a notebook are written as they change and are
   never dirty.
-- **A claimed job carries its deadline**: the claim (`LiveBlocks.TryDispatch`) stamps the block's
+- **A claimed job carries its id and its deadline**: the claim (`LiveBlocks.TryDispatch`) stamps the
+  block's `jobId` (`block.JobAttr`, the id of the one run claimed, minted by `EditorService`) and its
   `jobDeadline` (`block.JobDeadlineAttr`, RFC 3339), the claim's time plus the longest CLI run the
-  settings allow (`Settings.LongestCLITimeout`, every per-prompt timeout counted) and a grace. A
-  DISPATCHED block the jobs snapshot does not hold is stale once its deadline has passed; the page
-  only compares the deadline with now.
+  settings allow (`Settings.LongestCLITimeout`, every per-prompt timeout counted) and a grace. The
+  settle deletes `jobId`. The jobs snapshot names a job by that id, so a DISPATCHED block the snapshot
+  does not hold is stale once its deadline has passed; the page only compares the deadline with now.
+- **A block's status is `domain.BlockStatus`**, stored as its string in the `status` attr
+  (`SieveBlock.Status` reads it): `PENDING`, `DISPATCHED`, `COMPLETE`, `ERROR`, `TIMEOUT`, `FOLDED`,
+  `STOPPED`. It answers `Running` (PENDING or DISPATCHED), `Unfinished` (ERROR, TIMEOUT or STOPPED)
+  and `Settled` (finished either way); code asks those, never a list of its own. A write into attrs
+  stores `string(status)`, since attrs are compared and read as strings. It reaches the page as a
+  generated enum through `EditorService.StopBlockJob`'s answer.
+- **A job is a `services.Job`** (`services/job.go`): `ID`, `Run` and `Stop`. Every job embeds
+  `services.JobBase`, whose `Stop` refuses with `ErrJobNotStoppable`; `services.NewJob(id, work)` is
+  a job of a function. The one stoppable job is the AI base job, `ai.Job` (`ai.NewJob(ai, id,
+  work)`): its work is handed the `AIService` of an `AIRun`, and its `Stop` ends that run, which ends
+  the CLI process and the run's MCP token at once (`ai/run.go`). A block's job (`ProcessorJob.Job`)
+  is made with `JobContext.JobID`, so the block's `jobId` names it. `JobEngine.StopJob(id)` stops a
+  job queued or running: a queued one never runs, a running one's result is dropped, and its
+  descriptor's `OnStopped` runs in place of `OnFinished`; a job it does not hold is
+  `ErrNoSuchJob`, and a job's own refusal is returned unchanged. `EditorService.StopBlockJob(uuid,
+  id)` stops the job the block carries, and the block settles `STOPPED` through the ordinary settle,
+  keeping what the job wrote; in a chat the next exchange then runs.
 - **Optional kind capabilities read by the editor** (`block/processor_registry.go`, asked through
   `block.Registry`): `SteadyAttrs` names the keys a block always carries on the wire, and
   `JobAdmitter` is a kind that may refuse to run a block's job now, given the block and the
@@ -241,11 +259,19 @@ its age; a document still waits `dispatchedStuckThreshold`.
 
 code, diagram, log, prose, smart-image, smart-card, web-clip, ai-block, reference.
 
+A kind whose job runs the AI CLI builds it with `ai.NewJob(svc.AI, jctx.JobID, func(run *ai.AIService)
+(any, error) {…})`, calling the AI only through `run`; that is all it writes to be stoppable. Every
+other job is `services.NewJob(jctx.JobID, …)` and refuses a stop.
+
 `DiagramProcessor` themes PlantUML diagrams by injecting the `<style>` preamble from `sieve/block/processors/plantuml_theme.style` (populated from `StatePort.ActiveThemeVars()`) into allowlisted `@start<tag>` families (skipping `!theme` and non-allowlisted tags). To allowlist a new `@start<tag>`: add a fixture under `sieve/block/processors/testdata/plantuml/`, verify it live with `nix develop -c env CGO_ENABLED=0 go run ./tools/plantumlcheck`, and then add the tag to `DiagramProcessor.isStyleableStartTag`.
 
 ### `sieve/ai/`
 
-`AIService`; `cli.go` = the CLI runner (`execCLIRunner.Run`) and the per-backend argument
+`AIService`; `run.go` = `AIRun` (`AIService.NewRun`), a handle calls are made through
+(`AIRun.Service`) and that can be ended (`End`): ending it kills the CLI process it is running and
+ends the run's MCP token at once, and a call through an ended run fails. `job.go` = `Job`, the AI base
+job, the one place the job framework and a run meet (§1). `AIService` itself knows no job.
+`cli.go` = the CLI runner (`execCLIRunner.Run`) and the per-backend argument
 renderers, the point at which an API backend would be swapped in, and `Run`, one call to it;
 `task.go` = `Task` (one kind of AI job, declared by `PromptService` in `prompts.go`), `Prompt`
 (its layers) and each task's typed data; every run executes in the `Root` of the container it is for, read off the container's node through the Router, so a file the container keeps is a path relative to the CLI's cwd; `PromptService` also stores each task's addendum (`{task}.addendum.md` in the Prompts category), layer 4 of the task's prompt; eval helpers; `image_localise`.

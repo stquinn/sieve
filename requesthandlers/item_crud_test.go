@@ -40,13 +40,13 @@ func newItemServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 
 // drainAIJobs returns once every ai job submitted to engine before it has run to its end. engine
 // runs its ai jobs on one worker, in turn, so a job submitted now runs after them.
-func drainAIJobs(t *testing.T, engine *services.JobEngine) {
+func drainAIJobs(t *testing.T, engine services.JobEngine) {
 	t.Helper()
 	done := make(chan struct{})
-	engine.Submit(services.JobDescriptor{Category: block.CategoryAI, Meta: domain.JobInfo{JobID: "drain"}, Work: func() (any, error) {
+	engine.Submit(services.JobDescriptor{Category: block.CategoryAI, Meta: domain.JobInfo{JobID: "drain"}, Job: services.NewJob("job", func() (any, error) {
 		close(done)
 		return nil, nil
-	}})
+	})})
 	select {
 	case <-done:
 	case <-time.After(frameWait):
@@ -1063,7 +1063,7 @@ func TestChatsSidebar_GroupsTheChatsByTheDayTheyLastChanged(t *testing.T) {
 // answeredChatExchange is an exchange of a chat with its answer: a completed ai-block whose
 // question and answer are each one prose element.
 func answeredChatExchange(question, answer string) domain.SieveBlock {
-	b := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{"status": block.BlockStatusComplete})
+	b := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{"status": string(domain.BlockStatusComplete)})
 	b.SetElements(block.QuestionAttr, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": question})})
 	b.SetElements(block.AnswerAttr, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": answer})})
 	return b

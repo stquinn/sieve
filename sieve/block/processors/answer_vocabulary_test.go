@@ -88,7 +88,7 @@ func TestAnswerVocabulary_EveryCardBuildsASettledElement(t *testing.T) {
 			t.Errorf("%s: its own example is refused: %v", card.ContentType, err)
 			continue
 		}
-		if el.Status() == block.BlockStatusPending && reg.Get(el.Kind).DescribeJob(block.JobContext{Block: &el}) == nil {
+		if el.Status() == domain.BlockStatusPending && reg.Get(el.Kind).DescribeJob(block.JobContext{Block: &el}) == nil {
 			t.Errorf("%s: its example builds a PENDING element no job settles: %+v", card.ContentType, el.Attrs)
 		}
 	}
@@ -143,35 +143,35 @@ func TestAnswerVocabulary_BuildsThroughTheKindsProcessor(t *testing.T) {
 		held        map[string][]byte // assets the document holds before the build; "{doc}" in an attr or a wanted attr is its uuid
 	}{
 		{name: "prose", contentType: "sieve/prose", attrs: map[string]any{"content": "**Go** compiles."},
-			wantAttrs: map[string]any{"content": "**Go** compiles.", "status": block.BlockStatusComplete}},
+			wantAttrs: map[string]any{"content": "**Go** compiles.", "status": string(domain.BlockStatusComplete)}},
 		{name: "code: the language is the author's word", contentType: "sieve/code", attrs: map[string]any{"source": "func main() {}", "language": "go"},
-			wantAttrs: map[string]any{"source": "func main() {}", "language": "go", "title": "", "detectionMethod": "manual", "status": block.BlockStatusComplete}},
+			wantAttrs: map[string]any{"source": "func main() {}", "language": "go", "title": "", "detectionMethod": "manual", "status": string(domain.BlockStatusComplete)}},
 		{name: "code: a title rides beside the source", contentType: "sieve/code", attrs: map[string]any{"source": "func main() {}", "language": "go", "title": " main.go "},
-			wantAttrs: map[string]any{"source": "func main() {}", "language": "go", "title": "main.go", "detectionMethod": "manual", "status": block.BlockStatusComplete}},
+			wantAttrs: map[string]any{"source": "func main() {}", "language": "go", "title": "main.go", "detectionMethod": "manual", "status": string(domain.BlockStatusComplete)}},
 		{name: "diagram: Mermaid, drawn", contentType: "sieve/diagram", attrs: map[string]any{"source": "graph TD\n  A --> B"},
-			wantAttrs: map[string]any{"diagramType": "mermaid", "mode": "render", "status": block.BlockStatusComplete}},
+			wantAttrs: map[string]any{"diagramType": "mermaid", "mode": "render", "status": string(domain.BlockStatusComplete)}},
 		{name: "diagram: a title rides beside the source", contentType: "sieve/diagram", attrs: map[string]any{"source": "graph TD\n  A --> B", "title": " Request flow "},
 			wantAttrs: map[string]any{"title": "Request flow", "diagramType": "mermaid", "mode": "render"}},
 		{name: "diagram: PlantUML lands waiting on its render job", contentType: "sieve/diagram", attrs: map[string]any{"source": "A -> B", "diagramType": "plantuml"},
-			wantAttrs: map[string]any{"diagramType": "plantuml", "mode": "render", "status": block.BlockStatusPending}},
+			wantAttrs: map[string]any{"diagramType": "plantuml", "mode": "render", "status": string(domain.BlockStatusPending)}},
 		{name: "diagram: an engine there is none of", contentType: "sieve/diagram", attrs: map[string]any{"source": "A -> B", "diagramType": "graphviz"},
 			wantErr: []string{"sieve/diagram refused", "mermaid or plantuml"}},
 		{name: "log: lands waiting on its parse job", contentType: "sieve/log", attrs: map[string]any{"source": "2026-11-26T10:00:02Z ERROR pool exhausted"},
-			wantAttrs: map[string]any{"source": "2026-11-26T10:00:02Z ERROR pool exhausted", "status": block.BlockStatusPending}},
+			wantAttrs: map[string]any{"source": "2026-11-26T10:00:02Z ERROR pool exhausted", "status": string(domain.BlockStatusPending)}},
 		{name: "link card: lands waiting on its fetch job", contentType: "sieve/smart-card", attrs: map[string]any{"href": "https://go.dev/doc/effective_go"},
-			wantAttrs: map[string]any{"href": "https://go.dev/doc/effective_go", "status": block.BlockStatusPending}},
+			wantAttrs: map[string]any{"href": "https://go.dev/doc/effective_go", "status": string(domain.BlockStatusPending)}},
 		{name: "link card: not a web address", contentType: "sieve/smart-card", attrs: map[string]any{"href": "go.dev"},
 			wantErr: []string{"sieve/smart-card refused", "http or https"}},
 		{name: "web clip: summarised by default, landing waiting on its job", contentType: "sieve/web-clip", attrs: map[string]any{"source": "https://go.dev/blog/go1.22"},
-			wantAttrs: map[string]any{"source": "https://go.dev/blog/go1.22", "mode": "summarise", "status": block.BlockStatusPending}},
+			wantAttrs: map[string]any{"source": "https://go.dev/blog/go1.22", "mode": "summarise", "status": string(domain.BlockStatusPending)}},
 		{name: "web clip: fetched whole", contentType: "sieve/web-clip", attrs: map[string]any{"source": "https://go.dev/blog/go1.22", "mode": "fetch"},
-			wantAttrs: map[string]any{"mode": "fetch", "status": block.BlockStatusPending}},
+			wantAttrs: map[string]any{"mode": "fetch", "status": string(domain.BlockStatusPending)}},
 		{name: "web clip: not a web address", contentType: "sieve/web-clip", attrs: map[string]any{"source": "go.dev"},
 			wantErr: []string{"sieve/web-clip refused", "http or https"}},
 		{name: "web clip: a mode there is none of", contentType: "sieve/web-clip", attrs: map[string]any{"source": "https://go.dev", "mode": "archive"},
 			wantErr: []string{"sieve/web-clip refused", "summarise or fetch"}},
 		{name: "image: downloaded into the note, landing waiting on its describe job", contentType: "sieve/smart-image", attrs: map[string]any{"url": web.URL + "/chart.png"},
-			wantAttrs: map[string]any{"width": "4", "height": "3", "status": block.BlockStatusPending}, wantAsset: "chart.png"},
+			wantAttrs: map[string]any{"width": "4", "height": "3", "status": string(domain.BlockStatusPending)}, wantAsset: "chart.png"},
 		{name: "image: a URL that does not fetch", contentType: "sieve/smart-image", attrs: map[string]any{"url": web.URL + "/gone.png"},
 			wantErr: []string{"sieve/smart-image refused", "download", "404"}},
 		{name: "image: what is there is not an image", contentType: "sieve/smart-image", attrs: map[string]any{"url": web.URL + "/page.png"},
@@ -181,7 +181,7 @@ func TestAnswerVocabulary_BuildsThroughTheKindsProcessor(t *testing.T) {
 		{name: "image: not a web address", contentType: "sieve/smart-image", attrs: map[string]any{"url": "chart.png"},
 			wantErr: []string{"sieve/smart-image refused", "http or https"}},
 		{name: "image: an asset the note holds is placed, not copied", contentType: "sieve/smart-image", attrs: map[string]any{"url": "sieve://{doc}/chart.png"},
-			held: map[string][]byte{"chart.png": chart}, wantAttrs: map[string]any{"status": block.BlockStatusPending}, wantAsset: "chart.png"},
+			held: map[string][]byte{"chart.png": chart}, wantAttrs: map[string]any{"status": string(domain.BlockStatusPending)}, wantAsset: "chart.png"},
 		{name: "image: an asset that is no image", contentType: "sieve/smart-image", attrs: map[string]any{"url": "sieve://{doc}/report.pdf"},
 			held: map[string][]byte{"report.pdf": []byte("%PDF-1.7\n")}, wantErr: []string{"sieve/smart-image refused", "not an image", "sieve/reference"}},
 		{name: "image: an asset the note does not hold", contentType: "sieve/smart-image", attrs: map[string]any{"url": "sieve://{doc}/missing.png"},

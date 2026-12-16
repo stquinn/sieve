@@ -11,6 +11,7 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
+	"sieve/sieve/domain"
 	"sieve/sieve/services"
 	"sieve/store/filestore"
 )
@@ -151,13 +152,13 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 		fresh  string
 	}{
 		{kind: block.KindProse, attrs: map[string]interface{}{"content": "It is **this**."}, key: "content"},
-		{kind: "code", attrs: map[string]interface{}{"language": "go", "source": "x := 1", "status": block.BlockStatusComplete}, key: "source"},
-		{kind: "diagram", attrs: map[string]interface{}{"diagramType": "mermaid", "source": "graph TD\n  A --> B", "status": block.BlockStatusComplete}, key: "source"},
-		{kind: "reference", attrs: map[string]interface{}{"uri": "sieve://0198c1a0-0001-7000-8000-000000000001", "status": block.BlockStatusComplete,
+		{kind: "code", attrs: map[string]interface{}{"language": "go", "source": "x := 1", "status": string(domain.BlockStatusComplete)}, key: "source"},
+		{kind: "diagram", attrs: map[string]interface{}{"diagramType": "mermaid", "source": "graph TD\n  A --> B", "status": string(domain.BlockStatusComplete)}, key: "source"},
+		{kind: "reference", attrs: map[string]interface{}{"uri": "sieve://0198c1a0-0001-7000-8000-000000000001", "status": string(domain.BlockStatusComplete),
 			"cache": map[string]interface{}{"title": "Auth design", "mime": "sieve/note", "cachedAt": "2026-11-26T10:00:00Z"}}, key: "uri"},
-		{kind: "log", attrs: map[string]interface{}{"source": "2026-11-26T10:00:02Z ERROR pool exhausted", "parsedAssetRef": "sieve://0198c1a0-0001-7000-8000-0000000000aa/log-parsed", "logFormatName": "ISO", "status": block.BlockStatusComplete}, key: "parsedAssetRef"},
-		{kind: "smart-card", attrs: map[string]interface{}{"href": "https://go.dev/doc/effective_go", "title": "Effective Go", "siteName": "go.dev", "status": block.BlockStatusComplete}, key: "title"},
-		{kind: "web-clip", attrs: map[string]interface{}{"source": "https://go.dev/blog/go1.22", "mode": "summarise", "title": "Go 1.22 is released", "content": "## Go 1.22\n\nLoop variables are per-iteration.", "page": "sieve://0198c1a0-0001-7000-8000-0000000000aa/page-go1.22.html", "status": block.BlockStatusComplete}, key: "content"},
+		{kind: "log", attrs: map[string]interface{}{"source": "2026-11-26T10:00:02Z ERROR pool exhausted", "parsedAssetRef": "sieve://0198c1a0-0001-7000-8000-0000000000aa/log-parsed", "logFormatName": "ISO", "status": string(domain.BlockStatusComplete)}, key: "parsedAssetRef"},
+		{kind: "smart-card", attrs: map[string]interface{}{"href": "https://go.dev/doc/effective_go", "title": "Effective Go", "siteName": "go.dev", "status": string(domain.BlockStatusComplete)}, key: "title"},
+		{kind: "web-clip", attrs: map[string]interface{}{"source": "https://go.dev/blog/go1.22", "mode": "summarise", "title": "Go 1.22 is released", "content": "## Go 1.22\n\nLoop variables are per-iteration.", "page": "sieve://0198c1a0-0001-7000-8000-0000000000aa/page-go1.22.html", "status": string(domain.BlockStatusComplete)}, key: "content"},
 		{kind: "smart-image", key: "summary", fresh: "src", stored: func(t *testing.T, ds *services.DocumentService, fs *filestore.FileStore, uuid string) map[string]interface{} {
 			p := processors.NewSmartImageProcessor(block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, "")})
 			reg.Register(p)
@@ -167,7 +168,7 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 			if attrs == nil {
 				t.Fatal("the image was not stored")
 			}
-			attrs["summary"], attrs["alt"], attrs["status"] = "A bar chart of pool use.", "bar chart", block.BlockStatusComplete
+			attrs["summary"], attrs["alt"], attrs["status"] = "A bar chart of pool use.", "bar chart", string(domain.BlockStatusComplete)
 			return attrs
 		}},
 	} {
@@ -187,7 +188,7 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 			if _, err := es.ApplyOp(uuid, block.BlockOp{
 				Type: "create-block", Kind: "ai-block", BlockID: host,
 				Attrs: map[string]interface{}{
-					"status":         block.BlockStatusComplete,
+					"status":         string(domain.BlockStatusComplete),
 					block.AnswerAttr: []interface{}{map[string]interface{}{"kind": tc.kind, "attrs": element}},
 				},
 				Anchor: block.Anchor{AfterBlockID: fixtureID("pr-1")},
@@ -281,11 +282,11 @@ func TestDetectExtractions_onlyProseTakesAWholeExchange(t *testing.T) {
 	// An answer of one code block, whose markdown — the exchange's text/plain
 	// view — is that block fenced.
 	const fence = "```go\nx := 1\n```"
-	code := map[string]interface{}{"language": "go", "source": "x := 1", "status": block.BlockStatusComplete}
-	diagram := map[string]interface{}{"diagramType": "mermaid", "source": "graph TD\n  A --> B", "status": block.BlockStatusComplete}
+	code := map[string]interface{}{"language": "go", "source": "x := 1", "status": string(domain.BlockStatusComplete)}
+	diagram := map[string]interface{}{"diagramType": "mermaid", "source": "graph TD\n  A --> B", "status": string(domain.BlockStatusComplete)}
 	host := fixtureID("host")
 	exchange := map[string]interface{}{
-		"id": host, "status": block.BlockStatusComplete, block.QuestionAttr: "what is it?",
+		"id": host, "status": string(domain.BlockStatusComplete), block.QuestionAttr: "what is it?",
 		block.AnswerAttr: []interface{}{map[string]interface{}{"kind": "code", "attrs": code}},
 	}
 	view := func(kind string, attrs map[string]interface{}, ctx map[string]interface{}) block.ContentEntry {

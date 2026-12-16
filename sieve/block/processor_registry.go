@@ -231,23 +231,6 @@ func (e ContentEntry) AsAttrsForNewBlock(p BlockProcessor) map[string]interface{
 	return dst
 }
 
-// Block status constants.
-const (
-	BlockStatusPending    = "PENDING"
-	BlockStatusDispatched = "DISPATCHED"
-	BlockStatusComplete   = "COMPLETE"
-	BlockStatusError      = "ERROR"
-	// BlockStatusTimeout is the terminal state a job whose Work timed out settles
-	// into (distinct from a generic ERROR so the client can say "timed out"). The
-	// literal "TIMEOUT" is what the frontend renderers key off — keep it in sync.
-	BlockStatusTimeout = "TIMEOUT"
-	// BlockStatusFolded is the settled state of a chat exchange asked while
-	// another was being answered and answered together with the exchanges queued
-	// after it: it carries no answer of its own, and its AnsweredByAttr names the
-	// exchange whose answer covers it. It is neither COMPLETE nor an error.
-	BlockStatusFolded = "FOLDED"
-)
-
 type BlockMode string
 
 const (
@@ -354,7 +337,9 @@ const (
 // JobContext is the complete input to a processor's DescribeJob.
 // EditorService assembles it at dispatch time — processors never reach back into services.
 type JobContext struct {
-	Ctx    context.Context
+	Ctx context.Context
+	// JobID is the id of the job the block's processor makes (ProcessorJob.Job).
+	JobID  string
 	UUID   string
 	Doc    ContainerView // immutable, lock-free snapshot of the container
 	Block  *domain.SieveBlock
@@ -435,7 +420,7 @@ type BlockProcessor interface {
 	// DescribeJob returns the async work this block needs after creation (AI
 	// describe, language refine, image localise, link fetch), or nil when the block
 	// has NO async work. jctx carries an immutable doc snapshot and a notify func
-	// for mid-job attr pushes. The framework owns the lifecycle: it runs Work on a
+	// for mid-job attr pushes. The framework owns the lifecycle: it runs the Job on a
 	// category worker pool, then Apply on success. A nil *ProcessorJob is NEVER
 	// submitted to the engine — it means "no job for this block". A non-nil
 	// *ProcessorJob is always real async work and MUST carry a non-empty Label. The

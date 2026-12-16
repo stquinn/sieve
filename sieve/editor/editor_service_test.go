@@ -917,7 +917,7 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 			attrs: func(string) map[string]interface{} {
 				return map[string]interface{}{"id": "code-src-1", "status": "COMPLETE", "source": codeSrc, "language": "rust", "detectionMethod": "manual"}
 			},
-			check: keeps(map[string]interface{}{"source": codeSrc, "language": "rust", "detectionMethod": "manual", "status": block.BlockStatusComplete})},
+			check: keeps(map[string]interface{}{"source": codeSrc, "language": "rust", "detectionMethod": "manual", "status": string(domain.BlockStatusComplete)})},
 		{name: "C1-diagram", kind: "diagram", origID: "diag-src-1", plain: "graph TD\n    A[start] --> B{ok?}",
 			attrs: func(src string) map[string]interface{} {
 				return map[string]interface{}{"id": "diag-src-1", "status": "COMPLETE", "source": "graph TD\n    A[start] --> B{ok?}",
@@ -941,14 +941,14 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 				return map[string]interface{}{"id": "img-src-1", "status": "COMPLETE", "src": "sieve://" + src + "/holiday.png",
 					"title": "Holiday", "alt": "holiday.png", "summary": "A beach", "width": "4", "height": "3"}
 			},
-			check: keeps(map[string]interface{}{"title": "Holiday", "alt": "holiday.png", "summary": "A beach", "status": block.BlockStatusComplete})},
+			check: keeps(map[string]interface{}{"title": "Holiday", "alt": "holiday.png", "summary": "A beach", "status": string(domain.BlockStatusComplete)})},
 		{name: "C1-smart-card", kind: "smart-card", origID: "card-src-1", uriList: "https://example.com/a",
 			attrs: func(string) map[string]interface{} {
 				return map[string]interface{}{"id": "card-src-1", "status": "COMPLETE", "href": "https://example.com/a",
 					"title": "Example", "description": "An example", "siteName": "example.com"}
 			},
 			// A copy re-fetches its preview, which the stub answers with no description.
-			check: keeps(map[string]interface{}{"href": "https://example.com/a", "title": "Example", "status": block.BlockStatusComplete})},
+			check: keeps(map[string]interface{}{"href": "https://example.com/a", "title": "Example", "status": string(domain.BlockStatusComplete)})},
 		{name: "C1-reference", kind: "reference", origID: "ref-src-1", plain: "sieve://SRCDOC/plan.txt",
 			attrs: func(src string) map[string]interface{} {
 				return map[string]interface{}{"id": "ref-src-1", "status": "COMPLETE", "uri": "sieve://" + src + "/plan.txt",
@@ -965,7 +965,7 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 				return map[string]interface{}{"id": "clip-src-1", "status": "COMPLETE", "source": "https://example.com/article",
 					"title": "Article", "mode": "fetch", "content": "Clipped body text."}
 			},
-			check: keeps(map[string]interface{}{"source": "https://example.com/article", "title": "Article", "content": "Clipped body text.", "status": block.BlockStatusComplete})},
+			check: keeps(map[string]interface{}{"source": "https://example.com/article", "title": "Article", "content": "Clipped body text.", "status": string(domain.BlockStatusComplete)})},
 		{name: "C1-ai-block/C12", kind: "ai-block", origID: "ai-src-1",
 			plain: "The pool was exhausted.\n\n```go\ndb.SetMaxOpenConns(4)\n```\n\nRaise the ceiling.",
 			attrs: func(string) map[string]interface{} {
@@ -981,7 +981,7 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 					}}
 			},
 			check: func(t *testing.T, got map[string]interface{}, b domain.SieveBlock) {
-				if got["status"] != block.BlockStatusComplete {
+				if got["status"] != string(domain.BlockStatusComplete) {
 					t.Errorf("the pasted answer must stay answered, status = %v", got["status"])
 				}
 				var kinds []string
@@ -1145,7 +1145,7 @@ func TestEditorService_NewDocument_HoldsACopyOfTheBlocks(t *testing.T) {
 		t.Errorf("content: %q, %q", got[0].Content(), got[1].StringAttr("source"))
 	}
 	own := "sieve://" + uuid + "/"
-	if svg := got[2].StringAttr("svgAsset"); !strings.HasPrefix(svg, own) || got[2].StringAttr("status") != block.BlockStatusComplete {
+	if svg := got[2].StringAttr("svgAsset"); !strings.HasPrefix(svg, own) || got[2].Status() != domain.BlockStatusComplete {
 		t.Errorf("the PlantUML copy is %v", got[2].Attrs)
 	}
 	if img := got[3].StringAttr("src"); !strings.HasPrefix(img, own) {
@@ -1164,7 +1164,7 @@ func TestEditorService_NewDocument_HoldsACopyOfTheBlocks(t *testing.T) {
 		if img := answer[1].StringAttr("src"); !strings.HasPrefix(img, own) {
 			t.Errorf("the image element's copy names %q", img)
 		}
-		if svg := answer[2].StringAttr("svgAsset"); !strings.HasPrefix(svg, own) || answer[2].Status() != block.BlockStatusComplete {
+		if svg := answer[2].StringAttr("svgAsset"); !strings.HasPrefix(svg, own) || answer[2].Status() != domain.BlockStatusComplete {
 			t.Errorf("the PlantUML element's copy is %v", answer[2].Attrs)
 		}
 	}
@@ -1335,7 +1335,7 @@ func TestEditorService_placementSharesWherePasteCopies(t *testing.T) {
 			if want := "sieve://" + uuid + "/" + tc.wantKey; placed[tc.asset.attr] != want {
 				t.Errorf("%s = %v, want %s", tc.asset.attr, placed[tc.asset.attr], want)
 			}
-			if got := tc.asset.describe(placed); placed["status"] != block.BlockStatusComplete || got != tc.asset.summary {
+			if got := tc.asset.describe(placed); placed["status"] != string(domain.BlockStatusComplete) || got != tc.asset.summary {
 				t.Errorf("status = %v, description = %v; want COMPLETE carrying %q", placed["status"], got, tc.asset.summary)
 			}
 		})
@@ -1446,7 +1446,7 @@ type testRunJobProcessor struct {
 func (p *testRunJobProcessor) Kind() string          { return p.FencedDeserializer.Kind }
 func (p *testRunJobProcessor) Mode() block.BlockMode { return block.BlockModeBlock }
 func (p *testRunJobProcessor) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
-	attrs := map[string]interface{}{"id": id, "status": block.BlockStatusPending}
+	attrs := map[string]interface{}{"id": id, "status": string(domain.BlockStatusPending)}
 	for k, v := range overrides {
 		attrs[k] = v
 	}
@@ -1488,7 +1488,7 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 		"source":   "original source",
 		"language": "python",
 		"hint":     "some-hint",
-		"status":   block.BlockStatusDispatched,
+		"status":   string(domain.BlockStatusDispatched),
 		"cache":    map[string]interface{}{"title": "old title"},
 	}
 
@@ -1499,16 +1499,16 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 		FencedDeserializer: block.FencedDeserializer{Kind: "mock-kind"},
 		describe: func(jctx block.JobContext) *block.ProcessorJob {
 			return &block.ProcessorJob{
-				Work: func() (any, error) {
+				Job: services.NewJob(jctx.JobID, func() (any, error) {
 					// Simulate a concurrent user edit to "source" while the job runs.
 					shadow := es.shadowFor(uuid)
 					shadow.MergeBlock(domain.SieveBlock{ID: blockID, Attrs: map[string]interface{}{"source": "concurrent user edit"}})
 					return nil, nil
-				},
+				}),
 				Apply: func(_ any, blk *domain.SieveBlock) {
 					blk.Attrs["language"] = "go"         // modified
 					blk.Attrs["added_key"] = "new value" // added
-					blk.Attrs["status"] = block.BlockStatusComplete
+					blk.Attrs["status"] = string(domain.BlockStatusComplete)
 					delete(blk.Attrs, "hint")                                          // deleted
 					blk.Attrs["cache"].(map[string]interface{})["title"] = "new title" // modified in place
 				},
@@ -1523,7 +1523,7 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 	}
 
 	// Call RunJob
-	es.RunJob(context.Background(), uuid, blockID)
+	es.RunJob(context.Background(), uuid, blockID, nil)
 
 	// Check final attributes in shadow
 	shadow := es.shadowFor(uuid)
@@ -1542,7 +1542,7 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 	if blk.Attrs["added_key"] != "new value" {
 		t.Errorf("expected added_key to be 'new value', got %v", blk.Attrs["added_key"])
 	}
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("expected status to be COMPLETE, got %v", blk.Attrs["status"])
 	}
 
@@ -1572,11 +1572,11 @@ func TestEditorService_AppendToAnswer_WritesWhileTheJobRuns(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		ends       error
-		wantStatus string
+		wantStatus domain.BlockStatus
 	}{
-		{"the job settles", nil, block.BlockStatusComplete},
-		{"the job fails", errors.New("cli exited with status 1"), block.BlockStatusError},
-		{"the job times out", errors.New("cli timeout after 60 seconds"), block.BlockStatusTimeout},
+		{"the job settles", nil, domain.BlockStatusComplete},
+		{"the job fails", errors.New("cli exited with status 1"), domain.BlockStatusError},
+		{"the job times out", errors.New("cli timeout after 60 seconds"), domain.BlockStatusTimeout},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ds, st := newTestDocumentService(t, reg)
@@ -1599,7 +1599,7 @@ func TestEditorService_AppendToAnswer_WritesWhileTheJobRuns(t *testing.T) {
 				FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"},
 				describe: func(jctx block.JobContext) *block.ProcessorJob {
 					return &block.ProcessorJob{
-						Work: func() (any, error) {
+						Job: services.NewJob(jctx.JobID, func() (any, error) {
 							ex := domain.Exchange{Container: uuid, Block: blockID}
 							for i, text := range []string{"first block", "second block"} {
 								if err := es.AppendToAnswer(ex, el(text), i == 0); err != nil {
@@ -1609,26 +1609,26 @@ func TestEditorService_AppendToAnswer_WritesWhileTheJobRuns(t *testing.T) {
 							d, _ := ds.LoadByUUID(uuid)
 							savedMidRun = string(d.Body())
 							return nil, tc.ends
-						},
-						Apply: func(_ any, b *domain.SieveBlock) { b.Attrs["status"] = block.BlockStatusComplete },
+						}),
+						Apply: func(_ any, b *domain.SieveBlock) { b.Attrs["status"] = string(domain.BlockStatusComplete) },
 					}
 				},
 			})
 			blockID, _, err := created(es, uuid, "mock-ask", map[string]interface{}{
-				"status": block.BlockStatusDispatched, block.AnswerAttr: domain.Elements{el("an earlier run's answer")},
+				"status": string(domain.BlockStatusDispatched), block.AnswerAttr: domain.Elements{el("an earlier run's answer")},
 			})
 			if err != nil {
 				t.Fatalf("creating a block: %v", err)
 			}
 
-			es.RunJob(context.Background(), uuid, blockID)
+			es.RunJob(context.Background(), uuid, blockID, nil)
 
 			blk, _ := es.shadowFor(uuid).SnapshotBlock(blockID)
 			var got []string
 			for _, a := range blk.Elements(block.AnswerAttr) {
 				got = append(got, a.Content())
 			}
-			if strings.Join(got, "|") != "first block|second block" || blk.Attrs["status"] != tc.wantStatus {
+			if strings.Join(got, "|") != "first block|second block" || blk.Status() != tc.wantStatus {
 				t.Errorf("answer = %q (status %v), want the two written blocks, status %s", got, blk.Attrs["status"], tc.wantStatus)
 			}
 			if tc.ends != nil && blk.Attrs["error"] != tc.ends.Error() {
@@ -1683,14 +1683,14 @@ func registerDatedKind(reg *block.Registry) *datedKind {
 		describe: func(block.JobContext) *block.ProcessorJob {
 			return &block.ProcessorJob{
 				Label: "Making…",
-				Work: func() (any, error) {
+				Job: services.NewJob("job", func() (any, error) {
 					k.mu.Lock()
 					defer k.mu.Unlock()
 					k.runs++
 					return k.edition, nil
-				},
+				}),
 				Apply: func(made any, b *domain.SieveBlock) {
-					b.Attrs["madeFor"], b.Attrs["status"] = made, block.BlockStatusComplete
+					b.Attrs["madeFor"], b.Attrs["status"] = made, string(domain.BlockStatusComplete)
 				},
 			}
 		},
@@ -1729,12 +1729,12 @@ func (describedImage) DescribeJob(block.JobContext) *block.ProcessorJob {
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    "Describing image…",
-		Work: func() (any, error) {
+		Job: services.NewJob("job", func() (any, error) {
 			return domain.ImageDesc{Summary: "A bar chart of pool use.", Alt: "bar chart"}, nil
-		},
+		}),
 		Apply: func(result any, b *domain.SieveBlock) {
 			desc := result.(domain.ImageDesc)
-			b.Attrs["summary"], b.Attrs["alt"], b.Attrs["status"] = desc.Summary, desc.Alt, block.BlockStatusComplete
+			b.Attrs["summary"], b.Attrs["alt"], b.Attrs["status"] = desc.Summary, desc.Alt, string(domain.BlockStatusComplete)
 		},
 	}
 }
@@ -1780,7 +1780,7 @@ var answerHosts = []answerHost{
 				t.Fatalf("Open: %v", err)
 			}
 			es.registry.Register(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
-			host, _, err := created(es, doc.UUID(), "mock-ask", map[string]interface{}{"status": block.BlockStatusDispatched})
+			host, _, err := created(es, doc.UUID(), "mock-ask", map[string]interface{}{"status": string(domain.BlockStatusDispatched)})
 			if err != nil {
 				t.Fatalf("creating a block: %v", err)
 			}
@@ -1801,7 +1801,7 @@ var answerHosts = []answerHost{
 			es.registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, es.registry))
 			exchange := answeredExchange("Draw it.", "")
 			exchange.SetElements(block.AnswerAttr, nil)
-			exchange.Attrs["status"] = block.BlockStatusError
+			exchange.Attrs["status"] = string(domain.BlockStatusError)
 			c := newChat(t, chats)
 			var err error
 			c.SetExchanges([]domain.SieveBlock{exchange})
@@ -1814,7 +1814,7 @@ var answerHosts = []answerHost{
 			// Being answered: a DISPATCHED exchange on disk has no run behind it
 			// when the chat opens, and opening resets it.
 			_, jobs, _ := es.jobsOf(c.UUID())
-			jobs.PatchBlock(domain.SieveBlock{ID: exchange.ID, Attrs: map[string]interface{}{"status": block.BlockStatusDispatched}})
+			jobs.PatchBlock(domain.SieveBlock{ID: exchange.ID, Attrs: map[string]interface{}{"status": string(domain.BlockStatusDispatched)}})
 			return c.UUID(), exchange.ID
 		},
 		stored: func(t *testing.T, _ *services.DocumentService, chats *services.ChatService, uuid string) (string, []string) {
@@ -1865,17 +1865,17 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 						return &block.ProcessorJob{
 							Category: block.CategoryDefault,
 							Label:    "Counting…",
-							Work:     func() (any, error) { return lines, nil },
+							Job:      services.NewJob(jctx.JobID, func() (any, error) { return lines, nil }),
 							Apply: func(n any, b *domain.SieveBlock) {
 								b.Attrs["lines"] = fmt.Sprint(n)
-								b.Attrs["status"] = block.BlockStatusComplete
+								b.Attrs["status"] = string(domain.BlockStatusComplete)
 							},
 						}
 					},
 				})
 			},
 			element: func(*testing.T, string) domain.SieveBlock {
-				return domain.NewSieveBlock("tally", ident.New(), map[string]interface{}{"status": block.BlockStatusPending, "source": "a\nb\nc"})
+				return domain.NewSieveBlock("tally", ident.New(), map[string]interface{}{"status": string(domain.BlockStatusPending), "source": "a\nb\nc"})
 			},
 			landed: map[string]string{"lines": "3"},
 			saved:  `lines: "3"`,
@@ -1958,7 +1958,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 					defer toldMu.Unlock()
 					told = append(told, changed.Block.ID)
 					for _, e := range (&domain.SieveBlock{Attrs: changed.Block.Attrs}).Elements(block.AnswerAttr) {
-						if e.Status() == block.BlockStatusDispatched {
+						if e.Status() == domain.BlockStatusDispatched {
 							toldRunning = append(toldRunning, e.ID)
 						}
 					}
@@ -1980,7 +1980,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 						answer = b.Elements(block.AnswerAttr)
 					}
 				}
-				if len(answer) != 1 || answer[0].ID != el.ID || answer[0].Status() != block.BlockStatusComplete {
+				if len(answer) != 1 || answer[0].ID != el.ID || answer[0].Status() != domain.BlockStatusComplete {
 					t.Fatalf("answer = %+v, want the one element, settled by its job", answer)
 				}
 				for k, want := range tc.landed {
@@ -2017,7 +2017,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 					t.Fatalf("jobsOf: %v", err)
 				}
 				jobs.PatchBlock(domain.SieveBlock{ID: host, Attrs: map[string]interface{}{"createdAt": ""}})
-				jobs.PatchBlock(domain.SieveBlock{ID: el.ID, Attrs: map[string]interface{}{"status": block.BlockStatusDispatched, "createdAt": ""}})
+				jobs.PatchBlock(domain.SieveBlock{ID: el.ID, Attrs: map[string]interface{}{"status": string(domain.BlockStatusDispatched), "createdAt": ""}})
 				if due := jobs.UpdateJobs(time.Minute, nil); fmt.Sprint(due) != fmt.Sprint([]string{host, el.ID}) {
 					t.Errorf("due = %v, want the stale host and its stale element", due)
 				}
@@ -2046,7 +2046,7 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 	reg := newTestRegistry()
 	childID := ident.New()
 	pending := func() domain.SieveBlock {
-		return domain.NewSieveBlock("tally", childID, map[string]interface{}{"status": block.BlockStatusPending, "source": "a\nb"})
+		return domain.NewSieveBlock("tally", childID, map[string]interface{}{"status": string(domain.BlockStatusPending), "source": "a\nb"})
 	}
 	for _, tc := range []struct {
 		name   string
@@ -2060,7 +2060,7 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 			}
 			es.registry.Register(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
 			host, _, err := created(es, doc.UUID(), "mock-ask", map[string]interface{}{
-				"status": block.BlockStatusComplete, block.AnswerAttr: domain.Elements{pending()}})
+				"status": string(domain.BlockStatusComplete), block.AnswerAttr: domain.Elements{pending()}})
 			if err != nil {
 				t.Fatalf("creating a block: %v", err)
 			}
@@ -2091,9 +2091,9 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 				describe: func(jctx block.JobContext) *block.ProcessorJob {
 					lines := strings.Count(jctx.Block.StringAttr("source"), "\n") + 1
 					return &block.ProcessorJob{Category: block.CategoryDefault, Label: "Counting…",
-						Work: func() (any, error) { return lines, nil },
+						Job: services.NewJob(jctx.JobID, func() (any, error) { return lines, nil }),
 						Apply: func(n any, b *domain.SieveBlock) {
-							b.Attrs["lines"], b.Attrs["status"] = fmt.Sprint(n), block.BlockStatusComplete
+							b.Attrs["lines"], b.Attrs["status"] = fmt.Sprint(n), string(domain.BlockStatusComplete)
 						}}
 				},
 			})
@@ -2109,7 +2109,7 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 			if child == nil || len(holders) != 1 || holders[0].ID != parent {
 				t.Fatalf("the child %s is not held by %s: %v, %v", childID, parent, child, holders)
 			}
-			if child.Status() != block.BlockStatusComplete || child.StringAttr("lines") != "2" {
+			if child.Status() != domain.BlockStatusComplete || child.StringAttr("lines") != "2" {
 				t.Errorf("the child is %v, want its job run at its parent's making", child.Attrs)
 			}
 		})
@@ -2128,7 +2128,7 @@ func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 	_ = es.Open(uuid)
 
 	initialAttrs := map[string]interface{}{
-		"status": block.BlockStatusDispatched,
+		"status": string(domain.BlockStatusDispatched),
 		// A realistic recent createdAt: a freshly-created block is not "stuck", so
 		// updateJobs on the mid-job reopen must not re-dispatch it. (Now
 		// that created blocks persist through Close, this keeps the test focused on
@@ -2142,16 +2142,16 @@ func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 		FencedDeserializer: block.FencedDeserializer{Kind: "mock-kind2"},
 		describe: func(jctx block.JobContext) *block.ProcessorJob {
 			return &block.ProcessorJob{
-				Work: func() (any, error) {
+				Job: services.NewJob(jctx.JobID, func() (any, error) {
 					// Simulate the user navigating away (Close) and back (Open) while the job runs
 					es.Close(uuid)
 					if errOpen := es.Open(uuid); errOpen != nil {
 						t.Logf("Open error: %v", errOpen)
 					}
 					return nil, nil
-				},
+				}),
 				Apply: func(_ any, blk *domain.SieveBlock) {
-					blk.Attrs["status"] = block.BlockStatusComplete
+					blk.Attrs["status"] = string(domain.BlockStatusComplete)
 				},
 			}
 		},
@@ -2163,7 +2163,7 @@ func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 		t.Fatalf("creating a block failed: %v", err)
 	}
 
-	es.RunJob(context.Background(), uuid, blockID)
+	es.RunJob(context.Background(), uuid, blockID, nil)
 
 	// Ensure the NEW shadow has the COMPLETE state
 	shadow := es.shadowFor(uuid)
@@ -2179,7 +2179,7 @@ func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 		t.Fatal("expected block to exist in new shadow")
 	}
 
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("expected status to be applied to the NEW shadow, got %v", blk.Attrs["status"])
 	}
 }

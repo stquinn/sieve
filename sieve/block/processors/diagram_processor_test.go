@@ -17,7 +17,7 @@ func TestDiagramProcessor_InitAttrs_defaults(t *testing.T) {
 	if attrs["id"] != "di-a1b2" {
 		t.Errorf("id: got %v, want di-a1b2", attrs["id"])
 	}
-	if attrs["status"] != block.BlockStatusComplete {
+	if attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE", attrs["status"])
 	}
 	if attrs["diagramType"] != "mermaid" {
@@ -49,7 +49,7 @@ func TestDiagramProcessor_InitAttrs_withSourceSetsRenderMode(t *testing.T) {
 	if attrs["mode"] != "render" {
 		t.Errorf("mode with source: got %v, want render", attrs["mode"])
 	}
-	if attrs["status"] != block.BlockStatusComplete {
+	if attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE", attrs["status"])
 	}
 }
@@ -165,7 +165,7 @@ func TestDiagramProcessor_DescribeJob_noJob(t *testing.T) {
 		ID:   "di-0001",
 		Kind: "diagram",
 		Attrs: map[string]interface{}{
-			"status":    block.BlockStatusComplete,
+			"status":    string(domain.BlockStatusComplete),
 			"createdAt": time.Now().UTC().Format(time.RFC3339),
 		},
 	}
@@ -442,7 +442,7 @@ func TestDiagramProcessor_UpdateTextReplacementContainingAFenceRoundTrips(t *tes
 	const fencedReplacement = "a label\n```\nnode[x]\n```\nend"
 
 	blk := domain.NewSieveBlock("diagram", "019ff758-7aaf-79b1-a2e3-4221af4bb71b", map[string]interface{}{
-		"diagramType": "mermaid", "mode": "edit", "status": block.BlockStatusComplete, "source": source,
+		"diagramType": "mermaid", "mode": "edit", "status": string(domain.BlockStatusComplete), "source": source,
 	})
 	edit := diagramAnchoredEdit(t, source, "", DiagramSourceLocator, "recieve", 0, domain.GrainWord, fencedReplacement)
 	if err := p.UpdateText(&blk, []domain.TextEdit{edit}); err != nil {

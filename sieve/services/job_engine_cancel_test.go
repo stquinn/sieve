@@ -12,11 +12,11 @@ func TestCancel_QueuedJobNeverRunsAndLeavesTracker(t *testing.T) {
 		tr := NewJobTracker(nil)
 		e := newTestEngine(t, map[string]int{"t": 1}, 1, tr)
 		gate := make(chan struct{})
-		e.Submit(JobDescriptor{Category: "t", Meta: domain.JobInfo{JobID: "j1", Label: "hold"},
-			Work: func() (any, error) { <-gate; return nil, nil }})
+		e.Submit(JobDescriptor{Category: "t", Meta: domain.JobInfo{Label: "hold"},
+			Job: NewJob("j1", func() (any, error) { <-gate; return nil, nil })})
 		ran := false
-		e.Submit(JobDescriptor{Category: "t", Meta: domain.JobInfo{JobID: "j2", Label: "victim"},
-			Work:       func() (any, error) { ran = true; return nil, nil },
+		e.Submit(JobDescriptor{Category: "t", Meta: domain.JobInfo{Label: "victim"},
+			Job:        NewJob("j2", func() (any, error) { ran = true; return nil, nil }),
 			OnFinished: func(any) { ran = true }})
 		e.Cancel("j2")
 		close(gate)
@@ -36,8 +36,8 @@ func TestCancel_ActiveJobCallbacksSuppressed(t *testing.T) {
 		e := newTestEngine(t, map[string]int{"t": 1}, 1, tr)
 		release := make(chan struct{})
 		fired := false
-		e.Submit(JobDescriptor{Category: "t", Meta: domain.JobInfo{JobID: "j1", Label: "x"},
-			Work:       func() (any, error) { <-release; return "r", nil },
+		e.Submit(JobDescriptor{Category: "t", Meta: domain.JobInfo{Label: "x"},
+			Job:        NewJob("j1", func() (any, error) { <-release; return "r", nil }),
 			OnFinished: func(any) { fired = true }})
 		synctest.Wait()
 		e.Cancel("j1")

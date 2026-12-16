@@ -49,7 +49,7 @@ func (c *NowCommand) Build(text string, ctx Context) (Job, error) {
 
 			return Block{Kind: "command-result", Attrs: map[string]interface{}{
 				"cmd":         "now",
-				"status":      "COMPLETE",
+				"status":      string(domain.BlockStatusComplete),
 				"title":       "🕒 Current Date & Time",
 				"response":    resp,
 				"primary":     utc.Format(time.RFC3339),
@@ -121,7 +121,7 @@ func (c *StatsCommand) Build(text string, ctx Context) (Job, error) {
 			// falls back to the rendered markdown metrics table.
 			return Block{Kind: "command-result", Attrs: map[string]interface{}{
 				"cmd":         "stats",
-				"status":      "COMPLETE",
+				"status":      string(domain.BlockStatusComplete),
 				"title":       title,
 				"response":    resp,
 				"createdAt":   createdAt,

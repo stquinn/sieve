@@ -81,7 +81,7 @@ type chatNamerRig struct {
 	clock     *clocktest.Clock
 	describer *fakeChatDescriber
 	tracker   *services.JobTracker
-	engine    *services.JobEngine
+	engine    services.JobEngine
 	namer     *ChatNamer
 	uuid      string
 }
@@ -215,7 +215,7 @@ func TestChatNamer_DescribesAChatOnceItsFirstExchangeIsAnswered(t *testing.T) {
 		if calls := rig.describer.calls(); len(calls) != 0 {
 			t.Fatalf("an empty chat was described %d times", len(calls))
 		}
-		pending := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{"status": block.BlockStatusPending})
+		pending := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{"status": string(domain.BlockStatusPending)})
 		rig.answered(answeredExchange("What errors can a parser raise?", "Three kinds."), pending)
 		version := rig.chat().Version()
 		rig.settled(0)

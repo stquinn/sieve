@@ -266,7 +266,7 @@ type Wiring struct {
 	// Describer describes the notes for the namer, whose jobs run on Engine; a nil Describer names
 	// none.
 	Describer NoteDescriber
-	Engine    *services.JobEngine
+	Engine    services.JobEngine
 	// Transcriber transcribes the pages; a nil Transcriber transcribes none.
 	Transcriber PageTranscriber
 	// Diagrams draws a transcript's PlantUML diagrams; nil leaves them undrawn.

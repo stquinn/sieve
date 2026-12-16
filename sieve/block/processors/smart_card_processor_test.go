@@ -20,7 +20,7 @@ func TestSmartCardProcessor_InitAttrs_defaults(t *testing.T) {
 		t.Errorf("id: got %v, want ri-a1b2", attrs["id"])
 	}
 	// No href ⇒ no fetch job ⇒ born COMPLETE (mirrors DescribeJob==nil).
-	if attrs["status"] != block.BlockStatusComplete {
+	if attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE for empty href", attrs["status"])
 	}
 	if attrs["href"] != "" {
@@ -193,7 +193,7 @@ func TestSmartCardProcessor_Transform_copiedCardFetchesItsOwnFace(t *testing.T) 
 			t.Errorf("%s must not be inherited: got %v", field, overrides[field])
 		}
 	}
-	if status := p.InitAttrs("crd-copy", overrides)["status"]; status != block.BlockStatusPending {
+	if status := p.InitAttrs("crd-copy", overrides)["status"]; status != string(domain.BlockStatusPending) {
 		t.Errorf("the copy's status: got %v, want PENDING so it fetches its own face", status)
 	}
 }
@@ -215,18 +215,18 @@ func TestSmartCardProcessor_RunJob_fetchesOGData(t *testing.T) {
 		Kind: "smart-card",
 		Attrs: map[string]interface{}{
 			"href":      srv.URL,
-			"status":    block.BlockStatusPending,
+			"status":    string(domain.BlockStatusPending),
 			"createdAt": time.Now().UTC().Format(time.RFC3339),
 		},
 	}
 
 	job := p.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: "test-uuid", Block: blk})
-	res, werr := job.Work()
+	res, werr := job.Job.Run()
 	if werr != nil {
 		t.Fatalf("Work returned error: %v", werr)
 	}
 	job.Apply(res, blk)
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE", blk.Attrs["status"])
 	}
 	if blk.Attrs["title"] != "Test Title" {
@@ -253,7 +253,7 @@ func TestSmartCardProcessor_RunJob_emptyHrefNoJob(t *testing.T) {
 		Kind: "smart-card",
 		Attrs: map[string]interface{}{
 			"href":      "",
-			"status":    block.BlockStatusComplete,
+			"status":    string(domain.BlockStatusComplete),
 			"createdAt": time.Now().UTC().Format(time.RFC3339),
 		},
 	}
@@ -286,18 +286,18 @@ func TestSmartCardProcessor_RunJob_imageFailureIsNonFatal(t *testing.T) {
 		Kind: "smart-card",
 		Attrs: map[string]interface{}{
 			"href":      pageSrv.URL,
-			"status":    block.BlockStatusPending,
+			"status":    string(domain.BlockStatusPending),
 			"createdAt": time.Now().UTC().Format(time.RFC3339),
 		},
 	}
 
 	job := p.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: "test-uuid", Block: blk})
-	res, werr := job.Work()
+	res, werr := job.Job.Run()
 	if werr != nil {
 		t.Fatalf("Work must not error when image download fails; got %v", werr)
 	}
 	job.Apply(res, blk)
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE even when image fails", blk.Attrs["status"])
 	}
 	if blk.Attrs["image"] != "" && blk.Attrs["image"] != nil {

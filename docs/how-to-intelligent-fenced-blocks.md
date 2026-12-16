@@ -385,7 +385,7 @@ hub.Broadcast("ai:job-ended",   mustJSON(map[string]string{"jobId": blkID}))
 
 `GET /api/ai/active-jobs` is served by `h.JobTracker.ServeActiveJobs` and returns all currently in-flight jobs — used by JS to restore state on tab switch.
 
-**JS-side:** `renderers/job-status.js` owns job tracking — a stateful `JobStatusTracker` singleton kept current by the `jobs:changed` full snapshot (`sieve:jobs-changed`). It exports `isJobActive(id)` / `isJobQueued(id)` / `isJobStale(attrs)`. Staleness is Go's answer, not the page's arithmetic: a claim stamps the block `jobDeadline` (`block.JobDeadlineAttr`: the longest CLI run the settings allow, per-prompt timeouts included, and a grace), and a block is stale when it is `DISPATCHED`, the snapshot holds its job neither active nor queued, and that deadline has passed. A renderer asks `StatusBadge.classify(attrs)` (or `isJobStale(attrs)`) and never reads a timeout.
+**JS-side:** `renderers/job-status.js` owns job tracking — a stateful `JobStatusTracker` singleton kept current by the `jobs:changed` full snapshot (`sieve:jobs-changed`). It exports `isJobActive(id)` / `isJobQueued(id)` / `isJobStale(attrs)`. Staleness is Go's answer, not the page's arithmetic: a claim stamps the block `jobDeadline` (`block.JobDeadlineAttr`: the longest CLI run the settings allow, per-prompt timeouts included, and a grace), and a block is stale when it is `DISPATCHED`, the snapshot holds its job (`jobId`, `block.JobAttr`, stamped at the claim) neither active nor queued, and that deadline has passed. A renderer asks `StatusBadge.classify(attrs)` (or `isJobStale(attrs)`) and never reads a timeout.
 
 No manual `window.__sieve*` Set management in the extension. No `trackJob()` calls. The status bar is also driven automatically by the same jobs snapshot, via `shell/jobs-status.js`.
 
@@ -432,7 +432,7 @@ import { isJobStale } from '../../../renderers/job-status.js'
 |--------|---------|
 | `esc(str)` (`html-escape.js`) | HTML-escape a string for `data-*` attribute values |
 | `renderSanctionedMarkdown(text)` (`sanctioned-markdown.js`) | Render markdown via the SANCTIONED dedicated markdown-it instance (html:false — never the editor's own html:true one, DEFECT SEC-B / issue #48); plain-text fallback. |
-| `isJobStale(attrs)` (`job-status.js`) | Whether a block's job is stale, from its `status`, `id` and Go's `jobDeadline` and the jobs snapshot |
+| `isJobStale(attrs)` (`job-status.js`) | Whether a block's job is stale, from its `status`, `jobId` and Go's `jobDeadline` and the jobs snapshot |
 | `applyHighlighting(container)` (`highlighting.js`) | Box styling + line numbers + syntax colours for rendered content (see Rule 11) |
 
 The IIFE wrapper in extension files is kept for compatibility; the `import` line goes before it.

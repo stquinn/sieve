@@ -21,7 +21,7 @@ func heldAttrs(uuid, key, mimeType string, size int) map[string]interface{} {
 		"id":     "at-1",
 		"uri":    domain.NewLeafAddress(uuid, key).String(),
 		"cache":  map[string]interface{}{"mime": mimeType, "bytes": strconv.Itoa(size)},
-		"status": block.BlockStatusComplete,
+		"status": string(domain.BlockStatusComplete),
 	}
 }
 

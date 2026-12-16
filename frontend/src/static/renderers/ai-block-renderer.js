@@ -37,6 +37,7 @@ import { QuestionList } from './question-list.js'
 import { QuestionListView } from './question-list-view.js'
 import { registerBlockRenderer } from './block-kinds.js'
 import { StopControl } from './stop-control.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** One attachment as this block shows it: the address is the truth, the title is
  *  what labels it. Nothing is resolved to build the prompt — the model is given
@@ -173,9 +174,9 @@ export class AiBlockRenderer extends BlockRenderer {
     const attrs = /** @type {AiBlockAttrs} */ (this.block.payload)
     const answer = QuestionList.elementsOf(attrs.answer).map((el) => ({
       kind: el.kind,
-      attrs: Object.assign({ status: 'COMPLETE' }, el.attrs),
+      attrs: Object.assign({ status: BlockStatus.BlockStatusComplete }, el.attrs),
     }))
-    if ((attrs.status || 'PENDING') === 'COMPLETE' || answer.length > 0 || AiBlockRenderer.#answering(attrs)) return answer
+    if ((attrs.status || BlockStatus.BlockStatusPending) === BlockStatus.BlockStatusComplete || answer.length > 0 || AiBlockRenderer.#answering(attrs)) return answer
     return null
   }
 
@@ -190,11 +191,11 @@ export class AiBlockRenderer extends BlockRenderer {
    */
   statusLine() {
     const attrs = /** @type {AiBlockAttrs} */ (this.block.payload)
-    if ((attrs.status || 'PENDING') === 'COMPLETE') return ''
+    if ((attrs.status || BlockStatus.BlockStatusPending) === BlockStatus.BlockStatusComplete) return ''
     const held = QuestionList.elementsOf(attrs.answer).length > 0
     if (AiBlockRenderer.#answering(attrs)) return held ? AiBlockRenderer.STILL_THINKING : AiBlockRenderer.THINKING
     if (!held) return ''
-    return (attrs.status === 'STOPPED') ? AiBlockRenderer.STOPPED : AiBlockRenderer.CUT_SHORT
+    return (attrs.status === BlockStatus.BlockStatusStopped) ? AiBlockRenderer.STOPPED : AiBlockRenderer.CUT_SHORT
   }
 
   /** The footer's status while the job runs and no answer block has landed. */
@@ -215,8 +216,8 @@ export class AiBlockRenderer extends BlockRenderer {
   /** Whether the exchange's job is running and not yet given up on.
    *  @param {AiBlockAttrs} attrs @returns {boolean} */
   static #answering(attrs) {
-    const status = attrs.status || 'PENDING'
-    return (status === 'PENDING' || status === 'DISPATCHED') && !isJobStale(attrs)
+    const status = attrs.status || BlockStatus.BlockStatusPending
+    return (status === BlockStatus.BlockStatusPending || status === BlockStatus.BlockStatusDispatched) && !isJobStale(attrs)
   }
 
   /**
@@ -232,10 +233,10 @@ export class AiBlockRenderer extends BlockRenderer {
    */
   bodyMarkdown() {
     const attrs = /** @type {AiBlockAttrs} */ (this.block.payload)
-    const status = attrs.status || 'PENDING'
+    const status = attrs.status || BlockStatus.BlockStatusPending
     if (this.bodyElements()) return AiBlockRenderer.answerMarkdown(attrs.answer)
-    if (status === 'PENDING' || status === 'DISPATCHED') return 'Request timed out. (Right-click to Retry)'
-    if (status === 'STOPPED') return AiBlockRenderer.STOPPED_BODY
+    if (status === BlockStatus.BlockStatusPending || status === BlockStatus.BlockStatusDispatched) return 'Request timed out. (Right-click to Retry)'
+    if (status === BlockStatus.BlockStatusStopped) return AiBlockRenderer.STOPPED_BODY
     return (attrs.error || 'Request failed. (Right-click to Retry)').trim()
   }
 
@@ -509,11 +510,11 @@ export class AiBlockRenderer extends BlockRenderer {
   #renderBadge(attrs) {
     const badge = this.#badge
     if (!badge) return
-    const status = attrs.status || 'PENDING'
+    const status = attrs.status || BlockStatus.BlockStatusPending
     let cls = 'ai-block__badge'
-    if (status === 'PENDING' || status === 'DISPATCHED') {
+    if (status === BlockStatus.BlockStatusPending || status === BlockStatus.BlockStatusDispatched) {
       cls += isJobStale(attrs) ? ' ai-block__badge--error' : ' ai-block__badge--thinking'
-    } else if (status !== 'COMPLETE' && status !== 'STOPPED') {
+    } else if (status !== BlockStatus.BlockStatusComplete && status !== BlockStatus.BlockStatusStopped) {
       cls += ' ai-block__badge--error'
     }
     badge.className = cls

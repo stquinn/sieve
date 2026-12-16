@@ -22,7 +22,7 @@ const (
 func migrationTree(ref, blockType, response string) []domain.SieveBlock {
 	ask := domain.NewSieveBlock("ai-block", migrationAskID, map[string]interface{}{
 		"id": migrationAskID, "ref": ref, "type": blockType,
-		"status": block.BlockStatusComplete, "question": migrationQuestion, "response": response,
+		"status": string(domain.BlockStatusComplete), "question": migrationQuestion, "response": response,
 	})
 	ask.SetAttachments(domain.Attachments{{URI: authURI, Title: "Auth Design"}})
 	return []domain.SieveBlock{

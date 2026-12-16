@@ -95,6 +95,7 @@ import { RetryControl } from '../../../renderers/retry-control.js'
 import { SieveIcons } from '../../../base/icons.js'
 import { ContextMenu } from '../../../renderers/context-menu.js'
 import { Action } from '../../../generated/bindings/sieve/sieve/block/models.js'
+import { BlockStatus } from '../../../generated/bindings/sieve/sieve/domain/models.js'
 
 // The SEAM's block constructor for adapters. MODEL-FIRST: the node's id resolves
 // the mounted container's follower model — what Go holds — and on a hit that
@@ -202,9 +203,10 @@ export function resolveEntriesForKind(kind, sourceNode, entries, containerUuid) 
 var BASE_ATTRS = {
   kind:             { default: '',        parseHTML: function (el) { return el.getAttribute('data-kind')        || '' } },
   id:               { default: '',        parseHTML: function (el) { return el.getAttribute('data-id')          || '' } },
-  status:           { default: 'PENDING', parseHTML: function (el) { return el.getAttribute('data-status')      || 'PENDING' } },
+  status:           { default: BlockStatus.BlockStatusPending, parseHTML: function (el) { return el.getAttribute('data-status')      || BlockStatus.BlockStatusPending } },
   createdAt:        { default: null,      parseHTML: function (el) { return el.getAttribute('data-created-at')  || null } },
   jobDeadline:      { default: null,      parseHTML: function (el) { return el.getAttribute('data-job-deadline') || null } },
+  jobId:            { default: null,      parseHTML: function (el) { return el.getAttribute('data-job-id') || null } },
   supportsEmbedding: { default: false, parseHTML: function (el) { return el.getAttribute('data-supports-embedding') === 'true' } },
   smartPaste: { default: false, parseHTML: function (el) { return el.getAttribute('data-smart-paste') === 'true' } },
 }
@@ -339,6 +341,9 @@ class NodeViewRegistry {
     }
     if (data.jobDeadline) {
       htmlAttrs.push('data-job-deadline="' + esc(data.jobDeadline) + '"')
+    }
+    if (data.jobId) {
+      htmlAttrs.push('data-job-id="' + esc(data.jobId) + '"')
     }
     if (data.supportsEmbedding) {
       htmlAttrs.push('data-supports-embedding="true"')
@@ -506,10 +511,10 @@ class NodeViewRegistry {
       var own = adapter.retryItem(node, dom)
       return own ? { icon: IC.refresh, label: own.label, action: own.act } : null
     }
-    var status = node.attrs.status || 'PENDING'
+    var status = node.attrs.status || BlockStatus.BlockStatusPending
     var isStale = isJobStale(node.attrs)
     var unfinished = RetryControl.unfinished(status)
-    if (!isStale && !unfinished && status !== 'COMPLETE') return null
+    if (!isStale && !unfinished && status !== BlockStatus.BlockStatusComplete) return null
     return { icon: IC.refresh, label: (isStale || unfinished) ? 'Retry' : 'Replay', action: rerun }
   }
 

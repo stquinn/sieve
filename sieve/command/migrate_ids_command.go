@@ -77,7 +77,7 @@ func (c *MigrateIDsCommand) result(createdAt string, r domain.IdentitySweepResul
 
 	return Block{Kind: "command-result", Attrs: map[string]interface{}{
 		"cmd":         "migrate-ids",
-		"status":      "COMPLETE",
+		"status":      string(domain.BlockStatusComplete),
 		"title":       "🔑 Block Identity Migration",
 		"response":    strings.Join(lines, "\n"),
 		"primary":     fmt.Sprintf("%d/%d documents migrated", r.Migrated, r.Scanned),

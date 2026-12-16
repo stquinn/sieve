@@ -7,6 +7,7 @@
 // button's face (button()) is the face of every block job control.
 
 import { rendererStyles } from './renderer-style-registry.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 export class RetryControl {
   /** CSS text using ONLY --theme-* vars for colour. */
@@ -45,10 +46,10 @@ export class RetryControl {
   static ROOT_CLASS = 'block-retry'
 
   /** The statuses of a block whose job ended without finishing. */
-  static #UNFINISHED = Object.freeze(['ERROR', 'TIMEOUT', 'STOPPED'])
+  static #UNFINISHED = Object.freeze([BlockStatus.BlockStatusError, BlockStatus.BlockStatusTimeout, BlockStatus.BlockStatusStopped])
 
   /** What the line says of each unfinished status. */
-  static #SAYS = Object.freeze({ TIMEOUT: 'This block timed out.', STOPPED: 'This block was stopped.' })
+  static #SAYS = Object.freeze({ [BlockStatus.BlockStatusTimeout]: 'This block timed out.', [BlockStatus.BlockStatusStopped]: 'This block was stopped.' })
 
   /**
    * Is a block of this status unfinished — failed, timed out or stopped — and

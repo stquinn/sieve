@@ -45,7 +45,7 @@ func (fakePageProc) Children(blk *domain.SieveBlock) []*domain.SieveBlock {
 }
 
 func (fakePageProc) SteadyAttrs() map[string]interface{} {
-	return map[string]interface{}{"name": "", fakePageTranscript: []interface{}{}, "status": BlockStatusComplete, "error": ""}
+	return map[string]interface{}{"name": "", fakePageTranscript: []interface{}{}, "status": string(domain.BlockStatusComplete), "error": ""}
 }
 
 // fakePageTranscript is the attr a fakePageProc page holds its elements under.

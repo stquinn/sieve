@@ -21,7 +21,7 @@ const (
 // holds — the composed list, or the degraded string a producer writes.
 func answered(blockType string, answer any) domain.SieveBlock {
 	blk := domain.NewSieveBlock("ai-block", answerAskID, map[string]interface{}{
-		"type": blockType, "status": block.BlockStatusComplete, block.AnswerAttr: answer,
+		"type": blockType, "status": string(domain.BlockStatusComplete), block.AnswerAttr: answer,
 	})
 	blk.SetElements(block.QuestionAttr, domain.Elements{foldTarget(foldLeafID), foldProse("What is Go?")})
 	return blk
@@ -232,7 +232,7 @@ func TestAIBlockAnswer_ApplyWritesTheList(t *testing.T) {
 			}
 			job.Apply(tc.result, &blk)
 
-			if blk.Attrs["status"] != block.BlockStatusComplete || blk.Attrs["completedAt"] == "" {
+			if blk.Attrs["status"] != string(domain.BlockStatusComplete) || blk.Attrs["completedAt"] == "" {
 				t.Errorf("the completion envelope was not stamped: %+v", blk.Attrs)
 			}
 			if v, present := blk.Attrs["response"]; present {

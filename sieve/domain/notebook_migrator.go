@@ -25,15 +25,15 @@ const (
 	legacyTranscriptError  = "transcript_error"
 )
 
-// legacyJobStatus is the job status (block.BlockStatus*) each legacy
+// legacyJobStatus is the job status each legacy
 // transcript_status is: a page being transcribed is DISPATCHED, one whose
 // transcript is of the page as it is COMPLETE, one written on since PENDING,
 // and one whose transcription failed ERROR.
-var legacyJobStatus = map[string]string{
-	"running": "DISPATCHED",
-	"ready":   "COMPLETE",
-	"stale":   "PENDING",
-	"failed":  "ERROR",
+var legacyJobStatus = map[string]BlockStatus{
+	"running": BlockStatusDispatched,
+	"ready":   BlockStatusComplete,
+	"stale":   BlockStatusPending,
+	"failed":  BlockStatusError,
 }
 
 // Pages is pages with each page holding transcript_status or transcript_error
@@ -55,8 +55,8 @@ func (m NotebookMigrator) Pages(pages []SieveBlock) ([]SieveBlock, bool) {
 		delete(migrated.Attrs, legacyTranscriptStatus)
 		delete(migrated.Attrs, legacyTranscriptError)
 		if status, ok := legacyJobStatus[m.text(legacy)]; ok {
-			migrated.Attrs["status"] = status
-			if status == "ERROR" {
+			migrated.Attrs["status"] = string(status)
+			if status == BlockStatusError {
 				migrated.Attrs["error"] = m.text(failure)
 			}
 		}

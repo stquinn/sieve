@@ -152,7 +152,7 @@ func TestGetByURI_AChildIsNamedByItsOwnIDAndNamesItsHolder(t *testing.T) {
 		hostID  = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c11"
 		childID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c12"
 	)
-	host := domain.NewSieveBlock(block.KindAIBlock, hostID, map[string]interface{}{"status": block.BlockStatusComplete})
+	host := domain.NewSieveBlock(block.KindAIBlock, hostID, map[string]interface{}{"status": string(domain.BlockStatusComplete)})
 	host.SetElements(block.AnswerAttr, domain.Elements{
 		domain.NewSieveBlock(block.KindProse, childID, map[string]interface{}{"content": "Rotation is hourly."}),
 	})

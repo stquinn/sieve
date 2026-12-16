@@ -7,6 +7,7 @@ import (
 	"sieve/ident"
 	"sieve/logger"
 	"sieve/sieve/block"
+	"sieve/sieve/domain"
 )
 
 // NativeClipboardPort reads the OS clipboard in the UI process, outside the
@@ -89,7 +90,7 @@ func (es *editorService) DraftPaste(container string, items [][]block.ContentEnt
 			continue
 		}
 		attrs := processor.InitAttrs(id, overrides)
-		attrs["status"] = block.BlockStatusComplete
+		attrs["status"] = string(domain.BlockStatusComplete)
 		built = append(built, block.FrontendBlock{ID: id, Kind: kind, Attrs: attrs})
 	}
 	return built

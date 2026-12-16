@@ -69,7 +69,7 @@ func TestSweepLibrary_ReidentifiesAndCountsChildren(t *testing.T) {
 	const top = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4f01"
 	sweeper, ds := newSweeper(t, reg)
 	host := domain.NewSieveBlock(block.KindAIBlock, "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4f02", map[string]interface{}{
-		"status": block.BlockStatusComplete, "response": "Folded on load."})
+		"status": string(domain.BlockStatusComplete), "response": "Folded on load."})
 	host.SetElements(block.QuestionAttr, domain.Elements{
 		domain.NewSieveBlock(block.KindProse, top, map[string]interface{}{"content": "dup"}),
 		domain.NewSieveBlock(block.KindProse, "pr-old", map[string]interface{}{"content": "legacy"}),

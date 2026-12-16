@@ -12,6 +12,7 @@ import { BlockRenderer } from './block-renderer.js'
 import { commandResultStyles } from './command-result-renderer.styles.js'
 import { StatusBadge } from './status-badge.js'
 import { registerBlockRenderer } from './block-kinds.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {{ id?: string, cmd?: string, status?: string, title?: string, response?: string|null, primary?: string|null, error?: string|null, createdAt?: string|null, completedAt?: string|null }} CommandResultAttrs */
 
@@ -63,10 +64,10 @@ export class CommandResultRenderer extends BlockRenderer {
    */
   bodyMarkdown() {
     const attrs = /** @type {CommandResultAttrs} */ (this.block.payload)
-    const status = attrs.status || 'COMPLETE'
-    if (status === 'COMPLETE') return (attrs.response || '').trim()
-    if (status === 'PENDING' || status === 'DISPATCHED') return '*(working…)*'
-    if (status === 'STOPPED') return (attrs.response || '').trim() || 'Stopped.'
+    const status = attrs.status || BlockStatus.BlockStatusComplete
+    if (status === BlockStatus.BlockStatusComplete) return (attrs.response || '').trim()
+    if (status === BlockStatus.BlockStatusPending || status === BlockStatus.BlockStatusDispatched) return '*(working…)*'
+    if (status === BlockStatus.BlockStatusStopped) return (attrs.response || '').trim() || 'Stopped.'
     return (attrs.error || 'Command failed.').trim()
   }
 
@@ -104,11 +105,11 @@ export class CommandResultRenderer extends BlockRenderer {
   /** State → badge label (StatusBadge's six buckets). @type {Readonly<Record<string, string>>} */
   static #BADGE_TEXT = Object.freeze({
     pending: 'RUNNING',
-    stale: 'TIMEOUT',
+    stale: BlockStatus.BlockStatusTimeout,
     complete: 'DONE',
-    stopped: 'STOPPED',
-    timeout: 'TIMEOUT',
-    error: 'ERROR',
+    stopped: BlockStatus.BlockStatusStopped,
+    timeout: BlockStatus.BlockStatusTimeout,
+    error: BlockStatus.BlockStatusError,
   })
 
   // destroy(): base no-op is correct — this class owns no timers/observers.

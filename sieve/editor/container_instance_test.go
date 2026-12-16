@@ -69,7 +69,7 @@ func storeIdeas(t *testing.T, notebooks *fakeNotebooks) string {
 	editNotebook(t, notebooks, uuid, func(_ map[string]string, _ []domain.SieveBlock) []domain.SieveBlock {
 		return []domain.SieveBlock{
 			notebookPage(notebookPage1, map[string]interface{}{notebook.AttrTranscript: transcript, notebook.AttrTranscriptKey: "k1",
-				"status": block.BlockStatusError, "error": "once"}),
+				"status": string(domain.BlockStatusError), "error": "once"}),
 			notebookPage(notebookPage2, map[string]interface{}{notebook.AttrPageImage: domain.NewLeafAddress(uuid, pageImage).String()}),
 		}
 	})
@@ -117,7 +117,7 @@ func TestOpenNotebook_ANotebookIsItsPages(t *testing.T) {
 	if len(blocks) != 2 || blocks[0].ID != notebookPage1 || blocks[1].ID != notebookPage2 || blocks[1].Kind != notebook.KindInkPage {
 		t.Fatalf("blocks = %+v; want the two pages", blocks)
 	}
-	for key, want := range map[string]string{"name": "", notebook.AttrPageOrigin: "", notebook.AttrPageStrokes: "", notebook.AttrPageDrawing: "", notebook.AttrTranscriptKey: "", "status": block.BlockStatusComplete, "error": ""} {
+	for key, want := range map[string]string{"name": "", notebook.AttrPageOrigin: "", notebook.AttrPageStrokes: "", notebook.AttrPageDrawing: "", notebook.AttrTranscriptKey: "", "status": string(domain.BlockStatusComplete), "error": ""} {
 		if v, has := blocks[1].Attrs[key]; !has || v != want {
 			t.Errorf("an untranscribed page's %s = %v, %v; want %q", key, v, has, want)
 		}
@@ -183,7 +183,7 @@ func TestOpenNotebook_AReloadIsAdoptedAndRaisesNoBlockEvent(t *testing.T) {
 		{"nothing", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock { return pages },
 			[]string{notebookPage1, notebookPage2}},
 		{"a page's status", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-			pages[1].Attrs["status"] = block.BlockStatusDispatched
+			pages[1].Attrs["status"] = string(domain.BlockStatusDispatched)
 			return pages
 		}, []string{notebookPage1, notebookPage2}},
 		{"the notebook's title", func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
@@ -245,12 +245,14 @@ func TestOpenNotebook_AWriteReachesTheOpenNotebook(t *testing.T) {
 // the settles that followed them.
 type fakeTranscription struct {
 	notebook.InkPageKind
-	mu      sync.Mutex
-	hold    func(page string)
-	err     error
-	refuse  error
-	runs    atomic.Int32
-	settled atomic.Int32
+	mu   sync.Mutex
+	hold func(page string)
+	// stoppable makes the transcription's job one a stop ends (newStoppableJob).
+	stoppable bool
+	err       error
+	refuse    error
+	runs      atomic.Int32
+	settled   atomic.Int32
 }
 
 // transcribing registers in reg a fakeTranscription as the ink-page kind.
@@ -275,24 +277,31 @@ func (f *fakeTranscription) AdmitJob(string, domain.SieveBlock) error {
 
 func (f *fakeTranscription) DescribeJob(jctx block.JobContext) *block.ProcessorJob {
 	page := jctx.Block.ID
+	work := func() (any, error) {
+		f.runs.Add(1)
+		f.mu.Lock()
+		hold, err := f.hold, f.err
+		f.mu.Unlock()
+		if hold != nil {
+			hold(page)
+		}
+		return "a line read", err
+	}
+	f.mu.Lock()
+	var job services.Job = services.NewJob(jctx.JobID, work)
+	if f.stoppable {
+		job = newStoppableJob(jctx.JobID, work)
+	}
+	f.mu.Unlock()
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    "Transcribing",
-		Work: func() (any, error) {
-			f.runs.Add(1)
-			f.mu.Lock()
-			hold, err := f.hold, f.err
-			f.mu.Unlock()
-			if hold != nil {
-				hold(page)
-			}
-			return "a line read", err
-		},
+		Job:      job,
 		Apply: func(result any, blk *domain.SieveBlock) {
 			blk.SetElements(notebook.AttrTranscript, domain.Elements{domain.NewSieveBlock(block.KindProse, ident.New(),
 				map[string]interface{}{"content": result})})
 			blk.Attrs[notebook.AttrTranscriptKey] = "k2"
-			blk.Attrs["status"] = block.BlockStatusComplete
+			blk.Attrs["status"] = string(domain.BlockStatusComplete)
 			delete(blk.Attrs, "error")
 		},
 		Settled: func() { f.settled.Add(1) },
@@ -342,7 +351,7 @@ func TestOpenNotebook_APagesJobRunsOpenOrClosed(t *testing.T) {
 				if runs := kind.runs.Load(); runs != 1 {
 					t.Fatalf("the page's job ran %d times, want once and held", runs)
 				}
-				if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != block.BlockStatusDispatched {
+				if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != domain.BlockStatusDispatched {
 					t.Errorf("the page is stored %v while its job runs", page.Attrs)
 				}
 				editNotebook(t, notebooks, uuid, func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
@@ -353,7 +362,7 @@ func TestOpenNotebook_APagesJobRunsOpenOrClosed(t *testing.T) {
 				es.WaitForJobs()
 
 				page := storedPage(t, notebooks, uuid, notebookPage2)
-				if words := page.Elements(notebook.AttrTranscript); page.Status() != block.BlockStatusComplete || page.StringAttr(notebook.AttrTranscriptKey) != "k2" ||
+				if words := page.Elements(notebook.AttrTranscript); page.Status() != domain.BlockStatusComplete || page.StringAttr(notebook.AttrTranscriptKey) != "k2" ||
 					len(words) != 1 || words[0].Content() != "a line read" || page.Attrs["name"] != "Tiles" || page.Attrs["error"] != nil {
 					t.Errorf("the page is stored %v", page.Attrs)
 				}
@@ -399,7 +408,7 @@ func TestOpenNotebook_APagesJobIsClaimedOnce(t *testing.T) {
 	if runs := kind.runs.Load(); runs != 1 {
 		t.Errorf("the page's job ran %d times", runs)
 	}
-	if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != block.BlockStatusComplete {
+	if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != domain.BlockStatusComplete {
 		t.Errorf("the page is stored %v", page.Attrs)
 	}
 }
@@ -420,7 +429,7 @@ func TestOpenNotebook_APagesJobFailsSaysWhyAndRunsAgain(t *testing.T) {
 	}
 	es.WaitForJobs()
 	page := storedPage(t, notebooks, uuid, notebookPage1)
-	if page.Status() != block.BlockStatusError || page.Attrs["error"] != "the model failed" ||
+	if page.Status() != domain.BlockStatusError || page.Attrs["error"] != "the model failed" ||
 		page.StringAttr(notebook.AttrTranscriptKey) != "k1" || len(page.Elements(notebook.AttrTranscript)) != 1 {
 		t.Errorf("a failed page is stored %v", page.Attrs)
 	}
@@ -430,7 +439,7 @@ func TestOpenNotebook_APagesJobFailsSaysWhyAndRunsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	es.WaitForJobs()
-	if page := storedPage(t, notebooks, uuid, notebookPage1); page.Status() != block.BlockStatusComplete || page.StringAttr(notebook.AttrTranscriptKey) != "k2" {
+	if page := storedPage(t, notebooks, uuid, notebookPage1); page.Status() != domain.BlockStatusComplete || page.StringAttr(notebook.AttrTranscriptKey) != "k2" {
 		t.Errorf("a page run again is stored %v", page.Attrs)
 	}
 
@@ -469,7 +478,7 @@ func TestOpenNotebook_AStuckPageIsRecovered(t *testing.T) {
 			es, notebooks, uuid, _ := newNotebookEditor(t)
 			kind := transcribing(t, es.registry)
 			editNotebook(t, notebooks, uuid, func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-				pages[1].Attrs["status"] = block.BlockStatusDispatched
+				pages[1].Attrs["status"] = string(domain.BlockStatusDispatched)
 				return pages
 			})
 			if how == "opened" {
@@ -480,7 +489,7 @@ func TestOpenNotebook_AStuckPageIsRecovered(t *testing.T) {
 				es.RecoverJobs(uuid)
 			}
 			es.WaitForJobs()
-			if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != block.BlockStatusComplete || kind.runs.Load() != 1 {
+			if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != domain.BlockStatusComplete || kind.runs.Load() != 1 {
 				t.Errorf("a stuck page after %d runs is stored %v", kind.runs.Load(), page.Attrs)
 			}
 			if held := es.instanceFor(uuid) != nil; held != (how == "opened") {
@@ -782,7 +791,7 @@ func TestReadOnlyContainers_RefuseEveryDocumentVerb(t *testing.T) {
 				}
 			}
 			es.DispatchJobIfNeeded(uuid, uuid)
-			es.RunJob(context.Background(), uuid, uuid)
+			es.RunJob(context.Background(), uuid, uuid, nil)
 			es.WaitForJobs()
 			if after := openBlocks(t, es, uuid); fmt.Sprint(after) != fmt.Sprint(before) {
 				t.Errorf("a refused verb changed the container: %+v → %+v", before, after)
@@ -1005,7 +1014,7 @@ func TestOpenChat_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 				if fmt.Sprint(question) != fmt.Sprint([]string{"prose: What is a chat?", "prose: And a turn?"}) {
 					t.Errorf("question = %v, want the asked blocks in order", question)
 				}
-				if got := answerTexts(exchanges[0]); exchanges[0].Status() != block.BlockStatusComplete || fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				if got := answerTexts(exchanges[0]); exchanges[0].Status() != domain.BlockStatusComplete || fmt.Sprint(got) != fmt.Sprint(tc.want) {
 					t.Errorf("answer = %v (status %s), want %v, COMPLETE", got, exchanges[0].Status(), tc.want)
 				}
 			})
@@ -1053,7 +1062,7 @@ func TestOpenChat_TheListOnlyGrows(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	blocks, _ := es.Blocks(uuid)
-	if len(blocks) != 1 || blocks[0].ID != id || blocks[0].Status() != block.BlockStatusError || len(answerTexts(blocks[0])) != 0 {
+	if len(blocks) != 1 || blocks[0].ID != id || blocks[0].Status() != domain.BlockStatusError || len(answerTexts(blocks[0])) != 0 {
 		t.Fatalf("after a reopen the chat holds %+v, want the unanswered exchange", blocks)
 	}
 
@@ -1092,11 +1101,11 @@ func TestOpenChat_TheListOnlyGrows(t *testing.T) {
 
 	stranded := answeredExchange("Stranded?", "")
 	stranded.SetElements(block.AnswerAttr, nil)
-	stranded.Attrs["status"] = block.BlockStatusDispatched
+	stranded.Attrs["status"] = string(domain.BlockStatusDispatched)
 	stranded.Attrs[block.DispatchedAtAttr] = time.Now().UTC().Format(time.RFC3339)
 	after := answeredExchange("Asked after?", "")
 	after.SetElements(block.AnswerAttr, nil)
-	after.Attrs["status"] = block.BlockStatusPending
+	after.Attrs["status"] = string(domain.BlockStatusPending)
 	c, err := chats.Load(uuid)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -1110,7 +1119,7 @@ func TestOpenChat_TheListOnlyGrows(t *testing.T) {
 	}
 	es.WaitForJobs()
 	stored, _ := chats.Load(uuid)
-	if got := stored.Exchanges(); len(got) != 3 || got[1].Status() != block.BlockStatusFolded || got[2].Status() != block.BlockStatusComplete || fmt.Sprint(answerTexts(got[2])) != fmt.Sprint([]string{"An answer."}) {
+	if got := stored.Exchanges(); len(got) != 3 || got[1].Status() != domain.BlockStatusFolded || got[2].Status() != domain.BlockStatusComplete || fmt.Sprint(answerTexts(got[2])) != fmt.Sprint([]string{"An answer."}) {
 		t.Errorf("the stranded exchange and the one after it were not run again on open as one: %+v", got)
 	}
 }
@@ -1160,7 +1169,7 @@ func TestOpenChat_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 				}
 				ids = append(ids, id)
 			}
-			if blocks, _ := es.Blocks(uuid); blocks[1].Status() != block.BlockStatusPending || blocks[2].Status() != block.BlockStatusPending {
+			if blocks, _ := es.Blocks(uuid); blocks[1].Status() != domain.BlockStatusPending || blocks[2].Status() != domain.BlockStatusPending {
 				t.Errorf("asked while answering: %s, %s, want both PENDING", blocks[1].Status(), blocks[2].Status())
 			}
 			if before != "stays open" {
@@ -1187,7 +1196,7 @@ func TestOpenChat_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 			}
 			if !closes {
 				mu.Lock()
-				if !slices.Contains(told, ids[1]+" "+block.BlockStatusFolded) {
+				if !slices.Contains(told, ids[1]+" "+string(domain.BlockStatusFolded)) {
 					t.Errorf("the client was told %v, want the folded exchange FOLDED", told)
 				}
 				mu.Unlock()
@@ -1198,17 +1207,17 @@ func TestOpenChat_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 				t.Fatalf("Load: %v", err)
 			}
 			blocks := stored.Exchanges()
-			if s := blocks[1].Status(); s != block.BlockStatusFolded || blocks[1].StringAttr(block.AnsweredByAttr) != domain.NewLeafAddress(uuid, ids[2]).String() || len(answerTexts(blocks[1])) != 0 {
+			if s := blocks[1].Status(); s != domain.BlockStatusFolded || blocks[1].StringAttr(block.AnsweredByAttr) != domain.NewLeafAddress(uuid, ids[2]).String() || len(answerTexts(blocks[1])) != 0 {
 				t.Errorf("the folded exchange is %s answeredBy %q, want FOLDED under %s with no answer", s, blocks[1].StringAttr(block.AnsweredByAttr), ids[2])
 			}
-			if blocks[2].Status() != block.BlockStatusComplete || fmt.Sprint(answerTexts(blocks[2])) != fmt.Sprint([]string{"The Shannon, and the Boyne."}) {
+			if blocks[2].Status() != domain.BlockStatusComplete || fmt.Sprint(answerTexts(blocks[2])) != fmt.Sprint([]string{"The Shannon, and the Boyne."}) {
 				t.Errorf("the last exchange is %+v, want the one answer", blocks[2].Attrs)
 			}
 
 			waiting := []domain.SieveBlock{answeredExchange("Name three mountains.", ""), answeredExchange("Which is highest?", "")}
 			for _, w := range waiting {
 				w.SetElements(block.AnswerAttr, nil)
-				w.Attrs["status"] = block.BlockStatusPending
+				w.Attrs["status"] = string(domain.BlockStatusPending)
 			}
 			stored.SetExchanges(append(stored.Exchanges(), waiting...))
 			if _, err := chats.Save(stored); err != nil {
@@ -1223,7 +1232,7 @@ func TestOpenChat_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 			}
 			stored, _ = chats.Load(uuid)
 			got := stored.Exchanges()
-			if got[3].Status() != block.BlockStatusFolded || got[4].Status() != block.BlockStatusComplete {
+			if got[3].Status() != domain.BlockStatusFolded || got[4].Status() != domain.BlockStatusComplete {
 				t.Errorf("after the reopen the waiting exchanges are %s, %s, want FOLDED, COMPLETE", got[3].Status(), got[4].Status())
 			}
 		})
@@ -1320,6 +1329,9 @@ func TestContainerInstance_APersonJoinsTheInstanceAJobHolds(t *testing.T) {
 			if held == nil {
 				t.Fatal("the job's end closed the instance the person opened")
 			}
+			if !kind.runsEachJob {
+				return
+			}
 
 			hj.open(second)
 			if err := es.RetryBlockJob(uuid, second); err != nil {
@@ -1336,10 +1348,292 @@ func TestContainerInstance_APersonJoinsTheInstanceAJobHolds(t *testing.T) {
 	}
 }
 
+// A running job is stopped: its block is STOPPED at once and so stored, and what the job returns
+// after the stop is not written. Once the stop has settled the block it carries no job, the container
+// closes, a second stop is refused, and the job can be run again, landing. A block with no job
+// running is refused, changing nothing.
+func TestContainerInstance_ARunningJobIsStopped(t *testing.T) {
+	for _, kind := range heldJobKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				hj := kind.build(t)
+				es, uuid, first, second := hj.es, hj.uuid, hj.ids[0], hj.ids[1]
+				es.engine = newTestEngine(t, nil, 2, services.NewJobTracker(nil))
+				unstopped := hj.stored(t, second).Status()
+				if err := es.Open(uuid); err != nil {
+					t.Fatalf("Open: %v", err)
+				}
+				if _, err := es.StopBlockJob(uuid, second); !errors.Is(err, ErrNoJobRunning) {
+					t.Errorf("stopping a block with no job = %v, want ErrNoJobRunning", err)
+				}
+				es.Close(uuid)
+				if err := es.RetryBlockJob(uuid, first); err != nil {
+					t.Fatalf("RetryBlockJob: %v", err)
+				}
+				synctest.Wait()
+				if status, err := es.StopBlockJob(uuid, first); err != nil || status != domain.BlockStatusStopped {
+					t.Fatalf("StopBlockJob = %s, %v; want STOPPED", status, err)
+				}
+				if blk := hj.stored(t, first); blk.Status() != domain.BlockStatusStopped || blk.StringAttr(block.JobAttr) != "" {
+					t.Errorf("at the stop the block is stored %v, want STOPPED carrying no job", blk.Attrs)
+				}
+
+				hj.open(first)
+				es.WaitForJobs()
+				synctest.Wait()
+				if blk := hj.stored(t, first); blk.Status() != domain.BlockStatusStopped || hj.landed(blk) {
+					t.Errorf("after the job returned the block is stored %v, want STOPPED with nothing of the job", blk.Attrs)
+				}
+				if es.instanceFor(uuid) != nil {
+					t.Error("the stopped job holds the container open")
+				}
+				if err := es.Open(uuid); err != nil {
+					t.Fatalf("Open: %v", err)
+				}
+				if _, err := es.StopBlockJob(uuid, first); !errors.Is(err, ErrNoJobRunning) {
+					t.Errorf("a second stop = %v, want ErrNoJobRunning", err)
+				}
+				es.Close(uuid)
+				if got := hj.stored(t, second).Status(); got != unstopped {
+					t.Errorf("the block whose stop was refused is %q, want %q as it was", got, unstopped)
+				}
+
+				if err := es.RetryBlockJob(uuid, first); err != nil {
+					t.Fatalf("RetryBlockJob after the stop: %v", err)
+				}
+				es.WaitForJobs()
+				if runs, blk := hj.ran(first), hj.stored(t, first); runs != 2 || !hj.landed(blk) {
+					t.Errorf("run again, the job ran %d times and is stored %v; want twice, landed", runs, blk.Attrs)
+				}
+			})
+		})
+	}
+}
+
+// A job stopped while it waits for a worker never runs: its block is STOPPED, and the job ahead of it
+// lands. A chat never queues a second run behind its first.
+func TestContainerInstance_AQueuedJobStoppedNeverRuns(t *testing.T) {
+	for _, kind := range heldJobKinds {
+		if !kind.runsEachJob {
+			continue
+		}
+		t.Run(kind.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				hj := kind.build(t)
+				hj.es.engine = newTestEngine(t, nil, 1, services.NewJobTracker(nil))
+				es, uuid, first, second := hj.es, hj.uuid, hj.ids[0], hj.ids[1]
+				for _, id := range hj.ids {
+					if err := es.RetryBlockJob(uuid, id); err != nil {
+						t.Fatalf("RetryBlockJob %s: %v", id, err)
+					}
+					synctest.Wait()
+				}
+				if _, err := es.StopBlockJob(uuid, second); err != nil {
+					t.Fatalf("StopBlockJob: %v", err)
+				}
+				hj.open(first)
+				es.WaitForJobs()
+				if runs, blk := hj.ran(second), hj.stored(t, second); runs != 0 || blk.Status() != domain.BlockStatusStopped {
+					t.Errorf("the stopped job ran %d times and is stored %v; want never, STOPPED", runs, blk.Attrs)
+				}
+				if blk := hj.stored(t, first); !hj.landed(blk) {
+					t.Errorf("the job ahead of it is stored %v, want landed", blk.Attrs)
+				}
+			})
+		})
+	}
+}
+
+// A block whose job cannot be stopped is refused, and its job goes on to land.
+func TestContainerInstance_AJobThatCannotBeStoppedRunsOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hj := heldDocumentJobs(t)
+		es, uuid, id := hj.es, hj.uuid, hj.ids[0]
+		es.engine = newTestEngine(t, nil, 2, services.NewJobTracker(nil))
+		es.registry.Register(&testRunJobProcessor{
+			FencedDeserializer: block.FencedDeserializer{Kind: "gated"},
+			describe: func(jctx block.JobContext) *block.ProcessorJob {
+				return &block.ProcessorJob{Label: "Waiting…",
+					Job: services.NewJob(jctx.JobID, func() (any, error) { hj.wait(id); return nil, nil }),
+					Apply: func(_ any, b *domain.SieveBlock) {
+						b.Attrs["status"], b.Attrs["result"] = string(domain.BlockStatusComplete), "landed"
+					}}
+			},
+		})
+		if err := es.RetryBlockJob(uuid, id); err != nil {
+			t.Fatalf("RetryBlockJob: %v", err)
+		}
+		synctest.Wait()
+		if status, err := es.StopBlockJob(uuid, id); !errors.Is(err, services.ErrJobNotStoppable) || status != domain.BlockStatusDispatched {
+			t.Errorf("StopBlockJob = %s, %v; want DISPATCHED, ErrJobNotStoppable", status, err)
+		}
+		hj.open(id)
+		es.WaitForJobs()
+		if blk := hj.stored(t, id); !hj.landed(blk) {
+			t.Errorf("the job is stored %v, want landed", blk.Attrs)
+		}
+	})
+}
+
+// An exchange stopped while it is answered stays its own exchange, STOPPED with what the model had
+// written of its answer, and is told so; nothing is written into it after the stop. The question
+// asked meanwhile runs next, on its own, and its prompt holds the stopped exchange. Run again, the
+// stopped exchange, now the last but one, is refused; a stopped last exchange runs again and lands.
+func TestOpenChat_AStoppedExchangeKeepsItsAnswerAndTheNextRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var inputs []string
+		var es *editorService
+		var endpoint *answerEndpoint
+		stopped := make(chan struct{})
+		es, chats, endpoint, uuid := newChatEditor(t, func(ex domain.Exchange, input string) (string, error) {
+			mu.Lock()
+			first := len(inputs) == 0
+			inputs = append(inputs, input)
+			mu.Unlock()
+			if !first {
+				return "The Shannon.", nil
+			}
+			if err := endpoint.write(es, "Shannon, Liffey"); err != nil {
+				return "", err
+			}
+			<-stopped
+			late := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "and the Boyne."})
+			if err := es.AppendToAnswer(ex, late, false); err == nil {
+				t.Error("an answer block was written after the stop")
+			}
+			return "and the Boyne.", nil
+		})
+		es.engine = newTestEngine(t, nil, 2, services.NewJobTracker(nil))
+		var told []string
+		hearJobs(es, uuid, domain.Hears[BlockChanged](func(e BlockChanged) {
+			mu.Lock()
+			defer mu.Unlock()
+			told = append(told, e.Block.ID+" "+fmt.Sprint(e.Block.Attrs["status"]))
+		}))
+		if err := es.Open(uuid); err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		var ids []string
+		for _, q := range []string{"Name three rivers.", "Which is longest?"} {
+			id, err := idOf(es.AppendExchange(uuid, []domain.SieveBlock{prose(q)}))
+			if err != nil {
+				t.Fatalf("AppendExchange: %v", err)
+			}
+			ids = append(ids, id)
+			synctest.Wait()
+		}
+		if _, err := es.StopBlockJob(uuid, ids[0]); err != nil {
+			t.Fatalf("StopBlockJob: %v", err)
+		}
+		close(stopped)
+		es.WaitForJobs()
+		synctest.Wait()
+
+		stored, err := chats.Load(uuid)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		got := stored.Exchanges()
+		if got[0].Status() != domain.BlockStatusStopped || fmt.Sprint(answerTexts(got[0])) != fmt.Sprint([]string{"Shannon, Liffey"}) {
+			t.Errorf("the stopped exchange is %s answering %v, want STOPPED with what was written", got[0].Status(), answerTexts(got[0]))
+		}
+		if got[1].Status() != domain.BlockStatusComplete || got[1].StringAttr(block.AnsweredByAttr) != "" {
+			t.Errorf("the next exchange is %v, want COMPLETE, answered on its own", got[1].Attrs)
+		}
+		mu.Lock()
+		if len(inputs) != 2 || !strings.Contains(inputs[1], "Shannon, Liffey") || !strings.Contains(inputs[1], "Which is longest?") {
+			t.Errorf("the next run's prompt does not hold the stopped exchange and its own question:\n%v", inputs)
+		}
+		if !slices.Contains(told, ids[0]+" "+string(domain.BlockStatusStopped)) {
+			t.Errorf("the client was told %v, want the exchange STOPPED", told)
+		}
+		mu.Unlock()
+		if err := es.RetryBlockJob(uuid, ids[0]); !errors.Is(err, block.ErrNotLastExchange) {
+			t.Errorf("running again the stopped exchange before the last = %v, want ErrNotLastExchange", err)
+		}
+	})
+}
+
+// A chat runs again only its last exchange: a failed or stopped exchange with a later question after
+// it is refused (block.ErrNotLastExchange), changing nothing, and the same exchange as the last runs
+// again. An ai-block of the same shape in a document, with a block after it, runs again.
+func TestContainerInstance_OnlyAChatsLastExchangeRunsAgain(t *testing.T) {
+	for _, status := range []domain.BlockStatus{domain.BlockStatusError, domain.BlockStatusStopped} {
+		t.Run(string(status), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reg := newTestRegistry()
+				chats, notebooks, ds, fs := newTestChats(t, reg)
+				es := newTestEditorOver(fs, reg, ds, chats, notebooks, 0)
+				t.Cleanup(es.Stop)
+				answeredBy(t, reg, fs, ds, func(domain.Exchange, string) (string, error) { return "Again.", nil })
+				unanswered := func() domain.SieveBlock {
+					ex := answeredExchange("Which is longest?", "The Shan")
+					ex.Attrs["status"] = string(status)
+					return ex
+				}
+
+				for _, tc := range []struct {
+					name     string
+					later    bool
+					admitted bool
+				}{
+					{"with a later question after it", true, false},
+					{"as the last exchange", false, true},
+				} {
+					ex := unanswered()
+					exchanges := []domain.SieveBlock{answeredExchange("Name three rivers.", "Shannon, Liffey, Boyne."), ex}
+					if tc.later {
+						exchanges = []domain.SieveBlock{ex, answeredExchange("And which is shortest?", "The Liffey.")}
+					}
+					c := newChat(t, chats)
+					c.SetExchanges(exchanges)
+					if _, err := chats.Save(c); err != nil {
+						t.Fatalf("Save: %v", err)
+					}
+					err := es.RetryBlockJob(c.UUID(), ex.ID)
+					es.WaitForJobs()
+					if admitted := err == nil; admitted != tc.admitted || !tc.admitted && !errors.Is(err, block.ErrNotLastExchange) {
+						t.Errorf("%s: RetryBlockJob = %v, want admitted %v", tc.name, err, tc.admitted)
+					}
+					stored, err := chats.Load(c.UUID())
+					if err != nil {
+						t.Fatalf("Load: %v", err)
+					}
+					got := stored.Exchanges()[slices.IndexFunc(stored.Exchanges(), func(b domain.SieveBlock) bool { return b.ID == ex.ID })]
+					if want := map[bool]domain.BlockStatus{true: domain.BlockStatusComplete, false: status}[tc.admitted]; got.Status() != want {
+						t.Errorf("%s: the exchange is %s, want %s", tc.name, got.Status(), want)
+					}
+				}
+
+				doc := newBuffer(t, ds)
+				if err := es.Open(doc.UUID()); err != nil {
+					t.Fatalf("Open: %v", err)
+				}
+				ask := unanswered()
+				id, _, err := created(es, doc.UUID(), block.KindAIBlock, ask.Attrs)
+				if err != nil {
+					t.Fatalf("creating the ai-block: %v", err)
+				}
+				if _, _, err := created(es, doc.UUID(), block.KindProse, map[string]interface{}{"content": "After it."}); err != nil {
+					t.Fatalf("creating the block after it: %v", err)
+				}
+				if err := es.RetryBlockJob(doc.UUID(), id); err != nil {
+					t.Errorf("in a document: RetryBlockJob = %v, want admitted", err)
+				}
+				es.WaitForJobs()
+			})
+		})
+	}
+}
+
 // Two jobs asked for in a closed container each run once and both land in what is stored; the
 // container closes once both have settled.
 func TestContainerInstance_TwoJobsInAClosedContainerBothLand(t *testing.T) {
 	for _, kind := range heldJobKinds {
+		if !kind.runsEachJob {
+			continue
+		}
 		t.Run(kind.name, func(t *testing.T) {
 			hj := kind.build(t)
 			for _, id := range hj.ids {
@@ -1418,8 +1712,8 @@ type pausingHolder struct {
 	proceed chan struct{}
 }
 
-func (p *pausingHolder) TryDispatch(id string, deadline time.Time) (domain.SieveBlock, bool) {
-	blk, ok := p.JobHolder.TryDispatch(id, deadline)
+func (p *pausingHolder) TryDispatch(id, job string, deadline time.Time) (domain.SieveBlock, bool) {
+	blk, ok := p.JobHolder.TryDispatch(id, job, deadline)
 	p.once.Do(func() {
 		close(p.claimed)
 		<-p.proceed
@@ -1456,7 +1750,7 @@ func TestContainerInstance_APersonsOpenRecoversOnlyWhatNoRunHolds(t *testing.T) 
 				close(dispatched)
 			}()
 			<-holder.claimed
-			strand := map[string]interface{}{"status": block.BlockStatusDispatched}
+			strand := map[string]interface{}{"status": string(domain.BlockStatusDispatched)}
 			for k, v := range stale {
 				strand[k] = v
 			}
@@ -1601,7 +1895,7 @@ var datedHolders = []struct {
 }{
 	{"at the top of a document", func(t *testing.T, es *editorService, ds *services.DocumentService, _ *services.ChatService, el domain.SieveBlock) (string, string) {
 		uuid := openNewDocument(t, es, ds)
-		if _, err := es.createBlock(uuid, el.Kind, el.ID, map[string]interface{}{"status": block.BlockStatusComplete}, nil, block.AppendIndex); err != nil {
+		if _, err := es.createBlock(uuid, el.Kind, el.ID, map[string]interface{}{"status": string(domain.BlockStatusComplete)}, nil, block.AppendIndex); err != nil {
 			t.Fatalf("createBlock: %v", err)
 		}
 		closeWith(t, es, uuid, el)
@@ -1610,11 +1904,11 @@ var datedHolders = []struct {
 	{"in the answer of a document's ai-block", func(t *testing.T, es *editorService, ds *services.DocumentService, _ *services.ChatService, el domain.SieveBlock) (string, string) {
 		es.registry.Register(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
 		uuid := openNewDocument(t, es, ds)
-		host := domain.NewSieveBlock("mock-ask", "", map[string]interface{}{"status": block.BlockStatusComplete})
+		host := domain.NewSieveBlock("mock-ask", "", map[string]interface{}{"status": string(domain.BlockStatusComplete)})
 		// Created COMPLETE, as the block at the top of a document is: a block created PENDING has its
 		// job dispatched, and that run would race the state closeWith leaves.
 		settled := el.Clone()
-		settled.Attrs["status"] = block.BlockStatusComplete
+		settled.Attrs["status"] = string(domain.BlockStatusComplete)
 		host.SetElements(block.AnswerAttr, domain.Elements{settled})
 		id, _, err := created(es, uuid, host.Kind, host.Attrs)
 		if err != nil {
@@ -1678,24 +1972,24 @@ func TestContainerInstance_BringTheirJobsUpToDate(t *testing.T) {
 	for _, holder := range datedHolders {
 		for _, tc := range []struct {
 			name    string
-			status  string // the block's status as stored
-			madeFor string // what its result was made for, as stored
+			status  domain.BlockStatus // the block's status as stored
+			madeFor string             // what its result was made for, as stored
 			then    func(t *testing.T, es *editorService, k *datedKind, uuid string)
 			runs    int
 			madeNow string // what its result is made for at the end
 		}{
-			{"up to date, opened", block.BlockStatusComplete, "one", open, 0, "one"},
-			{"out of date, opened", block.BlockStatusComplete, "old", open, 1, "one"},
-			{"left PENDING, opened", block.BlockStatusPending, "one", open, 1, "one"},
-			{"out of date and PENDING, opened", block.BlockStatusPending, "old", open, 1, "one"},
-			{"put out of date while open, settings saved", block.BlockStatusComplete, "one",
+			{"up to date, opened", domain.BlockStatusComplete, "one", open, 0, "one"},
+			{"out of date, opened", domain.BlockStatusComplete, "old", open, 1, "one"},
+			{"left PENDING, opened", domain.BlockStatusPending, "one", open, 1, "one"},
+			{"out of date and PENDING, opened", domain.BlockStatusPending, "old", open, 1, "one"},
+			{"put out of date while open, settings saved", domain.BlockStatusComplete, "one",
 				func(t *testing.T, es *editorService, k *datedKind, uuid string) {
 					open(t, es, k, uuid)
 					es.WaitForJobs()
 					k.publish("two")
 					es.UpdateOpenJobs()
 				}, 1, "two"},
-			{"put out of date while closed, settings saved, then opened", block.BlockStatusComplete, "one",
+			{"put out of date while closed, settings saved, then opened", domain.BlockStatusComplete, "one",
 				func(t *testing.T, es *editorService, k *datedKind, uuid string) {
 					k.publish("two")
 					es.UpdateOpenJobs()
@@ -1713,7 +2007,7 @@ func TestContainerInstance_BringTheirJobsUpToDate(t *testing.T) {
 					t.Cleanup(es.Stop)
 					k := registerDatedKind(reg)
 					el := domain.NewSieveBlock("dated", "", map[string]interface{}{
-						"status": tc.status, "madeFor": tc.madeFor, "createdAt": time.Now().UTC().Format(time.RFC3339)})
+						"status": string(tc.status), "madeFor": tc.madeFor, "createdAt": time.Now().UTC().Format(time.RFC3339)})
 					uuid, holderID := holder.store(t, es, ds, chats, el)
 
 					var toldMu sync.Mutex
@@ -1737,7 +2031,7 @@ func TestContainerInstance_BringTheirJobsUpToDate(t *testing.T) {
 					if blk == nil {
 						t.Fatalf("the container holds no block %s", el.ID)
 					}
-					if blk.StringAttr("madeFor") != tc.madeNow || blk.Status() != block.BlockStatusComplete {
+					if blk.StringAttr("madeFor") != tc.madeNow || blk.Status() != domain.BlockStatusComplete {
 						t.Errorf("the block holds %v, want made for %q, COMPLETE", blk.Attrs, tc.madeNow)
 					}
 					toldMu.Lock()
@@ -1769,7 +2063,7 @@ func TestContainerInstance_AFinishedBlockIsRunAgainWhereverItIsHeld(t *testing.T
 			t.Cleanup(es.Stop)
 			k := registerDatedKind(reg)
 			el := domain.NewSieveBlock("dated", "", map[string]interface{}{
-				"status": block.BlockStatusComplete, "madeFor": "one", "createdAt": time.Now().UTC().Format(time.RFC3339)})
+				"status": string(domain.BlockStatusComplete), "madeFor": "one", "createdAt": time.Now().UTC().Format(time.RFC3339)})
 			uuid, holderID := holder.store(t, es, ds, chats, el)
 			if err := es.Open(uuid); err != nil {
 				t.Fatalf("Open: %v", err)
@@ -1795,7 +2089,7 @@ func TestContainerInstance_AFinishedBlockIsRunAgainWhereverItIsHeld(t *testing.T
 			if err != nil {
 				t.Fatalf("Blocks: %v", err)
 			}
-			if blk, _ := reg.Find(blocks, el.ID); blk == nil || blk.Status() != block.BlockStatusComplete {
+			if blk, _ := reg.Find(blocks, el.ID); blk == nil || blk.Status() != domain.BlockStatusComplete {
 				t.Errorf("the block after its run is %v, want COMPLETE", blk)
 			}
 			toldMu.Lock()

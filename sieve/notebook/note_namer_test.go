@@ -72,7 +72,7 @@ type namerRig struct {
 	clock     *clocktest.Clock
 	describer *fakeDescriber
 	tracker   *services.JobTracker
-	engine    *services.JobEngine
+	engine    services.JobEngine
 	namer     *NoteNamer
 }
 

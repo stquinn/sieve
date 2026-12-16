@@ -23,7 +23,7 @@ func TestCodeBlockProcessor_InitAttrs_zeroState(t *testing.T) {
 		t.Errorf("expected id=co-0001, got %v", attrs["id"])
 	}
 	// Empty source ⇒ no async refine job ⇒ born COMPLETE (mirrors DescribeJob==nil).
-	if attrs["status"] != block.BlockStatusComplete {
+	if attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("expected status=COMPLETE for empty source, got %v", attrs["status"])
 	}
 	if attrs["source"] != "" {
@@ -55,7 +55,7 @@ func TestCodeBlockProcessor_InitAttrs_heuristicsApplied(t *testing.T) {
 		t.Errorf("expected detectionMethod=heuristic, got %v", attrs["detectionMethod"])
 	}
 	// Status stays PENDING — AI enrichment still runs in RunJob
-	if attrs["status"] != block.BlockStatusPending {
+	if attrs["status"] != string(domain.BlockStatusPending) {
 		t.Errorf("expected PENDING (AI enrichment not done yet), got %v", attrs["status"])
 	}
 }
@@ -71,7 +71,7 @@ func TestCodeBlockProcessor_InitAttrs_suppliedLanguageIsKept(t *testing.T) {
 	if attrs["language"] != "rust" || attrs["detectionMethod"] != "manual" {
 		t.Errorf("language = %v (%v), want the supplied rust (manual)", attrs["language"], attrs["detectionMethod"])
 	}
-	if attrs["status"] != block.BlockStatusComplete {
+	if attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status = %v, want COMPLETE for a hand-picked language", attrs["status"])
 	}
 }
@@ -312,7 +312,7 @@ func TestCodeBlockProcessor_RunJob_ai(t *testing.T) {
 		Kind: "code",
 		Attrs: map[string]interface{}{
 			"id":              "co-1234",
-			"status":          block.BlockStatusPending,
+			"status":          string(domain.BlockStatusPending),
 			"source":          "package main",
 			"language":        "",
 			"detectionMethod": "",
@@ -324,19 +324,19 @@ func TestCodeBlockProcessor_RunJob_ai(t *testing.T) {
 	if job.Category != block.CategoryAI {
 		t.Fatalf("expected CategoryAI, got %q", job.Category)
 	}
-	res, werr := job.Work()
+	res, werr := job.Job.Run()
 	if werr != nil {
 		t.Fatalf("Work failed: %v", werr)
 	}
 	job.Apply(res, blk)
 
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("expected status COMPLETE, got %v", blk.Attrs["status"])
 	}
 	if blk.Attrs["language"] != "go" {
 		t.Errorf("expected language refined to 'go', got %v", blk.Attrs["language"])
 	}
-	if blk.Attrs["detectionMethod"] != block.BlockStatusPending && blk.Attrs["detectionMethod"] != "ai" {
+	if blk.Attrs["detectionMethod"] != string(domain.BlockStatusPending) && blk.Attrs["detectionMethod"] != "ai" {
 		t.Errorf("expected detectionMethod refined to 'ai', got %v", blk.Attrs["detectionMethod"])
 	}
 }
@@ -378,7 +378,7 @@ func TestCodeBlockProcessor_RunJob_aiNonAnswerKeepsHeuristic(t *testing.T) {
 		Kind: "code",
 		Attrs: map[string]interface{}{
 			"id":              "cod-9999",
-			"status":          block.BlockStatusPending,
+			"status":          string(domain.BlockStatusPending),
 			"source":          "def greet(self):\n    return self.name",
 			"language":        "python", // confident heuristic, found while typing
 			"detectionMethod": "heuristic",
@@ -386,7 +386,7 @@ func TestCodeBlockProcessor_RunJob_aiNonAnswerKeepsHeuristic(t *testing.T) {
 	}
 
 	job := p.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: "", Block: blk})
-	res, werr := job.Work()
+	res, werr := job.Job.Run()
 	if werr != nil {
 		t.Fatalf("Work failed: %v", werr)
 	}
@@ -398,7 +398,7 @@ func TestCodeBlockProcessor_RunJob_aiNonAnswerKeepsHeuristic(t *testing.T) {
 	if blk.Attrs["detectionMethod"] != "heuristic" {
 		t.Errorf("expected detectionMethod=heuristic (untouched), got %v", blk.Attrs["detectionMethod"])
 	}
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("expected status COMPLETE, got %v", blk.Attrs["status"])
 	}
 }
@@ -442,7 +442,7 @@ func TestCodeBlockProcessor_RunJob_aiFallback(t *testing.T) {
 		Kind: "code",
 		Attrs: map[string]interface{}{
 			"id":              "co-1234",
-			"status":          block.BlockStatusPending,
+			"status":          string(domain.BlockStatusPending),
 			"source":          "package main",
 			"language":        "heuristic-detected-lang",
 			"detectionMethod": "heuristic",
@@ -455,7 +455,7 @@ func TestCodeBlockProcessor_RunJob_aiFallback(t *testing.T) {
 	// AI failure must surface from Work as an error so the framework (EditorService
 	// finish closure) can set status=ERROR — the error path is no longer the
 	// processor's job (Apply is success-only).
-	if _, werr := job.Work(); werr == nil {
+	if _, werr := job.Job.Run(); werr == nil {
 		t.Fatal("expected Work to return an error when the AI CLI fails")
 	}
 }
@@ -468,16 +468,16 @@ func TestCodeBlockProcessor_RunJob_returnsErrorOnAIFailure(t *testing.T) {
 		Attrs: map[string]interface{}{
 			"id":     "co-test",
 			"source": "fmt.Println(\"hello\")",
-			"status": block.BlockStatusPending,
+			"status": string(domain.BlockStatusPending),
 		},
 	}
-	// nil AI service — Work must return an error rather than silently succeeding.
+	// nil AI service — the job must return an error rather than silently succeeding.
 	job := proc.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: "test-uuid", Block: blk})
-	if job.Work == nil {
-		t.Fatal("expected an AI Work job for a non-empty source")
+	if job == nil || job.Job == nil {
+		t.Fatal("expected an AI job for a non-empty source")
 	}
-	if _, werr := job.Work(); werr == nil {
-		t.Error("expected Work to return an error when AI service is unavailable")
+	if _, werr := job.Job.Run(); werr == nil {
+		t.Error("expected the job to return an error when AI service is unavailable")
 	}
 }
 
@@ -492,14 +492,14 @@ func TestOnChange_alwaysRunsHeuristicsWhenLanguageAlreadySet(t *testing.T) {
 		Attrs: map[string]interface{}{
 			"id":       "co-0001",
 			"language": "python",
-			"status":   block.BlockStatusComplete,
+			"status":   string(domain.BlockStatusComplete),
 			"source":   strings.Repeat("fmt.Println(\"hello\")\nif err != nil { return err }\n", 5),
 		},
 	}
 
 	proc.OnChange(blk)
 
-	if status, _ := blk.Attrs["status"].(string); status == block.BlockStatusPending {
+	if blk.Status() == domain.BlockStatusPending {
 		t.Error("expected status not to be PENDING: heuristics should identify Go without AI")
 	}
 	if lang, _ := blk.Attrs["language"].(string); lang != "go" {
@@ -519,7 +519,7 @@ func TestOnChange_manualLanguageSurvivesHeuristicRedetection(t *testing.T) {
 			"id":              "co-0002",
 			"language":        "python",
 			"detectionMethod": "manual",
-			"status":          block.BlockStatusComplete,
+			"status":          string(domain.BlockStatusComplete),
 			"source":          strings.Repeat("fmt.Println(\"hello\")\nif err != nil { return err }\n", 5),
 		},
 	}
@@ -546,14 +546,14 @@ func TestOnChange_manualPlainDoesNotDispatchDetection(t *testing.T) {
 			"id":              "co-0003",
 			"language":        "",
 			"detectionMethod": "manual",
-			"status":          block.BlockStatusComplete,
+			"status":          string(domain.BlockStatusComplete),
 			"source":          "some short opaque text that heuristics cannot place",
 		},
 	}
 
 	proc.OnChange(blk)
 
-	if status, _ := blk.Attrs["status"].(string); status != block.BlockStatusComplete {
+	if status := blk.Status(); status != domain.BlockStatusComplete {
 		t.Errorf("expected status to stay COMPLETE for a manual Plain, got %q", status)
 	}
 	if lang, _ := blk.Attrs["language"].(string); lang != "" {
@@ -578,7 +578,7 @@ func TestOnChange_doesNotClobberAIAuthoredLanguage(t *testing.T) {
 			"id":              "cod-0007",
 			"language":        "java",
 			"detectionMethod": "ai",
-			"status":          block.BlockStatusComplete,
+			"status":          string(domain.BlockStatusComplete),
 			"source":          java,
 		},
 	}
@@ -606,7 +606,7 @@ func TestOnChange_replacesNonAnswerAIWithConfidentHeuristic(t *testing.T) {
 			"id":              "cod-0008",
 			"language":        "text", // AI previously declined to identify
 			"detectionMethod": "ai",
-			"status":          block.BlockStatusComplete,
+			"status":          string(domain.BlockStatusComplete),
 			// user has now pasted enough Go for the heuristic to be confident
 			"source": strings.Repeat("fmt.Println(\"hello\")\nif err != nil { return err }\n", 5),
 		},
@@ -631,14 +631,14 @@ func TestOnChange_doesNotScheduleAIWhenLanguageSetAndHeuristicsBlind(t *testing.
 		Attrs: map[string]interface{}{
 			"id":       "co-0002",
 			"language": "rust",
-			"status":   block.BlockStatusComplete,
+			"status":   string(domain.BlockStatusComplete),
 			"source":   "x = 1\ny = 2\nz = x + y",
 		},
 	}
 
 	proc.OnChange(blk)
 
-	if status, _ := blk.Attrs["status"].(string); status == block.BlockStatusPending {
+	if blk.Status() == domain.BlockStatusPending {
 		t.Error("expected status not to be PENDING: AI result should be trusted when heuristics are silent")
 	}
 	if lang, _ := blk.Attrs["language"].(string); lang != "rust" {
@@ -655,14 +655,14 @@ func TestOnChange_schedulesAIWhenNoLanguageAndHeuristicsBlind(t *testing.T) {
 		Attrs: map[string]interface{}{
 			"id":       "co-0003",
 			"language": "unknown",
-			"status":   block.BlockStatusComplete,
+			"status":   string(domain.BlockStatusComplete),
 			"source":   strings.Repeat("x = 1\ny = 2\n", 10),
 		},
 	}
 
 	proc.OnChange(blk)
 
-	if status, _ := blk.Attrs["status"].(string); status != block.BlockStatusPending {
+	if status := blk.Status(); status != domain.BlockStatusPending {
 		t.Errorf("expected status to transition to PENDING, got %q", status)
 	}
 }

@@ -20,12 +20,15 @@ import (
 	"sieve/sieve/services"
 )
 
-// PageTranscriber transcribes a handwritten page from an image of it. ai.AIService implements it.
+// PageTranscriber transcribes a handwritten page from an image of it. The composition root's
+// transcriber of the AI layer implements it.
 type PageTranscriber interface {
 	// Tier is the AI's tier now; nothing is transcribed while it is domain.TierDumb.
 	Tier() domain.Tier
-	// TranscribePage transcribes the page of the note in container uuid whose image is the asset at page.
-	TranscribePage(uuid string, page domain.Address) (domain.PageTranscript, error)
+	// Job is the job id whose work is work, handed transcribe, which transcribes the page of the note
+	// in container uuid whose image is the asset at page as part of the job: stopping the job ends a
+	// transcription under way.
+	Job(id string, work func(transcribe func(uuid string, page domain.Address) (domain.PageTranscript, error)) (any, error)) services.Job
 }
 
 // DiagramDrawer draws a diagram's source as an SVG. services.PlantumlService implements it.
@@ -126,12 +129,12 @@ func (r *PageTranscripts) ask(uuid string, page link.ID) error {
 	}
 	if pg, ok := r.notes.storedPage(uuid, page); ok && r.current(pg, key) {
 		kind := NewInkPageKind(r.notes.registry)
-		if status := kind.Status(&pg); status == block.BlockStatusComplete || status == block.BlockStatusDispatched {
+		if status := kind.Status(&pg); status == domain.BlockStatusComplete || status == domain.BlockStatusDispatched {
 			return nil
 		}
 		return r.notes.updatePage(uuid, page, func(pg *domain.SieveBlock) {
-			if kind.Status(pg) != block.BlockStatusDispatched {
-				pg.Attrs["status"] = block.BlockStatusComplete
+			if kind.Status(pg) != domain.BlockStatusDispatched {
+				pg.Attrs["status"] = string(domain.BlockStatusComplete)
 				delete(pg.Attrs, "error")
 			}
 		})
@@ -179,7 +182,7 @@ func (r *PageTranscripts) NoteSettled(uuid string, since uint32) bool {
 			done = false
 			continue
 		}
-		if pg, ok := r.due(uuid, note, i); ok && (written[at.ID] || kind.Status(&pg) == block.BlockStatusPending) {
+		if pg, ok := r.due(uuid, note, i); ok && (written[at.ID] || kind.Status(&pg) == domain.BlockStatusPending) {
 			due = append(due, i)
 		}
 	}
@@ -205,7 +208,7 @@ func (r *PageTranscripts) NoteSettled(uuid string, since uint32) bool {
 // DISPATCHED.
 func (r *PageTranscripts) running(uuid string, page link.ID) bool {
 	pg, ok := r.notes.storedPage(uuid, page)
-	return ok && pg.Status() == block.BlockStatusDispatched
+	return ok && pg.Status() == domain.BlockStatusDispatched
 }
 
 // PageViewed is page of the Digital Note in container uuid having been looked at for a while: it is
@@ -305,24 +308,24 @@ type pageTranscript struct {
 }
 
 // job is the transcription of page, a page of the Digital Note in container uuid, as the page's job
-// (InkPageKind.DescribeJob), in the AI pool and named for the note and the page. Its Work is
-// transcribe, failing in words the transcriber can act on (failure); its Apply lands the transcript
+// id (InkPageKind.DescribeJob), in the AI pool and named for the note and the page. Its Job is the
+// transcriber's (PageTranscriber.Job) and its work transcribe, failing in words the transcriber can act on (failure); its Apply lands the transcript
 // on the page at the key it was drawn at, COMPLETE; once that, or the failure, is written, its
 // Settled deletes the SVGs the page held before and holds no longer and sets the page due again
 // (InkPageKind.MarkDue) when it was written on while it was transcribed. A page in a container that
 // holds no notebook and names no origin is transcribed from its image (imageJob); one naming an origin is
 // a notebook's page, whatever a failed load of its notebook said.
-func (r *PageTranscripts) job(uuid string, page domain.SieveBlock) *block.ProcessorJob {
+func (r *PageTranscripts) job(id, uuid string, page domain.SieveBlock) *block.ProcessorJob {
 	_, err := r.notes.Load(uuid)
 	if errors.Is(err, domain.ErrNotNotebook) && strings.TrimSpace(page.StringAttr(AttrPageOrigin)) == "" {
-		return r.imageJob(uuid, page)
+		return r.imageJob(id, uuid, page)
 	}
-	id, err := link.ParseID(page.ID)
+	pageID, err := link.ParseID(page.ID)
 	if err != nil {
 		return nil
 	}
 	label := "Transcribing " + r.noteName(uuid)
-	index, drawn, err := r.page(uuid, id)
+	index, drawn, err := r.page(uuid, pageID)
 	if err == nil {
 		label = fmt.Sprintf("%s, page %d", label, index+1)
 	}
@@ -330,32 +333,32 @@ func (r *PageTranscripts) job(uuid string, page domain.SieveBlock) *block.Proces
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    label,
-		Work: func() (any, error) {
-			found, err := r.transcribe(uuid, id)
+		Job: r.transcriber.Job(id, func(transcribe func(string, domain.Address) (domain.PageTranscript, error)) (any, error) {
+			found, err := r.transcribe(uuid, pageID, transcribe)
 			if found.key != "" {
 				drawn = found.key
 			}
 			if err != nil {
-				logger.Warn("ink: transcribing a page failed", "container", uuid, "page", id.String(), "err", err.Error())
+				logger.Warn("ink: transcribing a page failed", "container", uuid, "page", pageID.String(), "err", err.Error())
 				return nil, errors.New(r.failure(err))
 			}
 			return found, nil
-		},
+		}),
 		Apply: func(result any, blk *domain.SieveBlock) {
 			found, _ := result.(pageTranscript)
 			blk.SetElements(AttrTranscript, domain.Elements(found.blocks))
 			blk.Attrs[AttrTranscriptKey] = found.key
-			blk.Attrs["status"] = block.BlockStatusComplete
+			blk.Attrs["status"] = string(domain.BlockStatusComplete)
 			delete(blk.Attrs, "error")
 		},
-		Settled: func() { r.settled(uuid, id, drawn, held) },
+		Settled: func() { r.settled(uuid, pageID, drawn, held) },
 	}
 }
 
-// transcribe is the work of the job of page of uuid: the page is drawn, transcribed and made blocks,
+// transcribe is the work of the job of page of uuid, transcribing through transcribe: the page is drawn, transcribed and made blocks,
 // whatever transcript it holds, since a job is only run when asked for (ask holds back a page whose
 // transcript is current). What it found names the key the page was drawn at, "" when it was not drawn.
-func (r *PageTranscripts) transcribe(uuid string, page link.ID) (pageTranscript, error) {
+func (r *PageTranscripts) transcribe(uuid string, page link.ID, transcribe func(string, domain.Address) (domain.PageTranscript, error)) (pageTranscript, error) {
 	index, _, err := r.page(uuid, page)
 	if err != nil {
 		return pageTranscript{}, err
@@ -368,7 +371,7 @@ func (r *PageTranscripts) transcribe(uuid string, page link.ID) (pageTranscript,
 		return pageTranscript{}, err
 	}
 	found := pageTranscript{key: img.Key}
-	transcript, err := r.transcriber.TranscribePage(uuid, img.Address)
+	transcript, err := transcribe(uuid, img.Address)
 	if err != nil {
 		return found, err
 	}
@@ -384,7 +387,7 @@ func (r *PageTranscripts) transcribe(uuid string, page link.ID) (pageTranscript,
 // no block of the container holds now (heldInDocument). It touches nothing of a notebook. A page
 // with no image, or one whose image is no address, has a job that changes nothing and fails with
 // TranscriptNothingToRead.
-func (r *PageTranscripts) imageJob(uuid string, page domain.SieveBlock) *block.ProcessorJob {
+func (r *PageTranscripts) imageJob(id, uuid string, page domain.SieveBlock) *block.ProcessorJob {
 	const label = "Transcribing an image"
 	image := strings.TrimSpace(page.StringAttr(AttrPageImage))
 	addr, err := domain.ResolveAssetReference(image, domain.NewContainerAddress(uuid))
@@ -392,7 +395,7 @@ func (r *PageTranscripts) imageJob(uuid string, page domain.SieveBlock) *block.P
 		return &block.ProcessorJob{
 			Category: block.CategoryAI,
 			Label:    label,
-			Work:     func() (any, error) { return nil, errors.New(TranscriptNothingToRead) },
+			Job:      services.NewJob(id, func() (any, error) { return nil, errors.New(TranscriptNothingToRead) }),
 		}
 	}
 	key := addr.String()
@@ -400,11 +403,11 @@ func (r *PageTranscripts) imageJob(uuid string, page domain.SieveBlock) *block.P
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    label,
-		Work: func() (any, error) {
+		Job: r.transcriber.Job(id, func(transcribe func(string, domain.Address) (domain.PageTranscript, error)) (any, error) {
 			if err := r.admit(); err != nil {
 				return nil, err
 			}
-			transcript, err := r.transcriber.TranscribePage(uuid, addr)
+			transcript, err := transcribe(uuid, addr)
 			if err == nil {
 				var blocks []domain.SieveBlock
 				if blocks, err = r.blocks(uuid, transcript, r.documentSVGs(uuid, page.ID, key)); err == nil {
@@ -413,12 +416,12 @@ func (r *PageTranscripts) imageJob(uuid string, page domain.SieveBlock) *block.P
 			}
 			logger.Warn("ink: transcribing an image failed", "container", uuid, "page", page.ID, "err", err.Error())
 			return nil, errors.New(r.failure(err))
-		},
+		}),
 		Apply: func(result any, blk *domain.SieveBlock) {
 			found, _ := result.(pageTranscript)
 			blk.SetElements(AttrTranscript, domain.Elements(found.blocks))
 			blk.Attrs[AttrTranscriptKey] = found.key
-			blk.Attrs["status"] = block.BlockStatusComplete
+			blk.Attrs["status"] = string(domain.BlockStatusComplete)
 			delete(blk.Attrs, "error")
 		},
 		Settled: func() {
@@ -651,8 +654,8 @@ func (r *PageTranscripts) assetKey(page, key string) string {
 func (r *PageTranscripts) ReconcileJob() services.JobDescriptor {
 	return services.JobDescriptor{
 		Category: ReconcileJobCategory,
-		Meta:     domain.JobInfo{JobID: ident.New(), Label: "Checking notebooks' transcripts"},
-		Work:     func() (any, error) { r.Reconcile(); return nil, nil },
+		Meta:     domain.JobInfo{Label: "Checking notebooks' transcripts"},
+		Job:      services.NewJob(ident.New(), func() (any, error) { r.Reconcile(); return nil, nil }),
 	}
 }
 
@@ -690,9 +693,9 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 	for _, pg := range nb.Pages() {
 		pages[pg.ID] = pg
 		switch kind.Status(&pg) {
-		case block.BlockStatusDispatched:
+		case domain.BlockStatusDispatched:
 			stuck = true
-		case block.BlockStatusPending:
+		case domain.BlockStatusPending:
 			need = true
 		}
 	}
@@ -751,15 +754,15 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 				continue
 			}
 			has = true
-			status := block.BlockStatusPending
+			status := domain.BlockStatusPending
 			if kept.Key == keys[id] {
-				status = block.BlockStatusComplete
+				status = domain.BlockStatusComplete
 			}
 			blocks := kept.blocks()
 			steps = append(steps, func(p *domain.SieveBlock) {
 				p.SetElements(AttrTranscript, blocks)
 				p.Attrs[AttrTranscriptKey] = kept.Key
-				p.Attrs["status"] = status
+				p.Attrs["status"] = string(status)
 			})
 		}
 		if found := images[id]; len(found) > 0 {
@@ -772,10 +775,10 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 			address := domain.NewLeafAddress(uuid, name).String()
 			steps = append(steps, func(p *domain.SieveBlock) { p.Attrs[AttrPageImage] = address })
 		}
-		if key := keys[id]; key != "" && kind.Status(&pg) == block.BlockStatusPending && r.current(pg, key) {
+		if key := keys[id]; key != "" && kind.Status(&pg) == domain.BlockStatusPending && r.current(pg, key) {
 			steps = append(steps, func(p *domain.SieveBlock) {
-				if kind.Status(p) == block.BlockStatusPending && r.current(*p, key) {
-					p.Attrs["status"] = block.BlockStatusComplete
+				if kind.Status(p) == domain.BlockStatusPending && r.current(*p, key) {
+					p.Attrs["status"] = string(domain.BlockStatusComplete)
 				}
 			})
 		}

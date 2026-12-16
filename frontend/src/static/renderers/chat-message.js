@@ -47,8 +47,10 @@ import { AiBlockRenderer } from './ai-block-renderer.js'
 import { PendingSlot } from './pending-slot.js'
 import { ThreadTime } from './thread-time.js'
 import { StopControl } from './stop-control.js'
+import { RetryControl } from './retry-control.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { INERT_LENS_HOST } from '../contract/lens-host.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {import('./question-list.js').QuestionElement} QuestionElement */
 /** @typedef {'question'|'answer'} MessageSide */
@@ -110,18 +112,7 @@ export class ChatMessage {
   static OPENING_CHARS = 200
 
   /** The statuses of an exchange whose answer is still being written. */
-  static #ANSWERING = Object.freeze(['PENDING', 'DISPATCHED'])
-
-  /** The statuses of an exchange whose job ended without finishing the answer. */
-  static #UNFINISHED = Object.freeze(['ERROR', 'TIMEOUT', 'STOPPED'])
-
-  static #COMPLETE = 'COMPLETE'
-
-  /** The status of an exchange queued behind another being answered. */
-  static #QUEUED = 'PENDING'
-
-  /** The status of an exchange answered under a later one's answer. */
-  static #FOLDED = 'FOLDED'
+  static #ANSWERING = Object.freeze([BlockStatus.BlockStatusPending, BlockStatus.BlockStatusDispatched])
 
   /** The actions' icons, on base/icons.js's 24-unit stroke grid. */
   static #ICONS = Object.freeze({
@@ -256,14 +247,14 @@ export class ChatMessage {
       this.#drawn = null
       this.#root.setAttribute('data-id', exchange.id)
     }
-    const status = String(attrs.status || 'PENDING')
+    const status = String(attrs.status || BlockStatus.BlockStatusPending)
     this.#askedAt = ThreadTime.parse(attrs.createdAt)
     this.#runSince = ThreadTime.parse(attrs.dispatchedAt) || this.#askedAt
     if (this.#side === ChatMessage.Side.QUESTION) {
       this.#setAt(this.#askedAt)
       this.#drawQuestion(attrs.question)
     } else {
-      this.#setAt(status === ChatMessage.#COMPLETE ? ThreadTime.parse(attrs.completedAt) : null)
+      this.#setAt(status === BlockStatus.BlockStatusComplete ? ThreadTime.parse(attrs.completedAt) : null)
       this.#drawAnswer(attrs.answer)
       this.#drawStatus(status, String(attrs.error || '').trim(), StopControl.offered(attrs))
     }
@@ -376,13 +367,13 @@ export class ChatMessage {
   #drawStatus(status, error, running) {
     const row = /** @type {HTMLElement} */ (this.#status)
     row.innerHTML = ''
-    this.#root.hidden = status === ChatMessage.#FOLDED
+    this.#root.hidden = status === BlockStatus.BlockStatusFolded
     const answering = ChatMessage.#ANSWERING.includes(status)
     this.#answering = answering
     this.#root.setAttribute('aria-busy', answering ? 'true' : 'false')
     if (answering) {
       if (!this.#pending) this.#pending = new PendingSlot()
-      this.#pending.wait(status === ChatMessage.#QUEUED)
+      this.#pending.wait(status === BlockStatus.BlockStatusPending)
       const answering = ChatMessage.#part('div', 'answering')
       answering.appendChild(this.#pending.element)
       if (running) {
@@ -391,7 +382,7 @@ export class ChatMessage {
         answering.appendChild(stop)
       }
       row.appendChild(answering)
-    } else if (ChatMessage.#UNFINISHED.includes(status)) {
+    } else if (RetryControl.unfinished(status)) {
       const failure = ChatMessage.#part('div', 'failure')
       const text = ChatMessage.#part('span', 'failure-text')
       text.textContent = ChatMessage.#endOf(status, error)
@@ -406,8 +397,8 @@ export class ChatMessage {
   /** What the row under an unfinished answer says of how it ended.
    *  @param {string} status @param {string} error @returns {string} */
   static #endOf(status, error) {
-    if (status === 'STOPPED') return 'Stopped.'
-    if (status === 'TIMEOUT') return 'The answer timed out.'
+    if (status === BlockStatus.BlockStatusStopped) return 'Stopped.'
+    if (status === BlockStatus.BlockStatusTimeout) return 'The answer timed out.'
     return error || 'The answer failed.'
   }
 

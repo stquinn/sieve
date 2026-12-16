@@ -278,7 +278,7 @@ type Job struct {
 }
 
 type Registry struct {
-	engine  *services.JobEngine
+	engine  services.JobEngine
 	mu      sync.RWMutex
 	cmds    map[Word]Command
 	order   []Word
@@ -400,7 +400,7 @@ func (r *Registry) untrack(correlationID string) {
 	r.mu.Unlock()
 }
 
-func (r *Registry) SetEngine(e *services.JobEngine) {
+func (r *Registry) SetEngine(e services.JobEngine) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.engine = e
@@ -497,8 +497,8 @@ func (r *Registry) Dispatch(cmd Word, expectedFamily Family, text string, ctx Co
 
 	eng.Submit(services.JobDescriptor{
 		Category: Category,
-		Meta:     domain.JobInfo{JobID: correlationID, Label: job.Label},
-		Work:     func() (any, error) { return job.Work() },
+		Meta:     domain.JobInfo{Label: job.Label},
+		Job:      services.NewJob(correlationID, func() (any, error) { return job.Work() }),
 		OnFinished: func(res any) {
 			out := Outcome{Status: StatusComplete}
 			if b, ok := res.(Block); ok && b.Kind != "" {

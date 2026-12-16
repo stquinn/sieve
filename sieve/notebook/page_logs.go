@@ -103,8 +103,8 @@ const ReconcileJobCategory = "ink-reconcile"
 func (l *PageLogs) ReconcileJob() services.JobDescriptor {
 	return services.JobDescriptor{
 		Category: ReconcileJobCategory,
-		Meta:     domain.JobInfo{JobID: ident.New(), Label: "Checking notebooks' page logs"},
-		Work:     func() (any, error) { l.Reconcile(); return nil, nil },
+		Meta:     domain.JobInfo{Label: "Checking notebooks' page logs"},
+		Job:      services.NewJob(ident.New(), func() (any, error) { l.Reconcile(); return nil, nil }),
 	}
 }
 

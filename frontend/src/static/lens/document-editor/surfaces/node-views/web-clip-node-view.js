@@ -13,6 +13,7 @@ import { REGION } from '../../../../renderers/block-renderer.js'
 import { WebClipRenderer } from '../../../../renderers/web-clip-renderer.js'
 import { SieveIcons } from '../../../../base/icons.js'
 import { Action } from '../../../../generated/bindings/sieve/sieve/block/models.js'
+import { BlockStatus } from '../../../../generated/bindings/sieve/sieve/domain/models.js'
 
 ;(function () {
   'use strict'
@@ -199,8 +200,8 @@ import { Action } from '../../../../generated/bindings/sieve/sieve/block/models.
     },
 
     buildContextMenuItems: function ({ node }) {
-      var status = node.attrs.status || 'PENDING'
-      var isComplete = status === 'COMPLETE'
+      var status = node.attrs.status || BlockStatus.BlockStatusPending
+      var isComplete = status === BlockStatus.BlockStatusComplete
 
       var domain = ''
       try { domain = new URL(node.attrs.source || '').hostname } catch (_) { domain = node.attrs.source || '' }

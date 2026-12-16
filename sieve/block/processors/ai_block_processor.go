@@ -48,7 +48,7 @@ func (p *AIBlockProcessor) Mode() block.BlockMode { return block.BlockModeBlock 
 func (p *AIBlockProcessor) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
 	attrs := map[string]interface{}{
 		"id":                id,
-		"status":            block.BlockStatusPending,
+		"status":            string(domain.BlockStatusPending),
 		"createdAt":         time.Now().UTC().Format(time.RFC3339),
 		"type":              "ASK",
 		"model":             "",
@@ -649,7 +649,7 @@ func (p *AIBlockProcessor) buildPrompt(blk *domain.SieveBlock, doc block.Contain
 }
 
 // DescribeJob builds the prompt (assemble) synchronously from the immutable
-// jctx.Doc snapshot and captures it in Work: the chat task's run when the view
+// jctx.Doc snapshot and captures it in its Job, made from the AI base: the chat task's run when the view
 // declares a conversation, otherwise ask's or, for an EXPLAIN block, explain's.
 // Apply writes the success attrs. An ai-block always has async work (born
 // PENDING), so DescribeJob never returns nil. The error path (status
@@ -661,23 +661,23 @@ func (p *AIBlockProcessor) DescribeJob(jctx block.JobContext) *block.ProcessorJo
 	e := p.assemble(blk, jctx.Doc)
 	ex := domain.Exchange{Container: jctx.UUID, Block: blk.ID}
 
-	var work func() (any, error)
+	var work func(run *ai.AIService) (any, error)
 	if e.conversation {
 		data := e.chatData()
-		work = func() (any, error) { return p.svc.AI.RunChat(data, ex) }
+		work = func(run *ai.AIService) (any, error) { return run.RunChat(data, ex) }
 	} else {
 		history := block.ContextSeries(e.thread).Turns()
-		work = func() (any, error) {
+		work = func(run *ai.AIService) (any, error) {
 			if blockType == "EXPLAIN" {
-				return p.svc.AI.RunExplain(e.target, history, e.question, ex)
+				return run.RunExplain(e.target, history, e.question, ex)
 			}
-			return p.svc.AI.RunAsk(e.target, history, e.question, ex)
+			return run.RunAsk(e.target, history, e.question, ex)
 		}
 	}
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    p.aiBlockLabel(blk),
-		Work:     work,
+		Job:      ai.NewJob(p.svc.AI, jctx.JobID, work),
 		Apply:    p.settle,
 	}
 }
@@ -686,7 +686,7 @@ func (p *AIBlockProcessor) DescribeJob(jctx block.JobContext) *block.ProcessorJo
 // wrote into the exchange is already its answer slot, so the final message is
 // discarded; otherwise the final message is folded into the answer.
 func (p *AIBlockProcessor) settle(result any, b *domain.SieveBlock) {
-	b.Attrs["status"] = block.BlockStatusComplete
+	b.Attrs["status"] = string(domain.BlockStatusComplete)
 	if answer, _ := result.(ai.Answer); !answer.Written {
 		b.SetElements(block.AnswerAttr, p.foldAnswer(answer.Text))
 	}
@@ -715,10 +715,10 @@ func (p *AIBlockProcessor) settle(result any, b *domain.SieveBlock) {
 // one: a question leading with code or a log renders its body from the top and
 // the exchange is titled by its answer's position instead.
 func (p *AIBlockProcessor) MarkdownRepresentation(blk domain.SieveBlock, uuid string) string {
-	status, _ := blk.Attrs["status"].(string)
+	status := blk.Status()
 	doc := block.NewDocView(uuid, nil, p.registry)
 	answer := p.elementsMarkdown(p.answerElements(blk), uuid)
-	if status != block.BlockStatusComplete || answer == "" {
+	if status != domain.BlockStatusComplete || answer == "" {
 		return ""
 	}
 	q := p.foldQuestion(blk, doc)

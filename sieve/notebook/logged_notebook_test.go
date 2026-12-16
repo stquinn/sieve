@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
 	"sieve/store/filestore"
@@ -136,7 +135,7 @@ func TestLoggedNotebook_ARebuildKeepsWhatSieveDerived(t *testing.T) {
 	}
 	nb := NewLoggedNotebook(note, Provenance{}).Notebook()
 	nb.EditPage(page(2).String(), func(pg *domain.SieveBlock) {
-		pg.Attrs["status"] = block.BlockStatusComplete
+		pg.Attrs["status"] = string(domain.BlockStatusComplete)
 		pg.Attrs[AttrPageImage] = "sieve://n/page.png"
 		pg.Attrs[AttrPageDrawing] = "sieve://n/drawing.svg"
 		pg.Attrs["view"] = map[string]interface{}{"mode": "ink"}
@@ -155,7 +154,7 @@ func TestLoggedNotebook_ARebuildKeepsWhatSieveDerived(t *testing.T) {
 	logged := NewLoggedNotebook(note, Provenance{})
 	logged.Rebuild(nb)
 	pages := nb.Pages()
-	if len(pages) != 3 || pages[2].ID != page(2).String() || pages[2].Attrs["status"] != block.BlockStatusComplete || pages[2].Attrs[AttrPageImage] != "sieve://n/page.png" ||
+	if len(pages) != 3 || pages[2].ID != page(2).String() || pages[2].Attrs["status"] != string(domain.BlockStatusComplete) || pages[2].Attrs[AttrPageImage] != "sieve://n/page.png" ||
 		pages[2].Attrs[AttrPageDrawing] != "sieve://n/drawing.svg" {
 		t.Errorf("a kept page lost its derived attrs: %v", pages)
 	}

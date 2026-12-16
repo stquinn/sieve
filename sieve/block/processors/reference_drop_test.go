@@ -173,7 +173,7 @@ func TestReferenceProcessor_droppedFileIsBornCompleteAndFaced(t *testing.T) {
 	}
 
 	blk := &domain.SieveBlock{ID: blockID, Kind: "reference", Attrs: p.InitAttrs(blockID, overrides)}
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE — the face is filled at mint", blk.Attrs["status"])
 	}
 	if ts, _ := blk.Attrs["completedAt"].(string); ts == "" {

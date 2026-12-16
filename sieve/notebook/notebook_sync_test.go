@@ -2026,8 +2026,8 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 	setPages(t, svc, uuid,
 		pageEntry(page(1).String(), nil),
 		pageEntry(page(2).String(), map[string]interface{}{"name": "Measurements", AttrTranscript: domain.Elements{measured},
-			AttrTranscriptKey: "k", "status": block.BlockStatusComplete}),
-		pageEntry(page(3).String(), map[string]interface{}{AttrTranscript: domain.Elements{old}, AttrTranscriptKey: "k", "status": block.BlockStatusPending}),
+			AttrTranscriptKey: "k", "status": string(domain.BlockStatusComplete)}),
+		pageEntry(page(3).String(), map[string]interface{}{AttrTranscript: domain.Elements{old}, AttrTranscriptKey: "k", "status": string(domain.BlockStatusPending)}),
 	)
 	source := newNotebooks(svc)
 	content := domain.SearchFields{domain.SearchName, domain.SearchContent}
@@ -2061,7 +2061,7 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 	image, svg := "page-"+page(1).String()+"-k.png", "transcript-diagram.svg"
 	diagram := domain.NewSieveBlock("diagram", "", map[string]interface{}{"svgAsset": domain.NewLeafAddress(drawn, svg).String()})
 	setPages(t, svc, drawn, pageEntry(page(1).String(), map[string]interface{}{AttrPageImage: domain.NewLeafAddress(drawn, image).String(),
-		AttrTranscript: domain.Elements{diagram}, AttrTranscriptKey: "k", "status": block.BlockStatusComplete}))
+		AttrTranscript: domain.Elements{diagram}, AttrTranscriptKey: "k", "status": string(domain.BlockStatusComplete)}))
 	if c, err = svc.Load(drawn); err != nil {
 		t.Fatal(err)
 	}
@@ -2178,7 +2178,7 @@ func TestNotebooks_ResolveTheNotebookItsPagesAndItsAssets(t *testing.T) {
 	}
 	if err := rig.svc.updatePage(uuid, page(1), func(p *domain.SieveBlock) {
 		p.SetElements(AttrTranscript, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "Plans"})})
-		p.Attrs[AttrTranscriptKey], p.Attrs["status"] = "1111111111111111", block.BlockStatusPending
+		p.Attrs[AttrTranscriptKey], p.Attrs["status"] = "1111111111111111", string(domain.BlockStatusPending)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -2898,7 +2898,7 @@ func BenchmarkNotebooks_SearchContent(b *testing.B) {
 	for n := range 50 {
 		pages := make([]domain.SieveBlock, 50)
 		for p := range pages {
-			pages[p] = pageEntry(ident.New(), map[string]interface{}{AttrTranscriptKey: "k", "status": block.BlockStatusComplete,
+			pages[p] = pageEntry(ident.New(), map[string]interface{}{AttrTranscriptKey: "k", "status": string(domain.BlockStatusComplete),
 				AttrTranscript: domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": paragraph})}})
 		}
 		nb, err := notebooks.create(NewLoggedNotebook(NewHeaderFold(""), Provenance{Companion: companionID, SourceID: testID(byte(n))}).Born)

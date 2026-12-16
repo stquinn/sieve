@@ -26,7 +26,7 @@ const chainDocUUID = "0197b1f4-dddd-7eee-8fff-a1b2c3d4e5f6"
 func aiBlockWithAttachments(id, ref, question, response string, atts ...domain.Attachment) domain.SieveBlock {
 	blk := domain.NewSieveBlock("ai-block", id, map[string]interface{}{
 		"id": id, "ref": ref, "type": "ASK",
-		"status": block.BlockStatusComplete, "question": question, "response": response,
+		"status": string(domain.BlockStatusComplete), "question": question, "response": response,
 	})
 	blk.SetAttachments(atts)
 	return blk
@@ -38,7 +38,7 @@ func aiBlockWithAttachments(id, ref, question, response string, atts ...domain.A
 // convert a legacy record for it.
 func askAbout(container, id, question, response string, atts ...domain.Attachment) domain.SieveBlock {
 	blk := domain.NewSieveBlock("ai-block", id, map[string]interface{}{
-		"id": id, "type": "ASK", "status": block.BlockStatusComplete, "response": response,
+		"id": id, "type": "ASK", "status": string(domain.BlockStatusComplete), "response": response,
 	})
 	els := domain.Elements{
 		domain.NewSieveBlock(block.KindReference, "", map[string]interface{}{

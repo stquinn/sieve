@@ -156,13 +156,13 @@ func (s *ShadowNotebook) Adopt(nb *domain.Notebook) ([]NotebookChange, error) {
 
 // TryDispatch claims the run of the block id as LiveBlocks.TryDispatch does,
 // the claim kept to be stored.
-func (s *ShadowNotebook) TryDispatch(id string, deadline time.Time) (domain.SieveBlock, bool) {
+func (s *ShadowNotebook) TryDispatch(id, job string, deadline time.Time) (domain.SieveBlock, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	claimed, ok := s.claim(id, deadline)
+	claimed, ok := s.claim(id, job, deadline)
 	if ok {
 		s.record(pageWrite{block: id, set: map[string]interface{}{
-			"status": BlockStatusDispatched, JobDeadlineAttr: claimed.Attrs[JobDeadlineAttr]}})
+			"status": string(domain.BlockStatusDispatched), JobAttr: job, JobDeadlineAttr: claimed.Attrs[JobDeadlineAttr]}})
 	}
 	return claimed, ok
 }
@@ -177,7 +177,7 @@ func (s *ShadowNotebook) Requeue(id string) error {
 	if b == nil {
 		return fmt.Errorf("holds no such block %q", id)
 	}
-	if b.Status() == BlockStatusDispatched {
+	if b.Status() == domain.BlockStatusDispatched {
 		return fmt.Errorf("notebook %s: %q: %w", s.uuid, id, ErrJobRunning)
 	}
 	patch := s.requeued(id)
@@ -222,7 +222,7 @@ func (s *ShadowNotebook) UpdateJobs(threshold time.Duration, running func(id str
 	defer s.mu.Unlock()
 	stuck := s.resetStuck(threshold, running)
 	for _, id := range stuck {
-		s.record(pageWrite{block: id, set: map[string]interface{}{"status": BlockStatusPending}})
+		s.record(pageWrite{block: id, set: map[string]interface{}{"status": string(domain.BlockStatusPending)}})
 	}
 	return stuck
 }

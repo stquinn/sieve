@@ -298,14 +298,14 @@ func TestSmartImageProcessor_Transform_placementShares(t *testing.T) {
 		entry      block.ContentEntry
 		into       string
 		wantSrc    func(src string) bool
-		wantStatus string
+		wantStatus domain.BlockStatus
 	}{
 		{"an unused asset's address is adopted", block.ContentEntry{MIMEType: "text/uri-list", Content: own}, f.source,
-			func(src string) bool { return src == own }, block.BlockStatusPending},
+			func(src string) bool { return src == own }, domain.BlockStatusPending},
 		{"a held asset's view is shared", view(own), f.source,
-			func(src string) bool { return src == own }, block.BlockStatusComplete},
+			func(src string) bool { return src == own }, domain.BlockStatusComplete},
 		{"another document's asset is copied in", view(own), f.target,
-			func(src string) bool { return f.heldCopy(t, src) == "chart.png" }, block.BlockStatusComplete},
+			func(src string) bool { return f.heldCopy(t, src) == "chart.png" }, domain.BlockStatusComplete},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			attrs := f.p.Transform([]block.ContentEntry{tc.entry}, tc.into, ident.New(), block.ActionPlace)
@@ -316,7 +316,7 @@ func TestSmartImageProcessor_Transform_placementShares(t *testing.T) {
 			if _, err := f.assets.ServeAssetData(f.source, "chart-2.png"); err == nil {
 				t.Error("a placement wrote a copy into the source document")
 			}
-			if got := f.p.InitAttrs("b1", attrs)["status"]; got != tc.wantStatus {
+			if got := f.p.InitAttrs("b1", attrs)["status"]; got != string(tc.wantStatus) {
 				t.Errorf("status = %v, want %s", got, tc.wantStatus)
 			}
 		})
@@ -421,11 +421,11 @@ func TestSmartImageProcessor_Transform_copiedBlock(t *testing.T) {
 
 	t.Run("a described source is born complete, an undescribed one pending", func(t *testing.T) {
 		described := f.p.InitAttrs("b1", f.p.Transform(view(f.source, sourceSrc), f.target, ident.New(), block.ActionPaste))
-		if described["status"] != block.BlockStatusComplete || described["summary"] != "Q3" {
+		if described["status"] != string(domain.BlockStatusComplete) || described["summary"] != "Q3" {
 			t.Errorf("described copy: status = %v, summary = %v; want COMPLETE with the summary", described["status"], described["summary"])
 		}
 		undescribed := f.p.InitAttrs("b2", map[string]interface{}{"src": sourceSrc})
-		if undescribed["status"] != block.BlockStatusPending {
+		if undescribed["status"] != string(domain.BlockStatusPending) {
 			t.Errorf("undescribed src: status = %v, want PENDING", undescribed["status"])
 		}
 	})

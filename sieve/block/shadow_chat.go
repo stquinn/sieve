@@ -1,7 +1,9 @@
 package block
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -66,13 +68,13 @@ func (s *ShadowChat) AppendExchange(exchange domain.SieveBlock) error {
 // be the earliest PENDING exchange and no exchange of the chat DISPATCHED. Every
 // PENDING exchange directly after id joins the batch; all but the last settle
 // FOLDED with AnsweredByAttr set to the last's absolute address, and the last
-// goes DISPATCHED, stamped DispatchedAtAttr, and is returned as a deep copy. An
+// goes DISPATCHED carrying job, stamped DispatchedAtAttr, and is returned as a deep copy. An
 // exchange already folded into one the batch folds (the head of a batch whose
 // run failed or was reset) is pointed at the last too, so the new batch holds
 // every question the old one did. The batch ends at the first exchange that is
 // not PENDING, so it never straddles an answered turn. An element of an answer
 // is claimed as LiveBlocks claims any block.
-func (s *ShadowChat) TryDispatch(id string, deadline time.Time) (domain.SieveBlock, bool) {
+func (s *ShadowChat) TryDispatch(id, job string, deadline time.Time) (domain.SieveBlock, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	start := -1
@@ -83,26 +85,26 @@ func (s *ShadowChat) TryDispatch(id string, deadline time.Time) (domain.SieveBlo
 		}
 	}
 	if start < 0 {
-		return s.claim(id, deadline)
+		return s.claim(id, job, deadline)
 	}
-	if s.Blocks[start].Status() != BlockStatusPending {
+	if s.Blocks[start].Status() != domain.BlockStatusPending {
 		return domain.SieveBlock{}, false
 	}
 	for i := range s.Blocks {
 		status := s.Blocks[i].Status()
-		if status == BlockStatusDispatched || (i < start && status == BlockStatusPending) {
+		if status == domain.BlockStatusDispatched || (i < start && status == domain.BlockStatusPending) {
 			return domain.SieveBlock{}, false
 		}
 	}
 	end := start
-	for end+1 < len(s.Blocks) && s.Blocks[end+1].Status() == BlockStatusPending {
+	for end+1 < len(s.Blocks) && s.Blocks[end+1].Status() == domain.BlockStatusPending {
 		end++
 	}
 	last := domain.NewLeafAddress(s.UUID, s.Blocks[end].ID).String()
 	folding := map[string]bool{}
 	for i := start; i < end; i++ {
 		folding[domain.NewLeafAddress(s.UUID, s.Blocks[i].ID).String()] = true
-		s.Blocks[i].Attrs["status"] = BlockStatusFolded
+		s.Blocks[i].Attrs["status"] = string(domain.BlockStatusFolded)
 		s.Blocks[i].Attrs[AnsweredByAttr] = last
 	}
 	for i := range s.Blocks {
@@ -111,7 +113,7 @@ func (s *ShadowChat) TryDispatch(id string, deadline time.Time) (domain.SieveBlo
 		}
 	}
 	s.Blocks[end].Attrs[DispatchedAtAttr] = time.Now().UTC().Format(time.RFC3339)
-	return s.claim(s.Blocks[end].ID, deadline)
+	return s.claim(s.Blocks[end].ID, job, deadline)
 }
 
 // NextQueued is the earliest PENDING exchange, when no exchange is DISPATCHED:
@@ -122,9 +124,9 @@ func (s *ShadowChat) NextQueued() (string, bool) {
 	next := ""
 	for _, exchange := range s.Blocks {
 		switch exchange.Status() {
-		case BlockStatusDispatched:
+		case domain.BlockStatusDispatched:
 			return "", false
-		case BlockStatusPending:
+		case domain.BlockStatusPending:
 			if next == "" {
 				next = exchange.ID
 			}
@@ -141,22 +143,30 @@ func (s *ShadowChat) Batch(id string) []string {
 	return NewChatView(s.UUID, s.Blocks, s.registry).Batch(id)
 }
 
+// ErrNotLastExchange is a retry asked of a chat exchange with a later question
+// after it: every later run was given it as it stands.
+var ErrNotLastExchange = errors.New("only the last exchange of a chat runs again")
+
 // AdmitRetry reports why the job of block id may not be run again: id names an
-// exchange of the chat that has an answer, is being answered, or was answered
-// with a later question (FOLDED). Only an exchange whose job ended in error or
-// timeout, or never ran, is run again; running the last of a batch again runs
+// exchange of the chat that is not its last (ErrNotLastExchange) — one answered
+// with a later question (FOLDED) among them — has an answer, or is being answered.
+// Only the last exchange runs again, and only when its job ended unfinished
+// (BlockStatus.Unfinished) or never ran; running the last of a batch again runs
 // the whole batch, since the batch is read from AnsweredByAttr. A block that is
 // not an exchange, an element of an answer, is not the chat's to refuse.
 func (s *ShadowChat) AdmitRetry(id string) error {
-	if s.IndexOfBlock(id) < 0 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	index := slices.IndexFunc(s.Blocks, func(b domain.SieveBlock) bool { return b.ID == id })
+	if index < 0 {
 		return nil
 	}
-	exchange, _ := s.SnapshotBlock(id)
-	switch status := exchange.Status(); status {
-	case BlockStatusError, BlockStatusTimeout, BlockStatusPending:
+	if index != len(s.Blocks)-1 {
+		return fmt.Errorf("chat %s: exchange %q: %w", s.UUID, id, ErrNotLastExchange)
+	}
+	switch status := s.Blocks[index].Status(); {
+	case status.Unfinished(), status == domain.BlockStatusPending:
 		return nil
-	case BlockStatusFolded:
-		return fmt.Errorf("chat %s: exchange %q was answered with a later question", s.UUID, id)
 	default:
 		return fmt.Errorf("chat %s: exchange %q has an answer or is being answered (status %s)", s.UUID, id, status)
 	}
@@ -278,14 +288,14 @@ func (v ChatView) Turn(id string, seen map[string]bool) AIContext {
 }
 
 // Answered is the text of each turn that has its answer (an exchange
-// BlockStatusComplete, with any folded into it), oldest first, as the chat
+// domain.BlockStatusComplete, with any folded into it), oldest first, as the chat
 // task's thread shows a turn (Turn): the questions asked and the answer given,
 // with no address. A turn whose context says nothing is left out.
 func (v ChatView) Answered() []string {
 	var turns []string
 	seen := map[string]bool{}
 	for _, exchange := range v.Exchanges {
-		if exchange.Status() != BlockStatusComplete {
+		if exchange.Status() != domain.BlockStatusComplete {
 			continue
 		}
 		ctx := v.Turn(exchange.ID, seen)

@@ -315,7 +315,7 @@ func TestAIBlock_EmbedHeadingIsOneLineOfProseOrNothing(t *testing.T) {
 
 	answered := func(question []interface{}) domain.SieveBlock {
 		return domain.NewSieveBlock("ai-block", showcaseAskID, map[string]interface{}{
-			"id": showcaseAskID, "type": "ASK", "status": block.BlockStatusComplete,
+			"id": showcaseAskID, "type": "ASK", "status": string(domain.BlockStatusComplete),
 			block.QuestionAttr: question, block.AnswerAttr: "an answer",
 		})
 	}
@@ -472,7 +472,7 @@ func TestShowcase_TheParsedLogAssetIsWhatTheParserProduces(t *testing.T) {
 		{"parsedAssetRef", showcaseParsedLogRef},
 		{"logFormatName", parsed.Format},
 		{"logFormatRegex", parsed.Pattern},
-		{"status", block.BlockStatusComplete},
+		{"status", string(domain.BlockStatusComplete)},
 	} {
 		if got := el.StringAttr(c.attr); got != c.want {
 			t.Errorf("%s = %q, want %q", c.attr, got, c.want)

@@ -64,7 +64,7 @@ func TestReferenceProcessor_InitAttrs_defaults(t *testing.T) {
 		t.Errorf("id: got %v, want at-0001", attrs["id"])
 	}
 	// No address ⇒ no job ⇒ born COMPLETE (mirrors DescribeJob==nil).
-	if attrs["status"] != block.BlockStatusComplete {
+	if attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE for an addressless block", attrs["status"])
 	}
 	for _, field := range []string{
@@ -112,7 +112,7 @@ func TestReferenceProcessor_InitAttrs_idNotOverridable(t *testing.T) {
 func TestReferenceProcessor_InitAttrs_unfacedAddressMeansPending(t *testing.T) {
 	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	attrs := p.InitAttrs(ident.New(), map[string]interface{}{"uri": "sieve://" + ident.New()})
-	if attrs["status"] != block.BlockStatusPending {
+	if attrs["status"] != string(domain.BlockStatusPending) {
 		t.Errorf("status: got %v, want PENDING", attrs["status"])
 	}
 }
@@ -148,7 +148,7 @@ func TestReferenceProcessor_InitAttrs_aSeededFaceIsBornComplete(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			attrs := p.InitAttrs(ident.New(), tc.override)
-			if attrs["status"] != block.BlockStatusComplete {
+			if attrs["status"] != string(domain.BlockStatusComplete) {
 				t.Errorf("status: got %v, want COMPLETE — the face is already filled", attrs["status"])
 			}
 			// A COMPLETE block with no completedAt is self-contradictory on disk.
@@ -171,7 +171,7 @@ func TestReferenceProcessor_InitAttrs_pastedFaceIsNotReArmed(t *testing.T) {
 		"uri":   "sieve://" + ident.New(),
 		"cache": map[string]interface{}{"title": "Auth Design", "mime": "sieve/note"},
 	})
-	if attrs["status"] != block.BlockStatusComplete {
+	if attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE", attrs["status"])
 	}
 	if refFace(t, attrs)["title"] != "Auth Design" {
@@ -197,7 +197,7 @@ func TestReferenceProcessor_InitAttrs_foldsLegacyFaceOverrides(t *testing.T) {
 			t.Errorf("folded attr %q must leave the root", field)
 		}
 	}
-	if attrs["status"] != block.BlockStatusComplete {
+	if attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("a legacy-seeded face is still born COMPLETE; got %v", attrs["status"])
 	}
 }
@@ -321,7 +321,7 @@ func TestReferenceProcessor_Transform_declinesNonCoordinates(t *testing.T) {
 func TestReferenceProcessor_DescribeJob_noAddressNoJob(t *testing.T) {
 	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{}, Assets: fakeAssets{}}, block.NewRegistry())
 	blk := &domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
-		"uri": "", "status": block.BlockStatusComplete,
+		"uri": "", "status": string(domain.BlockStatusComplete),
 	}}
 	if job := p.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: "u", Block: blk}); job != nil {
 		t.Errorf("an addressless reference must return a nil job, got %+v", job)
@@ -348,7 +348,7 @@ func TestReferenceProcessor_DescribeJob_resolvesACoordinate(t *testing.T) {
 		uri: {URI: uri, ID: uuid, Kind: "note", Title: "Auth Design", Summary: "Token rotation and session binding"},
 	}}}, block.NewRegistry())
 	blk := &domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
-		"uri": uri, "status": block.BlockStatusPending,
+		"uri": uri, "status": string(domain.BlockStatusPending),
 	}}
 
 	job := p.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: "doc", Block: blk})
@@ -361,7 +361,7 @@ func TestReferenceProcessor_DescribeJob_resolvesACoordinate(t *testing.T) {
 	if job.Label == "" {
 		t.Error("a returned job MUST carry a non-empty label")
 	}
-	res, err := job.Work()
+	res, err := job.Job.Run()
 	if err != nil {
 		t.Fatalf("Work: %v", err)
 	}
@@ -389,7 +389,7 @@ func TestReferenceProcessor_DescribeJob_resolvesACoordinate(t *testing.T) {
 			t.Errorf("resolve wrote face attr %q to root — it belongs under cache", field)
 		}
 	}
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE", blk.Attrs["status"])
 	}
 	if blk.Attrs["completedAt"] == "" || blk.Attrs["completedAt"] == nil {
@@ -409,19 +409,19 @@ func TestReferenceProcessor_DescribeJob_aNonCoordinateDangles(t *testing.T) {
 	blk := &domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
 		"uri":    "https://example.com/spec",
 		"cache":  map[string]interface{}{"title": "The Spec"},
-		"status": block.BlockStatusPending,
+		"status": string(domain.BlockStatusPending),
 	}}
 	job := p.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: "doc", Block: blk})
 	if job == nil {
 		t.Fatal("an unfaced uri must produce a resolve job whatever it says")
 	}
-	res, err := job.Work()
+	res, err := job.Job.Run()
 	if err != nil {
 		t.Fatalf("a malformed address must not fail the job; got %v", err)
 	}
 	job.Apply(res, blk)
 
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE", blk.Attrs["status"])
 	}
 	if e, _ := blk.Attrs["error"].(string); !strings.Contains(e, "not a Sieve coordinate") {
@@ -442,16 +442,16 @@ func TestReferenceProcessor_DescribeJob_danglingIsNotAFailure(t *testing.T) {
 	blk := &domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
 		"uri":    uri,
 		"cache":  map[string]interface{}{"title": "Deleted Note"},
-		"status": block.BlockStatusPending,
+		"status": string(domain.BlockStatusPending),
 	}}
 	job := p.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: "doc", Block: blk})
-	res, err := job.Work()
+	res, err := job.Job.Run()
 	if err != nil {
 		t.Fatalf("a dangling address must not fail the job; got %v", err)
 	}
 	job.Apply(res, blk)
 
-	if blk.Attrs["status"] != block.BlockStatusComplete {
+	if blk.Attrs["status"] != string(domain.BlockStatusComplete) {
 		t.Errorf("status: got %v, want COMPLETE for a dangling reference", blk.Attrs["status"])
 	}
 	if e, _ := blk.Attrs["error"].(string); e == "" {
@@ -469,10 +469,10 @@ func TestReferenceProcessor_DescribeJob_aBrokenResolverFailsTheJob(t *testing.T)
 	boom := errors.New("library is unreadable")
 	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{err: boom}}, block.NewRegistry())
 	blk := &domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
-		"uri": "sieve://" + ident.New(), "status": block.BlockStatusPending,
+		"uri": "sieve://" + ident.New(), "status": string(domain.BlockStatusPending),
 	}}
 	job := p.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: "doc", Block: blk})
-	if _, err := job.Work(); !errors.Is(err, boom) {
+	if _, err := job.Job.Run(); !errors.Is(err, boom) {
 		t.Errorf("Work must surface a broken resolver as a job error; got %v", err)
 	}
 }
@@ -618,7 +618,7 @@ func TestReferenceProcessor_DescribeJob_aResolveLeavesTheQuoteAlone(t *testing.T
 	if job == nil {
 		t.Fatal("a quote whose target is not yet resolved must produce a resolve job")
 	}
-	res, err := job.Work()
+	res, err := job.Job.Run()
 	if err != nil {
 		t.Fatalf("Work: %v", err)
 	}

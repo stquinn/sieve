@@ -15,7 +15,7 @@ func TestAIBlockInitAttrs(t *testing.T) {
 	if attrs["id"] != "ai-ab12" {
 		t.Errorf("expected id=ai-ab12, got %v", attrs["id"])
 	}
-	if attrs["status"] != block.BlockStatusPending {
+	if attrs["status"] != string(domain.BlockStatusPending) {
 		t.Errorf("expected status=PENDING, got %v", attrs["status"])
 	}
 	if attrs["type"] != "EXPLAIN" {

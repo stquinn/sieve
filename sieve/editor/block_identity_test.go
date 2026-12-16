@@ -158,7 +158,7 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 		}
 	}
 	answering := func(id string, answer domain.Elements) domain.SieveBlock {
-		b := domain.NewSieveBlock(block.KindAIBlock, id, map[string]interface{}{"status": block.BlockStatusComplete})
+		b := domain.NewSieveBlock(block.KindAIBlock, id, map[string]interface{}{"status": string(domain.BlockStatusComplete)})
 		b.SetElements(block.AnswerAttr, answer)
 		return b
 	}
@@ -209,7 +209,7 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 				return []domain.SieveBlock{
 					notebookPage(notebookPage1, nil),
 					notebookPage(notebookPage2, map[string]interface{}{notebook.AttrTranscript: children(notebookPage1), notebook.AttrTranscriptKey: "k1",
-						"status": block.BlockStatusComplete}),
+						"status": string(domain.BlockStatusComplete)}),
 				}
 			})
 			return uuid, []string{notebookPage1, notebookPage2}

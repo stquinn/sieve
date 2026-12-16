@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -127,7 +128,7 @@ type transformTarget struct {
 }
 
 func (p *transformTarget) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
-	attrs := map[string]interface{}{"id": id, "status": block.BlockStatusComplete}
+	attrs := map[string]interface{}{"id": id, "status": string(domain.BlockStatusComplete)}
 	for k, v := range overrides {
 		attrs[k] = v
 	}
@@ -159,13 +160,13 @@ func TestEditorService_AJobClaimedBeforeATransformLandsOnNothing(t *testing.T) {
 				FencedDeserializer: block.FencedDeserializer{Kind: "mock-src"},
 				describe: func(block.JobContext) *block.ProcessorJob {
 					return &block.ProcessorJob{
-						Work: func() (any, error) {
+						Job: services.NewJob("job", func() (any, error) {
 							close(started)
 							<-release
 							return nil, tc.err
-						},
+						}),
 						Apply: func(_ any, blk *domain.SieveBlock) {
-							blk.Attrs["summary"], blk.Attrs["status"] = "described", block.BlockStatusComplete
+							blk.Attrs["summary"], blk.Attrs["status"] = "described", string(domain.BlockStatusComplete)
 						},
 						Settled: func() { settled.Store(true) },
 					}
@@ -195,7 +196,7 @@ func TestEditorService_AJobClaimedBeforeATransformLandsOnNothing(t *testing.T) {
 			es.WaitForJobs()
 
 			got, ok := es.shadowFor(uuid).SnapshotBlock(id)
-			if !ok || got.Kind != "mock-dst" || got.StringAttr("turned") != "yes" || got.Status() != block.BlockStatusComplete ||
+			if !ok || got.Kind != "mock-dst" || got.StringAttr("turned") != "yes" || got.Status() != domain.BlockStatusComplete ||
 				got.StringAttr("summary") != "" || got.StringAttr("error") != "" {
 				t.Errorf("the block after the transform is %+v", got)
 			}

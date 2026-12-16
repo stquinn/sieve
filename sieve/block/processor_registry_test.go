@@ -25,7 +25,7 @@ func (p *mockProcessor) Mode() BlockMode {
 }
 
 func (p *mockProcessor) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
-	attrs := map[string]interface{}{"id": id, "status": BlockStatusPending}
+	attrs := map[string]interface{}{"id": id, "status": string(domain.BlockStatusPending)}
 	for k, v := range overrides {
 		attrs[k] = v
 	}

@@ -6,6 +6,7 @@
 
 import { RetryControl } from './retry-control.js'
 import { isJobStale } from './job-status.js'
+import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 export class StopControl {
   /**
@@ -14,7 +15,7 @@ export class StopControl {
    * begun, and a chat batch runs under its last exchange, the one DISPATCHED.
    * @param {import('./job-status.js').JobAttrs} attrs @returns {boolean}
    */
-  static offered(attrs) { return String(attrs.status || '') === 'DISPATCHED' && !isJobStale(attrs) }
+  static offered(attrs) { return attrs.status === BlockStatus.BlockStatusDispatched && !isJobStale(attrs) }
 
   /** @type {HTMLButtonElement} */ #element
 

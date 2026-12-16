@@ -106,12 +106,12 @@ func TestShadowDocument_liveBlocksHookArmsTheDebounce(t *testing.T) {
 		{"PatchBlock", func(s *ShadowDocument) {
 			s.PatchBlock(domain.SieveBlock{ID: "b", Attrs: map[string]interface{}{"k": "v"}})
 		}, true},
-		{"TryDispatch", func(s *ShadowDocument) { s.TryDispatch("b", time.Now()) }, false},
+		{"TryDispatch", func(s *ShadowDocument) { s.TryDispatch("b", "job", time.Now()) }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			shadow := NewShadow("test-uuid", "", NewDocumentCodec(NewRegistry()), time.Hour, func() {})
 			t.Cleanup(shadow.StopDebounce)
-			shadow.Blocks = []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: map[string]interface{}{"status": BlockStatusPending}}}
+			shadow.Blocks = []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: map[string]interface{}{"status": string(domain.BlockStatusPending)}}}
 			tc.op(shadow)
 			shadow.mu.Lock()
 			armed := shadow.timer != nil
