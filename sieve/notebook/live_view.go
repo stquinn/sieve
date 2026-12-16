@@ -40,7 +40,7 @@ type LiveStatus struct {
 // mirrored notebook's note and note_device facts, note holding the notebook's page entries under
 // pages, as its content file holds them. Every change to
 // them is told to the node listener; when the view ends, every session tab of it is closed and
-// the invalidator is told the container is deleted. It is safe for concurrent use.
+// the container is published deleted. It is safe for concurrent use.
 type LiveView struct {
 	uuid string
 	svc  *notebookService
@@ -193,9 +193,7 @@ func (v *LiveView) end(epoch uint64) {
 	v.mu.Unlock()
 	v.svc.liveEnded(v.uuid)
 	v.changed()
-	if v.svc.invalidator != nil {
-		v.svc.invalidator.ContainerDeleted(v.uuid, domain.KindLive)
-	}
+	v.svc.events.Deleted(v.uuid, domain.KindLive)
 	v.svc.invalidate()
 }
 

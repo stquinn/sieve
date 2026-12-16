@@ -186,11 +186,14 @@ type registration struct {
 type InspectionEngine struct {
 	documents *editorService
 
-	// mu guards the wiring — the notifier and the registry — both written at
-	// composition and read on every drain. It is a LEAF: it is never held while
-	// another lock is taken, so it may be taken while holding queueMu.
+	// events is where the marks the drains find are published; nil publishes
+	// none. It is set when the engine is made and never written again.
+	events domain.EventBus
+
+	// mu guards the registry, written at composition and read on every drain.
+	// It is a LEAF: it is never held while another lock is taken, so it may be
+	// taken while holding queueMu.
 	mu         sync.RWMutex
-	notifier   MarksEvents
 	inspectors map[domain.Feature]registration
 
 	after    afterFunc
@@ -220,12 +223,17 @@ type InspectionEngine struct {
 // SetWorkspaceFeature/SetDocumentFeature, so the composition root's persisted
 // settings and the page's own setting of a feature take the same path. documents must be an
 // EditorService NewEditorService returned, or nil; any other EditorService panics.
-func NewInspectionEngine(documents EditorService) *InspectionEngine {
+//
+// The marks the drains find are published to events, and the document a reader
+// focuses (FocusChanged) is checked again, so a feature switched on while it sat
+// in the background catches up the moment it is read again. A nil events
+// publishes and hears nothing.
+func NewInspectionEngine(documents EditorService, events domain.EventBus) *InspectionEngine {
 	es, ok := documents.(*editorService)
 	if documents != nil && !ok {
 		panic("editor: NewInspectionEngine needs the EditorService NewEditorService returned")
 	}
-	return &InspectionEngine{
+	e := &InspectionEngine{
 		documents:  es,
 		inspectors: make(map[domain.Feature]registration),
 		after:      realAfter,
@@ -233,6 +241,11 @@ func NewInspectionEngine(documents EditorService) *InspectionEngine {
 		queues:     make(map[string]*inspectionQueue),
 		enabled:    make(map[featureKey]map[string]any),
 	}
+	if events != nil {
+		e.events = events
+		events.Subscribe(domain.Hears[FocusChanged](e.focusChanged))
+	}
+	return e
 }
 
 // Register admits a producer under the feature word it answers to, scoped to the
@@ -256,14 +269,6 @@ func (e *InspectionEngine) Features() []domain.Feature {
 	}
 	slices.Sort(words)
 	return words
-}
-
-// SetMarksEvents registers who hears the marks the drains find. Nil leaves
-// them unheard.
-func (e *InspectionEngine) SetMarksEvents(n MarksEvents) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.notifier = n
 }
 
 // SetWorkspaceFeature turns a workspace-scoped feature on or off for the whole
@@ -419,15 +424,13 @@ func (e *InspectionEngine) RecheckAll() {
 	}
 }
 
-// OnFocusChanged implements FocusListener: the document the user is now looking
-// at is re-checked, so a feature switched on while it sat in the background
-// catches up the moment it is read again. An empty uuid — focus left the last
-// document — asks for nothing.
-func (e *InspectionEngine) OnFocusChanged(uuid string) {
-	if uuid == "" {
+// focusChanged checks the focused document again; focus leaving the last
+// document asks for nothing.
+func (e *InspectionEngine) focusChanged(f FocusChanged) {
+	if f.UUID == "" {
 		return
 	}
-	e.CheckAndPush(uuid)
+	e.CheckAndPush(f.UUID)
 }
 
 // enqueue marks top-level block blockID as due a recompute for uuid and
@@ -547,9 +550,7 @@ func (e *InspectionEngine) closeDocument(uuid string) {
 // disable. A whole feature that has sent a result sends one complete frame with
 // no blocks.
 func (e *InspectionEngine) clear(uuid string, feature domain.Feature) {
-	e.mu.RLock()
-	notifier := e.notifier
-	e.mu.RUnlock()
+	notifier := e.events
 
 	e.sendMu.Lock()
 	defer e.sendMu.Unlock()
@@ -600,11 +601,11 @@ func (e *InspectionEngine) clear(uuid string, feature domain.Feature) {
 	}
 	for _, c := range clears {
 		if c.complete {
-			notifier.Marks(Marks{UUID: c.uuid, Feature: feature, Complete: true, Blocks: c.blocks})
+			notifier.Publish(Marks{UUID: c.uuid, Feature: feature, Complete: true, Blocks: c.blocks})
 			continue
 		}
 		for _, b := range c.blocks {
-			notifier.Marks(Marks{UUID: c.uuid, Feature: feature, Complete: false, Blocks: []domain.BlockMarks{b}})
+			notifier.Publish(Marks{UUID: c.uuid, Feature: feature, Complete: false, Blocks: []domain.BlockMarks{b}})
 		}
 	}
 }
@@ -648,9 +649,7 @@ func (e *InspectionEngine) drain(uuid string) {
 	if len(pending) == 0 || len(active) == 0 {
 		return
 	}
-	e.mu.RLock()
-	notifier := e.notifier
-	e.mu.RUnlock()
+	notifier := e.events
 
 	// Only the queued blocks are copied and read. A queued id that names a child
 	// is inspected through the top-level block holding it.
@@ -734,7 +733,7 @@ func (e *InspectionEngine) forget(q *inspectionQueue, rootID string) {
 // feature is still on; false means the marks it was called with are obsolete,
 // since a disable has already emptied hadMarks and sent the clears they would
 // undo.
-func (e *InspectionEngine) push(uuid string, feature domain.Feature, blockID, root string, q *inspectionQueue, marks []domain.TextMark, notifier MarksEvents) bool {
+func (e *InspectionEngine) push(uuid string, feature domain.Feature, blockID, root string, q *inspectionQueue, marks []domain.TextMark, notifier domain.EventPublisher) bool {
 	e.sendMu.Lock()
 	defer e.sendMu.Unlock()
 
@@ -756,7 +755,7 @@ func (e *InspectionEngine) push(uuid string, feature domain.Feature, blockID, ro
 		return true
 	}
 	if notifier != nil {
-		notifier.Marks(Marks{UUID: uuid, Feature: feature, Complete: false, Blocks: []domain.BlockMarks{{BlockID: blockID, Marks: marks}}})
+		notifier.Publish(Marks{UUID: uuid, Feature: feature, Complete: false, Blocks: []domain.BlockMarks{{BlockID: blockID, Marks: marks}}})
 	}
 	return true
 }
@@ -768,7 +767,7 @@ func (e *InspectionEngine) push(uuid string, feature domain.Feature, blockID, ro
 // one sent. A block order no longer holds is dropped from what is held, so an
 // answer started over leaves nothing behind. All of it is under sendMu, for the
 // reason push is.
-func (e *InspectionEngine) pushWhole(uuid string, feature domain.Feature, q *inspectionQueue, found map[string][]domain.TextMark, order []block.TextPlace, notifier MarksEvents) {
+func (e *InspectionEngine) pushWhole(uuid string, feature domain.Feature, q *inspectionQueue, found map[string][]domain.TextMark, order []block.TextPlace, notifier domain.EventPublisher) {
 	e.sendMu.Lock()
 	defer e.sendMu.Unlock()
 
@@ -806,7 +805,7 @@ func (e *InspectionEngine) pushWhole(uuid string, feature domain.Feature, q *ins
 	e.queueMu.Unlock()
 
 	if notifier != nil {
-		notifier.Marks(Marks{UUID: uuid, Feature: feature, Complete: true, Blocks: result})
+		notifier.Publish(Marks{UUID: uuid, Feature: feature, Complete: true, Blocks: result})
 	}
 }
 

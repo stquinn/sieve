@@ -11,6 +11,9 @@ import { Create as $Create } from "@wailsio/runtime";
 import * as main$0 from "../../../../../sieve/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as domain$0 from "../../../../../sieve/sieve/domain/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as editor$0 from "../../../../../sieve/sieve/editor/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -26,13 +29,14 @@ function configure() {
         "container:updated": $$createType2,
         "editor:block-changed": $$createType3,
         "editor:command-result": $$createType4,
-        "editor:marks": $$createType5,
-        "jobs:changed": $$createType6,
-        "menu:command": $$createType7,
-        "notebook:draw-page": $$createType8,
-        "notebook:ink": $$createType9,
-        "session:updated": $$createType10,
-        "workspace:invalidate": $$createType11,
+        "editor:edited": $$createType5,
+        "editor:marks": $$createType6,
+        "jobs:changed": $$createType7,
+        "menu:command": $$createType8,
+        "notebook:draw-page": $$createType9,
+        "notebook:ink": $$createType10,
+        "session:updated": $$createType11,
+        "workspace:invalidate": $$createType12,
     }));
 }
 
@@ -42,12 +46,13 @@ const $$createType1 = editor$0.ContainerDeleted.createFrom;
 const $$createType2 = editor$0.ContainerUpdated.createFrom;
 const $$createType3 = editor$0.BlockChanged.createFrom;
 const $$createType4 = editor$0.CommandResult.createFrom;
-const $$createType5 = editor$0.Marks.createFrom;
-const $$createType6 = services$0.JobsSnapshot.createFrom;
-const $$createType7 = main$0.MenuCommand.createFrom;
-const $$createType8 = notebook$0.PageDrawRequest.createFrom;
-const $$createType9 = notebook$0.InkEvent.createFrom;
-const $$createType10 = main$0.SessionUpdated.createFrom;
-const $$createType11 = main$0.Invalidation.createFrom;
+const $$createType5 = editor$0.Edited.createFrom;
+const $$createType6 = editor$0.Marks.createFrom;
+const $$createType7 = services$0.JobsSnapshot.createFrom;
+const $$createType8 = main$0.MenuCommand.createFrom;
+const $$createType9 = notebook$0.PageDrawRequest.createFrom;
+const $$createType10 = notebook$0.InkEvent.createFrom;
+const $$createType11 = editor$0.SessionUpdated.createFrom;
+const $$createType12 = domain$0.Invalidation.createFrom;
 
 configure();

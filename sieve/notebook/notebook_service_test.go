@@ -79,7 +79,7 @@ func contentFile(t *testing.T, st *filestore.FileStore, uuid string) string {
 	return string(raw)
 }
 
-// Every write is told to the lifecycle listeners as it is: a create as created; a write of its
+// Every write is published as it is: a create as created; a write of its
 // pages as content changed, then saved, then its .meta, which holds their counts; a write of its
 // facts alone, a description and a rename as its .meta; a delete as deleted; a save or an update
 // that changes nothing as nothing.
@@ -116,7 +116,7 @@ func TestNotebookService_TellsEachWrite(t *testing.T) {
 			}
 		}, []string{"meta"}},
 		{"a page synced in", update(func(nb *domain.Notebook) { nb.Rebuild([]domain.SieveBlock{notebookPage("fixed")}) }),
-			[]string{"content", "saved", "meta"}},
+			[]string{"content", "meta"}},
 		{"its facts alone", update(func(nb *domain.Notebook) { nb.SetSyncedSeq(5) }), []string{"meta"}},
 		{"updated unchanged", update(func(*domain.Notebook) {}), nil},
 		{"renamed", func(t *testing.T, notebooks *notebookService, uuid string) {
@@ -134,10 +134,10 @@ func TestNotebookService_TellsEachWrite(t *testing.T) {
 			notebooks, _ := newTestNotebooks(t)
 			uuid := createNotebook(t, notebooks, companionID, nil).UUID()
 			told := &toldEvents{}
-			notebooks.AddLifecycleListener(told)
+			notebooks.publishTo(told)
 			tc.write(t, notebooks, uuid)
-			if !slices.Equal(told.lines, tc.want) {
-				t.Errorf("told %q, want %q", told.lines, tc.want)
+			if !slices.Equal(told.lines(), tc.want) {
+				t.Errorf("told %q, want %q", told.lines(), tc.want)
 			}
 		})
 	}
@@ -283,8 +283,8 @@ func TestNotebookService_RefusesWhatItDoesNotOwn(t *testing.T) {
 // A .meta verb writes .meta alone: the version, the body and the files kept
 // beside the notebook stay as they were, and the facts and keys it was not asked
 // to change are kept; a Save of a notebook loaded before it keeps what it wrote
-// while laying the facts it set over. The lifecycle listeners hear each Save as its content
-// changed and each .meta verb as its .meta changed, and a .meta verb that fails tells them
+// while laying the facts it set over. Each Save is published as its content
+// changed and each .meta verb as its .meta changed, and a .meta verb that fails publishes
 // nothing.
 func TestNotebookService_MetaVerbsWriteTheMetaAloneAndSaveKeepsIt(t *testing.T) {
 	notebooks, st := newTestNotebooks(t)
@@ -293,13 +293,13 @@ func TestNotebookService_MetaVerbsWriteTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 		t.Fatal(err)
 	}
 	heard := &toldEvents{}
-	notebooks.AddLifecycleListener(heard)
+	notebooks.publishTo(heard)
 	nb.SetSyncedSeq(1)
 	if nb, err = notebooks.save(nb); err != nil {
 		t.Fatal(err)
 	}
-	if len(heard.lines) == 0 || heard.lines[0] != "content" {
-		t.Errorf("a Save told %v, want its content changed first", heard.lines)
+	if len(heard.lines()) == 0 || heard.lines()[0] != "content" {
+		t.Errorf("a Save told %v, want its content changed first", heard.lines())
 	}
 	if _, err := notebooks.saveAsset(nb, "strokes.jsonl", []byte("{}\n")); err != nil {
 		t.Fatal(err)
@@ -439,14 +439,14 @@ func TestNotebookService_UpdateWritesWhatChanged(t *testing.T) {
 			}
 			body := contentFile(t, st, uuid)
 			heard := &toldEvents{}
-			notebooks.AddLifecycleListener(heard)
+			notebooks.publishTo(heard)
 			updated, err := notebooks.Update(uuid, tc.edit)
 			if err != nil {
 				t.Fatal(err)
 			}
 			written := tc.content || tc.meta != nil
 			if (contentFile(t, st, uuid) != body) != tc.content || (updated.Version() != before.Version()) != tc.moved || (len(heard.take()) > 0) != written {
-				t.Errorf("content file written: %t, version %d → %d, told %v", contentFile(t, st, uuid) != body, before.Version(), updated.Version(), heard.lines)
+				t.Errorf("content file written: %t, version %d → %d, told %v", contentFile(t, st, uuid) != body, before.Version(), updated.Version(), heard.lines())
 			}
 			if tc.content && !strings.HasPrefix(contentFile(t, st, uuid), "kind: digital-note\npages:") {
 				t.Errorf("written as\n%s", contentFile(t, st, uuid))

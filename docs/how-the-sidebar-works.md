@@ -99,8 +99,8 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 - **`ChatNamer`** (`sieve/editor/chat_namer.go`) describes a chat after its first answer, and again
   each time it settles having grown: no question asked and no job of it running for
   `chat.settle_seconds` (default five minutes, Settings › Chats), counted from the chat's
-  `modified`, across a restart alike. It hears a chat's job end from `EditorService`
-  (`ChatAnsweredListener`), reads every chat when it starts and whenever its one timer fires, and
+  `modified`, across a restart alike. It hears a chat's job end as the `editor.ChatAnswered`
+  `EditorService` publishes, reads every chat when it starts and whenever its one timer fires, and
   runs ONE AI-pool job, `AIService.DescribeChat` (task `chat-meta`), shown each answered exchange's
   question and answer (`block.ChatView.Answered`) and offered the library's top-level folders as
   categories. A chat that has not grown is not described again; one whose description failed
@@ -131,23 +131,24 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 
 ## How each view refreshes
 
-A stored container (a document, a chat, a notebook) is announced to the page by `EditorService`,
-which hears every write from the service that makes it (`services.ContainerLifecycleListener`) and
-tells it once the session holding the container open, if any, has taken the write in; the editor
-session that holds it open announces its own edits the same way. The page hears two typed Wails
-events and nothing else, told by `App` (`app.go`): `container:updated` (an `editor.ContainerUpdated`:
-the container's report, with `created` on the write that made it) and `container:deleted` (`uuid`,
-`kind`). An update carries two things a listener reads apart. `change` says what changed, so a
-listener can tell whether it cares: `content` (what it holds changed: an edit no save has written,
-or a write the service made on its own account), `state` (what is stored moved, or a save settled
-what was owed), `meta` (its `.meta` changed, or it was made) and `location` (it was filed or moved).
-`edited` says whether a save is owed it now (for a document: the hash of what its open session would write is not the `content_hash` the store stamped in its `.meta` beside the version; nothing is counted or remembered), on
-every update whatever its `change`, so the last update heard is current; a page that begins to
-listen (the bound `Desktop.Listening`) is told each edited container. A write the file watcher sees
-in the Library behind the app's back (`FileStore.Changes`, `Containers.Changed`, the owning
-service's `StoreChanged`) is told as `content` then `state`, `meta`, or deleted; an open session's
-own save, echoed by the watcher, is told nothing more. `InvalidationService` publishes each as a DOM
-event on `document`, the container's report and the update's fields flattened into its detail, and
+A stored container (a document, a chat, a notebook) is written by its service alone, which tells Go
+each write once it is on disk (`services.ContainerWritten`, `services.ContainerRemoved`: events only
+Go hears). `EditorService` hears them, has the session holding the container open, if any, take the
+write in, and then tells the page: it is the one author of what the page hears of a container
+(`docs/go-packages.md`, container events). The page hears two typed Wails events for it:
+`container:updated` (an `editor.ContainerUpdated`: the container's report, with `created` on the
+write that made it) and `container:deleted` (`uuid`, `kind`). `change` says what changed, so a
+listener can tell whether it cares: `content` (its stored content was written: a save, a chat's
+exchange, a notebook's page, a file changed on disk), `meta` (its `.meta` changed, or it was made)
+and `location` (it was filed or moved). Whether a document is unsaved is not a container write: the
+editor publishes it as `editor:edited` (`uuid`, `edited`) each time it changes (the hash of what its
+open session would write is not the `content_hash` the store stamped in its `.meta` beside the
+version; nothing is counted or remembered), and a page that begins to listen (the bound
+`Desktop.Listening`) is told each edited document. A write the file watcher sees in the Library
+behind the app's back (`FileStore.Changes`, `Containers.Changed`, the owning service's
+`StoreChanged`) is told as `content`, `meta`, or deleted, an open container's
+included. `InvalidationService` publishes each as a DOM
+event on `document` (`sieve:editor-edited` for the editor's), the container's report and the update's fields flattened into its detail, and
 a view that lists one kind filters on it. What is not a container's write is a
 `workspace:invalidate` event naming a `Topic`: `prompts`, `settings`, `library`, `folders` (a folder
 made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (the link, its
@@ -166,10 +167,10 @@ publishes it naming every part, with no session, when it begins to listen.
 | The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:session-updated` of the `tabs`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
 | The Meta panel's container (`meta_panel.html`, `[data-meta-refresh]`) | what it shows of the uuid shown | `sieve:container-updated[detail.uuid==…]` on every `change` but `content` |
 | The prompts (`#prompts-panel`) | the prompt library | `sieve:invalidate-prompts` |
-| The tab strip (`TabStrip`, `shell/tab-strip.js`) | the open tabs, each container's name, kind, filed state, intent, mode | painted by the `Workspace` from each session it is given: `detail.session` of every `sieve:session-updated`, a session verb's answer, and the bound `Workspace.Session` it reads at boot, on `notes:changed`, and on a `meta` or `location` `sieve:container-updated` (or a new name) of a uuid the session holds. Its edited marks and the status bar's save state are painted in place from `SaveStates` |
+| The tab strip (`TabStrip`, `shell/tab-strip.js`) | the open tabs, each container's name, kind, filed state, intent, mode | painted by the `Workspace` from each session it is given: `detail.session` of every `sieve:session-updated`, a session verb's answer, and the bound `Workspace.Session` it reads at boot, on `notes:changed`, and on a `meta` or `location` `sieve:container-updated` (or a new name) of a uuid the session holds. Its edited marks and the status bar's save state are painted in place from `SaveStates`, which hears `sieve:editor-edited` |
 
 Every `sieve:container-updated` trigger names a `detail.change`: one that names none refetches on
-every burst of typing. Every trigger also names `from:document`, and the local `*:changed from:body` events a response's
+every save. Every trigger also names `from:document`, and the local `*:changed from:body` events a response's
 `HX-Trigger` raises stay as they are.
 
 ## How a new name reaches a tab

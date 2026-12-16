@@ -35,39 +35,29 @@ type PagePrompts interface {
 // PromptService owns the AI tasks and each task's addendum: the text this
 // installation adds to the task's brief, stored as {name}.addendum.md in the
 // Prompts category (store/{hostname}/prompts/). A {name}.md in that category
-// is never read. Every addendum written or removed is told to its
-// PromptEvents once it is.
+// is never read. Every addendum written or removed is published, once it is,
+// as the prompts topic gone stale (domain.TopicPrompts).
 type PromptService struct {
 	st     store.Store
 	tasks  []Task // in the order the Prompts dialog lists them
-	events PromptEvents
+	events domain.EventPublisher
 }
 
-// PromptEvents hears that an addendum was written or removed.
-type PromptEvents interface {
-	PromptsChanged()
-}
-
-// SetEvents registers who hears each addendum written or removed; nil hears
-// none.
-func (ps *PromptService) SetEvents(events PromptEvents) {
-	ps.events = events
-}
-
-// told tells the events, when there are any, that an addendum changed.
+// told publishes, when there is anywhere to, that an addendum changed.
 func (ps *PromptService) told() {
 	if ps.events != nil {
-		ps.events.PromptsChanged()
+		ps.events.Publish(domain.Invalidation{Topic: domain.TopicPrompts})
 	}
 }
 
-// NewPromptService creates a PromptService backed by st and removes from the
-// Prompts category each {name}.md of a declared task, which no run reads.
-func NewPromptService(st store.Store) (*PromptService, error) {
+// NewPromptService creates a PromptService backed by st that publishes its
+// writes to events (nil publishes none), and removes from the Prompts category
+// each {name}.md of a declared task, which no run reads.
+func NewPromptService(st store.Store, events domain.EventPublisher) (*PromptService, error) {
 	if err := st.PrepareCategory(domain.Prompts); err != nil {
 		return nil, err
 	}
-	ps := &PromptService{st: st, tasks: []Task{
+	ps := &PromptService{st: st, events: events, tasks: []Task{
 		{Name: "file", DisplayName: "Smart Filing", Output: Data, Brief: Layer{Heading: briefHeading, Text: DefaultFilingPrompt}},
 		{Name: "explain", DisplayName: "Explain Content", Output: Content, Brief: Layer{Heading: briefHeading, Text: DefaultExplainPrompt}},
 		{Name: "ask", DisplayName: "In-context Chat", Output: Content, Brief: Layer{Heading: briefHeading, Text: DefaultAskPrompt}},

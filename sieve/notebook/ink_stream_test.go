@@ -48,7 +48,7 @@ type streamRig struct {
 func newStreamRig(t *testing.T, records []link.Record) *streamRig {
 	t.Helper()
 	rig := &streamRig{inkRig: newInkRig(t, records), sent: map[string][]string{}}
-	rig.ink = rig
+	rig.ink = rig.Ink
 	rig.svc = rig.newService()
 	rig.enable(linkKey)
 	return rig

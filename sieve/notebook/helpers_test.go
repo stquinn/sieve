@@ -13,6 +13,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
+	"sieve/sieve/eventtest"
 	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/services"
@@ -79,8 +80,7 @@ type syncWiring struct {
 	state    services.StateService
 	staging  *NoteStaging
 	jobs     *services.JobTracker
-	inv      Invalidator
-	events   InkEvents
+	events   domain.EventPublisher
 }
 
 // notebooksWired is the notebook service over st, syncing through w.
@@ -96,7 +96,7 @@ func notebooksWired(t testing.TB, st store.Store, w syncWiring) *notebookService
 		w.registry = newTestRegistry()
 	}
 	notebooks, err := NewNotebookService(st, Wiring{Format: block.NewNotebookCodec(), Registry: w.registry, Ink: w.tablets, Settings: w.state, Jobs: w.jobs,
-		Staging: w.staging, Invalidator: w.inv, InkEvents: w.events})
+		Staging: w.staging, Events: w.events})
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
 	}
@@ -172,23 +172,18 @@ func setPages(t testing.TB, notebooks *notebookService, uuid string, pages ...do
 // chatsOver is the chat service over st and the real codec.
 func chatsOver(t testing.TB, st *filestore.FileStore) *services.ChatService {
 	t.Helper()
-	chats, err := services.NewChatService(st, block.NewChatCodec(newTestRegistry()))
+	chats, err := services.NewChatService(st, block.NewChatCodec(newTestRegistry()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return chats
 }
 
-// quietLifecycle is a services.ContainerLifecycleListener that hears nothing: a recorder embeds
-// it and records the calls it is about.
-type quietLifecycle struct{}
-
-func (quietLifecycle) ContainerCreated(domain.Container)             {}
-func (quietLifecycle) ContentChanged(domain.Container)               {}
-func (quietLifecycle) Saved(domain.Container)                        {}
-func (quietLifecycle) MetaChanged(domain.Container)                  {}
-func (quietLifecycle) ContainerMoved(domain.Container)               {}
-func (quietLifecycle) ContainerDeleted(string, domain.ContainerKind) {}
+// publishTo has s publish everything it publishes to events from now on, in place of what it was
+// built with.
+func (s *notebookService) publishTo(events domain.EventPublisher) {
+	s.publisher, s.events, s.stream.events = events, services.NewContainerEvents(events), events
+}
 
 // newTestEngine is a job engine whose pools have two workers each, reporting to tracker, stopped
 // when the test ends.
@@ -200,18 +195,19 @@ func newTestEngine(t testing.TB, tracker *services.JobTracker) *services.JobEngi
 }
 
 // heardWrites records, in order, each notebook a write updated beyond its content file as its
-// service tells its lifecycle listeners (made, its .meta changed or moved), as stored when told:
+// service publishes it (made, its .meta changed or moved), as stored when published:
 // "own name={name} title={title} seq={note_synced_seq}".
 type heardWrites struct {
-	quietLifecycle
 	notebooks *notebookService
 	mu        sync.Mutex
 	lines     []string
 }
 
-func (h *heardWrites) ContainerCreated(c domain.Container) { h.heard(c.UUID()) }
-func (h *heardWrites) MetaChanged(c domain.Container)      { h.heard(c.UUID()) }
-func (h *heardWrites) ContainerMoved(c domain.Container)   { h.heard(c.UUID()) }
+func (h *heardWrites) Publish(e domain.Event) {
+	if w, ok := e.(services.ContainerWritten); ok && (w.Change == domain.ChangeMeta || w.Change == domain.ChangeLocation) {
+		h.heard(w.Container.UUID())
+	}
+}
 
 func (h *heardWrites) heard(uuid string) {
 	line := ""
@@ -256,39 +252,46 @@ func (s *notebookService) holdOpen(t testing.TB, replicas *NoteReplicas) {
 	})
 }
 
-// toldEvents records what the service tells its lifecycle listeners, one line each, in order:
-// "created", "content", "saved", "meta", "moved", "deleted {kind}"; and the uuid of each write
-// a session holding the notebook open adopts (ContentChanged, MetaChanged).
+// toldEvents records what the service publishes.
 type toldEvents struct {
-	mu      sync.Mutex
-	lines   []string
-	adopted []string
+	eventtest.Recorder
+	mu sync.Mutex
+	// taken is how many of the events published take has read.
+	taken int
 }
 
-func (e *toldEvents) add(line, adopted string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.lines = append(e.lines, line)
-	if adopted != "" {
-		e.adopted = append(e.adopted, adopted)
+// lines is every write published, one line each, in order: "created", "content", "meta", "moved",
+// "deleted {kind}".
+func (e *toldEvents) lines() []string {
+	var lines []string
+	for _, event := range e.All() {
+		switch event := event.(type) {
+		case services.ContainerWritten:
+			line := map[domain.ContainerChange]string{domain.ChangeContent: "content",
+				domain.ChangeMeta: "meta", domain.ChangeLocation: "moved"}[event.Change]
+			if event.Created {
+				line = "created"
+			}
+			lines = append(lines, line)
+		case services.ContainerRemoved:
+			lines = append(lines, "deleted "+string(event.Kind))
+		}
 	}
+	return lines
 }
 
-func (e *toldEvents) ContainerCreated(domain.Container) { e.add("created", "") }
-func (e *toldEvents) ContentChanged(c domain.Container) { e.add("content", c.UUID()) }
-func (e *toldEvents) Saved(domain.Container)            { e.add("saved", "") }
-func (e *toldEvents) MetaChanged(c domain.Container)    { e.add("meta", c.UUID()) }
-func (e *toldEvents) ContainerMoved(domain.Container)   { e.add("moved", "") }
-
-func (e *toldEvents) ContainerDeleted(_ string, kind domain.ContainerKind) {
-	e.add("deleted "+string(kind), "")
-}
-
-// take is the uuid of every write adopted since it was last asked.
+// take is the uuid of every write a session holding the notebook open adopts (a change of its
+// content or its .meta, not its making) published since it was last asked.
 func (e *toldEvents) take() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := e.adopted
-	e.adopted = nil
-	return out
+	all := e.All()
+	var adopted []string
+	for _, event := range all[e.taken:] {
+		if w, ok := event.(services.ContainerWritten); ok && !w.Created && (w.Change == domain.ChangeContent || w.Change == domain.ChangeMeta) {
+			adopted = append(adopted, w.Container.UUID())
+		}
+	}
+	e.taken = len(all)
+	return adopted
 }

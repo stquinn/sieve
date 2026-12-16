@@ -36,7 +36,7 @@ func TestPageLogs_ReconcileFillsInANotebookFromBefore(t *testing.T) {
 		}
 	}
 	heard := &toldEvents{}
-	rig.notebooks.AddLifecycleListener(heard)
+	rig.notebooks.publishTo(heard)
 
 	for _, pass := range []struct {
 		name  string

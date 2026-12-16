@@ -147,7 +147,7 @@ func TestChatShowcase_SeedsAStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	chats, err := services.NewChatService(st, block.NewChatCodec(reg))
+	chats, err := services.NewChatService(st, block.NewChatCodec(reg), nil)
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}

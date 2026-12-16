@@ -1,20 +1,21 @@
 // @ts-check
 // save-states.js — SaveStates: whether each container is edited, as the app
-// last said. Every container update says it for the container it names,
-// whatever the update was told for, so what is held here is replaced by each
-// update and never worked out from a sequence of them.
+// last said. The editor says it (`sieve:editor-edited`) each time it changes
+// for a container, so what is held here is replaced by each saying and never
+// worked out from a sequence of them.
 
 import { InvalidationService } from './invalidation-service.js'
+import { EditorEdited } from '../generated/bindings/events/index.js'
 
 export class SaveStates {
-  /** @type {Map<string, boolean>} uuid → whether a save is owed the container, for every container an update has named */
+  /** @type {Map<string, boolean>} uuid → whether a save is owed the container, for every container the editor has named */
   #edited = new Map()
   /** @type {Set<(uuid: string) => void>} */
   #listeners = new Set()
 
   /** @param {EventTarget} [target]  where the workspace's events are published; `document` in the app */
   constructor(target = document) {
-    target.addEventListener('sieve:container-updated', (e) => {
+    target.addEventListener(InvalidationService.domName(EditorEdited), (e) => {
       const detail = /** @type {CustomEvent} */ (e).detail
       if (detail?.uuid) this.#set(String(detail.uuid), detail.edited === true)
     })
@@ -33,7 +34,7 @@ export class SaveStates {
   }
 
   /**
-   * Whether a save is owed container uuid: undefined when no update has said.
+   * Whether a save is owed container uuid: undefined when the editor has not said.
    * @param {string} uuid
    * @returns {boolean|undefined}
    */

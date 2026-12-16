@@ -31,7 +31,7 @@ export function DiaryToday(deviceID) {
 /**
  * InkPage answers page pageID of notebook uuid, or for the Live view's uuid of the notebook it
  * mirrors, and holds that notebook's note open for uuid's view until ReleaseInk: the ink events
- * of a note held are told for the views holding it (InkEvents). renderer, the version of the
+ * of a note held are published for the views holding it (InkEvent). renderer, the version of the
  * asker's ink renderer, asks for the drawing that renderer kept of the page as the note stands,
  * when there is one. While the note has no published log yet the page is not an error: it is
  * answered refused as domain.RefusalSyncing.

@@ -14,6 +14,7 @@ import (
 	"sieve/ident"
 	"sieve/sieve/ai"
 	"sieve/sieve/domain"
+	"sieve/sieve/eventtest"
 	"sieve/sieve/services"
 	"sieve/store"
 )
@@ -184,7 +185,7 @@ func TestWorkspaceService_DeleteEndsTheSessionOnlyOnceTheContainerIsGone(t *test
 		es := newTestEditorOver(st, reg, ds, chats, notebooks, time.Second)
 		ws := workspaceOver(es)
 		writes := newHeardContainers()
-		rewire(es, func(es *editorService) { es.events = writes })
+		es.events.Subscribe(writes)
 		uuid := newBuffer(t, ds).UUID()
 		if err := es.Open(uuid); err != nil {
 			t.Fatal(err)
@@ -219,7 +220,7 @@ func TestWorkspaceService_DeleteEndsTheSessionOnlyOnceTheContainerIsGone(t *test
 			t.Errorf("after Delete the document loads: %v", err)
 		}
 		written := slices.DeleteFunc(writes.lines(), func(line string) bool {
-			return line != string(domain.ChangeState) && !strings.HasPrefix(line, "deleted ")
+			return line != string(domain.ChangeContent) && !strings.HasPrefix(line, "deleted ")
 		})
 		if !slices.Equal(written, []string{"deleted buffer"}) {
 			t.Errorf("heard %v written, want the deletion alone", written)
@@ -333,7 +334,7 @@ func newTabWorkspace(t *testing.T) (*editorService, *workspaceService, *sessionH
 	ds, st := newTestDocumentService(t, reg)
 	held := &sessionHeld{}
 	uri := "sieve://" + testContainerUUID
-	es := NewEditorService(EditorWiring{Documents: ds, State: held, Registry: reg,
+	es := NewEditorService(EditorWiring{Events: storeEvents.of(st), Documents: ds, State: held, Registry: reg,
 		Containers: services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds}),
 		Nodes: NewRouter(NewNotesSource(ds, reg), &fakeSource{name: "chats", nodes: map[string]domain.NodeDescriptor{
 			uri: {URI: uri, ID: testContainerUUID, Kind: string(domain.ChatKind), Title: "Plans"},
@@ -410,7 +411,7 @@ func TestWorkspaceService_CloseTabsKeepsTheActiveTabOrFillsAnEmptySession(t *tes
 	}
 	told := newHeardContainers()
 	told.peek = func(uuid string) string { return uuid }
-	rewire(es, func(es *editorService) { es.events = told })
+	es.events.Subscribe(told)
 	session, err := ws.CloseTabs([]string{"prompt:c"})
 	if err != nil || len(session.Tabs) != 1 {
 		t.Fatalf("closing the last tab answered %+v, %v", session, err)
@@ -658,6 +659,39 @@ func TestWorkspaceService_SessionIsWhatThePagePaints(t *testing.T) {
 	}
 }
 
+// Each write of the session is published as the page paints it, naming the parts it changed (none
+// named is an empty list, never none at all), and as the prompts topic as well when it showed or hid
+// the prompts panel.
+func TestWorkspaceService_PublishesEachSessionWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		after  domain.Session
+		parts  []domain.SessionPart
+		topics []domain.Invalidation
+	}{
+		{"a write that changed nothing", domain.Session{}, []domain.SessionPart{}, nil},
+		{"a panel shown", domain.Session{ShowSidebar: true}, []domain.SessionPart{domain.SessionPanels}, nil},
+		{"the prompts panel shown", domain.Session{ShowPrompts: true}, []domain.SessionPart{domain.SessionPanels},
+			[]domain.Invalidation{{Topic: domain.TopicPrompts}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := newTestRegistry()
+			ds, st := newTestDocumentService(t, reg)
+			ws := workspaceOver(newTestEditor(t, reg, ds, st, 0))
+			heard := &eventtest.Recorder{}
+			ws.events.Subscribe(heard)
+			ws.events.Publish(services.SessionWritten{After: tc.after})
+			want := SessionUpdated{Parts: tc.parts, Session: ws.PageSessionOf(tc.after)}
+			if got := (eventtest.Of[SessionUpdated]{Recorder: heard}).All(); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+				t.Errorf("published %+v, want %+v", got, want)
+			}
+			if got := (eventtest.Of[domain.Invalidation]{Recorder: heard}).All(); !slices.Equal(got, tc.topics) {
+				t.Errorf("published %v, want %v", got, tc.topics)
+			}
+		})
+	}
+}
+
 // The panels are the session's: TogglePanel, Resize and ShowSettingsPanel change them as the
 // StateService keeping the session changes them, and with no session kept each is refused.
 func TestWorkspaceService_ThePanelsAreTheSessions(t *testing.T) {
@@ -667,8 +701,8 @@ func TestWorkspaceService_ThePanelsAreTheSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws := workspaceOver(NewEditorService(EditorWiring{Documents: ds, Registry: reg}).(*editorService))
-	kept := workspaceOver(NewEditorService(EditorWiring{Documents: ds, State: state, Registry: reg}).(*editorService))
+	ws := workspaceOver(NewEditorService(EditorWiring{Events: storeEvents.of(st), Documents: ds, Registry: reg}).(*editorService))
+	kept := workspaceOver(NewEditorService(EditorWiring{Events: storeEvents.of(st), Documents: ds, State: state, Registry: reg}).(*editorService))
 	for _, tc := range []struct {
 		name     string
 		change   func(ws *workspaceService) (PageSession, error)

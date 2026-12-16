@@ -16,17 +16,6 @@ import (
 	"sieve/sieve/ink/link"
 )
 
-// Invalidator is told what changed that the views of notebooks show and no notebook's write says:
-// a write to a notebook is told to the service's lifecycle listeners.
-type Invalidator interface {
-	// InkChanged is what Settings → Ink or the sidebar's Notebooks and Diary items show having
-	// changed apart from a notebook's write: what a tablet offers, a sync's progress or the Live
-	// view. It is also an ink.Listener, told each change of the link.
-	InkChanged()
-	// ContainerDeleted is container uuid, of kind, no longer existing: the Live view, ended.
-	ContainerDeleted(uuid string, kind domain.ContainerKind)
-}
-
 // ErrNoSuchPage is an export of a container that is not a held Digital Note, or of a page it
 // does not have.
 var ErrNoSuchPage = errors.New("ink: no such note page")
@@ -791,17 +780,19 @@ func (s *notebookService) publish(event func(Listener)) {
 	}
 }
 
-// invalidate tells the invalidator now.
+// invalidate publishes now that what Settings → Ink or the sidebar's Notebooks and Diary items
+// show changed apart from a notebook's write (domain.TopicInk): what a tablet offers, a sync's
+// progress or the Live view.
 func (s *notebookService) invalidate() {
 	s.syncMu.Lock()
 	s.invalidated = time.Now()
 	s.syncMu.Unlock()
-	if s.invalidator != nil {
-		s.invalidator.InkChanged()
+	if s.publisher != nil {
+		s.publisher.Publish(domain.Invalidation{Topic: domain.TopicInk})
 	}
 }
 
-// invalidateSoon tells the invalidator unless it was told within the throttle.
+// invalidateSoon invalidates unless it did within the throttle.
 func (s *notebookService) invalidateSoon() {
 	s.syncMu.Lock()
 	due := time.Since(s.invalidated) >= s.throttle

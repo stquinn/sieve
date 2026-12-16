@@ -50,7 +50,7 @@ const chatNamingJob = "name-chat:"
 // time, and ChatService.Describe keeps what it answers. A chat that settles without having grown
 // is not described again.
 //
-// The namer hears that a job in a chat ended (ChatAnsweredListener), and finds what else is due
+// The namer hears that a job in a chat ended (ChatAnswered), and finds what else is due
 // when it starts and whenever its one timer fires; the timer is set for the earliest moment a due
 // chat can settle. NameNow describes a chat at once, due or not. A name given by hand
 // (EditorService.Rename) is kept by a description; a blank one hands naming back, the chat then
@@ -81,19 +81,23 @@ type ChatNamer struct {
 }
 
 var (
-	_ ChatAnsweredListener = (*ChatNamer)(nil)
-	_ domain.Lifecycle     = (*ChatNamer)(nil)
+	_ domain.Lifecycle = (*ChatNamer)(nil)
 )
 
 // NewChatNamer is the namer of the chats chats holds, which describes them through describer,
 // runs its jobs on engine, reads whether a chat has a job running from jobs, reads the settle
-// time from settings. ChatService tells each name it keeps. It names nothing until Start.
-func NewChatNamer(chats *services.ChatService, registry *block.Registry, describer ChatDescriber, engine *services.JobEngine, jobs *services.JobTracker, settings ChatSettings) *ChatNamer {
-	return &ChatNamer{
+// time from settings, and hears each ChatAnswered on events (nil hears none). ChatService tells
+// each name it keeps. It names nothing until Start.
+func NewChatNamer(chats *services.ChatService, registry *block.Registry, describer ChatDescriber, engine *services.JobEngine, jobs *services.JobTracker, settings ChatSettings, events domain.EventBus) *ChatNamer {
+	n := &ChatNamer{
 		chats: chats, registry: registry, describer: describer, engine: engine, jobs: jobs, settings: settings,
 		now: time.Now, naming: map[string]bool{}, failed: map[string]int{},
 		afterFunc: func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 	}
+	if events != nil {
+		events.Subscribe(domain.Hears[ChatAnswered](n.Answered))
+	}
+	return n
 }
 
 // Start begins naming: the chats held are read at once. It does nothing while the namer runs.
@@ -120,9 +124,9 @@ func (n *ChatNamer) Stop() {
 	n.wakes++
 }
 
-// ChatAnswered is a job in chat uuid having ended: the chat is read again at once, and named when
+// Answered is a job in a chat having ended: the chats are read again at once, and each named when
 // it is due.
-func (n *ChatNamer) ChatAnswered(string) {
+func (n *ChatNamer) Answered(ChatAnswered) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.running {

@@ -108,7 +108,7 @@ type PageWorkspace interface {
 	// RunCommand runs the slash command inv under id, which the page mints and
 	// which is also the id of the command's job and of its block. It returns the
 	// command's PENDING step, the block that stands for its answer while it runs;
-	// every later step is told to the CommandEvents under id. A command refused
+	// every later step is published under id (CommandResult). A command refused
 	// at once (unknown, of another family than inv names, refusing what it was
 	// given, or with nothing to run it) is an error, and nothing is told.
 	RunCommand(id string, inv command.Invocation) (CommandResult, error)
@@ -160,8 +160,10 @@ type PageWorkspace interface {
 // part of it the page may call; the rest only Go calls.
 //
 // As a domain.ContainerNamer it names a container on demand as NameNow says.
-// Every session change is announced as every write of the session is
-// (session-updated).
+//
+// It hears every write of the session (services.SessionWritten) and publishes
+// it as the page paints it (SessionUpdated), and the prompts topic when the
+// write showed or hid the prompts panel.
 type WorkspaceService interface {
 	PageWorkspace
 	domain.ContainerNamer
@@ -216,8 +218,10 @@ type WorkspaceWiring struct {
 	Inspection *InspectionEngine
 	// Commands is the slash commands the page runs. Nil refuses every command.
 	Commands *command.Registry
-	// CommandEvents hears a command's steps after its first. Nil hears none.
-	CommandEvents CommandEvents
+	// Events is where a command's steps after its first and every write of the
+	// session are published, and the session's writes heard. Nil publishes and
+	// hears nothing.
+	Events domain.EventBus
 	// Namers names each container kind other than a document on demand
 	// (NameNow); a kind it holds no namer for is named by nothing. A document is
 	// named by the editor's own metadata job.
@@ -229,19 +233,19 @@ var _ WorkspaceService = (*workspaceService)(nil)
 // workspaceService is the WorkspaceService over the editor and the containers'
 // services. Every field is set when it is made and never written again.
 type workspaceService struct {
-	editor        EditorService
-	documents     *services.DocumentService
-	state         services.StateService
-	notebooks     notebook.NotebookService
-	containers    *services.Containers
-	nodes         domain.NodeResolver
-	prompts       PromptList
-	router        *Router
-	spell         *SpellInspector
-	inspection    *InspectionEngine
-	commands      *command.Registry
-	commandEvents CommandEvents
-	namers        map[domain.ContainerKind]domain.ContainerNamer
+	editor     EditorService
+	documents  *services.DocumentService
+	state      services.StateService
+	notebooks  notebook.NotebookService
+	containers *services.Containers
+	nodes      domain.NodeResolver
+	prompts    PromptList
+	router     *Router
+	spell      *SpellInspector
+	inspection *InspectionEngine
+	commands   *command.Registry
+	events     domain.EventBus
+	namers     map[domain.ContainerKind]domain.ContainerNamer
 	// kinds is the service that owns each container kind: documents for a
 	// buffer and a note, and chats and notebooks when they are wired.
 	kinds map[domain.ContainerKind]services.ContainerService
@@ -250,19 +254,19 @@ type workspaceService struct {
 // NewWorkspaceService creates a WorkspaceService made with w.
 func NewWorkspaceService(w WorkspaceWiring) WorkspaceService {
 	ws := &workspaceService{
-		editor:        w.Editor,
-		documents:     w.Documents,
-		state:         w.State,
-		notebooks:     w.Notebooks,
-		containers:    w.Containers,
-		nodes:         w.Nodes,
-		prompts:       w.Prompts,
-		router:        w.Router,
-		spell:         w.Spell,
-		inspection:    w.Inspection,
-		commands:      w.Commands,
-		commandEvents: w.CommandEvents,
-		namers:        map[domain.ContainerKind]domain.ContainerNamer{},
+		editor:     w.Editor,
+		documents:  w.Documents,
+		state:      w.State,
+		notebooks:  w.Notebooks,
+		containers: w.Containers,
+		nodes:      w.Nodes,
+		prompts:    w.Prompts,
+		router:     w.Router,
+		spell:      w.Spell,
+		inspection: w.Inspection,
+		commands:   w.Commands,
+		events:     w.Events,
+		namers:     map[domain.ContainerKind]domain.ContainerNamer{},
 		kinds: map[domain.ContainerKind]services.ContainerService{
 			domain.KindBuffer: w.Documents,
 			domain.KindNote:   w.Documents,
@@ -279,7 +283,23 @@ func NewWorkspaceService(w WorkspaceWiring) WorkspaceService {
 	if w.Notebooks != nil {
 		ws.kinds[domain.NotebookKind] = w.Notebooks
 	}
+	if w.Events != nil {
+		w.Events.Subscribe(domain.Hears[services.SessionWritten](ws.sessionWritten))
+	}
 	return ws
+}
+
+// sessionWritten publishes the write of the session w as the page paints it,
+// and the prompts topic when it showed or hid the prompts panel.
+func (ws *workspaceService) sessionWritten(w services.SessionWritten) {
+	parts := w.Before.Changes(w.After)
+	if parts == nil {
+		parts = []domain.SessionPart{}
+	}
+	ws.events.Publish(SessionUpdated{Parts: parts, Session: ws.PageSessionOf(w.After)})
+	if w.Before.ShowPrompts != w.After.ShowPrompts {
+		ws.events.Publish(domain.Invalidation{Topic: domain.TopicPrompts})
+	}
 }
 
 // stored is container uuid as the store holds it now; domain.ErrNotContainer

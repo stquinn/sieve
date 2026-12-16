@@ -103,6 +103,10 @@ export class ContainerModel {
    *  KEYED BY FEATURE FIRST: two producers reading the same block are two
    *  independent answers, and each replaces only its own. */
   #marks = new Map()
+  /** @type {Map<string, Readonly<BlockChanged>>} the id of a block this model
+   *  does not hold → the latest change to it no page call made, folded when the
+   *  block arrives (applyBlockChanged). */
+  #waiting = new Map()
   /** @type {Set<ContainerUpdateListener>} */ #listeners = new Set()
 
   /**
@@ -199,7 +203,9 @@ export class ContainerModel {
 
   /** Seeds the whole container from a load answer — a RESET, not a merge. The
    *  answer is the complete truth at that moment, so it is the one inbound shape
-   *  that can retire a child this model still holds without naming it.
+   *  that can retire a child this model still holds without naming it. A change
+   *  waiting for a block the answer holds is folded after it; every other one
+   *  waiting is dropped.
    *  @param {ContainerContent} content */
   applyLoad(content) {
     const c = content || {}
@@ -222,6 +228,11 @@ export class ContainerModel {
     if (c.abilities && typeof c.abilities === 'object') this.#abilities = Object.freeze({ ...c.abilities })
     if (c.meta && typeof c.meta === 'object') this.#meta = this.#metaOf(c.meta)
     this.#emit(order, true)
+    const waiting = this.#waiting
+    this.#waiting = new Map()
+    for (const [id, changed] of waiting) {
+      if (this.#nodes.has(id)) this.applyBlockChanged(changed)
+    }
   }
 
   /**
@@ -254,19 +265,21 @@ export class ContainerModel {
 
   /**
    * Folds a change to one block no page call made. A block in a slot of its own
-   * is updated; one in the slot of `replaces` replaces it. Either way the block
-   * it names must be one this model holds: any other is dropped, since the
-   * next change to it states it whole again.
+   * is updated; one in the slot of `replaces` replaces it. A change to a block
+   * this model does not hold yet (the block, or the one it replaces) waits for
+   * it, the latest per block replacing any earlier, and is folded when the
+   * block arrives by a page call's change or a load; a block removed takes what
+   * waited for it with it.
    * @param {Readonly<BlockChanged>} changed
    */
   applyBlockChanged(changed) {
     const block = changed && changed.block
     if (!block || !block.id) return
-    if (changed.replaces) {
-      if (this.#nodes.has(changed.replaces)) this.#applyReplace(changed.replaces, block)
-      return
-    }
-    if (this.#nodes.has(block.id)) this.#applyUpdate(block)
+    const awaited = changed.replaces || block.id
+    if (!this.#nodes.has(awaited)) { this.#waiting.set(awaited, changed); return }
+    this.#waiting.delete(awaited)
+    if (changed.replaces) this.#applyReplace(changed.replaces, block)
+    else this.#applyUpdate(block)
   }
 
   /** Takes a workspace `container-updated` for this container, what it is
@@ -371,6 +384,7 @@ export class ContainerModel {
     this.#nodes.set(block.id, node)
     if (!known) this.#order.splice(this.#positionFor(index), 0, block.id)
     this.#emit([block.id], !known)
+    this.#applyWaiting(block.id)
   }
 
   /** A block whose attrs changed, stated whole; one this container does not
@@ -399,12 +413,21 @@ export class ContainerModel {
     const at = oldId ? this.#order.indexOf(oldId) : -1
     if (at >= 0) this.#order[at] = block.id
     else this.#order.push(block.id)
-    if (oldId) { this.#nodes.delete(oldId); this.#forgetMarks(oldId) }
+    if (oldId) { this.#nodes.delete(oldId); this.#forgetMarks(oldId); this.#waiting.delete(oldId) }
     this.#emit(oldId ? [oldId, block.id] : [block.id], true, [block.id])
+    this.#applyWaiting(block.id)
+  }
+
+  /** Folds the change waiting for block `id`, which has just arrived.
+   *  @param {string} id */
+  #applyWaiting(id) {
+    const changed = this.#waiting.get(id)
+    if (changed) this.applyBlockChanged(changed)
   }
 
   /** @param {string} id */
   #applyRemove(id) {
+    this.#waiting.delete(id)
     if (!id || !this.#nodes.has(id)) return // an id this container never held has nothing to retire
     const at = this.#order.indexOf(id)
     if (at >= 0) this.#order.splice(at, 1)

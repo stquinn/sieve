@@ -258,8 +258,7 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 	heard := &heardEvents{}
 	r := chi.NewRouter()
 	(&MetaHandler{
-		ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es},
-		Views:           heard,
+		ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es, Events: services.NewEventBus(heard)},
 	}).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -345,7 +344,7 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	ds, es, notebooks := rig.ds, rig.es, rig.notebooks
 	rig.registry.Register(notebook.NewInkPageKind(rig.registry))
 	assets := services.NewAssetService(fs, "")
-	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es}}
+	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es, Events: rig.events}}
 	r := chi.NewRouter()
 	h.RegisterPaths(r)
 	srv := httptest.NewServer(r)

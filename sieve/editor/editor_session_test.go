@@ -954,8 +954,7 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 					return "the final message", nil
 				})
 				saves := newHeardContainers().withNames()
-				rewire(es, func(es *editorService) { es.events = saves })
-				rewire(es, func(es *editorService) { es.answered = saves })
+				es.events.Subscribe(saves)
 				if err := es.Open(uuid); err != nil {
 					t.Fatalf("Open: %v", err)
 				}

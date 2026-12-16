@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 
 	"sieve/sieve/domain"
+	"sieve/sieve/eventtest"
 	"sieve/store"
 	"sieve/store/filestore"
 )
@@ -178,9 +179,9 @@ func (c *countedStore) fail(on bool) {
 }
 
 // newCountedStateService is a StateService over a fresh store whose state
-// writes are counted and told to told, and a second StateService over the same
-// files.
-func newCountedStateService(t *testing.T, told StateEvents) (StateService, *countedStore, func() StateService) {
+// writes are counted and published to told, and a second StateService over the
+// same files.
+func newCountedStateService(t *testing.T, told domain.EventPublisher) (StateService, *countedStore, func() StateService) {
 	t.Helper()
 	ss, root := newTestStateService(t, "", nil)
 	counted := &countedStore{Store: ss.Store()}
@@ -319,17 +320,17 @@ func TestStateService_ConcurrentSettingsChangesAllKeepTheirField(t *testing.T) {
 
 // A change whose write fails answers the error and leaves what the service
 // holds as it was; an edit that changes nothing writes nothing. Only a write is
-// told, once, with what was stored before it and after.
+// published, once.
 func TestStateService_UpdateWritesAndTellsOnlyAChangeAndHoldsOnlyWhatWasWritten(t *testing.T) {
-	told := &stateTold{}
+	told := &eventtest.Recorder{}
 	ss, counted, _ := newCountedStateService(t, told)
 	for _, tc := range []struct {
 		name      string
 		set       func(v int) error
 		get       func() int
 		unchanged func() error
-		// told is each write told so far, as the value written before and after it.
-		told func() [][2]int
+		// told is how many writes were published so far.
+		told func() int
 	}{
 		{
 			"session",
@@ -342,7 +343,7 @@ func TestStateService_UpdateWritesAndTellsOnlyAChangeAndHoldsOnlyWhatWasWritten(
 				_, err := ss.UpdateSession(func(s *domain.Session) { s.Tabs = slices.Clone(s.Tabs) })
 				return err
 			},
-			func() [][2]int { return told.sessions },
+			func() int { return len((eventtest.Of[SessionWritten]{Recorder: told}).All()) },
 		},
 		{
 			"settings",
@@ -355,7 +356,7 @@ func TestStateService_UpdateWritesAndTellsOnlyAChangeAndHoldsOnlyWhatWasWritten(
 				_, err := ss.UpdateSettings(func(s *domain.Settings) { s.WorkerPools = maps.Clone(s.WorkerPools) })
 				return err
 			},
-			func() [][2]int { return told.settings },
+			func() int { return len((eventtest.Of[domain.Invalidation]{Recorder: told}).All()) },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -379,25 +380,11 @@ func TestStateService_UpdateWritesAndTellsOnlyAChangeAndHoldsOnlyWhatWasWritten(
 			if got := tc.get(); got != 400 {
 				t.Errorf("after a failed write the service holds %d, want 400 as stored", got)
 			}
-			if got := tc.told(); len(got) != 1 || got[0][1] != 400 {
-				t.Errorf("the writes told are %v, want the one that wrote 400 alone", got)
+			if got := tc.told(); got != 1 {
+				t.Errorf("%d writes were published, want the one that wrote 400 alone", got)
 			}
 		})
 	}
-}
-
-// stateTold is a StateEvents that keeps, for each write told, the session's
-// SidebarWidth or the settings' CLITimeoutLong before and after it.
-type stateTold struct {
-	sessions, settings [][2]int
-}
-
-func (s *stateTold) SessionChanged(before, after domain.Session) {
-	s.sessions = append(s.sessions, [2]int{before.SidebarWidth, after.SidebarWidth})
-}
-
-func (s *stateTold) SettingsChanged(before, after domain.Settings) {
-	s.settings = append(s.settings, [2]int{before.CLITimeoutLong, after.CLITimeoutLong})
 }
 
 // A session loaded is the caller's own: changing its tabs or its open folders
@@ -483,7 +470,7 @@ func TestStateService_SessionVerbsSaveAndTellTheirChange(t *testing.T) {
 			func(s domain.Session) bool { return s.LastSettingsPanel == "ink" }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			told := &stateTold{}
+			told := &eventtest.Recorder{}
 			ss, _, reopened := newCountedStateService(t, told)
 			if err := c.verb(ss); err != nil {
 				t.Fatal(err)
@@ -491,8 +478,8 @@ func TestStateService_SessionVerbsSaveAndTellTheirChange(t *testing.T) {
 			if !c.want(reopened().LoadSession()) {
 				t.Errorf("the session stored is %+v", reopened().LoadSession())
 			}
-			if len(told.sessions) != 1 {
-				t.Errorf("told %d writes, want 1", len(told.sessions))
+			if written := (eventtest.Of[SessionWritten]{Recorder: told}).All(); len(written) != 1 {
+				t.Errorf("told %d writes, want 1", len(written))
 			}
 		})
 	}
@@ -501,7 +488,7 @@ func TestStateService_SessionVerbsSaveAndTellTheirChange(t *testing.T) {
 // UpdateTab changes the session's tab of its id alone, and saves it so another service over the
 // same files reads it; an id no tab has changes nothing.
 func TestStateService_UpdateTabChangesThatTabAlone(t *testing.T) {
-	ss, _, reopened := newCountedStateService(t, &stateTold{})
+	ss, _, reopened := newCountedStateService(t, &eventtest.Recorder{})
 	if _, err := ss.UpdateSession(func(s *domain.Session) { s.Tabs = []domain.Tab{{ID: "a"}, {ID: "b"}} }); err != nil {
 		t.Fatal(err)
 	}

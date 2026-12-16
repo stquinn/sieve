@@ -67,15 +67,10 @@ func (s StoredContainer) Kind() ContainerKind {
 type ContainerChange string
 
 const (
-	// ChangeContent is the container's content having changed. For a container
-	// the page edits, it is an edit changing whether a save is owed it: one comes
-	// to be owed, or the edits are taken back to what is stored. For one the page
-	// only shows, it is its content being written, told before the ChangeState of
-	// that write.
+	// ChangeContent is the container's stored content written: a document
+	// saved, a chat given an exchange, a notebook given a page, a file changed
+	// on disk.
 	ChangeContent ContainerChange = "content"
-	// ChangeState is the container's saved state: its content was written, or a
-	// save it was owed found nothing to write.
-	ChangeState ContainerChange = "state"
 	// ChangeMeta is the container's .meta alone: it was made or renamed, or what
 	// it is about or its facts were written.
 	ChangeMeta ContainerChange = "meta"

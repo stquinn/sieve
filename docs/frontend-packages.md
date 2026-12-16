@@ -103,7 +103,10 @@ It imports nothing but the generated models. What each package may import is one
   `onMarksChanged` per block touched, then `onMarkResult(feature, {count, blocks})`. Its `.meta`
   is the load answer's, replaced whole by a `container-updated`. The workspace hands each
   `editor:block-changed` and `editor:marks` event to the model of the container it names; one for
-  a container nothing has open, or a block its model does not hold, is dropped.
+  a container nothing has open is dropped. A block change for a block the model does not hold yet
+  (the block, or the one it replaces) waits for it, the latest per block kept, and is folded when
+  the block arrives by a page call's change or a load; a load drops every other one waiting, and a
+  block removed takes what waited for it with it.
 - `ContainerModelFeed` holds a model from the `open` of whoever shows its container (a mount, a
   notebook's connection) to its `close`: a model's lifetime is its mount's.
 - `ProviderAdapter` / `BlockProviderAdapter` / `WholeContentAdapter` / `PromptAdapter` /
@@ -665,15 +668,18 @@ lenses and the chat lens draw it in the toolbar.
   query, ranked, and the popover's list scrolls. `resolve` answers Go's `OpenTarget`, or null when
   the address names nothing.
 - `DraftPaste`: the bound editor's `DraftPaste`. A paste the draft's container cannot place (an image, or a clipboard the page cannot read) is built by Go into blocks, any bytes kept as assets of the container being asked; `AskPanel` places them in the draft at the caret through `ComposerMount.insert`.
-- `InvalidationService` hears, through `DesktopBridge`, what the app tells every view
-  (`workspace:invalidate`, `jobs:changed`, `container:deleted`, `container:updated`,
-  `session:updated`) and re-dispatches each as a DOM event on `document`, passing the event's data
-  through as it came: a topic as `sieve:invalidate-{topic}`, a container event as
-  `sieve:container-{updated,deleted}` with the event's data as the detail (`uuid`, `kind`, and for
-  an update the container's `name` and `meta` with `change`, `edited` and `created`), which an `hx-trigger` filters on
-  (`[detail.kind=='chat'&&detail.change!='content']`). `SaveStates` holds the
-  `edited` each update last said, which the status bar, the Meta dot and the tab strip's
-  edited marks paint from. Once the page's views listen (`Workspace.bootEvents`, called last at
+- `InvalidationService` hears, through `DesktopBridge`, what the app tells every view and
+  re-dispatches each as a DOM event on `document`, passing the event's data through as it came: a
+  topic (`workspace:invalidate`) as `sieve:invalidate-{topic}`, and each app event of its one table
+  `REPUBLISHED` (`jobs:changed`, `container:deleted`, `container:updated`, `session:updated`,
+  `editor:edited`) as `sieve:{its name, ':' as '-'}` (`InvalidationService.domName`) with the
+  event's data as the detail (for a container update `uuid`, `kind`, the container's `name` and
+  `meta`, `change` and `created`), which an `hx-trigger` filters on
+  (`[detail.kind=='chat']`). A new event a view hears is its generated
+  name in that table and the view's listener. `SaveStates` holds the `edited` each
+  `sieve:editor-edited` last said, which the status bar, the Meta dot and the tab strip's
+  edited marks paint from; a lens holding an edit it handed over lets it go when that event names
+  its container. Once the page's views listen (`Workspace.bootEvents`, called last at
   boot) its `resync` declares each topic stale, publishes a session update of every part and
   `InvalidationService.CONTAINERS_RESYNC` (`sieve:containers-resync`) for a view that refetches on
   container events and no topic, then calls the bound `Desktop.Listening`, which has the app tell

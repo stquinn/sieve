@@ -74,6 +74,41 @@ type TextReplaced struct {
 	Changes Changes `json:"changes"`
 }
 
+// The events the editor publishes.
+const (
+	EventBlockChanged domain.EventName = "editor:block-changed"
+	EventMarks        domain.EventName = "editor:marks"
+	EventEdited       domain.EventName = "editor:edited"
+	// EventContainerUpdated and EventContainerDeleted are what the page hears
+	// of a stored container.
+	EventContainerUpdated domain.EventName = "container:updated"
+	EventContainerDeleted domain.EventName = "container:deleted"
+)
+
+// ContainerUpdated is what a stored container now is, as EditorService tells
+// the page each write its service made (services.ContainerWritten): the
+// container whole and what changed about it. A holder replaces what it has
+// with it, so a .meta key it leaves out is one the container no longer holds.
+type ContainerUpdated struct {
+	domain.ContainerReport
+	// Change is what changed about the container, and is how a hearer decides
+	// whether the update concerns it; it is never where the container's state is
+	// read from.
+	Change domain.ContainerChange `json:"change"`
+	// Created is true on the write that made the container.
+	Created bool `json:"created,omitempty"`
+}
+
+func (ContainerUpdated) EventName() domain.EventName { return EventContainerUpdated }
+
+// ContainerDeleted is a stored container gone: its uuid and the kind it was.
+type ContainerDeleted struct {
+	UUID string               `json:"uuid"`
+	Kind domain.ContainerKind `json:"kind"`
+}
+
+func (ContainerDeleted) EventName() domain.EventName { return EventContainerDeleted }
+
 // BlockChanged is a change to a block of the active container that no page
 // call made: a job updating its block, replacing it with its result, or an
 // answer growing inside it. Block is the top-level block whole, so a change the
@@ -86,11 +121,7 @@ type BlockChanged struct {
 	Replaces string `json:"replaces,omitempty"`
 }
 
-// BlockEvents hears each BlockChanged. The editor tells it only of the active
-// container (EditorService.ActiveContainer).
-type BlockEvents interface {
-	BlockChanged(e BlockChanged)
-}
+func (BlockChanged) EventName() domain.EventName { return EventBlockChanged }
 
 // Marks is one feature's marks for the active container. When Complete, Blocks
 // is the feature's whole result for the container, in reading order, replacing
@@ -103,39 +134,33 @@ type Marks struct {
 	Blocks   []domain.BlockMarks `json:"blocks"`
 }
 
-// MarksEvents hears each Marks the inspection engine finds.
-type MarksEvents interface {
-	Marks(m Marks)
+func (Marks) EventName() domain.EventName { return EventMarks }
+
+// Edited is whether the container open under UUID holds content no save has
+// written. The editor publishes it each time that answer changes, and for every
+// container owing a save when the page begins to listen (TellEdited).
+type Edited struct {
+	UUID   string `json:"uuid"`
+	Edited bool   `json:"edited"`
 }
 
-// ContainerUpdated is what a stored container is now, as EditorService tells
-// every view of it: the container whole, what changed about it, and whether a
-// save is owed it. A holder replaces what it has with it, so a .meta key it
-// leaves out is one the container no longer holds.
-type ContainerUpdated struct {
-	domain.ContainerReport
-	// Change is what changed about the container, and is how a listener
-	// decides whether the update concerns it; it is never where the container's
-	// state is read from.
-	Change domain.ContainerChange `json:"change"`
-	// Edited is whether the session holding the container open has content no
-	// save has written, whatever the update was told for.
-	Edited bool `json:"edited"`
-	// Created is true on the write that made the container.
-	Created bool `json:"created,omitempty"`
+func (Edited) EventName() domain.EventName { return EventEdited }
+
+// ChatAnswered is the job of an exchange of chat UUID, or of a block in its
+// answer, having ended, in success or not, and the chat as it then stood saved.
+// It is published once per job, after the save. Only Go hears it.
+type ChatAnswered struct {
+	UUID string
 }
 
-// ContainerDeleted is a container gone: its uuid and the kind it was.
-type ContainerDeleted struct {
-	UUID string               `json:"uuid"`
-	Kind domain.ContainerKind `json:"kind"`
+func (ChatAnswered) EventName() domain.EventName { return "" }
+
+// FocusChanged is the open document the user is reading: UUID, or "" when the
+// focused document has gone away and nothing has taken its place. It is a cue
+// for whoever derives something from the document a reader is looking at, and
+// never a request to change it. Only Go hears it.
+type FocusChanged struct {
+	UUID string
 }
 
-// ContainerEvents hears what EditorService tells every view of a stored
-// container: each change its service told, once the session holding it open
-// has taken the change in, and each change of an open container's save state.
-type ContainerEvents interface {
-	ContainerUpdated(u ContainerUpdated)
-	// ContainerDeleted is told as a ContainerDeleted of uuid and kind.
-	ContainerDeleted(uuid string, kind domain.ContainerKind)
-}
+func (FocusChanged) EventName() domain.EventName { return "" }

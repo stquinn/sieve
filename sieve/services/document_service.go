@@ -41,25 +41,24 @@ type PageFolders interface {
 	// LibraryCategory (e.g. "ai-stuff" or "projects/go"), made when it is not
 	// there; "" is the LibraryCategory's root. The filename is preserved. It
 	// returns the document moved, and is told as the document's move
-	// (ContainerMoved).
+	// (ContainerEvents.Moved).
 	Move(uuid, folder string) (domain.Document, error)
 }
 
 // DocumentService owns every store.TypeDocument storable: the buffers of the
-// WorkingCopy and the notes of the Library. It is their one writer, and tells
-// its lifecycle listeners of each write: a content Save as Saved, the content
-// being the editor's, which changed it first; a .meta write as MetaChanged; a
-// create as ContainerCreated; a filing and a move as ContainerMoved; a delete as
-// ContainerDeleted.
+// WorkingCopy and the notes of the Library. It is their one writer, and
+// tells Go each write (ContainerEvents): a content Save as ContentWritten; a
+// .meta write as MetaChanged; a create as Created; a filing and a move as
+// Moved; a delete as Deleted.
 //
 // A document's .meta is written only by the service's own verbs, each naming
 // the document by uuid: each starts from the .meta stored now, so no verb loses
 // what another wrote, and a content Save keeps the .meta stored now rather than
 // the one its document was loaded with.
 type DocumentService struct {
-	store     store.Store
-	format    DocumentFormat
-	lifecycle ContainerLifecycle
+	store  store.Store
+	format DocumentFormat
+	events ContainerEvents
 	// writes is held while Save, New, File, Move, Rename or editMeta reads a
 	// document's stored .meta and writes it, and while Delete removes one.
 	writes sync.Mutex
@@ -68,21 +67,20 @@ type DocumentService struct {
 }
 
 // NewDocumentService prepares the Library and the WorkingCopy and builds the
-// service; format reads each document's body into its blocks.
-func NewDocumentService(st store.Store, format DocumentFormat) (*DocumentService, error) {
+// service; format reads each document's body into its blocks, and its writes
+// are published to events; nil publishes none.
+func NewDocumentService(st store.Store, format DocumentFormat, events domain.EventPublisher) (*DocumentService, error) {
 	if err := st.PrepareCategory(domain.LibraryCategory); err != nil {
 		return nil, err
 	}
 	if err := st.PrepareCategory(domain.WorkingCopy); err != nil {
 		return nil, err
 	}
-	return &DocumentService{store: st, format: format}, nil
+	return &DocumentService{store: st, format: format, events: NewContainerEvents(events)}, nil
 }
 
-func (ds *DocumentService) AddLifecycleListener(l ContainerLifecycleListener) { ds.lifecycle.Add(l) }
-
 func (ds *DocumentService) StoreChanged(change store.Change, c domain.Container) {
-	ds.lifecycle.StoreChanged(change, c)
+	ds.events.StoreChanged(change, c)
 }
 
 // OpenStored is open, as the ContainerService contract has it.
@@ -141,7 +139,7 @@ func (ds *DocumentService) stored(uuid string) (store.MetaStorable, error) {
 // writes a snapshot. The .meta written is the document's .meta as stored now, so
 // what a .meta verb wrote after n was loaded is kept, and n's own .meta gives
 // only the version it was loaded at, the optimistic lock: store.ErrStaleStorable
-// is surfaced. It returns the new document; n is stale. It is told as Saved; a
+// is surfaced. It returns the new document; n is stale. It is told as ContentWritten; a
 // save the store finds changes nothing moves no version and is told to nobody.
 func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
 	ds.writes.Lock()
@@ -166,7 +164,7 @@ func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
 		return nil, err
 	}
 	if version := doc.Meta().Version(); version != was {
-		ds.lifecycle.Saved(doc)
+		ds.events.ContentWritten(doc)
 	}
 	return doc, nil
 }
@@ -187,7 +185,7 @@ func (ds *DocumentService) Delete(uuid string) error {
 		return err
 	}
 	ds.texts.Drop(uuid)
-	ds.lifecycle.ContainerDeleted(uuid, doc.Kind())
+	ds.events.Deleted(uuid, doc.Kind())
 	return nil
 }
 
@@ -217,7 +215,7 @@ func (ns *DocumentService) DeleteFolder(id string) ([]string, error) {
 	ns.store.ForgetUUIDs(deleted)
 	ns.texts.Drop(deleted...)
 	for _, ms := range beneath {
-		ns.lifecycle.ContainerDeleted(ms.Key(), domain.StoredContainer{Storable: ms}.Kind())
+		ns.events.Deleted(ms.Key(), domain.StoredContainer{Storable: ms}.Kind())
 	}
 	return deleted, nil
 }
@@ -314,7 +312,7 @@ func (ds *DocumentService) editMeta(uuid string, edit func(domain.DocumentMeta))
 	if err != nil {
 		return nil, err
 	}
-	ds.lifecycle.MetaChanged(doc)
+	ds.events.MetaChanged(doc)
 	return doc, nil
 }
 
@@ -433,13 +431,13 @@ func (ds *DocumentService) Rename(uuid, name string) (domain.Container, error) {
 	if err != nil {
 		return nil, err
 	}
-	ds.lifecycle.MetaChanged(renamed)
+	ds.events.MetaChanged(renamed)
 	return renamed, nil
 }
 
 // New creates a new empty buffer (domain.KindBuffer) in the WorkingCopy category
 // with an "Untitled N" display name. The Store generates a timestamped key and
-// stamps uuid, version, created, and modified. It is told as ContainerCreated.
+// stamps uuid, version, created, and modified. It is told as Created.
 // A note is a buffer filed (File), and any other kind is not a document: either
 // is ErrNotMadeHere.
 func (ds *DocumentService) New(kind domain.ContainerKind) (domain.Container, error) {
@@ -460,7 +458,7 @@ func (ds *DocumentService) New(kind domain.ContainerKind) (domain.Container, err
 		return nil, fmt.Errorf("document: new: %w", err)
 	}
 	buffer := domain.NewBuffer(s, ds.format.Deserialize)
-	ds.lifecycle.ContainerCreated(buffer)
+	ds.events.Created(buffer)
 	return buffer, nil
 }
 
@@ -519,7 +517,7 @@ func (ds *DocumentService) File(uuid string) (domain.Document, error) {
 		return nil, fmt.Errorf("buffer: file: moved storable is not MetaStorable")
 	}
 	filed := domain.NewNote(ms, ds.format.Deserialize)
-	ds.lifecycle.ContainerMoved(filed)
+	ds.events.Moved(filed)
 	return filed, nil
 }
 
@@ -615,7 +613,7 @@ func (ds *DocumentService) Move(uuid string, folderName string) (domain.Document
 		return nil, fmt.Errorf("buffer: file: moved storable is not MetaStorable")
 	}
 	note := domain.NewNote(ms, ds.format.Deserialize)
-	ds.lifecycle.ContainerMoved(note)
+	ds.events.Moved(note)
 	return note, nil
 }
 

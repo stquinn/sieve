@@ -79,7 +79,7 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 		t.Fatalf("NewTemplates: %v", err)
 	}
 	sp := &sieve.ServiceProvider{
-		Registry: rig.registry, Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers,
+		Registry: rig.registry, Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Events: rig.events,
 		Editor: rig.es, Workspace: rig.ws, Jobs: jobs, Engine: engine,
 		Nodes: nodes, Search: nodes,
 		Assets: services.NewAssetService(fs, ""),
@@ -96,10 +96,14 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	return srv, sp, &transitions.Int32
 }
 
-// countedJobs counts the snapshots a job tracker tells: one per transition.
+// countedJobs counts the snapshots a job tracker publishes: one per transition.
 type countedJobs struct{ atomic.Int32 }
 
-func (c *countedJobs) JobsChanged(services.JobsSnapshot) { c.Add(1) }
+func (c *countedJobs) Publish(e domain.Event) {
+	if _, ok := e.(services.JobsSnapshot); ok {
+		c.Add(1)
+	}
+}
 
 // openTab opens a tab of id, as the page's bound workspace does, and answers the tab, active now,
 // as the page paints it.

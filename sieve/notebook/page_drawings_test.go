@@ -37,7 +37,7 @@ func TestPageDrawings_KeepNamesTheDrawingInItsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	heard := &toldEvents{}
-	rig.notebooks.AddLifecycleListener(heard)
+	rig.notebooks.publishTo(heard)
 
 	for _, step := range []struct {
 		name, key, renderer string

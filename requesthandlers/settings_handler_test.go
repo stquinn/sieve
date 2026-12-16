@@ -670,7 +670,7 @@ func withLearnedWords(t *testing.T, h *SettingsHandler, words ...string) {
 	t.Helper()
 	sp := h.ServiceProvider
 	sp.Editor = newContainerRig(t, sp.Store, time.Hour, nil, nil).es
-	sp.Inspection = editor.NewInspectionEngine(sp.Editor)
+	sp.Inspection = editor.NewInspectionEngine(sp.Editor, nil)
 	sp.RegisterInspectors(services.NewSpellService(sp.State))
 	for _, word := range words {
 		sp.Spell.Learn(word)
@@ -804,10 +804,10 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	sp.Registry.Register(notebook.NewInkPageKind(sp.Registry))
 	var err error
 	sp.Notebooks = notebooksOver(t, sp.Store, sp.Registry, sp.State, holdingRadio{})
-	if sp.Documents, err = services.NewDocumentService(sp.Store, block.NewDocumentCodec(sp.Registry)); err != nil {
+	if sp.Documents, err = services.NewDocumentService(sp.Store, block.NewDocumentCodec(sp.Registry), nil); err != nil {
 		t.Fatal(err)
 	}
-	if sp.Chats, err = services.NewChatService(sp.Store, block.NewChatCodec(sp.Registry)); err != nil {
+	if sp.Chats, err = services.NewChatService(sp.Store, block.NewChatCodec(sp.Registry), nil); err != nil {
 		t.Fatal(err)
 	}
 	sp.Containers = services.NewContainers(sp.Store, map[string]services.ContainerService{store.TypeDocument: sp.Documents, store.TypeChat: sp.Chats, store.TypeNotebook: sp.Notebooks})

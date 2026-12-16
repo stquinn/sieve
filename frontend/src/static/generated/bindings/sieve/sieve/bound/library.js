@@ -31,7 +31,7 @@ export function CreateLibrary(path) {
  * LibraryCategory (e.g. "ai-stuff" or "projects/go"), made when it is not
  * there; "" is the LibraryCategory's root. The filename is preserved. It
  * returns the document moved, and is told as the document's move
- * (ContainerMoved).
+ * (ContainerEvents.Moved).
  * @param {string} uuid
  * @param {string} folder
  * @returns {$CancellablePromise<domain$0.Document>}

@@ -31,23 +31,6 @@ type docFiler interface {
 	EvaluateAndFileDoc(id string, fileAfter, allowDiscard bool) (ai.FilingOutcome, error)
 }
 
-// ChatAnsweredListener hears that the job of an exchange of chat uuid, or of a
-// block in its answer, has ended, in success or not, and that the chat as it then
-// stood has been saved. It is told once per job, after the save.
-type ChatAnsweredListener interface {
-	ChatAnswered(uuid string)
-}
-
-// FocusListener hears which open document the user is reading. The empty uuid
-// means the focused document has gone away and nothing has taken its place.
-//
-// It is a lifecycle cue for whoever derives something FROM the open document a
-// reader is actually looking at — the inspection engine re-checks it — and
-// never a request to change the document.
-type FocusListener interface {
-	OnFocusChanged(uuid string)
-}
-
 // ErrNoNamer is a container whose kind nothing names on demand.
 var ErrNoNamer = errors.New("nothing names this kind of container")
 
@@ -217,19 +200,14 @@ type PageEditor interface {
 // after it ends nothing, and once Stop returns nothing the service began writes
 // the store.
 //
-// As a services.ContainerLifecycleListener it is registered with each container
-// service it is made with (EditorWiring), and tells its ContainerEvents of each
-// change a service tells it, once the session holding the container open has
-// taken the change in: ContentChanged and MetaChanged have a notebook's session
-// adopt the notebook as stored, and ContentChanged is told on only when no
-// session holds the container or its session took something from the write,
-// since what an open document or chat holds, and a write of what a session
-// already held, is the session's own to tell. Every other call is told on as it
-// is. An open container's save state is its own to tell: its content coming to
-// differ from what is stored, or being taken back to it, is told as
-// domain.ChangeContent, and a save it was owed that wrote nothing as
-// domain.ChangeState. Every update carries whether a save is owed the container
-// then (OwesSave).
+// It is the one author of what the page hears of a stored container. It hears
+// each write its containers' services tell Go (services.ContainerWritten,
+// services.ContainerRemoved): a content or .meta write has the session holding
+// the container open adopt the container as stored (a notebook's does; a
+// document's and a chat's content is their own), and then the page is told
+// (ContainerUpdated, ContainerDeleted). Whether an open container owes a save is
+// its own to publish: each time the answer of OwesSave changes, it publishes an
+// Edited.
 //
 // As a notebook.NodeListener: Refresh is node uuid having changed, and the
 // session open on it resolves it again, its block told as a change no page call
@@ -259,7 +237,6 @@ type PageEditor interface {
 type EditorService interface {
 	PageEditor
 	domain.Lifecycle
-	services.ContainerLifecycleListener
 	notebook.NodeListener
 	notebook.PageJobs
 	command.DocumentFiler
@@ -270,7 +247,7 @@ type EditorService interface {
 	AnswerHolding() domain.AnswerHolding
 	// AppendToAnswer adds el to the answer of the exchange being answered, in its
 	// container, which the exchange's run holds open whether or not a person has
-	// it open, and tells of it as a job's change (BlockChanged); startOver makes el
+	// it open, and publishes it as a job's change (BlockChanged); startOver makes el
 	// the whole answer, replacing whatever an earlier run left there. An element
 	// born PENDING, and any block it holds born PENDING, has its kind's job
 	// dispatched as any block's is, its result merged into that block; otherwise
@@ -285,9 +262,6 @@ type EditorService interface {
 	// that never wires inspection gets. The engine is made over the service, so
 	// it is registered once both exist, before the service is shared.
 	SetInspectionEngine(e *InspectionEngine)
-	// SetFocusListener registers who hears which document the user is looking
-	// at: the inspection engine, registered as SetInspectionEngine is.
-	SetFocusListener(l FocusListener)
 
 	// Open takes a person's hold on the session of uuid (hold), loading it when
 	// nobody holds it: a shadow for a document, a session for a chat, a notebook or
@@ -342,8 +316,8 @@ type EditorService interface {
 	// active container, no container is active afterwards. Anything else changes
 	// nothing.
 	Hide(uuid string)
-	// SetFocusedDocument records that the user is now reading uuid, and tells the
-	// focus listener. Re-stating the document already focused says nothing.
+	// SetFocusedDocument records that the user is now reading uuid, and publishes
+	// it (FocusChanged). Re-stating the document already focused says nothing.
 	//
 	// This is VOLATILE: it is where the eyes are in THIS run, not domain.Session's
 	// persisted last-active tab, which survives a restart and answers a different
@@ -395,10 +369,9 @@ type EditorService interface {
 	// OwesSave reports whether the session open on uuid holds content of its
 	// container that no save has written; false when nothing is open there.
 	OwesSave(uuid string) bool
-	// TellEdited tells the container events, of every open container whose
-	// session holds content no save has written, an update saying so
-	// (domain.ChangeContent): what a view that has only now begun to listen
-	// missed.
+	// TellEdited publishes, of every open container whose session holds content
+	// no save has written, an Edited saying so: what a view that has only now
+	// begun to listen missed.
 	TellEdited()
 	// UpdateOpenJobs brings the jobs of every container open now up to date
 	// (session.updateJobs), for a change outside any block that a kind's result
@@ -438,20 +411,17 @@ type editorService struct {
 	// lifecycles takes one step at a time of a uuid's session: its load, its
 	// end, the claim of one of its blocks' runs and a survey of its stuck jobs.
 	lifecycles uuidLocks
-	// blockEvents hears a job's change to a block of the active container; nil
-	// hears nothing.
-	blockEvents BlockEvents
-	events      ContainerEvents   // hears what is told of a stored container; nil hears nothing
-	inspection  *InspectionEngine // observed after every op lands on a shadow; nil is a no-op (most tests never wire inspection)
+	// events is where the service publishes and hears; nil publishes and hears
+	// nothing. It is set when the service is made and never written again.
+	events     domain.EventBus
+	inspection *InspectionEngine // observed after every op lands on a shadow; nil is a no-op (most tests never wire inspection)
 	// active is the container the page stated it shows (Show).
-	// focused is the document the user is reading right now, and focusListener
-	// hears it change. All are volatile run state, guarded by mu like the rest.
-	active        string
-	focused       string
-	focusListener FocusListener
-	answered      ChatAnsweredListener
-	clipboard     NativeClipboardPort // reads the OS clipboard the webview cannot
-	pendingDrops  PendingDropSource   // the native drop bucket the webview cannot see
+	// focused is the document the user is reading right now. Both are volatile
+	// run state, guarded by mu like the rest.
+	active       string
+	focused      string
+	clipboard    NativeClipboardPort // reads the OS clipboard the webview cannot
+	pendingDrops PendingDropSource   // the native drop bucket the webview cannot see
 	// jobsWG tracks every dispatched block-job goroutine (DispatchJobIfNeeded's
 	// `go RunJob`). It is the drain a retiring service (Stop) and callers that
 	// must settle dispatched work (WaitForJobs) wait on — a job's completion writes
@@ -640,18 +610,15 @@ type EditorWiring struct {
 	// PendingDrops is the native drop bucket. Nil means no drop takes files from
 	// it, which is what tests and non-desktop builds get.
 	PendingDrops PendingDropSource
-	// ContainerEvents hears what the service tells of a stored container. Nil
-	// leaves it unheard.
-	ContainerEvents ContainerEvents
-	// BlockEvents hears a job's change to a block of the active container
-	// (BlockChanged). Nil leaves it unheard.
-	BlockEvents BlockEvents
-	// Answered hears that a job in a chat ended. Nil leaves it unheard.
-	Answered ChatAnsweredListener
+	// Events is where the service publishes what it tells (ContainerUpdated,
+	// ContainerDeleted, BlockChanged, Edited, ChatAnswered, FocusChanged) and
+	// hears its containers' services tell their writes
+	// (services.ContainerWritten, services.ContainerRemoved). Nil publishes and
+	// hears nothing.
+	Events domain.EventBus
 }
 
-// NewEditorService creates an EditorService made with w, registered as the
-// lifecycle listener of each container service w gives it.
+// NewEditorService creates an EditorService made with w, subscribed to w.Events.
 func NewEditorService(w EditorWiring) EditorService {
 	d := w.Debounce
 	if d <= 0 {
@@ -673,25 +640,25 @@ func NewEditorService(w EditorWiring) EditorService {
 		tier:         w.Tier,
 		debounce:     d,
 		sessions:     make(map[string]*heldSession),
-		blockEvents:  w.BlockEvents,
-		events:       w.ContainerEvents,
-		answered:     w.Answered,
+		events:       w.Events,
 		clipboard:    w.Clipboard,
 		pendingDrops: w.PendingDrops,
 	}
 	if w.AI != nil {
 		es.ai = w.AI
 	}
-	if w.Documents != nil {
-		w.Documents.AddLifecycleListener(es)
-	}
-	if w.Chats != nil {
-		w.Chats.AddLifecycleListener(es)
-	}
-	if w.Notebooks != nil {
-		w.Notebooks.AddLifecycleListener(es)
+	if w.Events != nil {
+		w.Events.Subscribe(domain.Hears[services.ContainerWritten](es.containerWritten))
+		w.Events.Subscribe(domain.Hears[services.ContainerRemoved](es.containerRemoved))
 	}
 	return es
+}
+
+// publish publishes e, when the service has anywhere to.
+func (es *editorService) publish(e domain.Event) {
+	if es.events != nil {
+		es.events.Publish(e)
+	}
 }
 
 // stored is container uuid as the store holds it now; domain.ErrNotContainer
@@ -706,68 +673,27 @@ func (es *editorService) stored(uuid string) (domain.Container, error) {
 	return containers.Load(uuid)
 }
 
-// containerEvents is who hears what is told of a stored container; nil when
-// nobody does.
-func (es *editorService) containerEvents() ContainerEvents {
-	es.mu.RLock()
-	defer es.mu.RUnlock()
-	return es.events
-}
-
-func (es *editorService) ContainerCreated(c domain.Container) { es.tell(c, domain.ChangeMeta, true) }
-
-func (es *editorService) ContentChanged(c domain.Container) {
-	if s := es.sessionFor(c.UUID()); s != nil && !s.adopt(es) {
-		return
-	}
-	es.tell(c, domain.ChangeContent, false)
-}
-
-func (es *editorService) Saved(c domain.Container) { es.tell(c, domain.ChangeState, false) }
-
-func (es *editorService) MetaChanged(c domain.Container) {
-	if s := es.sessionFor(c.UUID()); s != nil {
-		s.adopt(es)
-	}
-	es.tell(c, domain.ChangeMeta, false)
-}
-
-func (es *editorService) ContainerMoved(c domain.Container) {
-	es.tell(c, domain.ChangeLocation, false)
-}
-
-func (es *editorService) ContainerDeleted(uuid string, kind domain.ContainerKind) {
-	if events := es.containerEvents(); events != nil {
-		events.ContainerDeleted(uuid, kind)
-	}
-}
-
-// tell tells the container events that change is what changed about c, and
-// created whether the write that made c is what was told.
-func (es *editorService) tell(c domain.Container, change domain.ContainerChange, created bool) {
-	events := es.containerEvents()
-	if events == nil {
-		return
-	}
-	events.ContainerUpdated(ContainerUpdated{ContainerReport: domain.NewContainerReport(c), Change: change,
-		Edited: es.OwesSave(c.UUID()), Created: created})
-}
-
-// tellChanged tells the container events that change is what changed about the
-// open container uuid, as the store holds it now. A uuid naming no stored
-// container tells nothing.
-func (es *editorService) tellChanged(uuid string, change domain.ContainerChange) {
-	if es.containerEvents() == nil {
-		return
-	}
-	c, err := es.stored(uuid)
-	if err != nil {
-		if !errors.Is(err, domain.ErrNotContainer) {
-			logger.Warn("editor: an open container's save state not told", "uuid", uuid, "err", err.Error())
+// containerWritten has the session holding the written container open, when
+// one does, adopt it as stored after a write of its content or its .meta, and
+// then tells the page what the container now is.
+func (es *editorService) containerWritten(w services.ContainerWritten) {
+	if w.Change == domain.ChangeContent || w.Change == domain.ChangeMeta {
+		if s := es.sessionFor(w.Container.UUID()); s != nil {
+			s.adopt(es)
 		}
-		return
 	}
-	es.tell(c, change, false)
+	es.publish(ContainerUpdated{ContainerReport: domain.NewContainerReport(w.Container), Change: w.Change, Created: w.Created})
+}
+
+// containerRemoved tells the page a stored container is gone.
+func (es *editorService) containerRemoved(r services.ContainerRemoved) {
+	es.publish(ContainerDeleted{UUID: r.UUID, Kind: r.Kind})
+}
+
+// tellEdited publishes whether the container open under uuid owes a save
+// (Edited).
+func (es *editorService) tellEdited(uuid string) {
+	es.publish(Edited{UUID: uuid, Edited: es.OwesSave(uuid)})
 }
 
 func (es *editorService) OwesSave(uuid string) bool {
@@ -785,7 +711,7 @@ func (es *editorService) TellEdited() {
 	}
 	es.mu.RUnlock()
 	for _, uuid := range owing {
-		es.tellChanged(uuid, domain.ChangeContent)
+		es.tellEdited(uuid)
 	}
 }
 
@@ -795,12 +721,6 @@ func (es *editorService) SetInspectionEngine(e *InspectionEngine) {
 	es.inspection = e
 }
 
-func (es *editorService) SetFocusListener(l FocusListener) {
-	es.mu.Lock()
-	defer es.mu.Unlock()
-	es.focusListener = l
-}
-
 func (es *editorService) SetFocusedDocument(uuid string) {
 	es.mu.Lock()
 	if es.focused == uuid {
@@ -808,15 +728,12 @@ func (es *editorService) SetFocusedDocument(uuid string) {
 		return
 	}
 	es.focused = uuid
-	listener := es.focusListener
 	es.mu.Unlock()
-	if listener != nil {
-		listener.OnFocusChanged(uuid)
-	}
+	es.publish(FocusChanged{UUID: uuid})
 }
 
-// clearFocus forgets uuid if it is the focused document, and tells whoever is
-// listening that nothing is focused now.
+// clearFocus forgets uuid if it is the focused document, and publishes that
+// nothing is focused now.
 func (es *editorService) clearFocus(uuid string) {
 	es.mu.Lock()
 	if es.focused != uuid {
@@ -824,11 +741,8 @@ func (es *editorService) clearFocus(uuid string) {
 		return
 	}
 	es.focused = ""
-	listener := es.focusListener
 	es.mu.Unlock()
-	if listener != nil {
-		listener.OnFocusChanged("")
-	}
+	es.publish(FocusChanged{})
 }
 
 // FocusedDocument returns the document the user is reading, or empty when the
@@ -882,16 +796,13 @@ func (es *editorService) inspect(uuid string, ids ...string) {
 
 // tellJob tells of holder, a top-level block of container uuid that a job, or
 // a change from outside the page, changed: it is queued for inspection, and
-// heard as BlockChanged when uuid is the active container.
+// published as BlockChanged when uuid is the active container.
 func (es *editorService) tellJob(uuid string, holder domain.SieveBlock) {
 	es.inspect(uuid, holder.ID)
-	es.mu.RLock()
-	events := es.blockEvents
-	es.mu.RUnlock()
-	if events == nil || uuid != es.ActiveContainer() {
+	if uuid != es.ActiveContainer() {
 		return
 	}
-	events.BlockChanged(BlockChanged{UUID: uuid, Block: block.FrontendBlock{ID: holder.ID, Kind: holder.Kind, Attrs: holder.Attrs, Aliases: holder.Aliases}})
+	es.publish(BlockChanged{UUID: uuid, Block: block.FrontendBlock{ID: holder.ID, Kind: holder.Kind, Attrs: holder.Attrs, Aliases: holder.Aliases}})
 }
 
 // change is blk as a Change of kind, carrying its serialized form; the caller
@@ -959,7 +870,7 @@ func (es *editorService) hold(uuid string, person bool) (*heldSession, bool, err
 	// A session that opens owing a save, its write on opening having failed,
 	// says so now that asking finds it.
 	if s.owesSave() {
-		es.tellChanged(uuid, domain.ChangeContent)
+		es.tellEdited(uuid)
 	}
 	return h, true, nil
 }
@@ -1045,7 +956,7 @@ func (es *editorService) openDocument(uuid string, doc domain.Document) (session
 		_ = es.flushShadow(shadow, "debounce")
 	})
 	shadow.StoredAs(doc.Meta().ContentHash())
-	shadow.SetOnOwedChanged(func() { es.tellChanged(uuid, domain.ChangeContent) })
+	shadow.SetOnOwedChanged(func() { es.tellEdited(uuid) })
 
 	// A document whose block ids were just upgraded owes disk a rewrite NOW, not
 	// whenever the autosave next fires: until it lands, a reopen would mint
@@ -1463,7 +1374,7 @@ func (es *editorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 	if !present {
 		return TextReplaced{}, fmt.Errorf("text-replace: block %q went while it was written", blk.ID)
 	}
-	es.DispatchJobIfNeeded(uuid, merged.ID)
+	defer es.DispatchJobIfNeeded(uuid, merged.ID)
 	if now, ok := shadow.SnapshotBlock(merged.ID); ok {
 		merged = now
 	}
@@ -1569,7 +1480,7 @@ func (es *editorService) flushShadow(shadow *block.ShadowDocument, source string
 		// was told otherwise unless they asked while it was being written.
 		unwritten := func() {
 			if shadow.SaveNotWritten(ticket) {
-				es.tellChanged(shadow.UUID, domain.ChangeContent)
+				es.tellEdited(shadow.UUID)
 			}
 		}
 		doc, err := es.documents.LoadByUUID(shadow.UUID)
@@ -1588,7 +1499,6 @@ func (es *editorService) flushShadow(shadow *block.ShadowDocument, source string
 			logger.Warn("editor: REFUSED empty overwrite of non-empty doc (failed serialize/roundtrip)", "uuid", shadow.UUID, "source", source)
 			return nil
 		}
-		was := doc.Meta().Version()
 		doc.SetBody([]byte(merged))
 		saved, err := es.documents.Save(doc)
 		if err != nil {
@@ -1596,10 +1506,8 @@ func (es *editorService) flushShadow(shadow *block.ShadowDocument, source string
 			logger.Warn("editor: flush save failed", "uuid", shadow.UUID, "source", source, "err", err)
 			return err
 		}
-		// DocumentService tells a save that moved the version. One the store
-		// found nothing to write for is told here, when it settles what was owed.
-		if shadow.SaveWritten(ticket, saved.Meta().ContentHash()) && saved.Meta().Version() == was {
-			es.tellChanged(shadow.UUID, domain.ChangeState)
+		if shadow.SaveWritten(ticket, saved.Meta().ContentHash()) {
+			es.tellEdited(shadow.UUID)
 		}
 		logger.Info("editor: saved", "uuid", shadow.UUID, "source", source, "bytes", len(merged), "version", saved.Meta().Version())
 		return nil
@@ -1640,15 +1548,9 @@ func (es *editorService) saveChat(shadow *block.ShadowChat, reason string) error
 	})
 }
 
-// notifyChatAnswered tells the answered listener, when one is registered, that a
-// job in chat uuid ended.
+// notifyChatAnswered publishes that a job in chat uuid ended (ChatAnswered).
 func (es *editorService) notifyChatAnswered(uuid string) {
-	es.mu.RLock()
-	l := es.answered
-	es.mu.RUnlock()
-	if l != nil {
-		l.ChatAnswered(uuid)
-	}
+	es.publish(ChatAnswered{UUID: uuid})
 }
 
 func (es *editorService) Refresh(uuid string) error {
@@ -1898,9 +1800,9 @@ func (es *editorService) ResolveAnchor(uuid string, anchor block.Anchor) int {
 }
 
 // createBlock is the one creation primitive: it inserts a block of kind under
-// blockID at index, dispatches its job and the job of every block it holds that
-// is left PENDING (dispatchHeld), and returns the block as it then stands,
-// inserted at the index it landed at. aliases carries the block's lineage when
+// blockID at index and returns the block, inserted at the index it landed at,
+// as it stands before its last act: dispatching its job and the job of every
+// block it holds that is left PENDING (dispatchHeld). aliases carries the block's lineage when
 // a create brings it (usually nil). A block the document kept under blockID and
 // kind is put back as Go stored it instead of one built from overrides (see
 // ShadowDocument's kept).
@@ -1920,7 +1822,7 @@ func (es *editorService) createBlock(uuid, kind, blockID string, overrides map[s
 	if err = shadow.ApplyOp(block.BlockOp{Type: block.OpCreateBlock, BlockID: blockID, Kind: kind, Attrs: attrs, Aliases: aliases, Index: index}); err != nil {
 		return Change{}, err
 	}
-	es.dispatchHeld(uuid, blockID)
+	defer es.dispatchHeld(uuid, blockID)
 	created, ok := shadow.SnapshotBlock(blockID)
 	if !ok {
 		return Change{}, fmt.Errorf("create-block: block %q went before it was returned", blockID)
@@ -2116,7 +2018,7 @@ func (es *editorService) transformInPlace(uuid, kind string, processor block.Blo
 	if !shadow.ReplaceBlock(sourceID, newBlock) {
 		return Change{}, fmt.Errorf("transform: source block %q not found", sourceID)
 	}
-	es.dispatchHeld(uuid, sourceID)
+	defer es.dispatchHeld(uuid, sourceID)
 	// The list holds newBlock's attrs map from here, open to any other writer: what is
 	// returned is the list's snapshot of it.
 	blk, ok := shadow.SnapshotBlock(sourceID)
@@ -2143,7 +2045,7 @@ func (es *editorService) applyBlockUpdate(uuid string, op block.BlockOp) (Change
 	if err != nil {
 		return nil, fmt.Errorf("update-block: %w", err)
 	}
-	es.DispatchJobIfNeeded(uuid, op.BlockID)
+	defer es.DispatchJobIfNeeded(uuid, op.BlockID)
 	holder, ok := shadow.SnapshotHolder(op.BlockID)
 	if !ok {
 		return nil, nil
@@ -2174,7 +2076,7 @@ func (es *editorService) replaceBlock(uuid string, op block.BlockOp) (Changes, e
 	if err := shadow.ApplyOp(op); err != nil {
 		return nil, err
 	}
-	es.dispatchHeld(uuid, op.BlockID)
+	defer es.dispatchHeld(uuid, op.BlockID)
 	blk, ok := shadow.SnapshotBlock(op.BlockID)
 	if !ok {
 		return nil, nil
@@ -2437,7 +2339,7 @@ func (es *editorService) AppendExchange(uuid string, question []domain.SieveBloc
 	if err := es.saveChat(shadow, "exchange-asked"); err != nil {
 		return nil, fmt.Errorf("append-exchange: %w", err)
 	}
-	es.dispatchHeld(uuid, id)
+	defer es.dispatchHeld(uuid, id)
 	created, ok := shadow.SnapshotBlock(id)
 	if !ok {
 		return nil, fmt.Errorf("append-exchange: chat %s: exchange %s went before it was returned", uuid, id)

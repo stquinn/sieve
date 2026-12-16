@@ -28,7 +28,7 @@ func newTestChats(t *testing.T) (*services.ChatService, *filestore.FileStore) {
 // chatsOver is the chat service over st and the real codec.
 func chatsOver(t *testing.T, st *filestore.FileStore) *services.ChatService {
 	t.Helper()
-	chats, err := services.NewChatService(st, block.NewChatCodec(newTestRegistry()))
+	chats, err := services.NewChatService(st, block.NewChatCodec(newTestRegistry()), nil)
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestChatService_SaveRefusesAnExchangeThatIsNotAnAIBlock(t *testing.T) {
 
 func TestChatService_LoadNamesOnlyChats(t *testing.T) {
 	chats, st := newTestChats(t)
-	documents, err := services.NewDocumentService(st, block.NewDocumentCodec(newTestRegistry()))
+	documents, err := services.NewDocumentService(st, block.NewDocumentCodec(newTestRegistry()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ func (d *decodeCounter) Decode(body []byte) ([]domain.SieveBlock, error) {
 // body for the opening words it is named by.
 func TestChatService_SearchOpensABodyOnlyForContent(t *testing.T) {
 	format := &decodeCounter{ChatFormat: block.NewChatCodec(newTestRegistry())}
-	chats, err := services.NewChatService(newTestStore(t), format)
+	chats, err := services.NewChatService(newTestStore(t), format, nil)
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}

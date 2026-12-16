@@ -336,10 +336,10 @@ describe('ContainerModel.applyBlockChanged', () => {
     ['replaces the block in the slot `replaces` names',
       { uuid: 'doc-1', block: { id: 'd1', kind: 'diagram', attrs: { source: 'g' } }, replaces: 'c1' },
       ['p1', 'd1', 'a1'], { d1: { source: 'g', id: 'd1' }, c1: null }, [{ blockIds: ['c1', 'd1'], orderChanged: true, replaced: ['d1'] }]],
-    ['drops a block it does not hold',
+    ['holds back a change to a block it does not hold',
       { uuid: 'doc-1', block: { id: 'ghost', kind: 'code', attrs: {} } },
       ['p1', 'c1', 'a1'], { ghost: null }, []],
-    ['drops a replacement of a block it does not hold',
+    ['holds back a replacement of a block it does not hold',
       { uuid: 'doc-1', block: { id: 'd1', kind: 'diagram', attrs: {} }, replaces: 'ghost' },
       ['p1', 'c1', 'a1'], { d1: null }, []],
   ])('%s', (_, changed, order, attrs, cues) => {
@@ -350,6 +350,54 @@ describe('ContainerModel.applyBlockChanged', () => {
     expect(model.getOrder()).toEqual(order)
     for (const [id, want] of Object.entries(attrs)) expect(model.getBlock(id)?.attrs ?? null).toEqual(want)
     expect(rec.seen.slice(1)).toEqual(cues)
+  })
+
+  /** A change no page call made to block `id`, its status `status`.
+   *  @param {string} id @param {string} status @param {string} [replaces] */
+  const changedTo = (id, status, replaces) =>
+    /** @type {any} */ ({ uuid: 'doc-1', block: { id, kind: 'ai-block', attrs: { status } }, ...(replaces ? { replaces } : {}) })
+  /** @param {string} id @returns {any} the block arriving by a page call's answer */
+  const answered = (id) => change.inserted(id, 'ai-block', { status: 'PENDING' }, 3)
+
+  it.each([
+    ['a change waiting for a block is folded when the block arrives by an answer',
+      (/** @type {ContainerModel} */ m) => { m.applyBlockChanged(changedTo('n1', 'COMPLETE')); m.applyChange(answered('n1')) },
+      { n1: 'COMPLETE' }],
+    ['the latest change waiting for a block replaces an earlier one',
+      (/** @type {ContainerModel} */ m) => {
+        m.applyBlockChanged(changedTo('n1', 'RUNNING'))
+        m.applyBlockChanged(changedTo('n1', 'COMPLETE'))
+        m.applyChange(answered('n1'))
+      },
+      { n1: 'COMPLETE' }],
+    ['a replacement waiting for the block it replaces is folded when that block arrives',
+      (/** @type {ContainerModel} */ m) => { m.applyBlockChanged(changedTo('d1', 'COMPLETE', 'n1')); m.applyChange(answered('n1')) },
+      { n1: null, d1: 'COMPLETE' }],
+    ['a change waiting for a block a load holds is folded after the load',
+      (/** @type {ContainerModel} */ m) => {
+        m.applyBlockChanged(changedTo('n1', 'COMPLETE'))
+        m.applyLoad({ uuid: 'doc-1', blocks: [{ id: 'n1', kind: 'ai-block', attrs: { status: 'PENDING' } }] })
+      },
+      { n1: 'COMPLETE' }],
+    ['a load drops every change waiting for a block it does not hold',
+      (/** @type {ContainerModel} */ m) => {
+        m.applyBlockChanged(changedTo('n1', 'COMPLETE'))
+        m.applyLoad({ uuid: 'doc-1', blocks: [] })
+        m.applyChange(answered('n1'))
+      },
+      { n1: 'PENDING' }],
+    ['a change to a block removed is not folded, and brings it back by no later arrival',
+      (/** @type {ContainerModel} */ m) => {
+        m.applyChange(change.removed('a1'))
+        m.applyBlockChanged(changedTo('a1', 'COMPLETE'))
+        m.applyChange(change.removed('a1'))
+        m.applyChange(answered('a1'))
+      },
+      { a1: 'PENDING' }],
+  ])('%s', (_, steps, statuses) => {
+    const model = seeded()
+    steps(model)
+    for (const [id, want] of Object.entries(statuses)) expect(model.getBlock(id)?.attrs.status ?? null).toBe(want)
   })
 })
 

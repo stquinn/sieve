@@ -37,7 +37,7 @@ describe('InvalidationService — what every view is told', () => {
     }
     target.addEventListener(InvalidationService.CONTAINERS_RESYNC,
       () => seen.push({ name: InvalidationService.CONTAINERS_RESYNC, detail: null }))
-    for (const name of ['sieve:jobs-changed', 'sieve:container-deleted', 'sieve:session-updated', 'sieve:container-updated']) {
+    for (const name of ['sieve:jobs-changed', 'sieve:container-deleted', 'sieve:session-updated', 'sieve:container-updated', 'sieve:editor-edited']) {
       target.addEventListener(name, (e) => seen.push({ name, detail: /** @type {CustomEvent} */ (e).detail }))
     }
   })
@@ -73,9 +73,15 @@ describe('InvalidationService — what every view is told', () => {
 
   it('re-dispatches a container update with what the app told as its detail', () => {
     service()
-    const update = { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', meta: { summary: 'Units.' }, change: 'meta', edited: false, created: true }
+    const update = { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', meta: { summary: 'Units.' }, change: 'meta', created: true }
     events.emit('container:updated', update)
     expect(seen).toEqual([{ name: 'sieve:container-updated', detail: update }])
+  })
+
+  it('re-dispatches whether the editor owes a container a save with what the app told as its detail', () => {
+    service()
+    events.emit('editor:edited', { uuid: 'doc-a', edited: true })
+    expect(seen).toEqual([{ name: 'sieve:editor-edited', detail: { uuid: 'doc-a', edited: true } }])
   })
 
   it.each([

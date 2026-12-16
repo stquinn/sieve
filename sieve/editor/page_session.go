@@ -2,6 +2,20 @@ package editor
 
 import "sieve/sieve/domain"
 
+// EventSessionUpdated is the event of a SessionUpdated.
+const EventSessionUpdated domain.EventName = "session:updated"
+
+// SessionUpdated is a write of the session: the parts of it the write changed
+// (domain.Session.Changes), empty, never nil, for a write that changed none, and
+// the session written, as the page paints it, whole. A view that refetches what
+// it shows does so when Parts names a part it shows.
+type SessionUpdated struct {
+	Parts   []domain.SessionPart `json:"parts"`
+	Session PageSession          `json:"session"`
+}
+
+func (SessionUpdated) EventName() domain.EventName { return EventSessionUpdated }
+
 // PageSession is the session as the page paints it: its tabs in the order the
 // strip shows them, the one active, and the panels shown with their sizes. Each
 // tab that shows a stored container carries that container's kind, name, filed

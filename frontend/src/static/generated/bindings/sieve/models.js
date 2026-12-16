@@ -6,13 +6,6 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
-import * as domain$0 from "./sieve/domain/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
-import * as editor$0 from "./sieve/editor/models.js";
-
 /**
  * FileDrop is where on the page a file drop landed: the point under the
  * pointer, in CSS pixels relative to the webview.
@@ -49,38 +42,6 @@ export class FileDrop {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new FileDrop(/** @type {Partial<FileDrop>} */($$parsedSource));
-    }
-}
-
-/**
- * Invalidation is Topic gone stale. It carries none of what the views show:
- * they refetch it.
- */
-export class Invalidation {
-    /**
-     * Creates a new Invalidation instance.
-     * @param {Partial<Invalidation>} [$$source = {}] - The source object to create the Invalidation.
-     */
-    constructor($$source = {}) {
-        if (!("topic" in $$source)) {
-            /**
-             * @member
-             * @type {Topic}
-             */
-            this["topic"] = Topic.$zero;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new Invalidation instance from a string or object.
-     * @param {any} [$$source = {}]
-     * @returns {Invalidation}
-     */
-    static createFrom($$source = {}) {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new Invalidation(/** @type {Partial<Invalidation>} */($$parsedSource));
     }
 }
 
@@ -165,104 +126,3 @@ export const MenuVerb = {
     MenuShortcuts: "shortcuts",
     MenuLicenses: "licenses",
 };
-
-/**
- * SessionUpdated is a write of the session: the parts of it the write changed
- * (domain.Session.Changes), empty, never nil, for a write that changed none, and
- * the session written, as the page paints it, whole. Session is nil while no
- * library is open to read it in. A view that refetches what it shows does so
- * when Parts names a part it shows.
- */
-export class SessionUpdated {
-    /**
-     * Creates a new SessionUpdated instance.
-     * @param {Partial<SessionUpdated>} [$$source = {}] - The source object to create the SessionUpdated.
-     */
-    constructor($$source = {}) {
-        if (!("parts" in $$source)) {
-            /**
-             * @member
-             * @type {domain$0.SessionPart[]}
-             */
-            this["parts"] = [];
-        }
-        if (!("session" in $$source)) {
-            /**
-             * @member
-             * @type {editor$0.PageSession | null}
-             */
-            this["session"] = null;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new SessionUpdated instance from a string or object.
-     * @param {any} [$$source = {}]
-     * @returns {SessionUpdated}
-     */
-    static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType0;
-        const $$createField1_0 = $$createType2;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("parts" in $$parsedSource) {
-            $$parsedSource["parts"] = $$createField0_0($$parsedSource["parts"]);
-        }
-        if ("session" in $$parsedSource) {
-            $$parsedSource["session"] = $$createField1_0($$parsedSource["session"]);
-        }
-        return new SessionUpdated(/** @type {Partial<SessionUpdated>} */($$parsedSource));
-    }
-}
-
-/**
- * Topic is a subject an Invalidation names stale: what the views show that no
- * container's update says. A view showing it refetches when told.
- * @readonly
- * @enum {string}
- */
-export const Topic = {
-    /**
-     * The Go zero value for the underlying type of the enum.
-     */
-    $zero: "",
-
-    /**
-     * TopicPrompts is the prompt library changed, or the prompts panel shown or
-     * hidden.
-     */
-    TopicPrompts: "prompts",
-
-    /**
-     * TopicSettings is the settings written.
-     */
-    TopicSettings: "settings",
-
-    /**
-     * TopicLibrary is the open library changed.
-     */
-    TopicLibrary: "library",
-
-    /**
-     * TopicFolders is a folder of the Library made, renamed or deleted.
-     */
-    TopicFolders: "folders",
-
-    /**
-     * TopicAssets is a file a container keeps beside it added, changed or
-     * deleted.
-     */
-    TopicAssets: "assets",
-
-    /**
-     * TopicInk is the ink link, its session's numbers, what a tablet offers, a
-     * sync's progress or the Live view changed.
-     */
-    TopicInk: "ink",
-};
-
-// Private type creation functions
-const $$createType0 = $Create.Array($Create.Any);
-const $$createType1 = editor$0.PageSession.createFrom;
-const $$createType2 = $Create.Nullable($$createType1);

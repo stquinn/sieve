@@ -1,13 +1,13 @@
 package services_test
 
 import (
-	"sync"
 	"testing"
 
 	"sieve/ident"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
+	"sieve/sieve/eventtest"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -45,36 +45,29 @@ func reopenedStore(t *testing.T, st *filestore.FileStore) *filestore.FileStore {
 	return fresh
 }
 
-// heardEvents records what a container's service tells its lifecycle listeners, one line each,
-// in order: "created", "content", "saved", "meta", "moved", "deleted {kind}".
+// heardEvents records what a container's service publishes.
 type heardEvents struct {
-	mu    sync.Mutex
-	lines []string
+	eventtest.Recorder
 }
 
-func (h *heardEvents) add(line string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.lines = append(h.lines, line)
-}
-
-func (h *heardEvents) ContainerCreated(domain.Container) { h.add("created") }
-func (h *heardEvents) ContentChanged(domain.Container)   { h.add("content") }
-func (h *heardEvents) Saved(domain.Container)            { h.add("saved") }
-func (h *heardEvents) MetaChanged(domain.Container)      { h.add("meta") }
-func (h *heardEvents) ContainerMoved(domain.Container)   { h.add("moved") }
-
-func (h *heardEvents) ContainerDeleted(_ string, kind domain.ContainerKind) {
-	h.add("deleted " + string(kind))
-}
-
-// take is every line heard since it was last asked.
+// take is every event published since it was last asked, one line each, in order: "created",
+// "content", "meta", "moved", "deleted {kind}".
 func (h *heardEvents) take() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	out := h.lines
-	h.lines = nil
-	return out
+	var lines []string
+	for _, e := range h.Recorder.Take() {
+		switch e := e.(type) {
+		case services.ContainerWritten:
+			lines = append(lines, map[domain.ContainerChange]string{
+				domain.ChangeContent: "content", domain.ChangeMeta: "meta", domain.ChangeLocation: "moved",
+			}[e.Change])
+			if e.Created {
+				lines[len(lines)-1] = "created"
+			}
+		case services.ContainerRemoved:
+			lines = append(lines, "deleted "+string(e.Kind))
+		}
+	}
+	return lines
 }
 
 // newChat is a new chat with no exchanges, made through chats.

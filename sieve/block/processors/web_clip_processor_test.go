@@ -27,7 +27,7 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(newTestRegistry()))
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(newTestRegistry()), nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	prompts, err := ai.NewPromptService(fs)
+	prompts, err := ai.NewPromptService(fs, nil)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}

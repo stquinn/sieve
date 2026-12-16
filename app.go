@@ -16,9 +16,7 @@ import (
 	"time"
 
 	"sieve/logger"
-	"sieve/requesthandlers"
 	"sieve/sieve"
-	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/bound"
 	"sieve/sieve/domain"
@@ -31,8 +29,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-// The events the App tells the page. Each is registered with its data type, so
-// the generated bindings export its name to the page (events/index.js).
+// The events the App itself tells the page, apart from those the services
+// publish (Publish).
 const (
 	// appClosingEvent is the main window's close request. It carries no data.
 	// The page answers it with ClosingAck, then owns the shutdown and ends it
@@ -45,164 +43,40 @@ const (
 	// menuCommandEvent is a click of a menu item the page acts on, carrying the
 	// MenuCommand it asks for.
 	menuCommandEvent = "menu:command"
-	// blockChangedEvent is a block a job changed in the active container,
-	// carrying the editor.BlockChanged.
-	blockChangedEvent = "editor:block-changed"
-	// marksEvent is the inspection marks of the active container, carrying the
-	// editor.Marks.
-	marksEvent = "editor:marks"
-	// inkEvent is a change to the ink of a note a view holds open, carrying the
-	// notebook.InkEvent.
-	inkEvent = "notebook:ink"
-	// commandResultEvent is a step of a slash command after the one its call
-	// returned, carrying the editor.CommandResult.
-	commandResultEvent = "editor:command-result"
-	// containerUpdatedEvent is what a stored container is now, carrying the
-	// editor.ContainerUpdated.
-	containerUpdatedEvent = "container:updated"
-	// containerDeletedEvent is a container gone, carrying the
-	// editor.ContainerDeleted.
-	containerDeletedEvent = "container:deleted"
-	// sessionUpdatedEvent is a write of the session, carrying the
-	// SessionUpdated.
-	sessionUpdatedEvent = "session:updated"
-	// jobsChangedEvent is the whole job snapshot after a transition, carrying
-	// the services.JobsSnapshot.
-	jobsChangedEvent = "jobs:changed"
-	// invalidateEvent is a subject the views show gone stale, carrying the
-	// Invalidation.
-	invalidateEvent = "workspace:invalidate"
 	// drawPageEvent is a page of a note asked of the page to draw, carrying the
 	// notebook.PageDrawRequest.
 	drawPageEvent = "notebook:draw-page"
 )
 
+// Every event the page hears is registered with its data type, so the generated
+// bindings export its name and its type to the page (events/index.js). An event
+// a service publishes is registered under the name it gives itself.
 func init() {
 	application.RegisterEvent[application.Void](appClosingEvent)
 	application.RegisterEvent[FileDrop](filesDroppedEvent)
 	application.RegisterEvent[MenuCommand](menuCommandEvent)
-	application.RegisterEvent[editor.BlockChanged](blockChangedEvent)
-	application.RegisterEvent[editor.Marks](marksEvent)
-	application.RegisterEvent[notebook.InkEvent](inkEvent)
-	application.RegisterEvent[editor.CommandResult](commandResultEvent)
-	application.RegisterEvent[editor.ContainerUpdated](containerUpdatedEvent)
-	application.RegisterEvent[editor.ContainerDeleted](containerDeletedEvent)
-	application.RegisterEvent[SessionUpdated](sessionUpdatedEvent)
-	application.RegisterEvent[services.JobsSnapshot](jobsChangedEvent)
-	application.RegisterEvent[Invalidation](invalidateEvent)
 	application.RegisterEvent[notebook.PageDrawRequest](drawPageEvent)
+	application.RegisterEvent[editor.ContainerUpdated](string(editor.EventContainerUpdated))
+	application.RegisterEvent[editor.ContainerDeleted](string(editor.EventContainerDeleted))
+	application.RegisterEvent[domain.Invalidation](string(domain.EventInvalidate))
+	application.RegisterEvent[services.JobsSnapshot](string(services.EventJobsChanged))
+	application.RegisterEvent[editor.BlockChanged](string(editor.EventBlockChanged))
+	application.RegisterEvent[editor.Marks](string(editor.EventMarks))
+	application.RegisterEvent[editor.Edited](string(editor.EventEdited))
+	application.RegisterEvent[editor.CommandResult](string(editor.EventCommandResult))
+	application.RegisterEvent[editor.SessionUpdated](string(editor.EventSessionUpdated))
+	application.RegisterEvent[notebook.InkEvent](string(notebook.EventInk))
 }
 
-// The events the App tells the page for the services that raise them.
 var (
-	_ editor.ContainerEvents     = (*App)(nil)
-	_ notebook.Invalidator       = (*App)(nil)
-	_ notebook.PageDrawEvents    = (*App)(nil)
-	_ services.StateEvents       = (*App)(nil)
-	_ services.JobEvents         = (*App)(nil)
-	_ ai.PromptEvents            = (*App)(nil)
-	_ sieve.DiskListener         = (*App)(nil)
-	_ requesthandlers.ViewEvents = (*App)(nil)
+	_ domain.EventPublisher   = (*App)(nil)
+	_ notebook.PageDrawEvents = (*App)(nil)
 )
 
-// Topic is a subject an Invalidation names stale: what the views show that no
-// container's update says. A view showing it refetches when told.
-type Topic string
-
-const (
-	// TopicPrompts is the prompt library changed, or the prompts panel shown or
-	// hidden.
-	TopicPrompts Topic = "prompts"
-	// TopicSettings is the settings written.
-	TopicSettings Topic = "settings"
-	// TopicLibrary is the open library changed.
-	TopicLibrary Topic = "library"
-	// TopicFolders is a folder of the Library made, renamed or deleted.
-	TopicFolders Topic = "folders"
-	// TopicAssets is a file a container keeps beside it added, changed or
-	// deleted.
-	TopicAssets Topic = "assets"
-	// TopicInk is the ink link, its session's numbers, what a tablet offers, a
-	// sync's progress or the Live view changed.
-	TopicInk Topic = "ink"
-)
-
-// Invalidation is Topic gone stale. It carries none of what the views show:
-// they refetch it.
-type Invalidation struct {
-	Topic Topic `json:"topic"`
-}
-
-// SessionUpdated is a write of the session: the parts of it the write changed
-// (domain.Session.Changes), empty, never nil, for a write that changed none, and
-// the session written, as the page paints it, whole. Session is nil while no
-// library is open to read it in. A view that refetches what it shows does so
-// when Parts names a part it shows.
-type SessionUpdated struct {
-	Parts   []domain.SessionPart `json:"parts"`
-	Session *editor.PageSession  `json:"session"`
-}
-
-// ContainerUpdated tells the page u (containerUpdatedEvent).
-func (a *App) ContainerUpdated(u editor.ContainerUpdated) { a.emit(containerUpdatedEvent, u) }
-
-// ContainerDeleted tells the page container uuid, of kind, gone
-// (containerDeletedEvent).
-func (a *App) ContainerDeleted(uuid string, kind domain.ContainerKind) {
-	a.emit(containerDeletedEvent, editor.ContainerDeleted{UUID: uuid, Kind: kind})
-}
-
-// JobsChanged tells the page s (jobsChangedEvent).
-func (a *App) JobsChanged(s services.JobsSnapshot) { a.emit(jobsChangedEvent, s) }
-
-// SessionChanged tells the page the parts of the session a write changed and
-// the session written, as the open library's workspace shapes it
-// (sessionUpdatedEvent), and the prompts topic when it showed or hid the prompts
-// panel, so the panel refetches what it shows.
-func (a *App) SessionChanged(before, after domain.Session) {
-	parts := before.Changes(after)
-	if parts == nil {
-		parts = []domain.SessionPart{}
-	}
-	updated := SessionUpdated{Parts: parts}
-	if current := a.orch.Current(); current != nil && current.Workspace != nil {
-		page := current.Workspace.PageSessionOf(after)
-		updated.Session = &page
-	}
-	a.emit(sessionUpdatedEvent, updated)
-	if before.ShowPrompts != after.ShowPrompts {
-		a.invalidate(TopicPrompts)
-	}
-}
-
-// SettingsChanged tells the page the settings topic.
-func (a *App) SettingsChanged(_, _ domain.Settings) { a.invalidate(TopicSettings) }
-
-// PromptsChanged tells the page the prompts topic.
-func (a *App) PromptsChanged() { a.invalidate(TopicPrompts) }
-
-// InkChanged tells the page the ink topic.
-func (a *App) InkChanged() { a.invalidate(TopicInk) }
-
-// FoldersChanged tells the page the folders topic.
-func (a *App) FoldersChanged() { a.invalidate(TopicFolders) }
-
-// AssetsChanged tells the page the assets topic.
-func (a *App) AssetsChanged() { a.invalidate(TopicAssets) }
-
-// LibraryChanged tells the page what of changes, read off the disk by the
-// store, is no container's write: a folder changed is the folders topic, a
-// container's assets changed the assets topic, each told once.
-func (a *App) LibraryChanged(changes []store.Change) {
-	topics := map[store.ChangedPart]Topic{store.ChangedFolder: TopicFolders, store.ChangedAsset: TopicAssets}
-	told := map[Topic]bool{}
-	for _, change := range changes {
-		if topic, ok := topics[change.Part]; ok && !told[topic] {
-			told[topic] = true
-			a.invalidate(topic)
-		}
-	}
-}
+// Publish sends e to the page under the name it gives itself. It is the page's
+// end of every open library's events (sieve.Wiring.Page), and of the run's job
+// tracker.
+func (a *App) Publish(e domain.Event) { a.emit(string(e.EventName()), e) }
 
 // PageDrawRequested tells the page r (drawPageEvent). Before the main window
 // exists there is no page to ask, which wraps notebook.ErrNoDrawer.
@@ -215,35 +89,20 @@ func (a *App) PageDrawRequested(r notebook.PageDrawRequest) error {
 }
 
 // Listening tells the page, which has only now begun to listen, what it would
-// have missed and cannot ask for: the job snapshot, and an update of every open
-// container a save is owed. Before a library is open there is neither.
+// have missed and cannot ask for: the job snapshot, and every open container a
+// save is owed. Before a library is open there is neither.
 func (a *App) Listening() {
 	current := a.orch.Current()
 	if current == nil {
 		return
 	}
 	if current.Jobs != nil {
-		a.JobsChanged(current.Jobs.Snapshot())
+		a.Publish(current.Jobs.Snapshot())
 	}
 	if current.Editor != nil {
 		current.Editor.TellEdited()
 	}
 }
-
-// invalidate tells the page topic (invalidateEvent).
-func (a *App) invalidate(topic Topic) { a.emit(invalidateEvent, Invalidation{Topic: topic}) }
-
-// BlockChanged tells the page e (blockChangedEvent).
-func (a *App) BlockChanged(e editor.BlockChanged) { a.emit(blockChangedEvent, e) }
-
-// Marks tells the page m (marksEvent).
-func (a *App) Marks(m editor.Marks) { a.emit(marksEvent, m) }
-
-// Ink tells the page e (inkEvent).
-func (a *App) Ink(e notebook.InkEvent) { a.emit(inkEvent, e) }
-
-// CommandResult tells the page r (commandResultEvent).
-func (a *App) CommandResult(r editor.CommandResult) { a.emit(commandResultEvent, r) }
 
 // pageEvents is where events for the page are told: what the Wails
 // application's event manager is to the App.
@@ -476,7 +335,7 @@ func (a *App) secondInstanceLaunched(application.SecondInstanceData) {
 // told the library changed, the main window takes the geometry its session
 // saved, and File › Open Recent lists the recents as they now are.
 func (a *App) libraryOpened(current *sieve.ServiceProvider) {
-	a.invalidate(TopicLibrary)
+	a.Publish(domain.Invalidation{Topic: domain.TopicLibrary})
 	a.restoreWindow(current.State.LoadSession().Window)
 	if a.hasStarted() {
 		a.refreshRecent()

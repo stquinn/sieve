@@ -221,7 +221,7 @@ func TestPageImages_AKeptImageIsNamedInItsPage(t *testing.T) {
 	rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
 		pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
 	heard := &toldEvents{}
-	rig.notebooks.AddLifecycleListener(heard)
+	rig.notebooks.publishTo(heard)
 	for _, step := range []struct {
 		name  string
 		page  int

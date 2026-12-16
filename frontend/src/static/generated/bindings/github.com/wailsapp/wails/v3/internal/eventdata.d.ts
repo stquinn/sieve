@@ -10,6 +10,9 @@ import type { Events } from "@wailsio/runtime";
 import type * as main$0 from "../../../../../sieve/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import type * as domain$0 from "../../../../../sieve/sieve/domain/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import type * as editor$0 from "../../../../../sieve/sieve/editor/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -27,13 +30,14 @@ declare module "@wailsio/runtime" {
             "container:updated": editor$0.ContainerUpdated;
             "editor:block-changed": editor$0.BlockChanged;
             "editor:command-result": editor$0.CommandResult;
+            "editor:edited": editor$0.Edited;
             "editor:marks": editor$0.Marks;
             "jobs:changed": services$0.JobsSnapshot;
             "menu:command": main$0.MenuCommand;
             "notebook:draw-page": notebook$0.PageDrawRequest;
             "notebook:ink": notebook$0.InkEvent;
-            "session:updated": main$0.SessionUpdated;
-            "workspace:invalidate": main$0.Invalidation;
+            "session:updated": editor$0.SessionUpdated;
+            "workspace:invalidate": domain$0.Invalidation;
         }
     }
 }

@@ -76,11 +76,11 @@ func newTestServerWithStore(t *testing.T, registry *block.Registry) (*Server, *s
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry))
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry), nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	chats, err := services.NewChatService(fs, block.NewChatCodec(registry))
+	chats, err := services.NewChatService(fs, block.NewChatCodec(registry), nil)
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
@@ -392,7 +392,7 @@ func TestFetchPage_WritesHTMLAssetAndReusesOnSecondCall(t *testing.T) {
 			}
 		}},
 		{"a chat", func(t *testing.T, _ *services.DocumentService, st *filestore.FileStore) (string, func() store.MetaStorable) {
-			chats, err := services.NewChatService(st, block.NewChatCodec(reg))
+			chats, err := services.NewChatService(st, block.NewChatCodec(reg), nil)
 			if err != nil {
 				t.Fatalf("NewChatService: %v", err)
 			}
@@ -709,7 +709,7 @@ func TestAddToAnswer_AppendsToTheTokensExchange(t *testing.T) {
 // newOwningDocument stores a new document in st and answers its uuid.
 func newOwningDocument(t *testing.T, st *filestore.FileStore) string {
 	t.Helper()
-	docs, err := services.NewDocumentService(st, block.NewDocumentCodec(newTestRegistry()))
+	docs, err := services.NewDocumentService(st, block.NewDocumentCodec(newTestRegistry()), nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -723,7 +723,7 @@ func newOwningDocument(t *testing.T, st *filestore.FileStore) string {
 // newOwningChat stores a new chat in st and answers its uuid.
 func newOwningChat(t *testing.T, st *filestore.FileStore) string {
 	t.Helper()
-	chats, err := services.NewChatService(st, block.NewChatCodec(newTestRegistry()))
+	chats, err := services.NewChatService(st, block.NewChatCodec(newTestRegistry()), nil)
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}

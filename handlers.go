@@ -80,7 +80,6 @@ func (h *apiHandler) routesFor(sp *sieve.ServiceProvider) *chi.Mux {
 	requesthandlers.Registry{
 		ServiceProvider: sp,
 		Tmpl:            h.tmpl,
-		Views:           h.app,
 		Version:         version,
 		Credits:         thirdPartyLicenses,
 		Themes:          themes,

@@ -4,7 +4,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { StatusBar } from '../src/static/shell/status-bar.js'
 import { SaveStates } from '../src/static/shell/save-states.js'
 import { InvalidationService } from '../src/static/shell/invalidation-service.js'
-import { ContainerChange } from '../src/static/shell/service-context.js'
 
 
 /** The Meta panel as the server renders it: its dot always clean. */
@@ -30,14 +29,13 @@ describe('StatusBar save state', () => {
     const ws = { get activeTab() { return active }, onActiveTabChanged: () => {} }
     // A target of its own: `document` outlives a test, and so would a listener on it.
     const wire = new EventTarget()
-    tell = (uuid, edited, change = ContainerChange.ChangeState) =>
-      wire.dispatchEvent(new CustomEvent('sieve:container-updated', { detail: { uuid, kind: 'note', name: '', change, edited } }))
+    tell = (uuid, edited) => wire.dispatchEvent(new CustomEvent('sieve:editor-edited', { detail: { uuid, edited } }))
     resync = () => wire.dispatchEvent(new CustomEvent(InvalidationService.CONTAINERS_RESYNC))
     new StatusBar(/** @type {any} */ (ws), new SaveStates(wire))
   })
 
-  /** The app tells whether container uuid is edited.
-   *  @type {(uuid: string, edited: boolean, change?: string) => void} */
+  /** The editor tells whether container uuid is edited.
+   *  @type {(uuid: string, edited: boolean) => void} */
   let tell
   /** The page listens again, and is told everything anew. @type {() => void} */
   let resync
@@ -71,13 +69,10 @@ describe('StatusBar save state', () => {
     expect(shown()).toEqual(want)
   })
 
-  it('shows what the last update said, whatever the update was sent for', () => {
-    tell('note-1', true, ContainerChange.ChangeContent)
+  it('shows what the editor said last', () => {
+    tell('note-1', true)
     expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
-    // A rename while edited says edited still; a rename after the save says saved.
-    tell('note-1', true, ContainerChange.ChangeMeta)
-    expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
-    tell('note-1', false, ContainerChange.ChangeMeta)
+    tell('note-1', false)
     expect(shown()).toEqual({ dot: 'saved', bar: 'saved' })
   })
 
@@ -94,7 +89,7 @@ describe('StatusBar save state', () => {
     tell('note-1', true)
     resync()
     expect(shown().bar).toBe('')
-    tell('note-1', true, ContainerChange.ChangeContent)
+    tell('note-1', true)
     expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
   })
 })

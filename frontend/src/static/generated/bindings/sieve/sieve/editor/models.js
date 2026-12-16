@@ -278,7 +278,7 @@ export class CommandResult {
 }
 
 /**
- * ContainerDeleted is a container gone: its uuid and the kind it was.
+ * ContainerDeleted is a stored container gone: its uuid and the kind it was.
  */
 export class ContainerDeleted {
     /**
@@ -316,10 +316,10 @@ export class ContainerDeleted {
 }
 
 /**
- * ContainerUpdated is what a stored container is now, as EditorService tells
- * every view of it: the container whole, what changed about it, and whether a
- * save is owed it. A holder replaces what it has with it, so a .meta key it
- * leaves out is one the container no longer holds.
+ * ContainerUpdated is what a stored container now is, as EditorService tells
+ * the page each write its service made (services.ContainerWritten): the
+ * container whole and what changed about it. A holder replaces what it has
+ * with it, so a .meta key it leaves out is one the container no longer holds.
  */
 export class ContainerUpdated {
     /**
@@ -357,22 +357,13 @@ export class ContainerUpdated {
         }
         if (!("change" in $$source)) {
             /**
-             * Change is what changed about the container, and is how a listener
-             * decides whether the update concerns it; it is never where the container's
-             * state is read from.
+             * Change is what changed about the container, and is how a hearer decides
+             * whether the update concerns it; it is never where the container's state is
+             * read from.
              * @member
              * @type {domain$0.ContainerChange}
              */
             this["change"] = domain$0.ContainerChange.$zero;
-        }
-        if (!("edited" in $$source)) {
-            /**
-             * Edited is whether the session holding the container open has content no
-             * save has written, whatever the update was told for.
-             * @member
-             * @type {boolean}
-             */
-            this["edited"] = false;
         }
         if (/** @type {any} */(false)) {
             /**
@@ -498,6 +489,46 @@ export class Content {
             $$parsedSource["traits"] = $$createField6_0($$parsedSource["traits"]);
         }
         return new Content(/** @type {Partial<Content>} */($$parsedSource));
+    }
+}
+
+/**
+ * Edited is whether the container open under UUID holds content no save has
+ * written. The editor publishes it each time that answer changes, and for every
+ * container owing a save when the page begins to listen (TellEdited).
+ */
+export class Edited {
+    /**
+     * Creates a new Edited instance.
+     * @param {Partial<Edited>} [$$source = {}] - The source object to create the Edited.
+     */
+    constructor($$source = {}) {
+        if (!("uuid" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["uuid"] = "";
+        }
+        if (!("edited" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["edited"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Edited instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Edited}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Edited(/** @type {Partial<Edited>} */($$parsedSource));
     }
 }
 
@@ -898,6 +929,55 @@ export class Pasted {
 }
 
 /**
+ * SessionUpdated is a write of the session: the parts of it the write changed
+ * (domain.Session.Changes), empty, never nil, for a write that changed none, and
+ * the session written, as the page paints it, whole. A view that refetches what
+ * it shows does so when Parts names a part it shows.
+ */
+export class SessionUpdated {
+    /**
+     * Creates a new SessionUpdated instance.
+     * @param {Partial<SessionUpdated>} [$$source = {}] - The source object to create the SessionUpdated.
+     */
+    constructor($$source = {}) {
+        if (!("parts" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.SessionPart[]}
+             */
+            this["parts"] = [];
+        }
+        if (!("session" in $$source)) {
+            /**
+             * @member
+             * @type {PageSession}
+             */
+            this["session"] = (new PageSession());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SessionUpdated instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SessionUpdated}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType22;
+        const $$createField1_0 = $$createType23;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("parts" in $$parsedSource) {
+            $$parsedSource["parts"] = $$createField0_0($$parsedSource["parts"]);
+        }
+        if ("session" in $$parsedSource) {
+            $$parsedSource["session"] = $$createField1_0($$parsedSource["session"]);
+        }
+        return new SessionUpdated(/** @type {Partial<SessionUpdated>} */($$parsedSource));
+    }
+}
+
+/**
  * TextReplaced is what a text replace did: the block it corrected, or the
  * refusal of an anchor that no longer names the text it was read against, which
  * leaves the block as it was.
@@ -973,3 +1053,5 @@ var $$createType19 = /** @type {(...args: any[]) => any} */(function $$initCreat
 });
 const $$createType20 = Change.createFrom;
 const $$createType21 = $Create.Array($$createType20);
+const $$createType22 = $Create.Array($Create.Any);
+const $$createType23 = PageSession.createFrom;

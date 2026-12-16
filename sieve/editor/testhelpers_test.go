@@ -50,7 +50,7 @@ func newTestStore(t *testing.T) *filestore.FileStore {
 func newTestDocumentService(t *testing.T, registry *block.Registry) (*services.DocumentService, *filestore.FileStore) {
 	t.Helper()
 	fs := newTestStore(t)
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry))
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry), storeEvents.of(fs))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -61,11 +61,11 @@ func newTestDocumentService(t *testing.T, registry *block.Registry) (*services.D
 // root builds them, and a fakeNotebooks over st.
 func newTestServices(t *testing.T, registry *block.Registry, st store.Store) (*services.DocumentService, *services.ChatService, *fakeNotebooks) {
 	t.Helper()
-	ds, err := services.NewDocumentService(st, block.NewDocumentCodec(registry))
+	ds, err := services.NewDocumentService(st, block.NewDocumentCodec(registry), storeEvents.of(st))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	chats, err := services.NewChatService(st, block.NewChatCodec(registry))
+	chats, err := services.NewChatService(st, block.NewChatCodec(registry), storeEvents.of(st))
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
@@ -77,7 +77,7 @@ func newTestServices(t *testing.T, registry *block.Registry, st store.Store) (*s
 // a chat service and a fakeNotebooks of its own. debounce is the autosave's; 0 is the default.
 func newTestEditor(t *testing.T, registry *block.Registry, ds *services.DocumentService, st *filestore.FileStore, debounce time.Duration) *editorService {
 	t.Helper()
-	chats, err := services.NewChatService(st, block.NewChatCodec(registry))
+	chats, err := services.NewChatService(st, block.NewChatCodec(registry), storeEvents.of(st))
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
@@ -85,11 +85,12 @@ func newTestEditor(t *testing.T, registry *block.Registry, ds *services.Document
 }
 
 // newTestEditorOver is an editor over the services of one store st, wired as the composition root
-// wires it: documents, chats and notebooks are written through their own services, and which
-// container a uuid names is services.Containers' answer. It keeps no session's tabs. debounce is
-// the autosave's; 0 is the default.
+// wires it: documents, chats and notebooks are written through their own services, which publish
+// on the event bus of st the editor hears, and which container a uuid names is
+// services.Containers' answer. It keeps no session's tabs. debounce is the autosave's; 0 is the
+// default.
 func newTestEditorOver(st store.Store, registry *block.Registry, ds *services.DocumentService, chats *services.ChatService, notebooks notebook.NotebookService, debounce time.Duration) *editorService {
-	return NewEditorService(EditorWiring{Documents: ds, Registry: registry, Debounce: debounce, Chats: chats, Notebooks: notebooks,
+	return NewEditorService(EditorWiring{Documents: ds, Registry: registry, Debounce: debounce, Chats: chats, Notebooks: notebooks, Events: storeEvents.of(st),
 		Containers: services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks})}).(*editorService)
 }
 
@@ -97,26 +98,18 @@ func newTestEditorOver(st store.Store, registry *block.Registry, ds *services.Do
 // wires one, wired further as each of wire leaves it.
 func workspaceOver(es *editorService, wire ...func(*WorkspaceWiring)) *workspaceService {
 	w := WorkspaceWiring{Editor: es, Documents: es.documents, State: es.state, Chats: es.chats, Notebooks: es.notebooks,
-		Containers: es.containers, Nodes: es.nodes}
+		Containers: es.containers, Nodes: es.nodes, Events: es.events}
 	for _, wired := range wire {
 		wired(&w)
 	}
 	return NewWorkspaceService(w).(*workspaceService)
 }
 
-// rewire changes es's wiring as change leaves it, under the lock its collaborators are read under:
-// how a test swaps a collaborator once es is in use.
-func rewire(es *editorService, change func(*editorService)) {
-	es.mu.Lock()
-	defer es.mu.Unlock()
-	change(es)
-}
-
 // fakeNotebooks stands in for the notebook service. It holds the notebooks it is given (add) in
 // memory, each beside a storable of store.TypeNotebook in its store, so that services.Containers
 // finds it, and answers Load, OpenStored, Update, Rename and Delete over them as
 // notebook.NotebookService says: a write that changes a notebook moves its version and is told
-// to its lifecycle listeners as the service tells it; one that changes nothing writes nothing. A write of a notebook armed in
+// on its store's event bus as the service publishes it; one that changes nothing writes nothing. A write of a notebook armed in
 // gates waits at its gate. Any other call panics on the nil interface.
 type fakeNotebooks struct {
 	notebook.NotebookService
@@ -125,10 +118,10 @@ type fakeNotebooks struct {
 	// refuse, while set, is what each Delete is refused with.
 	refuse error
 	// writes is held across each write, its wait at a gate included.
-	writes    sync.Mutex
-	mu        sync.Mutex
-	held      map[string]fakeNotebook
-	listeners []services.ContainerLifecycleListener
+	writes sync.Mutex
+	mu     sync.Mutex
+	held   map[string]fakeNotebook
+	events services.ContainerEvents
 	// released is each uuid whose view let go of the note it held, in order.
 	released []string
 }
@@ -146,7 +139,7 @@ func newFakeNotebooks(t testing.TB, st store.Store) *fakeNotebooks {
 	if err := st.PrepareCategory(domain.DigitalInk); err != nil {
 		t.Fatalf("PrepareCategory: %v", err)
 	}
-	return &fakeNotebooks{st: st, held: map[string]fakeNotebook{}}
+	return &fakeNotebooks{st: st, held: map[string]fakeNotebook{}, events: services.NewContainerEvents(storeEvents.of(st))}
 }
 
 // add holds a new notebook of no pages, at version 1, whose .meta is its uuid, the facts facts
@@ -217,16 +210,10 @@ func (f *fakeNotebooks) Update(uuid string, edit func(*domain.Notebook)) (*domai
 	if err != nil || !changed {
 		return written, err
 	}
-	f.mu.Lock()
-	listeners := slices.Clone(f.listeners)
-	f.mu.Unlock()
-	for _, l := range listeners {
-		if content {
-			l.ContentChanged(written)
-			l.Saved(written)
-		} else {
-			l.MetaChanged(written)
-		}
+	if content {
+		f.events.ContentWritten(written)
+	} else {
+		f.events.MetaChanged(written)
 	}
 	return written, nil
 }
@@ -272,10 +259,26 @@ func (f *fakeNotebooks) releases() []string {
 	return slices.Clone(f.released)
 }
 
-func (f *fakeNotebooks) AddLifecycleListener(l services.ContainerLifecycleListener) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.listeners = append(f.listeners, l)
+// eventBuses is the event bus of each store a test builds services over: what the services over
+// a store publish, the editor over it hears.
+type eventBuses struct {
+	mu    sync.Mutex
+	buses map[store.Store]domain.EventBus
+}
+
+// storeEvents is the event bus of every store of the suite.
+var storeEvents = &eventBuses{buses: map[store.Store]domain.EventBus{}}
+
+// of is st's event bus, made on first asking; it sends nothing to a page.
+func (b *eventBuses) of(st store.Store) domain.EventBus {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	bus, ok := b.buses[st]
+	if !ok {
+		bus = services.NewEventBus(nil)
+		b.buses[st] = bus
+	}
+	return bus
 }
 
 // clonedPages is a deep copy of pages.
@@ -417,7 +420,7 @@ func answeredBy(t *testing.T, reg *block.Registry, st store.Store, ds *services.
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
-	prompts, err := ai.NewPromptService(st)
+	prompts, err := ai.NewPromptService(st, nil)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}
@@ -429,14 +432,18 @@ func answeredBy(t *testing.T, reg *block.Registry, st store.Store, ds *services.
 	return endpoint
 }
 
-// heardBlocks records each BlockChanged an editor tells, and calls on with it when on is set.
+// heardBlocks records each BlockChanged an editor publishes, and calls on with it when on is set.
 type heardBlocks struct {
 	mu    sync.Mutex
 	heard []BlockChanged
 	on    func(BlockChanged)
 }
 
-func (h *heardBlocks) BlockChanged(e BlockChanged) {
+func (h *heardBlocks) Hear(event domain.Event) {
+	e, ok := event.(BlockChanged)
+	if !ok {
+		return
+	}
 	h.mu.Lock()
 	h.heard = append(h.heard, e)
 	on := h.on
@@ -453,10 +460,10 @@ func (h *heardBlocks) all() []BlockChanged {
 	return slices.Clone(h.heard)
 }
 
-// hearJobs has h hear the blocks es tells of, and makes uuid the active container. It returns h.
+// hearJobs has h hear the blocks es publishes, and makes uuid the active container. It returns h.
 func hearJobs(es *editorService, uuid string, h *heardBlocks) *heardBlocks {
 	activate(es, uuid)
-	rewire(es, func(es *editorService) { es.blockEvents = h })
+	es.events.Subscribe(h)
 	return h
 }
 
@@ -832,16 +839,16 @@ type savedFact struct {
 	uuid string
 }
 
-// heardContainers is the ContainerEvents a test registers on the editor to hear what it tells,
-// and a ChatAnsweredListener. Every update and deletion is one line, in order (lines): the change,
-// with " created" on the update that made the container and, when peek is set, a space and what
-// peek read of the editor for the container as the update was told; "deleted {kind}" for a
-// deletion. Besides, a save (domain.ChangeState) is handed to whoever awaits one, through a
-// buffered channel that drops a save past what it holds, because a save is told from the debounce
-// timer's goroutine and must never block on a reader; an edit (domain.ChangeContent) keeps, per
-// container, whether it said a save was owed (edits); and any other change keeps the container's
-// uuid, with its name after it once withNames was asked (namings). Make one with
-// newHeardContainers.
+// heardContainers is what a test subscribes on the editor's event bus to hear what is published of
+// its containers. Every update and deletion is one line, in order (lines): the change, with
+// " created" on the update that made the container and, when peek is set, a space and what peek
+// read of the editor for the container as the update was heard; "deleted {kind}" for a deletion.
+// Besides, a save (domain.ChangeContent) is handed to whoever awaits one, through a buffered channel
+// that drops a save past what it holds, because a save is published from the debounce timer's
+// goroutine and must never block on a reader; any change but content keeps the
+// container's uuid, with its name after it once withNames was asked (namings); each Edited keeps,
+// per container, whether a save was owed (edits); and each ChatAnswered keeps its chat (answers).
+// Make one with newHeardContainers.
 type heardContainers struct {
 	peek  func(uuid string) string
 	facts chan savedFact
@@ -864,7 +871,26 @@ func (h *heardContainers) withNames() *heardContainers {
 	return h
 }
 
-func (h *heardContainers) ContainerUpdated(u ContainerUpdated) {
+func (h *heardContainers) Hear(e domain.Event) {
+	switch e := e.(type) {
+	case ContainerUpdated:
+		h.updated(e)
+	case ContainerDeleted:
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.told = append(h.told, "deleted "+string(e.Kind))
+	case Edited:
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.edited[e.UUID] = append(h.edited[e.UUID], e.Edited)
+	case ChatAnswered:
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.answered = append(h.answered, e.UUID)
+	}
+}
+
+func (h *heardContainers) updated(u ContainerUpdated) {
 	line := string(u.Change)
 	if u.Created {
 		line += " created"
@@ -876,13 +902,11 @@ func (h *heardContainers) ContainerUpdated(u ContainerUpdated) {
 	defer h.mu.Unlock()
 	h.told = append(h.told, line)
 	switch u.Change {
-	case domain.ChangeState:
+	case domain.ChangeContent:
 		select {
 		case h.facts <- savedFact{uuid: u.UUID}:
 		default:
 		}
-	case domain.ChangeContent:
-		h.edited[u.UUID] = append(h.edited[u.UUID], u.Edited)
 	default:
 		named := u.UUID
 		if h.naming {
@@ -892,33 +916,21 @@ func (h *heardContainers) ContainerUpdated(u ContainerUpdated) {
 	}
 }
 
-func (h *heardContainers) ContainerDeleted(_ string, kind domain.ContainerKind) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.told = append(h.told, "deleted "+string(kind))
-}
-
-func (h *heardContainers) ChatAnswered(uuid string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.answered = append(h.answered, uuid)
-}
-
-// lines is every update and deletion told so far, one line each in order.
+// lines is every update and deletion heard so far, one line each in order.
 func (h *heardContainers) lines() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.told)
 }
 
-// edits is whether a save was owed uuid each time it has been heard edited, in order.
+// edits is whether a save was owed uuid each time an Edited was heard for it, in order.
 func (h *heardContainers) edits(uuid string) []bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.edited[uuid])
 }
 
-// answers is what ChatAnswered has heard so far, in order.
+// answers is each chat heard answered so far, in order.
 func (h *heardContainers) answers() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()

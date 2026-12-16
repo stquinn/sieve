@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"sieve/sieve/command"
+	"sieve/sieve/domain"
 )
 
 // CommandResult is one step of a command's lifecycle, under the id the page
@@ -23,14 +24,13 @@ type CommandResult struct {
 	Error string `json:"error,omitempty"`
 }
 
-// CommandEvents hears every step of a command after the one RunCommand
-// returns.
-type CommandEvents interface {
-	CommandResult(r CommandResult)
-}
+// EventCommandResult is the event of a CommandResult.
+const EventCommandResult domain.EventName = "editor:command-result"
+
+func (CommandResult) EventName() domain.EventName { return EventCommandResult }
 
 func (ws *workspaceService) RunCommand(id string, inv command.Invocation) (CommandResult, error) {
-	commands, events := ws.commands, ws.commandEvents
+	commands, events := ws.commands, ws.events
 	if id == "" {
 		return CommandResult{}, errors.New("a command needs an id")
 	}
@@ -54,11 +54,11 @@ func (ws *workspaceService) CancelCommand(id string) {
 
 // commandRun is one dispatched command's steps: the first, which
 // command.Registry.Dispatch takes before it returns, is kept for RunCommand to
-// return, and every later one is told to events.
+// return, and every later one is published to events.
 type commandRun struct {
 	id     string
 	cmd    command.Word
-	events CommandEvents
+	events domain.EventPublisher
 
 	mu      sync.Mutex
 	pending *CommandResult
@@ -75,7 +75,7 @@ func (r *commandRun) step(o command.Outcome) {
 	}
 	r.mu.Unlock()
 	if r.events != nil {
-		r.events.CommandResult(result)
+		r.events.Publish(result)
 	}
 }
 

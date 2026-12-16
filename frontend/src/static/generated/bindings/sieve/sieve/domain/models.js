@@ -311,19 +311,11 @@ export const ContainerChange = {
     $zero: "",
 
     /**
-     * ChangeContent is the container's content having changed. For a container
-     * the page edits, it is an edit changing whether a save is owed it: one comes
-     * to be owed, or the edits are taken back to what is stored. For one the page
-     * only shows, it is its content being written, told before the ChangeState of
-     * that write.
+     * ChangeContent is the container's stored content written: a document
+     * saved, a chat given an exchange, a notebook given a page, a file changed
+     * on disk.
      */
     ChangeContent: "content",
-
-    /**
-     * ChangeState is the container's saved state: its content was written, or a
-     * save it was owed found nothing to write.
-     */
-    ChangeState: "state",
 
     /**
      * ChangeMeta is the container's .meta alone: it was made or renamed, or what
@@ -533,6 +525,38 @@ export const FilingStatus = {
      */
     StatusUnfiled: "unfiled",
 };
+
+/**
+ * Invalidation is Topic gone stale. It carries none of what the views show:
+ * they refetch it.
+ */
+export class Invalidation {
+    /**
+     * Creates a new Invalidation instance.
+     * @param {Partial<Invalidation>} [$$source = {}] - The source object to create the Invalidation.
+     */
+    constructor($$source = {}) {
+        if (!("topic" in $$source)) {
+            /**
+             * @member
+             * @type {Topic}
+             */
+            this["topic"] = Topic.$zero;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Invalidation instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Invalidation}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Invalidation(/** @type {Partial<Invalidation>} */($$parsedSource));
+    }
+}
 
 /**
  * JobInfo describes one background job the UI can see: what the tab spinner and
@@ -1305,6 +1329,52 @@ export class TextMark {
         return new TextMark(/** @type {Partial<TextMark>} */($$parsedSource));
     }
 }
+
+/**
+ * Topic is a subject an Invalidation names stale: what the views show that no
+ * container's update says. A view showing it refetches when told.
+ * @readonly
+ * @enum {string}
+ */
+export const Topic = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * TopicPrompts is the prompt library changed, or the prompts panel shown or
+     * hidden.
+     */
+    TopicPrompts: "prompts",
+
+    /**
+     * TopicSettings is the settings written.
+     */
+    TopicSettings: "settings",
+
+    /**
+     * TopicLibrary is the open library changed.
+     */
+    TopicLibrary: "library",
+
+    /**
+     * TopicFolders is a folder of the Library made, renamed or deleted.
+     */
+    TopicFolders: "folders",
+
+    /**
+     * TopicAssets is a file a container keeps beside it added, changed or
+     * deleted.
+     */
+    TopicAssets: "assets",
+
+    /**
+     * TopicInk is the ink link, its session's numbers, what a tablet offers, a
+     * sync's progress or the Live view changed.
+     */
+    TopicInk: "ink",
+};
 
 /**
  * UserIntent is what a person has declared a document is for, which only their

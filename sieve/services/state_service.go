@@ -11,8 +11,9 @@ import (
 
 // StateService keeps the library's state on this machine: the session (the
 // tabs, the panels, the window) and the settings, through the Store, in the
-// State category (store/{hostname}/config/). Every write of the session or the
-// settings is told to its StateEvents once written.
+// State category (store/{hostname}/config/). Every write of the session is
+// published once written as a SessionWritten, and every write of the settings as
+// the settings topic gone stale (domain.TopicSettings).
 type StateService interface {
 	// Store is the store the state is kept in.
 	Store() store.Store
@@ -79,13 +80,14 @@ type StateService interface {
 	SaveUserDictionary(words []string) error
 }
 
-// StateEvents hears each write StateService makes of the session or the
-// settings, once it is written: what was stored before the write and what is
-// stored now, each the listener's own.
-type StateEvents interface {
-	SessionChanged(before, after domain.Session)
-	SettingsChanged(before, after domain.Settings)
+// SessionWritten is a write of the session, once it is written: what was
+// stored before the write and what is stored now, each the hearer's own. Only Go
+// hears it: what the page is told of the session is the workspace's to say.
+type SessionWritten struct {
+	Before, After domain.Session
 }
+
+func (SessionWritten) EventName() domain.EventName { return "" }
 
 type stateService struct {
 	st        store.Store
@@ -102,8 +104,9 @@ func (ss *stateService) Store() store.Store {
 // NewStateService is the StateService of st. storePath locates store-local
 // theme overrides ({storePath}/themes/<name>.json) and themes is the embedded
 // builtin theme FS; either may be empty or nil, and theme resolution then
-// falls through to an empty var set. events hears every write; nil hears none.
-func NewStateService(st store.Store, storePath string, themes fs.FS, events StateEvents) (StateService, error) {
+// falls through to an empty var set. Every write is published to events; nil
+// publishes none.
+func NewStateService(st store.Store, storePath string, themes fs.FS, events domain.EventPublisher) (StateService, error) {
 	if err := st.PrepareCategory(domain.State); err != nil {
 		return nil, err
 	}
@@ -115,8 +118,12 @@ func NewStateService(st store.Store, storePath string, themes fs.FS, events Stat
 		settings:  &stateFile[domain.Settings]{st: st, key: "settings.json", parse: domain.ParseSettings, seed: true},
 	}
 	if events != nil {
-		ss.session.written = events.SessionChanged
-		ss.settings.written = events.SettingsChanged
+		ss.session.written = func(before, after domain.Session) {
+			events.Publish(SessionWritten{Before: before, After: after})
+		}
+		ss.settings.written = func(domain.Settings, domain.Settings) {
+			events.Publish(domain.Invalidation{Topic: domain.TopicSettings})
+		}
 	}
 	return ss, nil
 }

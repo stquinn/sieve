@@ -41,10 +41,10 @@ type inkRig struct {
 	// jobs is the tracker every service of the rig shows its syncs on.
 	jobs *jobRecorder
 	// ink hears the ink of the notes views hold open; nil hears nothing.
-	ink InkEvents
+	ink func(InkEvent)
 
 	mu sync.Mutex
-	// deleted and updated are what the rig was told besides InkChanged and content writes.
+	// deleted and updated are what the rig was told besides invalidations and content writes.
 	deleted []string
 	updated []string
 }
@@ -62,19 +62,29 @@ func newInkRig(t *testing.T, records []link.Record) *inkRig {
 	return rig
 }
 
+// InkChanged counts the ink service's change as an invalidation (ink.Listener).
 func (rig *inkRig) InkChanged() { rig.invalidations.Add(1) }
 
-func (rig *inkRig) ContainerDeleted(uuid string, _ domain.ContainerKind) {
-	rig.mu.Lock()
-	defer rig.mu.Unlock()
-	rig.deleted = append(rig.deleted, uuid)
+// Publish hears what the service publishes: the ink topic counted as an invalidation, a container
+// gone, a write beyond a content file and the ink of the notes views hold open.
+func (rig *inkRig) Publish(e domain.Event) {
+	switch e := e.(type) {
+	case domain.Invalidation:
+		rig.invalidations.Add(1)
+	case services.ContainerRemoved:
+		rig.mu.Lock()
+		defer rig.mu.Unlock()
+		rig.deleted = append(rig.deleted, e.UUID)
+	case services.ContainerWritten:
+		if e.Change == domain.ChangeMeta || e.Change == domain.ChangeLocation {
+			rig.heardUpdated(e.Container.UUID())
+		}
+	case InkEvent:
+		if rig.ink != nil {
+			rig.ink(e)
+		}
+	}
 }
-
-func (rig *inkRig) ContainerCreated(c domain.Container) { rig.heardUpdated(c.UUID()) }
-func (rig *inkRig) ContentChanged(domain.Container)     {}
-func (rig *inkRig) Saved(domain.Container)              {}
-func (rig *inkRig) MetaChanged(c domain.Container)      { rig.heardUpdated(c.UUID()) }
-func (rig *inkRig) ContainerMoved(c domain.Container)   { rig.heardUpdated(c.UUID()) }
 
 func (rig *inkRig) heardUpdated(uuid string) {
 	rig.mu.Lock()
@@ -87,8 +97,7 @@ func (rig *inkRig) heardUpdated(uuid string) {
 func (rig *inkRig) newService() *notebookService {
 	rig.svcStore = reopenStore(rig.t, rig.st)
 	svc := notebooksWired(rig.t, rig.svcStore, syncWiring{tablets: ink.NewInkService(rig.radio, rig), state: rig.state,
-		staging: rig.staging, jobs: rig.jobs.tracker, inv: rig, events: rig.ink})
-	svc.AddLifecycleListener(rig)
+		staging: rig.staging, jobs: rig.jobs.tracker, events: rig})
 	rig.t.Cleanup(svc.Stop)
 	return svc
 }
@@ -1901,7 +1910,7 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 	named := newNotebook(t, svc, "Untitled 05/11", &kitchen)
 	titled := newNotebook(t, svc, "Garden", nil)
 	untitled := newNotebook(t, svc, "", nil)
-	documents, err := services.NewDocumentService(rig.st, block.NewDocumentCodec(newTestRegistry()))
+	documents, err := services.NewDocumentService(rig.st, block.NewDocumentCodec(newTestRegistry()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

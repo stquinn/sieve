@@ -574,8 +574,8 @@ describe('AbstractEditor surface events + domain API (P2.B / P4.F)', () => {
   })
 
   it('holds an edit from a doc-changed until its surface has handed it over and the host is heard on it, and says so once each way', () => {
-    // Whether the container is SAVED is not this lens's to say: the workspace's
-    // container-updated carries that. The lens says only that it holds an edit
+    // Whether the container is SAVED is not this lens's to say: the editor's
+    // editor-edited carries that. The lens says only that it holds an edit
     // the container has not been handed, which is what the chrome shows before
     // the wire has heard of it.
     vi.useFakeTimers()
@@ -584,8 +584,8 @@ describe('AbstractEditor surface events + domain API (P2.B / P4.F)', () => {
       ed.presentSurface('markdown', document.createElement('div'), 'x')
       const held = []
       ed.onEvent((ev) => { if (ev.type === 'held-edits') held.push(ev.held) })
-      const heard = (uuid) => document.dispatchEvent(new CustomEvent('sieve:container-updated', {
-        detail: { uuid, kind: 'note', name: '', change: 'content', edited: true },
+      const heard = (uuid) => document.dispatchEvent(new CustomEvent('sieve:editor-edited', {
+        detail: { uuid, edited: true },
       }))
       expect(ed.holdsEdits).toBe(false)
 
@@ -2274,16 +2274,16 @@ describe('SieveWorkspace and the session (shell/workspace.js bootEditorLifecycle
     const { services } = await shown()
     const read = services.workspace.Session
     read.mockClear()
-    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'meta', edited: false })
-    fire('sieve:container-updated', { uuid: 'doc-b', kind: 'note', name: 'Plans', change: 'location', edited: false })
-    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Renamed', change: 'content', edited: true })
+    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'meta' })
+    fire('sieve:container-updated', { uuid: 'doc-b', kind: 'note', name: 'Plans', change: 'location' })
+    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Renamed', change: 'content' })
     await settle()
     expect(read).toHaveBeenCalledTimes(3)
     read.mockClear()
-    fire('sieve:container-updated', { uuid: 'doc-elsewhere', kind: 'note', name: 'x', change: 'meta', edited: false })
+    fire('sieve:container-updated', { uuid: 'doc-elsewhere', kind: 'note', name: 'x', change: 'meta' })
     fire('sieve:container-updated', {})
-    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'content', edited: true })
-    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'state', edited: false })
+    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'content' })
+    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'state' })
     fire('sieve:invalidate-notes')
     fire('sieve:session-updated', { parts: ['tabs'] })
     await settle()
@@ -2300,17 +2300,16 @@ describe('SieveWorkspace and the session (shell/workspace.js bootEditorLifecycle
 
   const marked = () => [...document.querySelectorAll('#tabs-area [data-tab-id]')]
     .filter((el) => !(/** @type {HTMLElement} */ (el.querySelector('[data-tab-edited]'))).hidden).map((el) => /** @type {HTMLElement} */ (el).dataset.tabId)
-  const tell = (/** @type {string} */ uuid, /** @type {boolean} */ edited, /** @type {string} */ change) =>
-    fire('sieve:container-updated', { uuid, kind: 'note', name: 'Plans', change, edited })
+  const tell = (/** @type {string} */ uuid, /** @type {boolean} */ edited) => fire('sieve:editor-edited', { uuid, edited })
 
   it('marks a tab from what the wire last said of its container, and again each time the strip is painted', async () => {
     const { w } = await shown()
     expect(marked()).toEqual([])
-    tell('doc-b', true, 'content')
+    tell('doc-b', true)
     expect(marked()).toEqual(['doc-b'])
     fire('sieve:session-updated', { parts: ['tabs'], session: pageSession(['doc-b', 'doc-a'], 'doc-a', { name: 'Plans' }) })
     expect([painted(), marked()]).toEqual([['doc-b', 'doc-a'], ['doc-b']])
-    tell('doc-b', false, 'state')
+    tell('doc-b', false)
     expect(marked()).toEqual([])
     expect(w.activeTab?.uuid).toBe('doc-a')
   })
@@ -2322,9 +2321,9 @@ describe('SieveWorkspace and the session (shell/workspace.js bootEditorLifecycle
     expect(marked()).toEqual(['doc-a'])
     // Handed over and heard of: the mark is now the wire's to say.
     editor.onSurfaceEvent({ type: 'edits-handed' })
-    tell('doc-a', true, 'content')
+    tell('doc-a', true)
     expect(marked()).toEqual(['doc-a'])
-    tell('doc-a', false, 'state')
+    tell('doc-a', false)
     expect(marked()).toEqual([])
   })
 })
@@ -2396,7 +2395,7 @@ describe('SieveWorkspace — a whole container changed from outside the page', (
     return { services, w, tab }
   }
   const tell = (uuid, change) => document.dispatchEvent(new CustomEvent('sieve:container-updated', {
-    detail: { uuid, kind: 'digital-note', name: 'x', change, edited: false },
+    detail: { uuid, kind: 'digital-note', name: 'x', change },
   }))
 
   it.each([

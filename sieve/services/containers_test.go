@@ -33,16 +33,19 @@ func newContainersRig(t *testing.T) containersRig {
 // containersRigOver is the rig over st, the real formats behind each service.
 func containersRigOver(t *testing.T, st *filestore.FileStore) containersRig {
 	t.Helper()
-	documents, err := services.NewDocumentService(st, block.NewDocumentCodec(newTestRegistry()))
+	heard := &heardEvents{}
+	documents, err := services.NewDocumentService(st, block.NewDocumentCodec(newTestRegistry()), heard)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	r := containersRig{st: st, documents: documents, chats: chatsOver(t, st), notebooks: &fakeNotebooks{}, heard: &heardEvents{}}
+	chats, err := services.NewChatService(st, block.NewChatCodec(newTestRegistry()), heard)
+	if err != nil {
+		t.Fatalf("NewChatService: %v", err)
+	}
+	r := containersRig{st: st, documents: documents, chats: chats, notebooks: &fakeNotebooks{}, heard: heard}
 	r.containers = services.NewContainers(st, map[string]services.ContainerService{
 		store.TypeDocument: r.documents, store.TypeChat: r.chats, store.TypeNotebook: r.notebooks,
 	})
-	r.documents.AddLifecycleListener(r.heard)
-	r.chats.AddLifecycleListener(r.heard)
 	return r
 }
 

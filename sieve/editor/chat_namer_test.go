@@ -116,7 +116,7 @@ func (rig *chatNamerRig) newNamer() *ChatNamer {
 	}); err != nil {
 		rig.t.Fatal(err)
 	}
-	n := NewChatNamer(rig.chats, rig.editor.registry, rig.describer, rig.engine, rig.tracker, state)
+	n := NewChatNamer(rig.chats, rig.editor.registry, rig.describer, rig.engine, rig.tracker, state, nil)
 	n.now, n.afterFunc = rig.clock.Now, rig.clock.AfterFunc
 	rig.workspace = workspaceOver(rig.editor, func(w *WorkspaceWiring) {
 		w.Namers = map[domain.ContainerKind]domain.ContainerNamer{domain.ChatKind: n}
@@ -145,7 +145,7 @@ func (rig *chatNamerRig) grow(exchanges ...domain.SieveBlock) {
 func (rig *chatNamerRig) answered(exchanges ...domain.SieveBlock) {
 	rig.t.Helper()
 	rig.grow(exchanges...)
-	rig.namer.ChatAnswered(rig.uuid)
+	rig.namer.Answered(ChatAnswered{UUID: rig.uuid})
 }
 
 // changedAt makes the chat's .meta say it was last changed at at, writing the
@@ -237,7 +237,7 @@ func TestChatNamer_DescribesAChatOnceItsFirstExchangeIsAnswered(t *testing.T) {
 			t.Errorf("described at %q: %v", at, err)
 		}
 
-		rig.namer.ChatAnswered(rig.uuid)
+		rig.namer.Answered(ChatAnswered{UUID: rig.uuid})
 		rig.settled(time.Hour)
 		if calls := rig.describer.calls(); len(calls) != 1 {
 			t.Errorf("a chat that has not grown was described %d times", len(calls))
@@ -270,7 +270,7 @@ func TestChatNamer_AChatThatGrowsIsDescribedAgainOnceItSettles(t *testing.T) {
 		}
 		rig.named("Parser errors, ranked", "Ranked.", 2)
 
-		rig.namer.ChatAnswered(rig.uuid)
+		rig.namer.Answered(ChatAnswered{UUID: rig.uuid})
 		rig.settled(time.Hour)
 		if calls := rig.describer.calls(); len(calls) != 2 {
 			t.Errorf("a chat that settled without growing was described %d times, want 2", len(calls))
@@ -300,7 +300,7 @@ func TestChatNamer_AnAskOrARunningJobKeepsAChatFromSettling(t *testing.T) {
 			t.Fatalf("described %d times while a job of the chat was queued", len(calls))
 		}
 		rig.tracker.Finish(job.JobID)
-		rig.namer.ChatAnswered(rig.uuid)
+		rig.namer.Answered(ChatAnswered{UUID: rig.uuid})
 		rig.settled(0)
 		if calls := rig.describer.calls(); len(calls) != 2 {
 			t.Errorf("described %d times once the job ended, want 2", len(calls))
@@ -353,7 +353,7 @@ func TestChatNamer_AStoppedNamerNamesNothing(t *testing.T) {
 		rig.settled(0)
 		rig.namer.Stop()
 		rig.grow(answeredExchange("Two?", "Two."))
-		rig.namer.ChatAnswered(rig.uuid)
+		rig.namer.Answered(ChatAnswered{UUID: rig.uuid})
 		rig.settled(time.Hour)
 		if calls := rig.describer.calls(); len(calls) != 1 {
 			t.Errorf("described %d times, want only the once before Stop", len(calls))
@@ -474,7 +474,7 @@ func TestChatNamer_AFailedDescriptionWaitsForTheChatToGrow(t *testing.T) {
 		rig.describer.set(func(d *fakeChatDescriber) { d.err = errors.New("the model said nothing") })
 		rig.answered(answeredExchange("One?", "One."))
 		rig.settled(0)
-		rig.namer.ChatAnswered(rig.uuid)
+		rig.namer.Answered(ChatAnswered{UUID: rig.uuid})
 		rig.settled(time.Hour)
 		if calls := rig.describer.calls(); len(calls) != 1 {
 			t.Fatalf("a failed description was asked for %d times", len(calls))

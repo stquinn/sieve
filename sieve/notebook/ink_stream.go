@@ -70,10 +70,10 @@ type InkLiveRecord struct {
 	TiltY   int8   `json:"tiltY"`
 }
 
-// InkEvents hears each InkEvent, for every notebook and the Live view.
-type InkEvents interface {
-	Ink(e InkEvent)
-}
+// EventInk is the event of an InkEvent.
+const EventInk domain.EventName = "notebook:ink"
+
+func (InkEvent) EventName() domain.EventName { return EventInk }
 
 // InkPageAnswer is a page of a notebook as a view shows it, standing at Seq.
 // Exactly one of Page and Drawing is set.
@@ -98,7 +98,7 @@ type InkPageAnswer struct {
 	Refused domain.Refusal `json:"refused,omitempty"`
 }
 
-// inkStream carries one NotebookService's ink to its InkEvents, and answers
+// inkStream publishes one NotebookService's ink as InkEvent, and answers
 // the pages of the notes it holds open for the views asking. A view is named by
 // its uuid, a notebook's or the Live view's, and holds the notes it asked pages
 // of until it is released; a page asked of the Live view is answered from the
@@ -108,7 +108,7 @@ type InkPageAnswer struct {
 // the service's goroutine for it.
 type inkStream struct {
 	svc    NotebookService
-	events InkEvents
+	events domain.EventPublisher
 	// notes are held by view.
 	notes    *OpenNotes
 	drawings *PageDrawings
@@ -131,15 +131,15 @@ type inkStream struct {
 
 var _ Listener = (*inkStream)(nil)
 
-// newInkStream is the stream of svc, telling events; nil events hears nothing.
-func newInkStream(svc NotebookService, events InkEvents, notes *OpenNotes, drawings *PageDrawings, view string) *inkStream {
+// newInkStream is the stream of svc, publishing to events; nil publishes nothing.
+func newInkStream(svc NotebookService, events domain.EventPublisher, notes *OpenNotes, drawings *PageDrawings, view string) *inkStream {
 	return &inkStream{svc: svc, events: events, notes: notes, drawings: drawings, view: view}
 }
 
-// tell hands e to the events.
+// tell publishes e.
 func (s *inkStream) tell(e InkEvent) {
 	if s.events != nil {
-		s.events.Ink(e)
+		s.events.Publish(e)
 	}
 }
 

@@ -26,6 +26,7 @@ import (
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
+	"sieve/sieve/eventtest"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
@@ -62,14 +63,14 @@ func registrationReady(t *testing.T) *ServiceProvider {
 	}
 	registry := block.NewRegistry()
 	registry.Register(processors.NewProseProcessor(registry))
-	documents, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry))
+	documents, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry), nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
 	s := &ServiceProvider{Store: fs, Registry: registry, Documents: documents}
 	s.Editor = editor.NewEditorService(editor.EditorWiring{Documents: documents, Registry: registry})
 	t.Cleanup(s.Editor.Stop)
-	s.Inspection = editor.NewInspectionEngine(s.Editor)
+	s.Inspection = editor.NewInspectionEngine(s.Editor, nil)
 	return s
 }
 
@@ -335,11 +336,11 @@ func (l *recordedLifecycle) Start() error {
 
 func (l *recordedLifecycle) Stop() { *l.told = append(*l.told, "stop "+l.name) }
 
-// What changes on the open library's disk reaches the Disk listener, read by the library's store,
-// from Start until Close.
+// A folder changed on the open library's disk, read by the library's store from Start until Close,
+// is published to the page as the folders gone stale.
 func TestServiceProvider_TellsWhatChangesOnTheLibrarysDisk(t *testing.T) {
-	heard := make(chan []store.Change, 8)
-	s := newProvider(t, newLibrary(t, nil), &Wiring{Jobs: services.NewJobTracker(nil), Disk: diskListener(heard)})
+	heard := make(pageEvents, 64)
+	s := newProvider(t, newLibrary(t, nil), &Wiring{Jobs: services.NewJobTracker(nil), Page: heard})
 	if err := s.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -353,11 +354,9 @@ func TestServiceProvider_TellsWhatChangesOnTheLibrarysDisk(t *testing.T) {
 	deadline := time.After(5 * time.Second)
 	for {
 		select {
-		case changes := <-heard:
-			for _, change := range changes {
-				if change.Part == store.ChangedFolder {
-					return
-				}
+		case e := <-heard:
+			if e == (domain.Invalidation{Topic: domain.TopicFolders}) {
+				return
 			}
 		case <-deadline:
 			t.Fatal("the folder made on disk was never told")
@@ -365,10 +364,31 @@ func TestServiceProvider_TellsWhatChangesOnTheLibrarysDisk(t *testing.T) {
 	}
 }
 
-// diskListener is a DiskListener that sends what it hears on its channel.
-type diskListener chan []store.Change
+// What changes on the library's disk is published as the topics it makes stale, each once however
+// often the disk changed it; a container's write is its own service's to publish, and is none.
+func TestServiceProvider_LibraryChangedPublishesEachTopicOnce(t *testing.T) {
+	heard := &eventtest.Recorder{}
+	s := &ServiceProvider{Events: services.NewEventBus(heard)}
+	s.LibraryChanged([]store.Change{
+		{Part: store.ChangedFolder}, {UUID: "c1", Part: store.ChangedAsset},
+		{Part: store.ChangedFolder}, {UUID: "c1", Part: store.ChangedContent},
+	})
+	want := []domain.Event{domain.Invalidation{Topic: domain.TopicFolders}, domain.Invalidation{Topic: domain.TopicAssets}}
+	if got := heard.All(); !reflect.DeepEqual(got, want) {
+		t.Errorf("published %v, want %v", got, want)
+	}
+}
 
-func (d diskListener) LibraryChanged(changes []store.Change) { d <- changes }
+// pageEvents is a page that sends what is published to it on its channel, dropping what the
+// channel has no room for.
+type pageEvents chan domain.Event
+
+func (p pageEvents) Publish(e domain.Event) {
+	select {
+	case p <- e:
+	default:
+	}
+}
 
 // The Router the composition root builds finds documents and a synced notebook ranked together,
 // newest first, offers the notebook to a durable-only search and never a buffer, and opens the

@@ -31,7 +31,7 @@ func newSearchedDocumentService(t *testing.T, given givenTexts) (*DocumentServic
 		t.Fatalf("NewFileStore: %v", err)
 	}
 	format := &countingFormat{DocumentFormat: given}
-	ds, err := NewDocumentService(fs, format)
+	ds, err := NewDocumentService(fs, format, nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}

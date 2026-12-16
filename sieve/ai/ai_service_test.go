@@ -257,7 +257,7 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 			cap := &captureRunner{ret: "{}"}
 			svc := newSmartTestService(t, cap)
 			svc.nodes = pathResolver{page.String(): "blocks/" + doc + "/page-1.png"}
-			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{})
+			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{}, nil)
 			if err != nil {
 				t.Fatalf("NewDocumentService: %v", err)
 			}
@@ -310,7 +310,7 @@ func newFilingTestService(t *testing.T, cap *captureRunner) (*AIService, *servic
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, unparsedFormat{})
+	ds, err := services.NewDocumentService(fs, unparsedFormat{}, nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -445,7 +445,7 @@ func TestAIService_RunWebClip_PromptAssemblyAndDocScopedProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, unparsedFormat{})
+	ds, err := services.NewDocumentService(fs, unparsedFormat{}, nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -530,7 +530,7 @@ func TestAIService_DescribeNote_ShowsThePagesAndReadsTheAnswer(t *testing.T) {
 			cap := &captureRunner{ret: tc.reply}
 			svc := newSmartTestService(t, cap)
 			svc.nodes = resolver
-			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{})
+			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -596,7 +596,7 @@ func TestAIService_DescribeChat_ShowsTheThreadAndReadsTheAnswer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cap := &captureRunner{ret: tc.reply}
 			svc := newSmartTestService(t, cap)
-			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{})
+			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

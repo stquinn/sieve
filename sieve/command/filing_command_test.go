@@ -45,7 +45,7 @@ func filingDocs(t *testing.T) *services.DocumentService {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	docs, err := services.NewDocumentService(fs, unparsedFormat{})
+	docs, err := services.NewDocumentService(fs, unparsedFormat{}, nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}

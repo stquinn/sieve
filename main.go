@@ -82,22 +82,14 @@ func main() {
 
 	app := NewApp(libSvc)
 	// What every library's provider is built with from outside it: the run's job
-	// tracker, the App as the page's events, and the drawer that asks the page.
-	// MCPOrigin is set once the loopback listener has bound, before any library
-	// opens.
+	// tracker, the App as the page's end of the events, and the drawer that asks
+	// the page. MCPOrigin is set once the loopback listener has bound, before any
+	// library opens.
 	wiring := &sieve.Wiring{
-		Jobs:       services.NewJobTracker(app),
-		Containers: app,
-		State:      app,
-		Prompts:    app,
-		Ink:        app,
-		Blocks:     app,
-		Marks:      app,
-		InkStrokes: app,
-		Commands:   app,
-		Drawer:     notebook.NewPageDrawRequests(app),
-		Disk:       app,
-		Themes:     themes,
+		Jobs:   services.NewJobTracker(app),
+		Page:   app,
+		Drawer: notebook.NewPageDrawRequests(app),
+		Themes: themes,
 	}
 	app.orch = sieve.NewLifecycleOrchestrator(libSvc, wiring, app.libraryOpened, app, cliArg, os.Getenv("SIEVE_STORE"))
 	api, err := newAPIHandler(app)

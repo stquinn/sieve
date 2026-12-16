@@ -57,7 +57,11 @@ type recordingNotifier struct {
 	arrivals int
 }
 
-func (n *recordingNotifier) Marks(m Marks) {
+func (n *recordingNotifier) Hear(e domain.Event) {
+	m, ok := e.(Marks)
+	if !ok {
+		return
+	}
 	uuid, feature, complete, blocks := m.UUID, m.Feature, m.Complete, m.Blocks
 	marked := false
 	for _, b := range blocks {
@@ -197,14 +201,13 @@ func openInspectedDocs(t *testing.T, reg *block.Registry, spell *services.SpellS
 		uuids = append(uuids, doc.UUID())
 	}
 	activate(es, uuids[0])
-	engine := NewInspectionEngine(es)
+	engine := NewInspectionEngine(es, es.events)
 	inspector := NewSpellInspector(spell, engine)
 	engine.Register(inspector, ScopeWorkspace)
 	if err := engine.SetWorkspaceFeature(domain.FeatureSpellCheck, true, nil); err != nil {
 		t.Fatalf("enable spelling: %v", err)
 	}
 	es.SetInspectionEngine(engine)
-	es.SetFocusListener(engine)
 	return engine, inspector, es, uuids
 }
 
@@ -271,7 +274,7 @@ func staged(engine *InspectionEngine) (*fakeClock, *recordingNotifier) {
 	clock := &fakeClock{}
 	engine.after = clock.after
 	notifier := &recordingNotifier{}
-	engine.SetMarksEvents(notifier)
+	engine.events.Subscribe(notifier)
 	return clock, notifier
 }
 
@@ -419,7 +422,7 @@ func TestInspectionEngine_PushIsANoOpWithoutANotifierOrAnOpenDocument(t *testing
 	engine.CheckAndPush(uuid) // no notifier registered; seeds and arms a real timer
 
 	notifier := &recordingNotifier{}
-	engine.SetMarksEvents(notifier)
+	engine.events.Subscribe(notifier)
 	es.Close(uuid) // cancels that timer via SetInspectionEngine's wiring
 	engine.CheckAndPush(uuid)
 	if len(notifier.got) != 0 {
@@ -559,7 +562,7 @@ func TestInspectionEngine_ADisableDuringADrainStillEndsCleared(t *testing.T) {
 	clock := &fakeClock{}
 	engine.after = clock.after
 	notifier := &recordingNotifier{gate: make(chan struct{})}
-	engine.SetMarksEvents(notifier)
+	engine.events.Subscribe(notifier)
 
 	engine.CheckAndPush(uuid)
 	if ran := clock.fire(); ran != 1 {
@@ -611,7 +614,7 @@ func TestInspectionEngine_ConcurrentEnqueueAndDrainDoesNotRace(t *testing.T) {
 	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
 	clock := &fakeClock{}
 	engine.after = clock.after
-	engine.SetMarksEvents(&recordingNotifier{})
+	engine.events.Subscribe(&recordingNotifier{})
 
 	const bursts = 50
 	var wg sync.WaitGroup
@@ -1204,7 +1207,7 @@ func openInspected(t *testing.T, asChat bool, lead, tail string, exchanges ...do
 	}
 	activate(es, uuid)
 	got.uuid = uuid
-	got.engine = NewInspectionEngine(es)
+	got.engine = NewInspectionEngine(es, es.events)
 	got.engine.Register(NewSpellInspector(testSpell, got.engine), ScopeWorkspace)
 	got.engine.Register(NewFindInspector(es), ScopeDocument)
 	if err := got.engine.SetWorkspaceFeature(domain.FeatureSpellCheck, true, nil); err != nil {
@@ -1403,7 +1406,7 @@ func TestInspectionEngine_FindReadsANotebooksTranscripts(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	activate(es, uuid)
-	engine := NewInspectionEngine(es)
+	engine := NewInspectionEngine(es, es.events)
 	engine.Register(NewSpellInspector(testSpell, engine), ScopeWorkspace)
 	engine.Register(NewFindInspector(es), ScopeDocument)
 	es.SetInspectionEngine(engine)

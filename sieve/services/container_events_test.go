@@ -8,11 +8,11 @@ import (
 	"sieve/store"
 )
 
-// Each container's service tells its lifecycle listeners of every write it makes, as the write is:
+// Each container's service publishes every write it makes, as the write is:
 // a content write the editor holds is saved, and its .meta changed too when it changed what the
 // container is called or its facts; a .meta write is its .meta changed; a create is created; a
 // filing and a move are moved; a delete is deleted; a write that changes nothing is told nothing.
-func TestContainerLifecycle_EachServiceTellsEachWrite(t *testing.T) {
+func TestContainerEvents_EachServicePublishesEachWrite(t *testing.T) {
 	type write func(t *testing.T, r containersRig, uuid string)
 	buffer := func(t *testing.T, r containersRig) string { return r.buffer(t, "Draft").UUID() }
 	note := func(t *testing.T, r containersRig) string {
@@ -72,7 +72,7 @@ func TestContainerLifecycle_EachServiceTellsEachWrite(t *testing.T) {
 			if _, err := r.documents.Save(doc); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"saved"}},
+		}, []string{"content"}},
 		{"a document saved unchanged", buffer, func(t *testing.T, r containersRig, uuid string) {
 			if _, err := r.documents.Save(document(t, r, uuid)); err != nil {
 				t.Fatal(err)
@@ -123,8 +123,8 @@ func TestContainerLifecycle_EachServiceTellsEachWrite(t *testing.T) {
 			}
 		}, nil},
 		{"a chat created", nil, func(t *testing.T, r containersRig, _ string) { chat()(t, r) }, []string{"created"}},
-		{"a chat asked first", chat(), asked, []string{"saved", "meta"}},
-		{"a chat asked again", chat(askedChat("What is a chat?")), asked, []string{"saved"}},
+		{"a chat asked first", chat(), asked, []string{"content", "meta"}},
+		{"a chat asked again", chat(askedChat("What is a chat?")), asked, []string{"content"}},
 		{"a chat saved unchanged", chat(askedChat("What is a chat?")), func(t *testing.T, r containersRig, uuid string) {
 			c, err := r.chats.Load(uuid)
 			if err != nil {
@@ -165,8 +165,8 @@ func TestContainerLifecycle_EachServiceTellsEachWrite(t *testing.T) {
 	}
 }
 
-// What the store read off the disk is handed to the service that owns the container, which tells
-// it as it tells its own writes: content as its content changed and then saved, .meta or a move as
+// What the store read off the disk is handed to the service that owns the container, which
+// publishes it as it publishes its own writes: content as its content changed and then saved, .meta or a move as
 // its .meta changed, a container the store did not hold as created, one gone as deleted by the
 // kind it was. A folder's change, an asset's and one naming no container are told nothing.
 func TestContainers_ChangedTellsWhatADiskChangeIs(t *testing.T) {
@@ -190,7 +190,7 @@ func TestContainers_ChangedTellsWhatADiskChangeIs(t *testing.T) {
 		{Part: store.ChangedFolder},
 		{UUID: missingUUID, Part: store.ChangedMeta},
 	})
-	want := []string{"content", "saved", "meta", "created", "deleted chat"}
+	want := []string{"content", "meta", "created", "deleted chat"}
 	if got := r.heard.take(); !slices.Equal(got, want) {
 		t.Errorf("heard %q, want %q", got, want)
 	}

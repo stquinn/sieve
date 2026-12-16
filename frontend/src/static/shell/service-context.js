@@ -3,8 +3,8 @@ import { Events } from '@wailsio/runtime'
 import { Editor, Desktop, Library, Notebooks, Prompts, Workspace } from '../generated/bindings/sieve/sieve/bound/index.js'
 import { DesktopBridge } from './desktop-bridge.js'
 
-export { MenuVerb, Topic } from '../generated/bindings/sieve/models.js'
-export { ContainerChange, SessionPart } from '../generated/bindings/sieve/sieve/domain/models.js'
+export { MenuVerb } from '../generated/bindings/sieve/models.js'
+export { ContainerChange, SessionPart, Topic } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {typeof import('../generated/bindings/sieve/sieve/bound/editor.js')} EditorBindings */
 /** @typedef {typeof import('../generated/bindings/sieve/sieve/bound/desktop.js')} DesktopBindings */

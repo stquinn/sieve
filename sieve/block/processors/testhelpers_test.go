@@ -41,7 +41,7 @@ func newTestDocumentService(t *testing.T, registry *block.Registry) (*services.D
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry))
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry), nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -138,7 +138,7 @@ func newRecordedAI(t *testing.T) (*ai.AIService, *recordingRunner) {
 	}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
-	prompts, err := ai.NewPromptService(fs)
+	prompts, err := ai.NewPromptService(fs, nil)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}

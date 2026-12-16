@@ -16,16 +16,15 @@ type JobsSnapshot struct {
 	Queued []domain.JobInfo `json:"queued"`
 }
 
-// JobEvents hears the whole snapshot of a JobTracker's jobs after every
-// transition of them.
-type JobEvents interface {
-	JobsChanged(s JobsSnapshot)
-}
+// EventJobsChanged is the event of a JobsSnapshot.
+const EventJobsChanged domain.EventName = "jobs:changed"
+
+func (JobsSnapshot) EventName() domain.EventName { return EventJobsChanged }
 
 // JobTracker is a thread-safe registry of in-flight AI jobs.
 type JobTracker struct {
-	// events hears every transition; nil hears nothing.
-	events JobEvents
+	// events is told the snapshot after every transition; nil is told nothing.
+	events domain.EventPublisher
 
 	mu    sync.RWMutex
 	jobs  map[string]domain.JobInfo
@@ -45,9 +44,9 @@ type JobTracker struct {
 // ProgressEvery is the least time between two notifications an Update causes.
 const ProgressEvery = 250 * time.Millisecond
 
-// NewJobTracker is a tracker of no jobs whose events hear every transition; nil
-// hears nothing.
-func NewJobTracker(events JobEvents) *JobTracker {
+// NewJobTracker is a tracker of no jobs that publishes its snapshot to events
+// after every transition; nil publishes nothing.
+func NewJobTracker(events domain.EventPublisher) *JobTracker {
 	return &JobTracker{
 		events: events,
 		jobs:   make(map[string]domain.JobInfo), progressEvery: ProgressEvery, now: time.Now,
@@ -177,7 +176,7 @@ func (t *JobTracker) notifyChanged() {
 
 func (t *JobTracker) notify() {
 	if t.events != nil {
-		t.events.JobsChanged(t.Snapshot())
+		t.events.Publish(t.Snapshot())
 	}
 }
 

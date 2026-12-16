@@ -1,37 +1,29 @@
 package services
 
 import (
-	"sync"
 	"testing"
 	"time"
 
 	"sieve/sieve/domain"
+	"sieve/sieve/eventtest"
 )
 
-// heardJobs records every snapshot a tracker tells its JobEvents.
+// heardJobs records every snapshot a tracker publishes.
 type heardJobs struct {
-	mu    sync.Mutex
-	heard []JobsSnapshot
+	eventtest.Recorder
 }
 
-func (h *heardJobs) JobsChanged(s JobsSnapshot) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.heard = append(h.heard, s)
-}
+// count is how many snapshots were published.
+func (h *heardJobs) count() int { return len(h.snapshots()) }
 
-// count is how many snapshots were told.
-func (h *heardJobs) count() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return len(h.heard)
-}
-
-// last is the snapshot told last.
+// last is the snapshot published last.
 func (h *heardJobs) last() JobsSnapshot {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.heard[len(h.heard)-1]
+	all := h.snapshots()
+	return all[len(all)-1]
+}
+
+func (h *heardJobs) snapshots() []JobsSnapshot {
+	return eventtest.Of[JobsSnapshot]{Recorder: &h.Recorder}.All()
 }
 
 func TestJobTracker_QueuedActiveFinishLifecycle(t *testing.T) {

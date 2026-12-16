@@ -15,6 +15,7 @@ export {
     ExportFormat,
     Feature,
     FilingStatus,
+    Invalidation,
     JobInfo,
     OpenTarget,
     Opened,
@@ -28,6 +29,7 @@ export {
     TextEdit,
     TextGrain,
     TextMark,
+    Topic,
     UserIntent
 } from "./models.js";
 

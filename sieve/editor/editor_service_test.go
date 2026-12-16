@@ -251,12 +251,11 @@ func TestEditorService_CloseFlushesAndRemovesShadow(t *testing.T) {
 	}
 }
 
-// EditorService tells its ContainerEvents each call a container's service tells it, once the
-// session holding the container open has taken the write in: a notebook's session adopts the
-// notebook as stored before its content or its .meta is told. A content write is told as content
-// only when no session holds the container or its session took something from it, so a write an
-// open session already holds, an open document's or chat's included, is told by its save alone.
-func TestEditorService_TellsEachLifecycleCallOnceTheSessionHasTheWrite(t *testing.T) {
+// Each write a container's service publishes is heard by whoever subscribes after the editor once
+// the session holding the container open has taken the write in: a notebook's session adopts the
+// notebook as stored before its content or its .meta is heard. Each write is published once, as
+// its service made it.
+func TestEditorService_EachWriteIsHeardOnceTheSessionHasIt(t *testing.T) {
 	type rig struct {
 		es       *editorService
 		notebook string
@@ -325,14 +324,10 @@ func TestEditorService_TellsEachLifecycleCallOnceTheSessionHasTheWrite(t *testin
 				t.Fatal(err)
 			}
 		}, nil, []string{"meta created"}},
-		{"a closed document written on disk", buffer, diskWrite, nil, []string{"content", "state"}},
-		{"an open document written on disk", opened(buffer), diskWrite, nil, []string{"state"}},
-		{"a closed notebook's pages written", ideas, pageAdded, nil, []string{"content", "state"}},
-		{"an open notebook's pages written", opened(ideas), pageAdded, pagesHeld, []string{"content 3 pages", "state 3 pages"}},
-		{"an open notebook's write told again", opened(ideas), func(t *testing.T, r rig, uuid string) {
-			pageAdded(t, r, uuid)
-			r.es.ContentChanged(loadNotebook(t, r.notes, uuid))
-		}, nil, []string{"content", "state"}},
+		{"a closed document written on disk", buffer, diskWrite, nil, []string{"content"}},
+		{"an open document written on disk", opened(buffer), diskWrite, nil, []string{"content"}},
+		{"a closed notebook's pages written", ideas, pageAdded, nil, []string{"content"}},
+		{"an open notebook's pages written", opened(ideas), pageAdded, pagesHeld, []string{"content 3 pages"}},
 		{"an open notebook's facts written", opened(ideas), func(t *testing.T, r rig, uuid string) {
 			if _, err := r.notes.Update(uuid, func(nb *domain.Notebook) { nb.SetSyncedSeq(2) }); err != nil {
 				t.Fatal(err)
@@ -354,7 +349,7 @@ func TestEditorService_TellsEachLifecycleCallOnceTheSessionHasTheWrite(t *testin
 			if tc.peek != nil {
 				told.peek = tc.peek(r)
 			}
-			rewire(es, func(es *editorService) { es.events = told })
+			es.events.Subscribe(told)
 			tc.write(t, r, made)
 			if got := told.lines(); !slices.Equal(got, tc.want) {
 				t.Errorf("told %q, want %q", got, tc.want)
@@ -435,7 +430,7 @@ func TestEditorService_AnnouncesTheSaveAfterDebounce(t *testing.T) {
 		// from here is what follows the open.
 		_ = es.Open(uuid)
 		saves := newHeardContainers()
-		rewire(es, func(es *editorService) { es.events = saves })
+		es.events.Subscribe(saves)
 
 		es.UpdateMarkdown(uuid, "updated content")
 
@@ -469,7 +464,7 @@ func TestEditorService_ARefusedSaveAnnouncesNothing(t *testing.T) {
 		// from here is what follows the open.
 		_ = es.Open(uuid)
 		saves := newHeardContainers()
-		rewire(es, func(es *editorService) { es.events = saves })
+		es.events.Subscribe(saves)
 
 		es.UpdateMarkdown(uuid, "   ")
 		if err := es.Flush(uuid); err != nil {
@@ -574,7 +569,7 @@ func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
 		// from here is what follows the open.
 		_ = es.Open(uuid)
 		saves := newHeardContainers()
-		rewire(es, func(es *editorService) { es.events = saves })
+		es.events.Subscribe(saves)
 
 		es.UpdateMarkdown(uuid, "updated content")
 
@@ -628,7 +623,7 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 			_ = es.Open(uuid)
 			doc, _ = ds.LoadByUUID(uuid)
 			saves := newHeardContainers()
-			rewire(es, func(es *editorService) { es.events = saves })
+			es.events.Subscribe(saves)
 			if es.OwesSave(uuid) {
 				t.Fatal("a document just opened owes a save")
 			}
@@ -642,14 +637,12 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 			if got := es.OwesSave(uuid); got != tc.wantEdited {
 				t.Errorf("after its edits the document owes a save: %v, want %v", got, tc.wantEdited)
 			}
-			retold := newHeardContainers()
-			rewire(es, func(es *editorService) { es.events = retold })
+			told := saves.edits(uuid)
 			es.TellEdited()
-			rewire(es, func(es *editorService) { es.events = saves })
-			if got := retold.edits(uuid); slices.Equal(got, []bool{true}) != tc.wantEdited || len(got) > 1 {
+			if got := saves.edits(uuid)[len(told):]; slices.Equal(got, []bool{true}) != tc.wantEdited || len(got) > 1 {
 				t.Errorf("TellEdited told the document edited %v, want it told so: %v", got, tc.wantEdited)
 			}
-			if got := saves.edits(uuid); !slices.Equal(got, tc.wantTold) {
+			if got := told; !slices.Equal(got, tc.wantTold) {
 				t.Errorf("when the edits returned, whoever heard the document change was answered %v, want %v", got, tc.wantTold)
 			}
 
@@ -1888,7 +1881,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 				if err != nil {
 					t.Fatalf("NewStateService: %v", err)
 				}
-				prompts, err := ai.NewPromptService(fs)
+				prompts, err := ai.NewPromptService(fs, nil)
 				if err != nil {
 					t.Fatalf("NewPromptService: %v", err)
 				}
@@ -2413,7 +2406,7 @@ func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
 		_, inspector, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, block.DefaultAutosaveDebounce, proseRegion(proseA, "a helllo here"))
 		uuid := uuids[0]
 		saves := newHeardContainers()
-		rewire(es, func(es *editorService) { es.events = saves })
+		es.events.Subscribe(saves)
 
 		if _, err := es.ReplaceText(uuid, editFor(theMarkOn(t, es, inspector, uuid, proseA), "hello")); err != nil {
 			t.Fatalf("ReplaceText: %v", err)
@@ -2438,7 +2431,7 @@ func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
 	chats, notebooks, ds, st := newTestChats(t, reg)
 	nb := notebooks.add(t, func(string) map[string]string { return nil })
 
-	unwritable := NewEditorService(EditorWiring{Documents: ds, Registry: reg, Chats: chats,
+	unwritable := NewEditorService(EditorWiring{Events: storeEvents.of(st), Documents: ds, Registry: reg, Chats: chats,
 		Containers: services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks})}).(*editorService)
 	if err := unwritable.Open(nb); err == nil {
 		t.Fatal("a notebook opened without its service")
@@ -2447,7 +2440,7 @@ func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
 		t.Error("a session was left behind for the notebook")
 	}
 
-	es := NewEditorService(EditorWiring{Documents: ds, Registry: reg}).(*editorService)
+	es := NewEditorService(EditorWiring{Events: storeEvents.of(st), Documents: ds, Registry: reg}).(*editorService)
 	if err := es.Open(nb); !errors.Is(err, domain.ErrNotContainer) {
 		t.Fatalf("Open = %v, want ErrNotContainer", err)
 	}

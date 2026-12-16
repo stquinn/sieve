@@ -12,7 +12,7 @@ import (
 	"sieve/sieve/services"
 )
 
-// jobRecorder is a JobTracker's events: every snapshot it is told is written down as the jobs then stand,
+// jobRecorder is where a JobTracker publishes: every snapshot it is told is written down as the jobs then stand,
 // one line per job: its state, label, container and progress.
 type jobRecorder struct {
 	tracker *services.JobTracker
@@ -27,7 +27,11 @@ func newJobRecorder() *jobRecorder {
 	return r
 }
 
-func (r *jobRecorder) JobsChanged(snapshot services.JobsSnapshot) {
+func (r *jobRecorder) Publish(e domain.Event) {
+	snapshot, ok := e.(services.JobsSnapshot)
+	if !ok {
+		return
+	}
 	var lines []string
 	for _, j := range append(snapshot.Active, snapshot.Queued...) {
 		lines = append(lines, r.line(j))

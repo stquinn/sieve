@@ -20,8 +20,6 @@ import (
 type MetaHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	// Views is told what the handler changed; nil tells nobody.
-	Views ViewEvents
 }
 
 func (h *MetaHandler) RegisterPaths(r chi.Router) {
@@ -263,9 +261,7 @@ func (h *MetaHandler) handleDeleteAsset(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "asset not found", http.StatusNotFound)
 		return
 	}
-	if h.Views != nil {
-		h.Views.AssetsChanged()
-	}
+	h.ServiceProvider.Events.Publish(domain.Invalidation{Topic: domain.TopicAssets})
 	w.WriteHeader(http.StatusNoContent)
 }
 

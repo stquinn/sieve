@@ -1,14 +1,13 @@
 // @ts-check
 // invalidation-service.js — InvalidationService: what the desktop app tells
 // every view, re-published as page-global DOM events on `document`: a topic gone
-// stale as `sieve:invalidate-{topic}`, the job snapshot as `sieve:jobs-changed`,
-// a container gone as `sieve:container-deleted`, what a container now is as
-// `sieve:container-updated` and a write of the session as
-// `sieve:session-updated`, each with what the app told as the event's detail.
+// stale as `sieve:invalidate-{topic}`, and each event of REPUBLISHED as
+// `sieve:{its name, ':' read as '-'}` (`jobs:changed` as `sieve:jobs-changed`)
+// with what the app told as the event's detail.
 // DOM events rather than registered listeners because htmx views subscribe to
 // these through `hx-trigger`, and htmx listens for real DOM events and nothing
 // else; a view that lists one kind of container filters on the detail
-// (`sieve:container-updated[detail.kind=='chat'&&detail.change!='content'] from:document`);
+// (`sieve:container-updated[detail.kind=='chat'] from:document`);
 // a view of the session filters on `detail.parts` the same way.
 // It re-dispatches; it never acts, and nothing here knows what a topic MEANS.
 
@@ -36,6 +35,22 @@ export class InvalidationService {
    */
   static CONTAINERS_RESYNC = 'sieve:containers-resync'
 
+  /**
+   * The app's events every view may hear, each re-published under the DOM name
+   * `domName` gives it.
+   * @type {readonly string[]}
+   */
+  static REPUBLISHED = Object.freeze([
+    AppEvent.JobsChanged, AppEvent.ContainerDeleted, AppEvent.ContainerUpdated, AppEvent.SessionUpdated, AppEvent.EditorEdited,
+  ])
+
+  /**
+   * The DOM event an app event of REPUBLISHED is re-published as.
+   * @param {string} appEvent
+   * @returns {string}
+   */
+  static domName(appEvent) { return 'sieve:' + appEvent.replace(':', '-') }
+
   /** @type {ListeningDesktop} */ #desktop
   /** @type {EventTarget} */ #target
 
@@ -55,10 +70,10 @@ export class InvalidationService {
     this.#desktop = desktop
     this.#target = options.target || document
     events.on(AppEvent.WorkspaceInvalidate, (invalidation) => this.#publishInvalidation(invalidation.topic))
-    events.on(AppEvent.JobsChanged, (snapshot) => this.#publish('sieve:jobs-changed', snapshot))
-    events.on(AppEvent.ContainerDeleted, (deleted) => this.#publish('sieve:container-deleted', deleted))
-    events.on(AppEvent.ContainerUpdated, (update) => this.#publish('sieve:container-updated', update))
-    events.on(AppEvent.SessionUpdated, (updated) => this.#publish('sieve:session-updated', updated))
+    for (const appEvent of InvalidationService.REPUBLISHED) {
+      const name = InvalidationService.domName(appEvent)
+      events.on(appEvent, (detail) => this.#publish(name, detail))
+    }
   }
 
   /**
@@ -71,7 +86,7 @@ export class InvalidationService {
    */
   resync() {
     for (const topic of InvalidationService.#words(Topic)) this.#publishInvalidation(topic)
-    this.#publish('sieve:session-updated', { parts: InvalidationService.#words(SessionPart) })
+    this.#publish(InvalidationService.domName(AppEvent.SessionUpdated), { parts: InvalidationService.#words(SessionPart) })
     this.#target.dispatchEvent(new CustomEvent(InvalidationService.CONTAINERS_RESYNC, { bubbles: true }))
     return this.#desktop.Listening().catch((err) => console.warn('[invalidation] the app was not told the page listens', err))
   }

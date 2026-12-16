@@ -10,12 +10,14 @@ export {
     ContainerDeleted,
     ContainerUpdated,
     Content,
+    Edited,
     Marks,
     PagePanels,
     PageSession,
     PageSettings,
     PageTab,
     Pasted,
+    SessionUpdated,
     TextReplaced
 } from "./models.js";
 

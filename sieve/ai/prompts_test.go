@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"sieve/sieve/domain"
+	"sieve/sieve/eventtest"
 	"sieve/store"
 )
 
@@ -109,7 +110,7 @@ func (m *mockStore) DeleteAsset(cat store.Category, parentKey, assetKey string) 
 // the brief, empty when absent, deleted by saving nothing, and listed as the
 // entry's state.
 func TestPromptService_Addendum(t *testing.T) {
-	ps, err := NewPromptService(newMockStore())
+	ps, err := NewPromptService(newMockStore(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,11 +176,6 @@ func TestPromptService_Addendum(t *testing.T) {
 	}
 }
 
-// promptsTold counts the addendum writes a PromptService tells.
-type promptsTold struct{ count int }
-
-func (p *promptsTold) PromptsChanged() { p.count++ }
-
 // undeletableStore is a mockStore whose deletes fail.
 type undeletableStore struct{ *mockStore }
 
@@ -202,12 +198,11 @@ func TestPromptService_RemoveAddendumAndWhatIsTold(t *testing.T) {
 		{"a delete the store refuses", undeletableStore{newMockStore()}, "prompt:file", true, 1, "an addendum"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ps, err := NewPromptService(c.store)
+			told := &eventtest.Recorder{}
+			ps, err := NewPromptService(c.store, told)
 			if err != nil {
 				t.Fatal(err)
 			}
-			told := &promptsTold{}
-			ps.SetEvents(told)
 			if err := ps.SaveAddendum("prompt:file", "an addendum"); err != nil {
 				t.Fatal(err)
 			}
@@ -217,8 +212,8 @@ func TestPromptService_RemoveAddendumAndWhatIsTold(t *testing.T) {
 			if got, _ := ps.Addendum("prompt:file"); got != c.left {
 				t.Errorf("the addendum left is %q, want %q", got, c.left)
 			}
-			if told.count != c.told {
-				t.Errorf("told %d writes, want %d", told.count, c.told)
+			if got := (eventtest.Of[domain.Invalidation]{Recorder: told}).All(); len(got) != c.told || got[0].Topic != domain.TopicPrompts {
+				t.Errorf("published %v, want %d prompts topics", got, c.told)
 			}
 		})
 	}
@@ -234,7 +229,7 @@ func TestNewPromptService_RemovesOldOverrides(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ps, err := NewPromptService(st)
+	ps, err := NewPromptService(st, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +257,7 @@ func TestNewPromptService_RemovesOldOverrides(t *testing.T) {
 // addendum displaces none of the first three. A run carrying the Sieve tools is told of them and, when it
 // answers, of add_to_answer; a run without them hears of no tool.
 func TestPromptService_DeclaresTheTasks(t *testing.T) {
-	ps, err := NewPromptService(newMockStore())
+	ps, err := NewPromptService(newMockStore(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +424,7 @@ func TestPrompt_LayersInOrderLeavingOutTheEmpty(t *testing.T) {
 // a value holding text such as {history} reaches the prompt as written, and
 // another value is never spliced into it.
 func TestTaskData_RendersEveryValueVerbatim(t *testing.T) {
-	ps, err := NewPromptService(newMockStore())
+	ps, err := NewPromptService(newMockStore(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

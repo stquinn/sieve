@@ -565,7 +565,7 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	libraries := services.NewLibraryService(noRecents{}, nil)
 	app := NewApp(libraries)
 	told := hearEvents(t, app)
-	wiring := &sieve.Wiring{Jobs: services.NewJobTracker(app), Containers: app, Ink: app, Disk: app, Themes: themes}
+	wiring := &sieve.Wiring{Jobs: services.NewJobTracker(app), Page: app, Themes: themes}
 	app.orch = sieve.NewLifecycleOrchestrator(libraries, wiring, app.libraryOpened, app, alpha, "")
 	api, err := newAPIHandler(app)
 	if err != nil {
@@ -615,7 +615,7 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	}
 
 	app.Listening()
-	told.hears(t, "the jobs snapshot", func(e *application.CustomEvent) bool { return e.Name == jobsChangedEvent })
+	told.hears(t, "the jobs snapshot", func(e *application.CustomEvent) bool { return e.Name == string(services.EventJobsChanged) })
 
 	made, err := app.orch.Bound().Workspace.NewContainer(domain.KindBuffer)
 	if err != nil {
@@ -626,7 +626,7 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	}
 	told.hears(t, "the new library's container", func(e *application.CustomEvent) bool {
 		u, ok := e.Data.(editor.ContainerUpdated)
-		return e.Name == containerUpdatedEvent && ok && u.UUID == made.UUID()
+		return e.Name == string(editor.EventContainerUpdated) && ok && u.UUID == made.UUID()
 	})
 
 	folder := filepath.Join(beta, "store", "a-folder")
@@ -637,7 +637,7 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	told.hears(t, "the new library's folder made on disk", func(e *application.CustomEvent) bool {
-		return e.Name == invalidateEvent && e.Data == Invalidation{Topic: TopicFolders}
+		return e.Name == string(domain.EventInvalidate) && e.Data == domain.Invalidation{Topic: domain.TopicFolders}
 	})
 
 	if _, err := old.Documents.New(domain.KindBuffer); !errors.Is(err, filestore.ErrClosed) {
@@ -690,49 +690,22 @@ func (told toldEvents) hears(t *testing.T, what string, want func(*application.C
 	}
 }
 
-// Each thing the App hears that the page must know is told as the event, and
-// with the data, the page's InvalidationService re-publishes.
+// An event published to the App is told to the page under the name it names itself by, carrying
+// itself, which the page's InvalidationService re-publishes; the page listening before a library
+// is open is told nothing.
 func TestApp_TellsThePageWhatItHears(t *testing.T) {
-	invalidated := func(topic Topic) toldEvent { return toldEvent{invalidateEvent, Invalidation{Topic: topic}} }
-	sessionUpdated := func(parts ...domain.SessionPart) toldEvent {
-		return toldEvent{sessionUpdatedEvent, SessionUpdated{Parts: append([]domain.SessionPart{}, parts...)}}
-	}
 	for _, c := range []struct {
 		name  string
 		hear  func(a *App)
 		wants []toldEvent
 	}{
-		{"a session write that changed nothing names no part, never none at all",
-			func(a *App) { a.SessionChanged(domain.Session{}, domain.Session{}) },
-			[]toldEvent{sessionUpdated()}},
-		{"a session write names the parts it changed",
-			func(a *App) { a.SessionChanged(domain.Session{}, domain.Session{ShowSidebar: true}) },
-			[]toldEvent{sessionUpdated(domain.SessionPanels)}},
-		{"the prompts panel shown is the prompts topic as well",
-			func(a *App) { a.SessionChanged(domain.Session{}, domain.Session{ShowPrompts: true}) },
-			[]toldEvent{sessionUpdated(domain.SessionPanels), invalidated(TopicPrompts)}},
-		{"the settings written", func(a *App) { a.SettingsChanged(domain.Settings{}, domain.Settings{}) },
-			[]toldEvent{invalidated(TopicSettings)}},
-		{"the prompts written", func(a *App) { a.PromptsChanged() }, []toldEvent{invalidated(TopicPrompts)}},
-		{"the ink link changed", func(a *App) { a.InkChanged() }, []toldEvent{invalidated(TopicInk)}},
-		{"a folder changed through a request", func(a *App) { a.FoldersChanged() }, []toldEvent{invalidated(TopicFolders)}},
-		{"an asset changed through a request", func(a *App) { a.AssetsChanged() }, []toldEvent{invalidated(TopicAssets)}},
-		{"the disk's folders and assets, each topic once, and no container's write",
-			func(a *App) {
-				a.LibraryChanged([]store.Change{
-					{Part: store.ChangedFolder}, {UUID: "c1", Part: store.ChangedAsset},
-					{Part: store.ChangedFolder}, {UUID: "c1", Part: store.ChangedContent},
-				})
-			},
-			[]toldEvent{invalidated(TopicFolders), invalidated(TopicAssets)}},
-		{"a container gone",
-			func(a *App) { a.ContainerDeleted("c1", domain.KindNote) },
-			[]toldEvent{{containerDeletedEvent, editor.ContainerDeleted{UUID: "c1", Kind: domain.KindNote}}}},
-		{"the jobs",
-			func(a *App) { a.JobsChanged(services.JobsSnapshot{}) },
-			[]toldEvent{{jobsChangedEvent, services.JobsSnapshot{}}}},
-		{"the page listening before a library is open is told nothing",
-			func(a *App) { a.Listening() }, nil},
+		{"a topic gone stale", func(a *App) { a.Publish(domain.Invalidation{Topic: domain.TopicInk}) },
+			[]toldEvent{{string(domain.EventInvalidate), domain.Invalidation{Topic: domain.TopicInk}}}},
+		{"a container gone", func(a *App) { a.Publish(editor.ContainerDeleted{UUID: "c1", Kind: domain.KindNote}) },
+			[]toldEvent{{string(editor.EventContainerDeleted), editor.ContainerDeleted{UUID: "c1", Kind: domain.KindNote}}}},
+		{"the jobs", func(a *App) { a.Publish(services.JobsSnapshot{}) },
+			[]toldEvent{{string(services.EventJobsChanged), services.JobsSnapshot{}}}},
+		{"the page listening before a library is open", func(a *App) { a.Listening() }, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			app := NewApp(nil)

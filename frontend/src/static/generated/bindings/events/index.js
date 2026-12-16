@@ -37,6 +37,11 @@ export const EditorBlockChanged = "editor:block-changed";
 export const EditorCommandResult = "editor:command-result";
 
 /**
+ * Name of the custom event "editor:edited".
+ */
+export const EditorEdited = "editor:edited";
+
+/**
  * Name of the custom event "editor:marks".
  */
 export const EditorMarks = "editor:marks";

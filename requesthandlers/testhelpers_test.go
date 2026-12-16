@@ -44,6 +44,7 @@ type containerRig struct {
 	ws         editor.WorkspaceService
 	registry   *block.Registry
 	nodes      *editor.Router
+	events     domain.EventBus
 }
 
 // newTestRegistry is a registry of the prose kind: the production baseline a
@@ -56,12 +57,15 @@ func newTestRegistry() *block.Registry {
 
 // newContainerRig is the containerRig over fs, whose notebooks sync from the tablets tablets
 // reaches, or from none when it is nil, and are wired as each of wire leaves them; debounce is the
-// editor's autosave, 0 the default. The editor is wired as editorWire leaves it, when it is not nil,
-// and tells its container events to the recorder hearEvents answers for it.
+// editor's autosave, 0 the default. The editor is wired as editorWire leaves it, when it is not nil.
+// Every service publishes on one event bus, whose page is the recorder hearEvents answers for the
+// editor.
 func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, tablets radio.Radio, editorWire func(*editor.EditorWiring), wire ...func(*notebook.Wiring)) containerRig {
 	t.Helper()
 	registry := newTestRegistry()
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry))
+	heard := &heardEvents{}
+	events := services.NewEventBus(heard)
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry), events)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -69,15 +73,14 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, table
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	notebooks := notebooksOver(t, fs, registry, state, tablets, wire...)
-	chats, err := services.NewChatService(fs, block.NewChatCodec(registry))
+	notebooks := notebooksOver(t, fs, registry, state, tablets, append([]func(*notebook.Wiring){func(w *notebook.Wiring) { w.Events = events }}, wire...)...)
+	chats, err := services.NewChatService(fs, block.NewChatCodec(registry), events)
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
 	containers := services.NewContainers(fs, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks})
-	heard := &heardEvents{}
 	w := editor.EditorWiring{Documents: ds, State: state, Registry: registry, Debounce: debounce, Chats: chats, Notebooks: notebooks,
-		Containers: containers, ContainerEvents: heard,
+		Containers: containers, Events: events,
 		Nodes: editor.NewRouter(editor.NewNotesSource(ds, registry), editor.NewChatSource(chats, registry), notebooks.Source(), notebooks.LiveView())}
 	if editorWire != nil {
 		editorWire(&w)
@@ -88,9 +91,10 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, table
 	notebooks.SetPageJobs(es)
 	t.Cleanup(es.Stop)
 	ws := editor.NewWorkspaceService(editor.WorkspaceWiring{Editor: es, Documents: ds, State: state, Chats: chats, Notebooks: notebooks,
-		Containers: containers, Nodes: w.Nodes})
+		Containers: containers, Nodes: w.Nodes, Events: events})
 	nodes, _ := w.Nodes.(*editor.Router)
-	return containerRig{state: state, ds: ds, chats: chats, notebooks: notebooks, containers: containers, es: es, ws: ws, registry: registry, nodes: nodes}
+	return containerRig{state: state, ds: ds, chats: chats, notebooks: notebooks, containers: containers, es: es, ws: ws, registry: registry, nodes: nodes,
+		events: events}
 }
 
 // notebooksOver is the notebook service over fs, registry and state, syncing from the tablets
@@ -120,7 +124,7 @@ func newTestProvider(t *testing.T, fs store.Store, debounce time.Duration, table
 	t.Helper()
 	rig := newContainerRig(t, fs, debounce, tablets, nil, wire...)
 	return &sieve.ServiceProvider{Registry: rig.registry, Store: fs, Documents: rig.ds, Notebooks: rig.notebooks, Chats: rig.chats, Containers: rig.containers,
-		Editor: rig.es, Workspace: rig.ws, State: rig.state, Nodes: rig.nodes}
+		Editor: rig.es, Workspace: rig.ws, State: rig.state, Nodes: rig.nodes, Events: rig.events}
 }
 
 // frameWait is the least a test waits for what it expects to happen on another
@@ -141,24 +145,24 @@ func waitFor(t *testing.T, settled func() bool, why string) {
 	}
 }
 
-// heardEvents records, in the order told, what the page is told: each
-// editor.ContainerUpdated and editor.ContainerDeleted EditorService tells, and
-// each view event (viewEvent) a handler tells. A call that tells one has told
-// it by the time it returns; one told from a job is waited for.
+// heardEvents is a page that records, in the order published, each
+// editor.ContainerUpdated and editor.ContainerDeleted, and each topic of a
+// domain.Invalidation as a viewEvent. A call that publishes one has published it
+// by the time it returns; one published from a job is waited for.
 type heardEvents struct {
 	mu   sync.Mutex
 	told []any
 	read int
 }
 
-// viewEvent is a requesthandlers.ViewEvents call, by its name.
+// viewEvent is a domain.Invalidation published, by its topic.
 type viewEvent string
 
-// heardBy is the recorder each editor a containerRig made tells its container events to.
+// heardBy is the page of the event bus of each editor a containerRig made.
 var heardBy sync.Map // editor.EditorService → *heardEvents
 
-// hearEvents is the recorder told every container event of es, a containerRig's editor, read up to
-// now: what it drains is what es tells from now on.
+// hearEvents is the page of the event bus of es, a containerRig's editor, read up to now: what it
+// drains is what is published from now on.
 func hearEvents(es editor.EditorService) *heardEvents {
 	h, _ := heardBy.Load(es)
 	heard := h.(*heardEvents)
@@ -174,17 +178,16 @@ func (h *heardEvents) hear(e any) {
 	h.told = append(h.told, e)
 }
 
-func (h *heardEvents) ContainerUpdated(u editor.ContainerUpdated) { h.hear(u) }
-
-func (h *heardEvents) ContainerDeleted(uuid string, kind domain.ContainerKind) {
-	h.hear(editor.ContainerDeleted{UUID: uuid, Kind: kind})
+func (h *heardEvents) Publish(e domain.Event) {
+	switch e := e.(type) {
+	case editor.ContainerUpdated, editor.ContainerDeleted:
+		h.hear(e)
+	case domain.Invalidation:
+		h.hear(viewEvent(e.Topic))
+	}
 }
 
-func (h *heardEvents) FoldersChanged() { h.hear(viewEvent("folders")) }
-
-func (h *heardEvents) AssetsChanged() { h.hear(viewEvent("assets")) }
-
-// drain is every event told since the last read, and reads them.
+// drain is every event published since the last read, and reads them.
 func (h *heardEvents) drain() []any {
 	h.mu.Lock()
 	defer h.mu.Unlock()

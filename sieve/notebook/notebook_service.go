@@ -61,7 +61,7 @@ type PageNotebooks interface {
 	Resync(uuid string) error
 	// InkPage answers page pageID of notebook uuid, or for the Live view's uuid of the notebook it
 	// mirrors, and holds that notebook's note open for uuid's view until ReleaseInk: the ink events
-	// of a note held are told for the views holding it (InkEvents). renderer, the version of the
+	// of a note held are published for the views holding it (InkEvent). renderer, the version of the
 	// asker's ink renderer, asks for the drawing that renderer kept of the page as the note stands,
 	// when there is one. While the note has no published log yet the page is not an error: it is
 	// answered refused as domain.RefusalSyncing.
@@ -97,11 +97,9 @@ type PageNotebooks interface {
 // finishes before the notebook goes and one that starts after finds no notebook. A uuid naming no
 // notebook is domain.ErrNotNotebook to every verb that takes one.
 //
-// It tells its lifecycle listeners of each write: a write of the content file as ContentChanged and
-// then Saved, and as MetaChanged too when the .meta it writes with it changes more than the store's
-// own stamps; a write of the .meta alone as MetaChanged; a create as ContainerCreated; a delete as
-// ContainerDeleted. A notebook's content is written by the service alone, so every content write is
-// ContentChanged, the open session's job writes (Update) included.
+// It tells Go each write (services.ContainerEvents): a write of the content file as ContentWritten,
+// and as MetaChanged too when the .meta it writes with it changes more than the store's own stamps;
+// a write of the .meta alone as MetaChanged; a create as Created; a delete as Deleted.
 //
 // Every notebook is read in the shape it has now (domain.NotebookMigrator): its facts in its .meta,
 // and each page's transcription in its job status. One stored in an older shape is migrated as it is
@@ -111,7 +109,8 @@ type PageNotebooks interface {
 // while sync is enabled in settings and started, every session ink runs keeps its companion's notes
 // in notebooks (NoteReplicas), shows each sync as a job, sends each note's description to its
 // tablet, and follows the note shown live in the Live view. Its Listeners hear what those sessions
-// do to the notebooks, and its Invalidator what the views of notebooks show apart from a write.
+// do to the notebooks, and it publishes what the views of notebooks show apart from a write as the
+// ink topic gone stale (domain.TopicInk), and the ink of the notes a view holds open (InkEvent).
 //
 // As a domain.Lifecycle it is the sync: Start starts ink when sync is enabled in settings, minting
 // the pairing key if there is none, and does nothing when sync is disabled or already started; Stop
@@ -202,25 +201,26 @@ type notebookService struct {
 	store  store.Store
 	format *block.NotebookCodec
 	// registry is the processors of the library, through which every page is read.
-	registry  *block.Registry
-	lifecycle services.ContainerLifecycle
+	registry *block.Registry
+	// publisher is where the service publishes; events publishes its writes to it.
+	publisher domain.EventPublisher
+	events    services.ContainerEvents
 	// writes is held while save, Update, editMeta, MigrateStored or a write built
 	// on them reads a notebook's stored files and writes them.
 	writes sync.Mutex
 
-	ink         ink.InkService
-	settings    services.StateService
-	staging     *NoteStaging
-	pageLogs    *PageLogs
-	jobs        *services.JobTracker
-	invalidator Invalidator
+	ink      ink.InkService
+	settings services.StateService
+	staging  *NoteStaging
+	pageLogs *PageLogs
+	jobs     *services.JobTracker
 	// replicas keeps the notes of the companion of the session running now (noteRun).
 	replicas *NoteReplicas
 	view     *LiveView
 	source   *Notebooks
 	images   *PageImages
 	drawings *PageDrawings
-	// stream carries the ink of the notes views hold open to the InkEvents.
+	// stream publishes the ink of the notes views hold open.
 	stream *inkStream
 	// transcripts transcribes the pages; nil when nothing does.
 	transcripts *PageTranscripts
@@ -257,9 +257,9 @@ type Wiring struct {
 	Jobs *services.JobTracker
 	// Staging stages the catch-ups.
 	Staging *NoteStaging
-	// Invalidator is told every change the views of notebooks show apart from a write; nil is told
-	// nothing.
-	Invalidator Invalidator
+	// Events is where the service publishes its writes, what the views of notebooks show apart from
+	// a write, and the ink of every note a view holds open; nil publishes nothing.
+	Events domain.EventPublisher
 	// Drawer draws the pages' images; nil is nothing connected that can draw.
 	Drawer PageDrawer
 	// Describer describes the notes for the namer, whose jobs run on Engine; a nil Describer names
@@ -272,8 +272,6 @@ type Wiring struct {
 	Diagrams DiagramDrawer
 	// Assets keeps the SVGs of a page held in a document.
 	Assets DocumentAssets
-	// InkEvents hears the ink of every note a view holds open; nil hears nothing.
-	InkEvents InkEvents
 }
 
 // NewNotebookService prepares domain.DigitalInk and builds the service over st and w, with its
@@ -285,7 +283,8 @@ func NewNotebookService(st store.Store, w Wiring) (NotebookService, error) {
 		return nil, err
 	}
 	s := &notebookService{store: st, format: w.Format, registry: w.Registry,
-		ink: w.Ink, settings: w.Settings, staging: w.Staging, jobs: w.Jobs, invalidator: w.Invalidator,
+		publisher: w.Events, events: services.NewContainerEvents(w.Events),
+		ink: w.Ink, settings: w.Settings, staging: w.Staging, jobs: w.Jobs,
 		throttle: time.Second, unreadable: map[string]bool{}}
 	s.pageLogs = newPageLogs(s)
 	s.replicas = newNoteReplicas(s, w.Staging, s.pageLogs, "")
@@ -293,7 +292,7 @@ func NewNotebookService(st store.Store, w Wiring) (NotebookService, error) {
 	s.source = newNotebooks(s)
 	s.images = newPageImages(s, w.Drawer)
 	s.drawings = newPageDrawings(s)
-	s.stream = newInkStream(s, w.InkEvents, newOpenNotes(s), s.drawings, s.view.UUID())
+	s.stream = newInkStream(s, w.Events, newOpenNotes(s), s.drawings, s.view.UUID())
 	s.Subscribe(s.stream)
 	if w.Transcriber != nil {
 		s.transcripts = newPageTranscripts(s, s.images, w.Transcriber, w.Diagrams, block.NewDocumentCodec(w.Registry), nil, w.Assets)
@@ -360,12 +359,8 @@ func (s *notebookService) PageDrawn(request string, drawing DrawnPage) error {
 
 func (s *notebookService) ReconcileJob() services.JobDescriptor { return s.pageLogs.ReconcileJob() }
 
-func (s *notebookService) AddLifecycleListener(l services.ContainerLifecycleListener) {
-	s.lifecycle.Add(l)
-}
-
 func (s *notebookService) StoreChanged(change store.Change, c domain.Container) {
-	s.lifecycle.StoreChanged(change, c)
+	s.events.StoreChanged(change, c)
 }
 
 func (s *notebookService) SetNodeListener(l NodeListener) { s.view.setListener(l) }
@@ -395,7 +390,7 @@ func (s *notebookService) create(facts func(uuid string) map[string]string) (*do
 	if err != nil {
 		return nil, err
 	}
-	s.lifecycle.ContainerCreated(nb)
+	s.events.Created(nb)
 	return nb, nil
 }
 
@@ -455,14 +450,13 @@ type notebookWrite struct {
 	content, meta bool
 }
 
-// told tells the lifecycle listeners what was written of nb.
+// told publishes what was written of nb.
 func (s *notebookService) told(nb *domain.Notebook, wrote notebookWrite) {
 	if wrote.content {
-		s.lifecycle.ContentChanged(nb)
-		s.lifecycle.Saved(nb)
+		s.events.ContentWritten(nb)
 	}
 	if wrote.meta {
-		s.lifecycle.MetaChanged(nb)
+		s.events.MetaChanged(nb)
 	}
 }
 
@@ -702,7 +696,7 @@ func (s *notebookService) remove(uuid string) error {
 	if err != nil {
 		return err
 	}
-	s.lifecycle.ContainerDeleted(uuid, domain.NotebookKind)
+	s.events.Deleted(uuid, domain.NotebookKind)
 	return nil
 }
 

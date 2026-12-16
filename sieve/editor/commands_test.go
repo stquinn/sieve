@@ -31,10 +31,14 @@ func (c *gatedCommand) Build(text string, _ command.Context) (command.Job, error
 	}, nil
 }
 
-// heardCommands records each command step told, in order.
+// heardCommands records each command step published, in order.
 type heardCommands struct{ steps []CommandResult }
 
-func (h *heardCommands) CommandResult(r CommandResult) { h.steps = append(h.steps, r) }
+func (h *heardCommands) Hear(e domain.Event) {
+	if r, ok := e.(CommandResult); ok {
+		h.steps = append(h.steps, r)
+	}
+}
 
 // newCommandWorkspace is a workspace running the command "gated", of family ai, on a job engine of
 // its own, its later steps told to the heardCommands returned. It must be built inside a synctest
@@ -49,7 +53,8 @@ func newCommandWorkspace(t *testing.T) (*workspaceService, *heardCommands, chan 
 	gate := make(chan struct{})
 	commands.Register(&gatedCommand{family: command.FamilyAI, gate: gate})
 	heard := &heardCommands{}
-	ws := workspaceOver(es, func(w *WorkspaceWiring) { w.Commands, w.CommandEvents = commands, heard })
+	es.events.Subscribe(heard)
+	ws := workspaceOver(es, func(w *WorkspaceWiring) { w.Commands = commands })
 	return ws, heard, gate
 }
 

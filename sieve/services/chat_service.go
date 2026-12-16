@@ -33,31 +33,30 @@ type ChatFormat interface {
 // ChatService owns every store.TypeChat storable: it is to a domain.Chat what
 // notebook.NotebookService is to a domain.Notebook. Every chat lives in
 // domain.Chats, in a directory of its own that holds its files. It is their one
-// writer, and tells its lifecycle listeners of each write: a Save as Saved, the
-// exchanges being the editor's, which changed them first, and as MetaChanged too
+// writer, and tells Go each write (ContainerEvents): a Save as ContentWritten,
+// and as MetaChanged too
 // when the chat is called something else after it; a .meta write as
-// MetaChanged; a create as ContainerCreated; a delete as ContainerDeleted.
+// MetaChanged; a create as Created; a delete as Deleted.
 type ChatService struct {
-	store     store.Store
-	format    ChatFormat
-	lifecycle ContainerLifecycle
+	store  store.Store
+	format ChatFormat
+	events ContainerEvents
 	// writes is held while Save or editMeta reads a chat's stored .meta and writes
 	// it.
 	writes sync.Mutex
 }
 
-// NewChatService prepares the Chats category and builds the service.
-func NewChatService(st store.Store, format ChatFormat) (*ChatService, error) {
+// NewChatService prepares the Chats category and builds the service, which
+// publishes its writes to events; nil publishes none.
+func NewChatService(st store.Store, format ChatFormat, events domain.EventPublisher) (*ChatService, error) {
 	if err := st.PrepareCategory(domain.Chats); err != nil {
 		return nil, err
 	}
-	return &ChatService{store: st, format: format}, nil
+	return &ChatService{store: st, format: format, events: NewContainerEvents(events)}, nil
 }
 
-func (s *ChatService) AddLifecycleListener(l ContainerLifecycleListener) { s.lifecycle.Add(l) }
-
 func (s *ChatService) StoreChanged(change store.Change, c domain.Container) {
-	s.lifecycle.StoreChanged(change, c)
+	s.events.StoreChanged(change, c)
 }
 
 // New makes a new chat (domain.ChatKind) with no exchanges, called by its first
@@ -81,7 +80,7 @@ func (s *ChatService) New(kind domain.ContainerKind) (domain.Container, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.lifecycle.ContainerCreated(chat)
+	s.events.Created(chat)
 	return chat, nil
 }
 
@@ -194,10 +193,10 @@ func (s *ChatService) Save(c *domain.Chat) (*domain.Chat, error) {
 		return nil, err
 	}
 	if saved {
-		s.lifecycle.Saved(chat)
+		s.events.ContentWritten(chat)
 	}
 	if renamed {
-		s.lifecycle.MetaChanged(chat)
+		s.events.MetaChanged(chat)
 	}
 	return chat, nil
 }
@@ -261,7 +260,7 @@ func (s *ChatService) editMeta(uuid string, edit func(domain.DocumentMeta)) (*do
 	if err != nil {
 		return nil, err
 	}
-	s.lifecycle.MetaChanged(chat)
+	s.events.MetaChanged(chat)
 	return chat, nil
 }
 
@@ -312,7 +311,7 @@ func (s *ChatService) Delete(uuid string) error {
 	if err != nil {
 		return err
 	}
-	s.lifecycle.ContainerDeleted(uuid, domain.ChatKind)
+	s.events.Deleted(uuid, domain.ChatKind)
 	return nil
 }
 

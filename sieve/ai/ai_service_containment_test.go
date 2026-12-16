@@ -274,7 +274,7 @@ func TestRefineLanguage_ThreadsProfileAndLibraryDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	prompts, err := NewPromptService(fs)
+	prompts, err := NewPromptService(fs, nil)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}
@@ -332,7 +332,7 @@ func TestRefineLanguage_CLIPathOverridesBinaryNotDialect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	prompts, err := NewPromptService(fs)
+	prompts, err := NewPromptService(fs, nil)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}

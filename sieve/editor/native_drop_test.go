@@ -216,7 +216,7 @@ func newDropEditor(t *testing.T, reg *block.Registry) (*editorService, string) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(reg))
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(reg), nil)
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}

@@ -158,8 +158,8 @@ export class AbstractEditor extends Lens {
    *  through being reset; the repaint at the end answers both. */
   #reloadInProgress = false
 
-  /** @type {(e: Event) => void} the `sieve:container-updated` subscription, kept so destroy() can drop it. */
-  #onContainerUpdated
+  /** @type {(e: Event) => void} the `sieve:editor-edited` subscription, kept so destroy() can drop it. */
+  #onEdited
 
   /**
    * @param {string}                uuid    — document uuid; the editor's fixed identity
@@ -188,12 +188,12 @@ export class AbstractEditor extends Lens {
     this.#viewState = options.viewState ?? null
     this.#capabilities = this.#deriveCapabilities()
 
-    this.#onContainerUpdated = (e) => {
+    this.#onEdited = (e) => {
       const detail = /** @type {CustomEvent} */ (e).detail
       if (!detail || detail.uuid !== this.#uuid) return
       if (this.#handedTimer) this._setHoldsEdits(false)
     }
-    document.addEventListener('sieve:container-updated', this.#onContainerUpdated)
+    document.addEventListener('sieve:editor-edited', this.#onEdited)
   }
 
   /**
@@ -1173,7 +1173,7 @@ export class AbstractEditor extends Lens {
     // A lens hands back only what it took: the surface, the subscription, the
     // element.
     this.unmount()
-    document.removeEventListener('sieve:container-updated', this.#onContainerUpdated)
+    document.removeEventListener('sieve:editor-edited', this.#onEdited)
     if (this.#handedTimer) { clearTimeout(this.#handedTimer); this.#handedTimer = null }
     this.setSelectionListener(null)
   }

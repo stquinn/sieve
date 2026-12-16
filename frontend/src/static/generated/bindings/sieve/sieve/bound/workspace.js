@@ -257,7 +257,7 @@ export function Resolve(uri) {
  * RunCommand runs the slash command inv under id, which the page mints and
  * which is also the id of the command's job and of its block. It returns the
  * command's PENDING step, the block that stands for its answer while it runs;
- * every later step is told to the CommandEvents under id. A command refused
+ * every later step is published under id (CommandResult). A command refused
  * at once (unknown, of another family than inv names, refusing what it was
  * given, or with nothing to run it) is an error, and nothing is told.
  * @param {string} id
