@@ -338,7 +338,7 @@ describe('AiBlockRenderer — the answer the body shows', () => {
     }
   })
 
-  // Stop shows under the status while the job runs, and only to a renderer that
+  // Stop shows beside the status while the job runs, and only to a renderer that
   // can stop the block: one drawn to work on, from its container, under a host
   // with an editor.
   it.each([

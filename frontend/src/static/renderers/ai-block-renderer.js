@@ -3,7 +3,7 @@
 // status BADGE (its header), the question TITLE, the answer BODY and
 // the footer — the answer's status line above the attachment chip row — plus
 // this kind's stylesheet. While its job runs, the footer offers Stop
-// (StopControl) under the status, when the renderer can stop the block.
+// (StopControl) beside the status, when the renderer can stop the block.
 //
 // THE QUESTION IS A LIST OF BLOCKS, folded once and read in three places, one
 // per slot: what it is ABOUT becomes the chain of local handles on the root and
@@ -60,7 +60,7 @@ export class AiBlockRenderer extends BlockRenderer {
   /** @type {HTMLElement|null} */ #contentEl = null
   /** @type {HTMLElement|null} the answer's status line, in the FOOTER region */ #statusEl = null
   /** @type {HTMLElement|null} the attachment chip row, in the FOOTER region */ #attachmentsEl = null
-  /** @type {HTMLElement|null} where Stop sits, in the FOOTER region, under the status */ #stopEl = null
+  /** @type {HTMLElement|null} where Stop sits, in the FOOTER region, beside the status */ #stopEl = null
   /** @type {QuestionListView|null} draws the question; built with the title */ #questionView = null
   /** @type {any} the question the title currently shows */ #drawnQuestion = null
   /** @type {any} the attachments the title's mention marks were made from */ #drawnAttachments = null
@@ -125,7 +125,10 @@ export class AiBlockRenderer extends BlockRenderer {
     this.#stopEl.className = 'ai-block__stop'
     const job = this.canStop ? this.job : null
     if (job) this.#stopEl.appendChild(new StopControl(job).element)
-    footer.append(this.#statusEl, this.#stopEl, this.#attachmentsEl)
+    const progress = document.createElement('div')
+    progress.className = 'ai-block__progress'
+    progress.append(this.#statusEl, this.#stopEl)
+    footer.append(progress, this.#attachmentsEl)
     const attrs = /** @type {AiBlockAttrs} */ (this.block.payload)
     this.#fillStatus()
     this.#fillAttachments(attrs)
