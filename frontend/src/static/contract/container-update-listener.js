@@ -68,8 +68,8 @@
  * implement it — and `subscribe` cues it for every (feature, block) the host
  * already holds marks for, the way it cues `onChanged` with the whole container.
  *
- * `onMarkResult` follows the `onMarksChanged` calls a `text-marks` frame
- * causes: one feature's whole result as the host now holds it, the blocks with
+ * `onMarkResult` follows the `onMarksChanged` calls one telling of a feature's
+ * marks causes: one feature's whole result as the host now holds it, the blocks with
  * marks in the host's reading order and the count of their marks. The count and
  * the order are the host's; a lens works out neither. It is optional too, and
  * `subscribe` cues it for every feature the host holds marks for.

@@ -970,8 +970,9 @@ outline already marks one.
    because a reference the question names is either an attachment, which the
    footer shows, or a target, which is pointing and has no entry of its own.
    What opening means is decided by ONE rule, off the block's single address:
-   - points (`uri`) → the container, via `window.sieveWorkspace.openAddress`
-     (`MentionService.resolve` → the Router) — the same path ai-block chips take.
+   - points (`uri`) → the lens host's `requestOpen` (the workspace's
+     `openAddress` → the bound desktop's `Open`, which resolves it through the
+     Router) — the same path ai-block chips take.
    - holds (`src`) → the `sieve:attachment-open-asset` INTENT on `document`,
      answered on desktop by revealing the document directory in the OS file
      manager. The renderer names no mechanism, so a hosted build answers the
@@ -1831,7 +1832,7 @@ reference is still not drawn there and shows only as its footer chip. A quote is
 the arrows select it as one stop, Backspace or Delete on it removes it as any block of the draft is
 removed, and its text cannot be edited (to quote less, select less). Double-click opens what it
 quotes, seeking there the text it quotes, exactly as a quote double-clicked in a chat's thread does
-(`window.sieveWorkspace.openAddress(uri, seek)`; the chat lens's *Taken to an exchange*). The harvest carries every quote in place, in order, with its attrs; the question as asked
+(the workspace's `openAddress(uri, seek)`; the chat lens's *Taken to an exchange*). The harvest carries every quote in place, in order, with its attrs; the question as asked
 draws them where they were written.
 
 ### A pasted image in the draft

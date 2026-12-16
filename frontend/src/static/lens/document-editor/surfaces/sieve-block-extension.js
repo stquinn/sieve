@@ -89,6 +89,7 @@ import { expandBlock } from '../../../ui/media-lightbox.js'
 import { HeaderBar } from '../../../renderers/header-bar.js'
 import { BlockClipboard } from '../../../renderers/copy-block.js'
 import { SieveBlock } from '../../../contract/sieve-block.js'
+import { INERT_LENS_HOST } from '../../../contract/lens-host.js'
 import { BlockSelection } from '../block-selection.js'
 import { RetryControl } from '../../../renderers/retry-control.js'
 import { SieveIcons } from '../../../base/icons.js'
@@ -855,7 +856,8 @@ class NodeViewRegistry {
           var elementMode = NodeViewRegistry.isElementPosition(editorPane, getPos)
           var blockRetry = elementMode ? NodeViewRegistry.#heldRetryPort(editorPane, getPos) : null
           var renderOptions = Object.freeze({ readOnly: elementMode, drawnBlocks: editorPane.drawnBlocks || null,
-            inkPages: editorPane.inkPages || null, blockRetry: blockRetry })
+            inkPages: editorPane.inkPages || null, blockRetry: blockRetry,
+            lensHost: editorPane.lensHost || INERT_LENS_HOST })
 
           var blockCtx = {
             id: node.attrs.id,
@@ -958,6 +960,7 @@ class NodeViewRegistry {
                     node: n, editorPane: editorPane, getPos: getPos,
                     provider: blockCtx.provider,
                     getEditor: blockCtx.getEditor,
+                    lensHost: renderOptions.lensHost,
                   })
                 : []
 

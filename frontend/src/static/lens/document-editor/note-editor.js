@@ -62,14 +62,14 @@ export class NoteEditor extends ProseMirrorEditor {
    * @returns {ButtonGroup[]}
    */
   _toolbarGroups() {
-    const ws = () => /** @type {any} */ (window).sieveWorkspace
+    const host = this.lensHost
     // Spelling is a WORKSPACE-wide setting, not this document's: the button
     // reads and writes the one the host holds, and repaints itself the moment it
     // is pressed rather than waiting for the editor's next event.
     const spellButton = new ToolbarButton({
       id: 'tb-spellcheck-btn', iconHtml: NoteEditor.#icon('spellcheck'), title: 'Spell check',
-      active: () => { const w = ws(); return !!(w && w.spell && w.spell.enabled) },
-      onClick: () => { const w = ws(); w && w.spell && w.spell.toggle(); spellButton.refresh() },
+      active: () => host.getSpelling(),
+      onClick: () => { host.requestToggleSpelling(); spellButton.refresh() },
     })
     const modeGroup = new ButtonGroup([/** @type {ToolbarButton} */ (this.modeToggle()), spellButton])
 
@@ -84,34 +84,29 @@ export class NoteEditor extends ProseMirrorEditor {
       }),
       new ToolbarButton({
         id: 'tb-clip-btn', iconHtml: getSieveIcon('web-clip') || '', title: 'Insert web clip',
-        onClick: () => { const w = ws(); w && w.openWebClipDialog() },
+        onClick: () => host.requestWebClip(),
       }),
       new ToolbarButton({
         id: 'tb-attach-btn', iconHtml: NoteEditor.#icon('paperclip'), title: 'Attach a file',
-        onClick: () => { const w = ws(); w && w.beginFileAttach() },
+        onClick: () => host.requestAttach(),
       }),
     ])
 
     const aiGroup = new ButtonGroup([
       new ToolbarButton({
         id: 'tb-explain-btn', iconHtml: NoteEditor.#icon('explain'), title: 'Explain',
-        onClick: () => { const w = ws(); w && w.askPanel && w.askPanel.explainActive() },
+        onClick: () => host.requestExplain(),
       }),
       new ToolbarButton({
         id: 'tb-ask-btn', iconHtml: NoteEditor.#icon('ask'), title: 'Ask',
-        onClick: () => { const w = ws(); w && w.askPanel && w.askPanel.open() },
+        onClick: () => host.requestAsk(),
       }),
     ], { className: 'tb-ai-query' })
 
     const helpGroup = new ButtonGroup([
       new ToolbarButton({
         id: 'tb-help-btn', iconHtml: NoteEditor.#icon('help'), title: 'Help',
-        onClick: () => {
-          const htmx = /** @type {any} */ (window).htmx
-          if (!htmx) return
-          htmx.ajax('GET', '/ui/views/help', { target: '#help-dialog-content', swap: 'innerHTML' })
-            .then(() => { const dlg = /** @type {any} */ (document.getElementById('help-dialog')); dlg && dlg.showModal() })
-        },
+        onClick: () => host.requestHelp(),
       }),
     ], { className: 'tb-help' })
 
@@ -318,8 +313,8 @@ export class NoteEditor extends ProseMirrorEditor {
    * The holder is replaced, in place, by up to three top-level nodes: the part
    * before the node (keeping the holder's id), the node (a new id), and the part
    * after (a new id). An empty part is dropped. It is ONE tracked prose edit,
-   * never addToHistory:false, flushed so Go applies it before the transform that
-   * follows on the same socket.
+   * never addToHistory:false, flushed so Go applies it before the transform the
+   * host makes after it on the container's calls.
    * @param {number} pos the position just before the node
    * @param {object} [sourceNode] the node the caller saw there
    * @returns {string}

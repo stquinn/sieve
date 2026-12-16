@@ -427,7 +427,7 @@ func TestDispatch_ARunningCommandsBlockTakesItsAnswer(t *testing.T) {
 		writes     []string
 		fails      bool
 		cancel     bool
-		wantStatus string
+		wantStatus Status
 		wantAnswer []string
 	}{
 		{name: "an unwritten command completes with its own answer", wantStatus: StatusComplete, wantAnswer: []string{"final message"}},
@@ -487,7 +487,7 @@ func TestDispatch_ARunningCommandsBlockTakesItsAnswer(t *testing.T) {
 				if out.Status != tc.wantStatus || fmt.Sprint(answerOf(out.Block)) != fmt.Sprint(tc.wantAnswer) {
 					t.Fatalf("terminal step = %+v (answer %v), want %s with %v", out, answerOf(out.Block), tc.wantStatus, tc.wantAnswer)
 				}
-				if tc.fails && out.Block != nil && (out.Block.Attrs["status"] != StatusError || out.Block.Attrs["error"] != "cli timeout") {
+				if tc.fails && out.Block != nil && (out.Block.Attrs["status"] != string(StatusError) || out.Block.Attrs["error"] != "cli timeout") {
 					t.Errorf("the cut-short block does not carry its failure: %+v", out.Block.Attrs)
 				}
 				if err := r.AppendToAnswer(got, prose("late"), false); err == nil {

@@ -916,11 +916,38 @@ func (a *App) assetAt(address string) (store.AssetStorable, error) {
 	return asset, nil
 }
 
-func (a *App) OpenAsset(address string) error {
-	asset, err := a.assetAt(address)
-	if err != nil {
-		return err
+func (a *App) Open(address string) (domain.Opened, error) {
+	address = strings.TrimSpace(address)
+	if u, err := url.Parse(address); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+		return domain.Opened{}, a.OpenURL(address)
 	}
+	addr, err := domain.ParseAddress(address)
+	if err != nil {
+		return domain.Opened{}, fmt.Errorf("open: %w", err)
+	}
+	current := a.orch.Current()
+	if current == nil {
+		return domain.Opened{}, errors.New("open: no store is open")
+	}
+	if !addr.IsContainer() {
+		if asset, err := current.Assets.Asset(addr.Container, addr.Leaf); err == nil {
+			return domain.Opened{}, a.openAsset(asset)
+		}
+	}
+	target, err := current.Editor.Resolve(address)
+	if err != nil {
+		return domain.Opened{}, fmt.Errorf("open: %w", err)
+	}
+	tab, err := current.Editor.OpenTab(target.UUID)
+	if err != nil {
+		return domain.Opened{}, fmt.Errorf("open: %w", err)
+	}
+	return domain.Opened{Tab: &tab, Leaf: target.BlockID}, nil
+}
+
+// openAsset opens asset's file with the desktop's own handler for it when its
+// name is viewable, and otherwise reveals it in the file manager.
+func (a *App) openAsset(asset store.AssetStorable) error {
 	if !domain.AssetName(asset.Key()).Viewable() || goruntime.GOOS == "windows" {
 		return a.showInFiles(asset.ExternalRef())
 	}
@@ -929,7 +956,7 @@ func (a *App) OpenAsset(address string) error {
 	if goruntime.GOOS == "darwin" {
 		opener = "open"
 	}
-	logger.Debug("OpenAsset", "path", path, "os", goruntime.GOOS)
+	logger.Debug("openAsset", "path", path, "os", goruntime.GOOS)
 	return exec.Command(opener, path).Start()
 }
 

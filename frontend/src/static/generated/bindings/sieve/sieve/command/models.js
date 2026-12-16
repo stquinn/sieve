@@ -224,6 +224,33 @@ export class Invocation {
 }
 
 /**
+ * Status is which step of a command's lifecycle an Outcome is.
+ * @readonly
+ * @enum {string}
+ */
+export const Status = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * StatusPending is a command accepted, or its running block grown.
+     */
+    StatusPending: "PENDING",
+
+    /**
+     * StatusComplete is a command finished; it is the last step.
+     */
+    StatusComplete: "COMPLETE",
+
+    /**
+     * StatusError is a command failed; it is the last step.
+     */
+    StatusError: "ERROR",
+};
+
+/**
  * Word is a registered command's verb, spelled as the page invokes it, without
  * its slash.
  * @readonly

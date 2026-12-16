@@ -20,9 +20,9 @@
  * One of the host's text marks together with the block it was pushed for and
  * the feature that drew it. A mark alone names a stretch of SOME block's text;
  * an advertisement is document-wide, so what it carries has to say which block.
- * The feature is the one field the wire mark lacks — it rides the frame
- * envelope — and without it a consumer cannot tell a producer's marks from
- * another's.
+ * The feature is the one field the host's mark lacks — Go tells it once beside
+ * the marks it found, not on each — and without it a consumer cannot tell a
+ * producer's marks from another's.
  * @typedef {import('./container-update-listener.js').SieveTextMark & {blockId: string, feature: string}} SelectedTextMark
  */
 

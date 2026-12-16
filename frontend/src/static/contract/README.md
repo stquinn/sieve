@@ -139,6 +139,12 @@ first keystroke, and it recognises the block's arrival by the plain id it chose.
   `requestRetry(exchangeId)` (an unanswered exchange run again).
 - `selection-listener.js` — the one channel that flows the other way: a
   lens's selection/focus/caret advertisement, host-consumed.
+- `lens-host.js` — `LensHost`, what a host hands every lens it mounts and the
+  lens every renderer it draws: the host's own verbs (`requestOpen`,
+  `requestReveal`, `requestExport` of an opaque address; spelling, web clip,
+  attach, Explain, Ask, Help) and its look (`getLookVersion` and the
+  `subscribeRedraw` / `unsubscribeRedraw` signal that what was drawn from it is
+  stale). `INERT_LENS_HOST` is the host of what is mounted with none.
 - `lens-capabilities.js` — the words a lens publishes about itself and an
   offerable entry names as its requirement: `markdown`, `mentions`,
   `commands`, `blocks`, and `ask` (the lens can be asked: `askAi` puts a

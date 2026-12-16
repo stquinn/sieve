@@ -78,9 +78,9 @@ type heldAsset struct{ store.AssetStorable }
 
 func (heldAsset) Category() store.Category { return store.Category{} }
 
-// OpenAsset, RevealAsset and ExportAsset hand a file to the desktop or save dialog
-// only once it has found it as an asset; every address that cannot name one is
-// refused before anything is run.
+// RevealAsset and ExportAsset hand a file to the file manager or save dialog
+// only once they have found it as an asset; every address that cannot name one
+// is refused before anything is run.
 func TestOpenAsset_RefusesWhatIsNotAnAsset(t *testing.T) {
 	const container = "0198c1a0-0001-7000-8000-000000000001"
 	cases := []struct{ name, address, want string }{
@@ -93,7 +93,6 @@ func TestOpenAsset_RefusesWhatIsNotAnAsset(t *testing.T) {
 		name string
 		call func(*App, string) error
 	}{
-		{"OpenAsset", (*App).OpenAsset},
 		{"RevealAsset", (*App).RevealAsset},
 		{"ExportAsset", (*App).ExportAsset},
 	}
@@ -108,6 +107,120 @@ func TestOpenAsset_RefusesWhatIsNotAnAsset(t *testing.T) {
 		}
 	}
 }
+
+// Open decides from the address alone what opening it is: a web page goes to
+// the browser, an asset's file to the desktop, and any other sieve:// address to
+// its container's tab, answered with the leaf to reveal there. The browser and
+// the desktop's handler can't run headless, so those two are told apart by the
+// error each reaches first: the browser's guard on an unattached App, and the
+// file manager's failure to find the (absent) file of an asset whose name is not
+// viewable.
+func TestOpen_DecidesWhatAnAddressOpens(t *testing.T) {
+	const container = "0198c1a0-0001-7000-8000-000000000001"
+	const block = "0198c1a0-0002-7000-8000-000000000002"
+	cases := []struct {
+		name       string
+		address    string
+		noStore    bool
+		resolveErr error
+		wantErr    string
+		wantTab    string
+		wantLeaf   string
+	}{
+		{name: "a web page", address: "https://example.com/a", wantErr: errNotAttached.Error()},
+		{name: "a container", address: "sieve://" + container, wantTab: container},
+		{name: "a block", address: "sieve://" + container + "/" + block, wantTab: container, wantLeaf: block},
+		{name: "an alias", address: "sieve://" + container + "/intro", wantTab: container, wantLeaf: "intro"},
+		{name: "an asset", address: "sieve://" + container + "/install.sh", wantErr: "install.sh"},
+		{name: "nothing it resolves to", address: "sieve://" + container + "/gone", resolveErr: domain.ErrNodeNotFound, wantErr: "resolves to nothing"},
+		{name: "not an address", address: "install.sh", wantErr: "malformed address"},
+		{name: "another scheme", address: "file:///etc/passwd", wantErr: "malformed address"},
+		{name: "no store open", address: "sieve://" + container, noStore: true, wantErr: "no store is open"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ed := &openingEditor{resolveErr: tc.resolveErr}
+			current := &sieve.ServiceProvider{
+				Assets: services.NewAssetService(oneAsset{key: "install.sh"}, ""),
+				Editor: ed,
+			}
+			if tc.noStore {
+				current = nil
+			}
+			app := &App{orch: stubOrchestrator{current: current}}
+			opened, err := app.Open(tc.address)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Open(%q) = %v, want an error carrying %q", tc.address, err, tc.wantErr)
+				}
+				if len(ed.opened) != 0 {
+					t.Errorf("Open(%q) opened tabs %v, want none", tc.address, ed.opened)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Open(%q) = %v", tc.address, err)
+			}
+			if opened.Tab == nil || opened.Tab.ID != tc.wantTab || opened.Leaf != tc.wantLeaf {
+				t.Errorf("Open(%q) = %+v, want the tab of %s revealing %q", tc.address, opened, tc.wantTab, tc.wantLeaf)
+			}
+			if !slices.Equal(ed.opened, []string{tc.wantTab}) {
+				t.Errorf("Open(%q) opened tabs %v, want [%s]", tc.address, ed.opened, tc.wantTab)
+			}
+		})
+	}
+}
+
+// openingEditor is an EditorService that resolves an address to its container
+// and leaf, or refuses it with resolveErr, and records each tab OpenTab opens.
+type openingEditor struct {
+	editor.EditorService
+	resolveErr error
+	opened     []string
+}
+
+func (e *openingEditor) Resolve(uri string) (domain.OpenTarget, error) {
+	if e.resolveErr != nil {
+		return domain.OpenTarget{}, e.resolveErr
+	}
+	addr, err := domain.ParseAddress(uri)
+	if err != nil {
+		return domain.OpenTarget{}, err
+	}
+	return domain.OpenTarget{URI: uri, UUID: addr.Container, BlockID: addr.Leaf}, nil
+}
+
+func (e *openingEditor) OpenTab(id string) (domain.Tab, error) {
+	e.opened = append(e.opened, id)
+	return domain.Tab{ID: id, Active: true}, nil
+}
+
+// oneAsset is a store holding every container and, in each, the one asset key,
+// whose file is nowhere on disk.
+type oneAsset struct {
+	store.Store
+	key string
+}
+
+func (oneAsset) LoadByUUID(string) (store.Storable, error) { return heldAsset{}, nil }
+func (oneAsset) Load(store.Category, string) (store.Storable, error) {
+	return nil, errors.New("not held")
+}
+func (s oneAsset) LoadAsset(_ store.Category, _ string, key string) (store.AssetStorable, error) {
+	if key != s.key {
+		return nil, errors.New("not held")
+	}
+	return absentAsset{key: key}, nil
+}
+
+// absentAsset is an asset named key whose file is not on disk.
+type absentAsset struct {
+	store.AssetStorable
+	key string
+}
+
+func (a absentAsset) Key() string         { return a.key }
+func (a absentAsset) ExternalRef() string { return filepath.Join(os.TempDir(), "sieve-absent-asset", a.key) }
 
 // While Quit is writing what the editors hold, every other request to close the
 // main window or quit is refused, so nothing ends the process mid-write. Once

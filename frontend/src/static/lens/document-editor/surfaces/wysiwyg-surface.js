@@ -717,6 +717,8 @@ export class WysiwygSurface extends AbstractSurface {
     editorPane.drawnBlocks = this.#drawn
     // And the host's InkPagePort, which every renderer is handed.
     editorPane.inkPages = this.#host.inkPages || null
+    // And the host's LensHost, which every renderer and node view is handed.
+    editorPane.lensHost = this.#host.lensHost || null
     this.#redrawn = new MutationObserver(function (records) { self.#drawnAgain(records) })
     // The global names THE DOCUMENT pane (X-C debt: block-chrome and the app
     // menu read it). A mount that holds no blocks is not a document, so it

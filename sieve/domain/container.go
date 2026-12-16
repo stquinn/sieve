@@ -33,6 +33,31 @@ const (
 	TabKindPrompt ContainerKind = "prompt"
 )
 
+// StoredContainer is a storable read as the container it stores, off its
+// type and category alone: its body is not parsed.
+type StoredContainer struct {
+	Storable store.MetaStorable
+}
+
+// Kind is the kind of the container stored: a document's by the category it
+// is in, ChatKind or NotebookKind; "" for a storable that is no container.
+func (s StoredContainer) Kind() ContainerKind {
+	switch s.Storable.Type() {
+	case store.TypeDocument:
+		switch s.Storable.Category().Key {
+		case LibraryCategory.Key:
+			return KindNote
+		case WorkingCopy.Key:
+			return KindBuffer
+		}
+	case store.TypeChat:
+		return ChatKind
+	case store.TypeNotebook:
+		return NotebookKind
+	}
+	return ""
+}
+
 // ContainerChange is what changed about a container that a change to it is
 // announced for. It is how a listener decides whether the announcement concerns
 // it; what the container now is, is read from the container, never from this.

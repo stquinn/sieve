@@ -25,7 +25,7 @@ import * as AppEvent from '../generated/bindings/events/index.js'
  */
 
 export class InkProviderAdapter extends ProviderAdapter {
-  /** The `reason` Go's refusal of a page carries while its note has no published log (`notebook.RefusalSyncing`). */
+  /** The `reason` Go's refusal of a page carries while its note has no published log (`domain.RefusalSyncing`). */
   static #SYNCING = 'syncing'
 
   /** @type {import('./document-service.js').DocumentService} */ #documents

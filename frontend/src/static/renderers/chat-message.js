@@ -161,9 +161,10 @@ export class ChatMessage {
    * @param {MessageIntents} intents
    * @param {{drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null,
    *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null,
-   *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null}} [options]
+   *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null,
+   *   lensHost?: import('../contract/lens-host.js').LensHost|null}} [options]
    *   `drawnBlocks` is where each of the message's blocks is, under its own id,
-   *   while it is drawn; `inkPages` is handed to each block's renderer;
+   *   while it is drawn; `inkPages` and `lensHost` are handed to each block's renderer;
    *   `blockRetry`, bound to the exchange, is handed to each block of an
    *   answer, and a question ignores it
    */
@@ -188,8 +189,9 @@ export class ChatMessage {
     this.#intents = intents
     const drawnBlocks = options.drawnBlocks || null
     const inkPages = options.inkPages || null
+    const lensHost = options.lensHost || null
     const blockRetry = side === ChatMessage.Side.ANSWER ? (options.blockRetry || null) : null
-    this.#view = new QuestionListView(this.#container, { open: intents.open, openFile: intents.openFile, drawnBlocks, inkPages, blockRetry })
+    this.#view = new QuestionListView(this.#container, { open: intents.open, openFile: intents.openFile, drawnBlocks, inkPages, blockRetry, lensHost })
 
     const root = document.createElement('article')
     root.className = ChatMessage.ROOT_CLASS + ' ' + ChatMessage.ROOT_CLASS + '--' + side
@@ -199,7 +201,7 @@ export class ChatMessage {
 
     this.#body = ChatMessage.#part('div', 'body')
     if (side === ChatMessage.Side.QUESTION) {
-      this.#mediaView = new QuestionListView(this.#container, { open: intents.open, openFile: intents.openFile, drawnBlocks, inkPages })
+      this.#mediaView = new QuestionListView(this.#container, { open: intents.open, openFile: intents.openFile, drawnBlocks, inkPages, lensHost })
       this.#media = ChatMessage.#part('div', 'media')
       this.#bubble = ChatMessage.#part('div', 'bubble')
       this.#attachments = ChatMessage.#part('div', 'attachments')

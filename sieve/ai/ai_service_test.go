@@ -365,7 +365,7 @@ func TestAIService_EvaluateAndFileDoc_HonoursKeepVerdict(t *testing.T) {
 		name       string
 		ret        string
 		runErr     error
-		userIntent string
+		userIntent domain.UserIntent
 		path       path
 		want       string
 		wantErr    bool

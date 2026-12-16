@@ -141,7 +141,7 @@ export function computeBlockSync(curr, prev) {
  * id-less node is an editing surface rather than a block, Go was never told about
  * one, and so it is SKIPPED — the statement is complete over the population both
  * sides share. Stating a whole order rather than a sequence of moves is what makes
- * it idempotent: a duplicated or late frame lands the document in the same place.
+ * it idempotent: a duplicated or late statement lands the document in the same place.
  *
  * It holds off for the one case where that population is still moving — the same
  * tick creates or deletes — leaving the baseline STALE deliberately, so the next

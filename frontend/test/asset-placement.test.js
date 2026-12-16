@@ -16,19 +16,19 @@ const FILE_HOLDER = { id: 'ref-1', kind: 'reference', attrs: { id: 'ref-1', uri:
 function workspace({ uuid = DOC, blocks = [HOLDER, FILE_HOLDER] } = {}) {
   const editor = { pasteEntries: vi.fn(() => Promise.resolve('block')) }
   const provider = { getBlock: vi.fn((id) => blocks.find((b) => b.id === id) || null) }
-  const openFile = vi.fn()
+  const openAddress = vi.fn()
   const revealFile = vi.fn()
   const exportFile = vi.fn()
   return {
     editor,
     provider,
-    openFile,
+    openAddress,
     revealFile,
     exportFile,
     ws: {
       activeTab: { uuid, editor, mount: { provider } },
       activeBlockEditor: () => editor,
-      openFile,
+      openAddress,
       revealFile,
       exportFile,
     },
@@ -98,7 +98,7 @@ describe('AssetPlacement gestures, delegated from a stable ancestor', () => {
   })
 
   it('a right-click dispatches sieve:contextmenu with items acting on the row\'s address', () => {
-    const { ws, openFile, revealFile, exportFile, editor } = workspace()
+    const { ws, openAddress, revealFile, exportFile, editor } = workspace()
     const placement = new AssetPlacement(ws).attach()
     let menuDetail = null
     const onMenu = (e) => { menuDetail = e.detail }
@@ -129,7 +129,7 @@ describe('AssetPlacement gestures, delegated from a stable ancestor', () => {
 
     // Open
     items[1].action()
-    expect(openFile).toHaveBeenCalledWith(ADDRESS)
+    expect(openAddress).toHaveBeenCalledWith(ADDRESS)
 
     // Show in Files
     items[2].action()
@@ -163,14 +163,14 @@ describe('AssetPlacement gestures, delegated from a stable ancestor', () => {
     ['a writable row', false],
     ['a read-only row', true],
   ])('a double-click on %s opens the asset; on one of its buttons it does not', (_name, readOnly) => {
-    const { ws, openFile } = workspace()
+    const { ws, openAddress } = workspace()
     const placement = new AssetPlacement(ws).attach()
     const r = row({ readOnly })
     r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(openFile.mock.calls).toEqual([[ADDRESS]])
+    expect(openAddress.mock.calls).toEqual([[ADDRESS]])
     const exportBtn = /** @type {HTMLElement} */ (r.querySelector('[data-asset-export]'))
     exportBtn.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(openFile.mock.calls).toEqual([[ADDRESS]])
+    expect(openAddress.mock.calls).toEqual([[ADDRESS]])
     placement.detach()
   })
 

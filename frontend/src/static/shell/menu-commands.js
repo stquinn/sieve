@@ -109,12 +109,22 @@ export class MenuCommands {
       case MenuVerb.MenuInsertURLCard: return ws.openUrlCardDialog()
       case MenuVerb.MenuInsertDiagram: return ws.activeEditor?.createBlock('diagram', {})
     }
-    const dialog = MenuCommands.#DIALOGS[command.verb]
-    return dialog ? this.#show(dialog) : undefined
+    return MenuCommands.showDialog(command.verb)
+  }
+
+  /**
+   * Shows the dialog the menu verb `verb` shows; nothing for a verb that shows
+   * none.
+   * @param {string} verb
+   * @returns {Promise<void>|undefined} settles once the dialog is shown
+   */
+  static showDialog(verb) {
+    const dialog = MenuCommands.#DIALOGS[verb]
+    return dialog ? MenuCommands.#show(dialog) : undefined
   }
 
   /** @param {MenuDialog} dialog @returns {Promise<void>} */
-  #show(dialog) {
+  static #show(dialog) {
     const htmx = /** @type {any} */ (window).htmx
     if (!htmx) return Promise.resolve()
     return htmx.ajax('GET', dialog.view, { target: '#' + dialog.dialog + '-content', swap: 'innerHTML' })

@@ -69,7 +69,7 @@ var parserChat = domain.NoteMetadata{Title: "Parser error taxonomy", Keywords: [
 const chatSettle = 10 * time.Second
 
 // chatNamerRig is one chat named by a namer on a fake clock, with a settle time of chatSettle, a
-// fake describer, the real job engine and tracker, and the editor's recordingSaves hearing the
+// fake describer, the real job engine and tracker, and the editor's heardContainers hearing the
 // chat's new names. The chat holds the exchanges the rig was given, last changed at the clock's
 // start. editor is an editor over the same store whose chats the namer names.
 type chatNamerRig struct {

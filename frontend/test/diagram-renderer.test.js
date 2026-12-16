@@ -12,6 +12,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { DiagramRenderer } from '../src/static/renderers/diagram-renderer.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('diagram', payload) }
@@ -59,9 +60,10 @@ function installMermaidStub(opts) {
   }
 }
 
-/** render() alone = the complete block. Scratch construction: (block) only. */
-function mount(attrs) {
-  const renderer = new DiagramRenderer(blk(attrs))
+/** render() alone = the complete block. Scratch construction: (block) only,
+ *  unless a lens host is handed. @param {object} attrs @param {FakeLensHost} [lensHost] */
+function mount(attrs, lensHost) {
+  const renderer = new DiagramRenderer(blk(attrs), null, undefined, lensHost ? { lensHost } : undefined)
   const dom = renderer.render()
   return { renderer, dom }
 }
@@ -413,19 +415,39 @@ describe('DiagramRenderer — the rendered SVG is memoized', () => {
     expect(svgIn(dom)?.getAttribute('id')).not.toBe(first)
   })
 
-  it('a theme change repaints, though engine and source are unchanged', async () => {
+  it('the host\'s redraw repaints, though engine and source are unchanged', async () => {
     const mermaid = installCountingMermaid()
+    const lensHost = new FakeLensHost()
     const source = 'graph TD; theme --> swap'
-    const { dom } = mount({ id: 'di-mem-4', source, diagramType: 'mermaid', mode: 'render' })
+    const { dom } = mount({ id: 'di-mem-4', source, diagramType: 'mermaid', mode: 'render' }, lensHost)
     document.body.appendChild(dom)
     await settle()
     const first = svgIn(dom)?.getAttribute('id')
     expect(mermaid.sources.filter((s) => s === source).length).toBe(1)
 
-    document.dispatchEvent(new Event('sieve:invalidate-settings'))
+    lensHost.redraw()
     await settle()
     expect(mermaid.sources.filter((s) => s === source).length).toBe(2)
     expect(svgIn(dom)?.getAttribute('id')).not.toBe(first)
+  })
+
+  it('a document event repaints nothing: the redraw is heard only from the host', async () => {
+    const mermaid = installCountingMermaid()
+    const { dom } = mount({ id: 'di-mem-6', source: 'graph TD; deaf --> doc', diagramType: 'mermaid', mode: 'render' }, new FakeLensHost())
+    document.body.appendChild(dom)
+    await settle()
+    document.dispatchEvent(new Event('sieve:invalidate-settings'))
+    await settle()
+    expect(mermaid.sources.length).toBe(1)
+  })
+
+  it('listens to its host from its render to its destroy', () => {
+    installCountingMermaid()
+    const lensHost = new FakeLensHost()
+    const { renderer } = mount({ id: 'di-mem-7', source: 'graph TD; a --> b', diagramType: 'mermaid', mode: 'render' }, lensHost)
+    expect(lensHost.redrawListeners).toBe(1)
+    renderer.destroy()
+    expect(lensHost.redrawListeners).toBe(0)
   })
 
   it('flipping to edit and back repaints nothing — the render surface was only hidden', async () => {
@@ -536,9 +558,10 @@ describe('DiagramRenderer — plantuml passive display branch', () => {
     /** @type {{id: string, patch: object}[]} */
     const pushes = []
     const provider = { requestSetBlock: (id, patch) => { pushes.push({ id, patch }) }, getBlock: () => null, getUuid: () => 'doc-uuid' }
-    const renderer = new DiagramRenderer(blk({ id: 'di-t', source: '@startuml\nA->B\n@enduml', diagramType: 'plantuml', mode: 'render', status: 'COMPLETE', svgAsset: 'sieve://doc-uuid/di-t.svg', createdAt: NOW() }), provider)
+    const lensHost = new FakeLensHost()
+    const renderer = new DiagramRenderer(blk({ id: 'di-t', source: '@startuml\nA->B\n@enduml', diagramType: 'plantuml', mode: 'render', status: 'COMPLETE', svgAsset: 'sieve://doc-uuid/di-t.svg', createdAt: NOW() }), provider, undefined, { lensHost })
     document.body.appendChild(renderer.render())
-    document.dispatchEvent(new Event('sieve:invalidate-settings'))
+    lensHost.redraw()
     expect(pushes).toEqual([])
   })
 
@@ -655,14 +678,15 @@ describe('DiagramRenderer — plantuml passive display branch', () => {
   // bytes are remembered under, or a recreation would serve the old theme's SVG.
   it('after a theme change a recreated renderer refetches rather than serving pre-theme bytes', async () => {
     const f = countingFetch('<svg id="puml-theme"></svg>')
+    const lensHost = new FakeLensHost()
     const attrs = puml('memo-3')
-    const first = mount(attrs)
+    const first = mount(attrs, lensHost)
     document.body.appendChild(first.dom)
     await settle()
     expect(f.calls.length).toBe(1)
 
-    document.dispatchEvent(new Event('sieve:invalidate-settings'))
-    mount(Object.assign({}, attrs))
+    lensHost.redraw()
+    mount(Object.assign({}, attrs), lensHost)
     await settle()
     expect(f.calls.length).toBe(2)
   })

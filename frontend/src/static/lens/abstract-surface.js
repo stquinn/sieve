@@ -6,12 +6,6 @@
 // surface's DOM — it drives only this contract.
 
 /**
- * A server render-back op message (WS shape, frozen).
- * @typedef {object} ServerOp
- * @property {string} type — insert-block | replace-block | block-attrs-updated
- */
-
-/**
  * An editor-domain event a surface REPORTS OUTWARD via the host editor's
  * `onSurfaceEvent` handler — producer-named plain data, never a consumer name: a
  * surface must not know an Ask panel or toolbar exists.

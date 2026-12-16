@@ -8,6 +8,7 @@ export {
     BlockOp,
     ContentEntry,
     FrontendBlock,
+    OpType,
     PasteOutcome,
     PasteResult,
     SupportedActions

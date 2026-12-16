@@ -55,6 +55,7 @@ describe('MountBinding', () => {
     ['a container whose kind has no lens of its own', 'code', ProviderAdapter, true],
     ['a digital note', 'digital-note', InkProviderAdapter, true],
   ])('mounts %s over the provider its Mounting names, announcing membership only for a container', async (_name, kind, provider, container) => {
+    vi.useFakeTimers()
     const rig = documentRig({ uuid: '' })
     const binding = new MountBinding(UUID, rig.documentService, rig.feed, kind, { lens: Object, provider: provider, container: container }, /** @type {any} */ (rig.services))
     expect(binding.provider.constructor).toBe(provider)
@@ -63,7 +64,7 @@ describe('MountBinding', () => {
     const heard = vi.fn()
     document.addEventListener(MountBinding.MEMBERSHIP_CHANGED, heard)
     rig.feed.get(UUID)?.applyChange(change.inserted('b1', 'prose', {}, -1))
-    await new Promise((resolve) => setTimeout(resolve, 150))
+    await vi.runAllTimersAsync()
     document.removeEventListener(MountBinding.MEMBERSHIP_CHANGED, heard)
     expect(heard).toHaveBeenCalledTimes(container ? 1 : 0)
     binding.close()

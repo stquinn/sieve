@@ -50,6 +50,7 @@ export class BlockRecordSurface extends AbstractSurface {
 
   /** @type {string} */ #container
   /** @type {import('../../contract/ink-container-provider.js').InkPagePort|null} */ #inkPages
+  /** @type {import('../../contract/lens-host.js').LensHost|null} */ #lensHost
   /** @type {HTMLElement|null} */ #root = null
   /** @type {BlockRecordView[]} */ #views = []
   /** @type {DrawnBlocks} the blocks every view drew, by id */ #drawn = new DrawnBlocks()
@@ -58,11 +59,13 @@ export class BlockRecordSurface extends AbstractSurface {
   /**
    * @param {string} container the uuid of the container drawn
    * @param {import('../../contract/ink-container-provider.js').InkPagePort|null} [inkPages] handed to every block's renderer
+   * @param {import('../../contract/lens-host.js').LensHost|null} [lensHost] handed to every block's renderer
    */
-  constructor(container, inkPages = null) {
+  constructor(container, inkPages = null, lensHost = null) {
     super()
     this.#container = container
     this.#inkPages = inkPages
+    this.#lensHost = lensHost
     rendererStyles.register(BlockRecordSurface)
   }
 
@@ -129,7 +132,7 @@ export class BlockRecordSurface extends AbstractSurface {
     for (const id of provider.getOrder()) {
       const node = provider.getBlock(id)
       if (!node) continue
-      const view = new BlockRecordView(this.#container, { drawnBlocks: this.#drawn, inkPages: this.#inkPages })
+      const view = new BlockRecordView(this.#container, { drawnBlocks: this.#drawn, inkPages: this.#inkPages, lensHost: this.#lensHost })
       this.#views.push(view)
       root.appendChild(view.draw(node.kind, node.attrs) || this.#card(node.kind, node.attrs))
     }

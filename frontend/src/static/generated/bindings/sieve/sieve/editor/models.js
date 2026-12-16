@@ -237,9 +237,9 @@ export class CommandResult {
         if (!("status" in $$source)) {
             /**
              * @member
-             * @type {string}
+             * @type {command$0.Status}
              */
-            this["status"] = "";
+            this["status"] = command$0.Status.$zero;
         }
         if (/** @type {any} */(false)) {
             /**

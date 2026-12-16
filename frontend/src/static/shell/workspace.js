@@ -28,6 +28,7 @@ import { MentionService } from './mention-service.js'
 import { DraftPaste } from './draft-paste.js'
 import { InvalidationService } from './invalidation-service.js'
 import { ContainerChange, SessionPart } from './service-context.js'
+import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.js'
 import { InkPageDrawer } from './ink-page-drawer.js'
 import { CommandBadges } from './command-badges.js'
 import { AskPanel } from './ask-panel.js'
@@ -40,6 +41,7 @@ import { StatusBar } from './status-bar.js'
 import { SaveStates } from './save-states.js'
 import { SidebarView } from './sidebar-view.js'
 import { AssetPlacement } from './asset-placement.js'
+import { WorkspaceLensHost } from './workspace-lens-host.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
 import { TabLabels } from './tab-labels.js'
 import { ContainerActions } from './container-actions.js'
@@ -56,9 +58,6 @@ import * as AppEvent from '../generated/bindings/events/index.js'
 const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, container: true, document: true })
 
 export class SieveWorkspace {
-  /** How long the last save is given to land before the app is asked to quit. */
-  static QUIT_SETTLE_MS = 300
-
   /** How each container kind is mounted: one line per kind with a lens of its
    *  own, and every other block kind read-only in the fallback lens. */
   static #LENSES = new LensTable(Object.freeze({
@@ -82,6 +81,14 @@ export class SieveWorkspace {
   /** @type {boolean} whether the boot has subscribed the page to the app's events,
    *  after which each tab made active is declared to the bound editor */
   #declaresActiveTab = false
+
+  /** @type {Promise<void>} the settling of the last active-tab declaration
+   *  queued: each goes to the bound editor once the one before has settled */
+  #declaration = Promise.resolve()
+
+  /** @type {string} the container the latest declaration queued names; one
+   *  still waiting its turn that names another is not sent */
+  #declaring = ''
 
   /** @type {Array<(ctx: import('../lens/document-editor/selection-model.js').SelectionContext|null) => void>}
    *  republishes the ACTIVE tab's selection stream only. */
@@ -157,6 +164,9 @@ export class SieveWorkspace {
   /** @type {SpellControl} the workspace's spelling verbs, and the toggle's state. */
   #spell
 
+  /** @type {WorkspaceLensHost} the LensHost every lens this workspace mounts is handed */
+  #lensHost
+
   /** @type {WorkspaceToolbar} the toolbar, showing the active tab's lens's answer */
   #toolbar
 
@@ -187,6 +197,7 @@ export class SieveWorkspace {
     this.#invalidationService = new InvalidationService(services.events, services.desktop)
     this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
     this.#spell = new SpellControl(services.editor)
+    this.#lensHost = new WorkspaceLensHost(this, typeof document !== 'undefined' ? document : null)
     this.#macroCatalog = new MacroCatalog(this)
     this.#toolbar = new WorkspaceToolbar(typeof document !== 'undefined' ? document.getElementById('editor-toolbar') : null)
     if (typeof document !== 'undefined') {
@@ -231,6 +242,9 @@ export class SieveWorkspace {
   get macroCatalog() { return this.#macroCatalog }
 
   get spell() { return this.#spell }
+
+  /** @returns {WorkspaceLensHost} the LensHost every lens this workspace mounts is handed */
+  get lensHost() { return this.#lensHost }
 
   /** @returns {{readonly running: number}} how many AI jobs run now */
   get jobs() { return this.#jobs || { running: 0 } }
@@ -329,44 +343,29 @@ export class SieveWorkspace {
   }
 
   /**
-   * Opens what a Sieve COORDINATE points at — the verb behind clicking a mention —
-   * and has the container's lens reveal the leaf the address names, if it names
-   * one. `uri` is OPAQUE to every line of this file: Go owns the address grammar,
-   * so this asks rather than parses, and the leaf is handed on as Go named it.
-   * `seek`, the text the opener is looking for there, is OPAQUE too: it is
-   * handed on with the leaf, unread. The leaf reaches the lens at the activation
-   * the open causes, which follows `open` resolving.
+   * Opens what an address names — the verb behind clicking a mention, a
+   * reference or a link — through the bound desktop's `Open`, which decides what
+   * that is: a container's tab, a file handed to the system, a web page in the
+   * browser. `uri` is OPAQUE to every line of this file. When Go answers a tab,
+   * it is presented, and its lens reveals the leaf Go answered, handed `seek`,
+   * the text the opener is looking for there, unread; the leaf reaches the lens
+   * at the activation the presentation causes.
    * @param {string} uri @param {string} [seek]
-   * @returns {Promise<boolean>} whether a document was opened
+   * @returns {Promise<boolean>} whether Go opened anything
    */
   async openAddress(uri, seek) {
-    const target = await this.#mentionService.resolve(uri)
-    if (!target || !target.found || !target.uuid) {
-      if (uri) console.warn('[workspace] address opens nothing:', uri, target && target.error)
-      return false
-    }
-    this.#pendingReveal = target.blockId ? { uuid: target.uuid, leaf: target.blockId, seek: seek } : null
-    await this.open(target.uuid)
-    return true
-  }
-
-  /**
-   * Opens the file a block holds at a Sieve address with the system's own
-   * application for it. Go decides whether the file's type may be handed to the
-   * system and reveals it in the file manager when it may not; `uri` is as
-   * opaque here as it is to openAddress.
-   * @param {string} uri
-   * @returns {Promise<boolean>} whether the desktop was asked to open it
-   */
-  async openFile(uri) {
     if (!uri) return false
+    let opened
     try {
-      await this.#services.desktop.OpenAsset(uri)
-      return true
+      opened = await this.#services.desktop.Open(uri)
     } catch (err) {
-      console.warn('[workspace] file opens nothing:', uri, err)
+      console.warn('[workspace] address opens nothing:', uri, err)
       return false
     }
+    if (!opened.tab) return true
+    this.#pendingReveal = opened.leaf ? { uuid: opened.tab.id, leaf: opened.leaf, seek: seek } : null
+    await this.#present(opened.tab)
+    return true
   }
 
   /**
@@ -404,14 +403,14 @@ export class SieveWorkspace {
 
   /** Makes a buffer and opens it in a tab. @returns {Promise<any>} */
   newNote() {
-    return this.#services.editor.NewContainer('buffer')
+    return this.#services.editor.NewContainer(ContainerKind.KindBuffer)
       .then((buffer) => this.open(buffer.uuid))
       .catch((err) => this.#sayFailure(err))
   }
 
   /** Makes a chat and opens it in a tab. @returns {Promise<any>} */
   newChat() {
-    return this.#services.editor.NewContainer('chat')
+    return this.#services.editor.NewContainer(ContainerKind.ChatKind)
       .then((chat) => this.open(chat.uuid))
       .catch((err) => this.#sayFailure(err))
   }
@@ -470,15 +469,20 @@ export class SieveWorkspace {
   /**
    * The ONE close path: the bound editor closes the id SET, once every call made
    * about those containers has settled, and owns the active-tab re-point, the
-   * Smart-Close filing and the empty-becomes-fresh-note. The tab it answers active is presented, and the
-   * closed identities are pruned once that has settled — AFTER the OOB editor
-   * mount has destroyed the outgoing editor while #activeTab still pointed at
-   * it. Pruning earlier nulls #activeTab first and leaks that editor.
+   * Smart-Close filing and the empty-becomes-fresh-note. When the active tab is
+   * among them its editor's edits are saved first (flushSave), so the calls
+   * handing them over are on its container's queue ahead of the close. The tab
+   * it answers active is presented, and the closed identities are pruned once
+   * that has settled — AFTER the OOB editor mount has destroyed the outgoing
+   * editor while #activeTab still pointed at it. Pruning earlier nulls
+   * #activeTab first and leaks that editor.
    * @param {string[]} uuids @returns {Promise<any>}
    */
   #closeTabs(uuids) {
     if (!uuids.length) return Promise.resolve()
-    return this.#documentService.closeTabs(uuids)
+    const shown = this.activeEditor
+    const saved = shown && uuids.includes(shown.uuid) ? this.flushSave() : Promise.resolve()
+    return saved.then(() => this.#documentService.closeTabs(uuids))
       .then((active) => this.#present(active, () => { for (const uuid of uuids) this.closeTab(uuid) }))
       .catch((err) => this.#sayFailure(err))
   }
@@ -645,6 +649,7 @@ export class SieveWorkspace {
         macroCatalog: this.#macroCatalog,
         codeFormattingService: this.#codeFormattingService,
         inkPages: this.#inkConnections,
+        lensHost: this.#lensHost,
         fileDropsArriveNatively: () => this.#nativeFileDrops,
         viewState: tab.viewState,
         focusComposer: () => this.#askPanel?.focusComposer(),
@@ -756,11 +761,13 @@ export class SieveWorkspace {
 
     // The LOAD is a host act: it seeds the container's follower model and answers
     // with the facts only the host acts on. The lens is handed none of it; it
-    // paints from the model on its subscription's bootstrap cue.
+    // paints from the model on its subscription's bootstrap cue. It is made once
+    // the declaration of the tab (#declareActiveTab) has settled, so a change Go
+    // tells only of the declared tab is either in the load or told after it.
     const tab = this.#activeTab
     const mount = tab ? tab.mount : null
     if (!mount) return
-    mount.load()
+    this.#declaration.then(() => mount.load())
       .then((data) => {
         if (this.#currentUuid !== uuid) return // a later init superseded this load
 
@@ -858,8 +865,8 @@ export class SieveWorkspace {
    *  asking for its own menu, which the app's one context menu shows, and a lens
    *  saying the reader quoted, which the Ask panel puts into its draft.
    *
-   *  `open-file` hands its `uri` to `openFile`.
-   *  `open-url` hands its `uri` to the system browser.
+   *  `open-file` and `open-url` hand their `uri` to `openAddress`, as Go
+   *  decides what opening it is.
    *  `open-container` names what to open by EITHER `uri`, an address the lens
    *  was handed, which `openAddress` resolves, OR `uuid`, a container the lens
    *  was handed, which `open` opens; an address is taken when both are given.
@@ -871,10 +878,8 @@ export class SieveWorkspace {
     if (event.type === SurfaceIntent.OPEN_CONTAINER) {
       if (event.uri) this.openAddress(event.uri, event.seek)
       else if (event.uuid) this.open(event.uuid)
-    } else if (event.type === SurfaceIntent.OPEN_FILE) {
-      if (event.uri) this.openFile(event.uri)
-    } else if (event.type === SurfaceIntent.OPEN_URL) {
-      if (event.uri) this.#services.desktop.OpenURL(event.uri).catch((err) => console.warn('[workspace] the browser opens nothing:', event.uri, err))
+    } else if (event.type === SurfaceIntent.OPEN_FILE || event.type === SurfaceIntent.OPEN_URL) {
+      if (event.uri) this.openAddress(event.uri)
     } else if (event.type === SurfaceIntent.QUOTE) {
       const tab = this.#activeTab
       if (tab) this.#askPanel?.insertQuote(tab.uuid, event.blockId || '', event.text || '')
@@ -899,9 +904,8 @@ export class SieveWorkspace {
    */
   async #close() {
     this.#services.desktop.ClosingAck().catch((err) => console.warn('[workspace] the desktop was not told the page owns the shutdown', err))
-    this.flushSave()
+    await this.flushSave()
     await new RunningJobs(document, this.jobs).ended('Closing...', 'Waiting for AI background tasks to finish')
-    await new Promise((resolve) => setTimeout(resolve, SieveWorkspace.QUIT_SETTLE_MS))
     this.#services.desktop.Quit().catch((err) => console.warn('[workspace] the desktop did not quit', err))
   }
 
@@ -921,9 +925,11 @@ export class SieveWorkspace {
   }
 
   /**
-   * Saves the active editor's edits, and for a container the editor holds
-   * resolves once Go has written it (the bound Flush, queued behind every call
-   * the editor made on it). Never rejects.
+   * Saves the active editor's edits. For a container the editor holds, the
+   * editor hands over the edits it holds (flushEdits) and one bound Flush is
+   * queued behind the calls carrying them, both before this returns, and this
+   * resolves once Go has written it. Any other editor saves itself (its
+   * flushSave), and this resolves once it has. Never rejects.
    * @returns {Promise<void>}
    */
   flushSave() {
@@ -931,11 +937,12 @@ export class SieveWorkspace {
     if (!ed) return Promise.resolve()
     const uuid = ed.uuid
     const tab = this.getTab(uuid)
-    return Promise.resolve(ed.flushSave()).then(() => {
-      if (!tab || !SieveWorkspace.#LENSES.lookup(tab.kind).container) return
-      return this.#documentService.call(uuid, () => this.#services.editor.Flush(uuid))
-        .catch((err) => console.warn('[workspace] the save did not land', uuid, err))
-    })
+    if (!tab || !SieveWorkspace.#LENSES.lookup(tab.kind).container) {
+      return Promise.resolve(ed.flushSave()).then(() => undefined)
+    }
+    ed.flushEdits()
+    return this.#documentService.call(uuid, () => this.#services.editor.Flush(uuid))
+      .then(() => undefined, (err) => console.warn('[workspace] the save did not land', uuid, err))
   }
 
   /** Saves and resolves once the save has LANDED — for a caller whose next step
@@ -1197,13 +1204,22 @@ export class SieveWorkspace {
     this.#declareActiveTab()
   }
 
-  /** Declares the active tab's container the one the page shows, once the boot
-   *  has subscribed to the app's events (bootEvents). */
+  /**
+   * Declares the active tab's container the one the page shows, once the boot
+   * has subscribed to the app's events (bootEvents). Declarations reach the
+   * bound editor one at a time in the order they were made, each once the one
+   * before has settled, so the last one Go hears names the tab shown; one still
+   * waiting when a later one names another container is not sent.
+   */
   #declareActiveTab() {
     const uuid = this.#activeTab?.uuid
     if (!this.#declaresActiveTab || !uuid) return
-    this.#services.editor.SetActiveTab(uuid)
-      .catch((err) => console.warn('[workspace] the active tab was not declared', uuid, err))
+    this.#declaring = uuid
+    this.#declaration = this.#declaration.then(() => {
+      if (this.#declaring !== uuid) return
+      return this.#services.editor.SetActiveTab(uuid)
+        .catch((err) => console.warn('[workspace] the active tab was not declared', uuid, err))
+    })
   }
 
   /**

@@ -4,7 +4,7 @@
 // CancelCommand.
 
 import { ContractViolation } from '../contract/sieve-block.js'
-import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
+import { Status, Word } from '../generated/bindings/sieve/sieve/command/models.js'
 import * as AppEvent from '../generated/bindings/events/index.js'
 
 /** @typedef {import('../generated/bindings/sieve/sieve/command/models.js').Info} CommandDescriptor */
@@ -73,7 +73,7 @@ export class CommandService {
   #settle(res) {
     const tell = res && this.#running.get(res.id)
     if (!tell) return
-    if (res.status === 'COMPLETE' || res.status === 'ERROR') this.#running.delete(res.id)
+    if (res.status === Status.StatusComplete || res.status === Status.StatusError) this.#running.delete(res.id)
     tell(res)
   }
 
@@ -152,7 +152,7 @@ export class CommandService {
     // then stale and is not told.
     this.#services.editor.RunCommand(id, invocation).then(
       (first) => { if (!told) this.#settle(first) },
-      (err) => this.#settle({ id, cmd: commandName, status: 'ERROR', error: String((err && err.message) || err) })
+      (err) => this.#settle({ id, cmd: commandName, status: Status.StatusError, error: String((err && err.message) || err) })
     )
 
     return {

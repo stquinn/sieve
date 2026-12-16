@@ -26,6 +26,11 @@
 //                        `blockRetry` is the BlockRetryPort a child block is
 //                        handed by the view composing it: the one outbound
 //                        verb of a block drawn without a provider.
+//                        `lensHost` is the LensHost of the lens drawing the
+//                        block (contract/lens-host.js): opening an address, and
+//                        the signal to draw again what was drawn from the
+//                        host's look. A renderer handed none has the inert one;
+//                        a renderer that draws child blocks hands it on.
 //
 //   READ-ONLY is a FRAMEWORK CONCEPT, not a lens's private arrangement. A block
 //   is drawn read-only when it is a RECORD of something rather than a live thing
@@ -70,6 +75,7 @@ import { rendererStyles } from './renderer-style-registry.js'
 import { renderSanctionedMarkdown } from './sanctioned-markdown.js'
 import { applyHighlighting } from './highlighting.js'
 import { SieveBlock, ContractViolation } from '../contract/sieve-block.js'
+import { INERT_LENS_HOST } from '../contract/lens-host.js'
 import { expandBlock } from '../ui/media-lightbox.js'
 
 export { ContractViolation }
@@ -81,7 +87,8 @@ export const REGION = Object.freeze({ HEADER: 'header', TITLE: 'title', BODY: 'b
  * What a host says of how a block is drawn (see the head of this file).
  * @typedef {{readOnly?: boolean, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null, container?: string,
  *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null,
- *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null}} RenderOptions
+ *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null,
+ *   lensHost?: import('../contract/lens-host.js').LensHost|null}} RenderOptions
  */
 
 export class BlockRenderer {
@@ -122,6 +129,7 @@ export class BlockRenderer {
   /** @type {string} */ #container = ''
   /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */ #inkPages = null
   /** @type {import('../contract/container-provider.js').BlockRetryPort|null} */ #blockRetry = null
+  /** @type {import('../contract/lens-host.js').LensHost} */ #lensHost = INERT_LENS_HOST
   /** @type {Set<string>} */ #external = new Set()
   /** @type {HTMLElement|null} */ #root = null
   /** @type {HTMLElement|null} */ #header = null
@@ -154,6 +162,7 @@ export class BlockRenderer {
     this.#container = String((options && options.container) || '')
     this.#inkPages = (options && options.inkPages) || null
     this.#blockRetry = (options && options.blockRetry) || null
+    this.#lensHost = (options && options.lensHost) || INERT_LENS_HOST
   }
 
   get block() { return this.#block }
@@ -181,6 +190,9 @@ export class BlockRenderer {
    *  notebook's page or child blocks; null when it was handed none.
    *  @returns {import('../contract/ink-container-provider.js').InkPagePort|null} */
   get _inkPages() { return this.#inkPages }
+  /** The LensHost this renderer was handed, the inert one when it was handed
+   *  none. @returns {import('../contract/lens-host.js').LensHost} */
+  get _lensHost() { return this.#lensHost }
   get id() { return this.#block.id }
   /** The block root element (available after render()). */
   get root() { return this.#root }

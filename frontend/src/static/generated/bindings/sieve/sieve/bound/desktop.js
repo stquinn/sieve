@@ -11,6 +11,10 @@
 // @ts-ignore: Unused imports
 import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Create } from "@wailsio/runtime";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as domain$0 from "../domain/models.js";
+
 /**
  * ChooseDirectory asks for a directory with the native chooser, titled
  * title, and answers its absolute path; "" when it was cancelled. It
@@ -64,15 +68,21 @@ export function Listening() {
 }
 
 /**
- * OpenAsset opens the asset address names with the desktop's own handler
- * for it when its name is viewable (domain.AssetName.Viewable), and
- * otherwise reveals its file in the file manager. address must be the
- * absolute address of an asset of its container; anything else is refused.
+ * Open opens what address names, deciding from the address alone what that
+ * is: an http or https URL in the system's browser; a sieve:// address
+ * whose leaf is an asset of its container with the desktop's own handler
+ * for the file when its name is viewable (domain.AssetName.Viewable), else
+ * revealed in the file manager; any other sieve:// address in its
+ * container's tab, opened as the editor's OpenTab opens one and answered
+ * with the leaf, a block uuid or alias, to reveal there. Anything else, and
+ * an address that resolves to nothing, is refused, opening nothing.
  * @param {string} address
- * @returns {$CancellablePromise<void>}
+ * @returns {$CancellablePromise<domain$0.Opened>}
  */
-export function OpenAsset(address) {
-    return $Call.ByID(2707649155, address);
+export function Open(address) {
+    return $Call.ByID(2062392253, address).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
 }
 
 /**
@@ -112,3 +122,6 @@ export function RevealAsset(address) {
 export function ShowInFiles(id) {
     return $Call.ByID(2531352558, id);
 }
+
+// Private type creation functions
+const $$createType0 = domain$0.Opened.createFrom;

@@ -105,8 +105,8 @@ facts a content file of the older shape held beside its pages into the `.meta`. 
 `AssetName.MediaType` is Sieve's one rule for what a file is: its own extension table first (the same
 on every host, never the host's `mime.types`), then the bytes with SVG read as SVG; the result is a bare
 `MediaType`, which answers `IsImage`, `IsText` and `Family` (a reference chip's noun).
-`AssetName.Viewable` is whether a file may be handed to the desktop's handler (`App.OpenAsset`,
-beside `App.RevealAsset` and `App.ExportAsset`),
+`AssetName.Viewable` is whether a file may be handed to the desktop's handler (`App.Open`, for an
+address whose leaf is an asset, beside `App.RevealAsset` and `App.ExportAsset`),
 decided by the name alone. `AssetRoutes` reads an asset written as the route the app serves it at
 (`/ui/assets/…`, legacy `/sieve/…`); `ResolveAssetReference` and the load-time migrators go through it.
 
@@ -299,12 +299,17 @@ for a test outside the package, since only a tablet's sync makes one. `sieve/ink
 
 Every Go service the page calls through the Wails bindings, and nothing else. `Services` has one
 field per bound service and `All()` hands them to Wails. Each service is a port, the interface
-listing the methods the page may call, and a one-line struct embedding it (`Editor{EditorPort}`):
-Wails binds the struct's method set, which is the port's, so a method not in the port is neither
-bound nor generated. A port is satisfied by the service that owns the data as it stands
-(`editor.EditorService`), so no method forwards. `LifecycleOrchestrator.Bound()` is the one value,
-whose ports the orchestrator points at each library's services as it opens, and `main.go` passes
-`All()` to Wails beside `App`.
+listing the methods the page may call, and a struct whose method set is the port's: Wails binds the
+struct's method set, so a method not in the port is neither bound nor generated (`bound_test.go`
+pins each struct's methods to its ports'). A port is satisfied by the service that owns the data
+(`editor.EditorService`). Wails binds each struct once for the run while the library open changes
+under it, so the ports of the library open now are one `bound.Current`, which `Services.Point`
+stores in one atomic step; `Editor`, `Session`, `Prompts`, `Notebooks` and `Library`'s `Move` each
+read it once per call and call its port, so a call made during a switch reaches one library's
+service whole. These are the one place a method here forwards, and each carries the doc the page's
+generated binding shows. `Desktop` and `Library`'s `LibraryPort` never change and are embedded.
+`LifecycleOrchestrator.Bound()` is the one value (`bound.NewServices`), which the orchestrator
+points at each library's services as it opens, and `main.go` passes `All()` to Wails beside `App`.
 Only the root imports it.
 
 `EditorService` is the page's entry point, the service side of the workspace: the page asks it what

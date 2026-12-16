@@ -82,7 +82,7 @@ export class AiBlockRenderer extends BlockRenderer {
   buildTitle() {
     this.#titleEl = document.createElement('div')
     this.#titleEl.className = 'ai-block__question'
-    this.#questionView = new QuestionListView(this._container, { drawnBlocks: this._drawnBlocks, inkPages: this._inkPages })
+    this.#questionView = new QuestionListView(this._container, { drawnBlocks: this._drawnBlocks, inkPages: this._inkPages, lensHost: this._lensHost })
     this.#fillQuestion(/** @type {AiBlockAttrs} */ (this.block.payload))
     return this.#titleEl
   }

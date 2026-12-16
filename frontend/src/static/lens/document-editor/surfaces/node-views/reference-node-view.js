@@ -6,18 +6,13 @@
 // open intent.
 //
 // THE OPEN GESTURE. The renderer fans out "the user opened this reference" with
-// the block's target and names no mechanism. Here that becomes:
-//
-//   points (uri, not held) → the container, via window.sieveWorkspace.openAddress,
-//     which asks Go to resolve the address, handed the text the target seeks
-//     there (a quote's text) when it carries one. The uri is OPAQUE on this
-//     side: no scheme test, no split, no pin rule.
-//
-//   a file (one this block holds, or an asset it points at) → the file, via
-//     window.sieveWorkspace.openFile, which hands its address to Go to open
-//     with the system's application for it. Go decides which types may be
-//     handed over and reveals any other in the file manager. For any file,
-//     the context menu also offers Show in Files, which reveals the file.
+// the block's target and names no mechanism. Here that becomes the lens host's
+// requestOpen, handed the target's address and the text it seeks there (a
+// quote's text) when it carries one. The address is OPAQUE on this side: no
+// scheme test, no split, no pin rule; what opening it means (the container, or
+// a file handed to the system) is the host's to decide. For a file (one this
+// block holds, or an asset it points at) the context menu also offers Show in
+// Files and Export, the host's requestReveal and requestExport.
 //
 // `kind` IS RESERVED. BASE_ATTRS declares `kind` on every sieve-* node as the
 // BLOCK's kind, so no processor may name an attr that: the collision would be
@@ -29,16 +24,10 @@ import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.j
 import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
 import { SummaryEditDialog } from '../../summary-edit-dialog.js'
 import { SieveIcons } from '../../../../base/icons.js'
+import { INERT_LENS_HOST } from '../../../../contract/lens-host.js'
 
 ;(function () {
   'use strict'
-
-  /** The ONE place a target becomes an action. @param {{uri: string, title: string, held: boolean, file: boolean, seek?: string}} target */
-  function openTarget(target) {
-    if (!target || !window.sieveWorkspace) return
-    if (target.file) window.sieveWorkspace.openFile(target.uri)
-    else window.sieveWorkspace.openAddress(target.uri, target.seek)
-  }
 
   function fromChrome(e) {
     return e.target && e.target.closest && e.target.closest('.block-chrome-host')
@@ -53,7 +42,8 @@ import { SieveIcons } from '../../../../base/icons.js'
 
     var dom = renderer.render()
 
-    renderer.onOpen(openTarget)
+    var lensHost = (ctx && ctx.renderOptions && ctx.renderOptions.lensHost) || INERT_LENS_HOST
+    renderer.onOpen(function (target) { if (target) lensHost.requestOpen(target.uri, target.seek) })
 
     // The block-chrome host (gutter line number + drag handle) is injected as the
     // block's first child, so its events bubble here. A handle drag is a reorder;
@@ -139,6 +129,7 @@ import { SieveIcons } from '../../../../base/icons.js'
     buildContextMenuItems: function (opts) {
       var node = opts.node
       var IC = SieveIcons
+      var lensHost = opts.lensHost || INERT_LENS_HOST
       var target = ReferenceRenderer.targetFor(node.attrs)
       var items = [{ type: 'header', label: 'Reference' }]
       if (!target) return items
@@ -147,31 +138,23 @@ import { SieveIcons } from '../../../../base/icons.js'
         items.push({
           icon: IC.externalLink,
           label: 'Open File',
-          action: function () { openTarget(target) },
+          action: function () { lensHost.requestOpen(target.uri, target.seek) },
         })
         items.push({
           icon: IC.folder,
           label: 'Show in Files',
-          action: function () {
-            if (window.sieveWorkspace && typeof window.sieveWorkspace.revealFile === 'function') {
-              window.sieveWorkspace.revealFile(target.uri)
-            }
-          },
+          action: function () { lensHost.requestReveal(target.uri) },
         })
         items.push({
           icon: IC.promote || IC.externalLink,
           label: 'Export…',
-          action: function () {
-            if (window.sieveWorkspace && typeof window.sieveWorkspace.exportFile === 'function') {
-              window.sieveWorkspace.exportFile(target.uri)
-            }
-          },
+          action: function () { lensHost.requestExport(target.uri) },
         })
       } else {
         items.push({
           icon: IC.externalLink,
           label: 'Open Reference',
-          action: function () { openTarget(target) },
+          action: function () { lensHost.requestOpen(target.uri, target.seek) },
         })
       }
       items.push({

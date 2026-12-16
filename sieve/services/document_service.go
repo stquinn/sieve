@@ -136,7 +136,7 @@ func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
 	ds.writes.Lock()
 	defer ds.writes.Unlock()
 	ms := n.Storable()
-	was := storedContainer{}.version(ms)
+	was := domain.NewDocumentMeta(ms.Meta(), ms.SetMeta).Version()
 	if stored, err := ds.stored(n.UUID()); err == nil {
 		meta := maps.Clone(stored.Meta())
 		meta["version"] = ms.Meta()["version"]
@@ -206,7 +206,7 @@ func (ns *DocumentService) DeleteFolder(id string) ([]string, error) {
 	ns.store.ForgetUUIDs(deleted)
 	ns.texts.Drop(deleted...)
 	for _, ms := range beneath {
-		ns.lifecycle.ContainerDeleted(ms.Key(), storedContainer{}.kind(ms))
+		ns.lifecycle.ContainerDeleted(ms.Key(), domain.StoredContainer{Storable: ms}.Kind())
 	}
 	return deleted, nil
 }
@@ -279,15 +279,15 @@ func (ns *DocumentService) RenameFolder(id string, newName string) error {
 
 // SetUserIntent writes intent as the user_intent of document uuid, in its .meta
 // alone; it is the only writer of that field, which only a person's explicit act
-// sets. intent must be "keep", "trash", or "" (clears the field). It returns the
-// document as stored after the write.
-func (ds *DocumentService) SetUserIntent(uuid, intent string) (domain.Document, error) {
+// sets. The zero intent clears the field. It returns the document as stored
+// after the write.
+func (ds *DocumentService) SetUserIntent(uuid string, intent domain.UserIntent) (domain.Document, error) {
 	return ds.editMeta(uuid, func(m domain.DocumentMeta) {
 		if intent == "" {
 			delete(m.All(), "user_intent")
 			return
 		}
-		m.All()["user_intent"] = intent
+		m.All()["user_intent"] = string(intent)
 	})
 }
 

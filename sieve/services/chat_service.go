@@ -212,7 +212,7 @@ func (s *ChatService) save(c *domain.Chat) (chat *domain.Chat, saved, renamed bo
 	s.writes.Lock()
 	defer s.writes.Unlock()
 	ms := c.Storable()
-	was, calledBefore := storedContainer{}.version(ms), ""
+	was, calledBefore := domain.NewDocumentMeta(ms.Meta(), ms.SetMeta).Version(), ""
 	if stored, err := s.stored(c.UUID()); err == nil {
 		if before, err := s.open(stored); err == nil {
 			calledBefore = before.Name()

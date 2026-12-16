@@ -60,9 +60,9 @@ func TestEditorService_RunCommandReturnsThePendingStepAndTellsTheRest(t *testing
 	for _, tc := range []struct {
 		name   string
 		cancel bool
-		want   []string
+		want   []command.Status
 	}{
-		{name: "settled", want: []string{command.StatusComplete}},
+		{name: "settled", want: []command.Status{command.StatusComplete}},
 		{name: "cancelled", cancel: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -84,7 +84,7 @@ func TestEditorService_RunCommandReturnsThePendingStepAndTellsTheRest(t *testing
 				close(gate)
 				synctest.Wait()
 
-				var got []string
+				var got []command.Status
 				for _, step := range heard.steps {
 					if step.ID != "c-1" {
 						t.Errorf("a step was told under %q, want c-1", step.ID)
@@ -155,7 +155,7 @@ func TestEditorService_PageSettingsAreThePersistedSettingsAndTheCommands(t *test
 			want: PageSettings{SpellcheckEnabled: true, MaxAttachmentBytes: domain.DefaultMaxAttachmentBytes, Commands: []command.Info{}, AssetURLPrefix: domain.AssetURLPrefix}},
 		{name: "settings never said", state: settingsHeld{}, commands: true,
 			want: PageSettings{SpellcheckEnabled: true, MaxAttachmentBytes: domain.DefaultMaxAttachmentBytes,
-				Commands: []command.Info{{Name: "gated", Description: "a command that waits for its gate", Family: command.FamilyAI, ResultKind: "ai-block"}},
+				Commands:       []command.Info{{Name: "gated", Description: "a command that waits for its gate", Family: command.FamilyAI, ResultKind: "ai-block"}},
 				AssetURLPrefix: domain.AssetURLPrefix}},
 		{name: "settings said", state: settingsHeld{settings: domain.Settings{Spellcheck: &off, MaxAttachmentBytes: 1024}},
 			want: PageSettings{SpellcheckEnabled: false, MaxAttachmentBytes: 1024, Commands: []command.Info{}, AssetURLPrefix: domain.AssetURLPrefix}},

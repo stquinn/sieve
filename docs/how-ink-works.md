@@ -163,7 +163,7 @@ its sidebar row shows it as needing a newer Sieve, with a count in Settings → 
   not answered so, or a page's log no longer stands there. A kept drawing the log has moved past
   (strokes after it handed out as changes) is still answered from the whole log.
 - **A page of a note with no published log** is refused as `syncing` (`ErrSyncing`,
-  `notebook.RefusalSyncing`). The view asking is kept as a holder so the restart reaches it. The page,
+  `domain.RefusalSyncing`). The view asking is kept as a holder so the restart reaches it. The page,
   transcript and live views show this as a `SyncingPanel` (`renderers/syncing-panel.js`) until
   that restart.
 - **`PageDrawings`** — the SVG a view drew of a fixed page (the bound `Notebooks.KeepDrawing`), kept beside the
@@ -436,5 +436,5 @@ the open replica alike.
 `NotebookService.DiaryToday(device)` answers where a device's diary opens today: the chunk whose month
 holds the day, at its last page named the day's date, else its last page; the newest chunk when none
 holds it. The page asks it through the bound `Notebooks.DiaryToday`, and the answer
-`sieve://{chunk}/{page}` is opened through `window.sieveWorkspace.openAddress`, which has the note's
+`sieve://{chunk}/{page}` is opened through the workspace's `openAddress`, which has the note's
 lens reveal that page.

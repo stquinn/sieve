@@ -9,7 +9,7 @@
 //
 // AN ADDRESS IS ASKED ABOUT AT MOST ONCE, and every later redraw reads the
 // remembered verdict — a renderer redraws on every transaction that touches its
-// node, so asking per chip per redraw would put a frame on the wire per
+// node, so asking per chip per redraw would make a call to Go per
 // character typed. Its lifetime is the editor's, and that is the whole of the
 // cache-invalidation story: reopening a document asks again.
 //

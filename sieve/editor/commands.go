@@ -13,9 +13,9 @@ import (
 // answer grown), then COMPLETE or ERROR. An ERROR after any of the answer was
 // written carries the block, cut short, with what was written.
 type CommandResult struct {
-	ID     string       `json:"id"`
-	Cmd    command.Word `json:"cmd"`
-	Status string       `json:"status"`
+	ID     string         `json:"id"`
+	Cmd    command.Word   `json:"cmd"`
+	Status command.Status `json:"status"`
 	// Block is the block this step produced, replacing the one before; nil
 	// when the step produced none.
 	Block *command.Block `json:"block,omitempty"`

@@ -1,28 +1,11 @@
 // @ts-check
 
-/** @typedef {typeof import('../generated/bindings/sieve/models.js')} App */
-/** @typedef {typeof import('../generated/bindings/sieve/sieve/editor/models.js')} Editor */
-/** @typedef {typeof import('../generated/bindings/sieve/sieve/notebook/models.js')} Notebook */
-/** @typedef {typeof import('../generated/bindings/sieve/sieve/services/models.js')} Services */
-
 /**
- * What each event the app emits carries, by the name the generated
- * `events/index.js` exports for it.
- * @typedef {{
- *   'app:closing': void,
- *   'app:files-dropped': App['FileDrop']['prototype'],
- *   'menu:command': App['MenuCommand']['prototype'],
- *   'editor:block-changed': Editor['BlockChanged']['prototype'],
- *   'editor:marks': Editor['Marks']['prototype'],
- *   'editor:command-result': Editor['CommandResult']['prototype'],
- *   'notebook:ink': Notebook['InkEvent']['prototype'],
- *   'notebook:draw-page': Notebook['PageDrawRequest']['prototype'],
- *   'container:updated': Editor['ContainerUpdated']['prototype'],
- *   'container:deleted': Editor['ContainerDeleted']['prototype'],
- *   'session:updated': App['SessionUpdated']['prototype'],
- *   'jobs:changed': Services['JobsSnapshot']['prototype'],
- *   'workspace:invalidate': App['Invalidation']['prototype'],
- * }} AppEventData
+ * What each event the app emits carries, by its name: the Wails runtime's
+ * `Events.CustomEvents`, which the generated
+ * `generated/bindings/github.com/wailsapp/wails/v3/internal/eventdata.d.ts`
+ * declares from the events the app registers.
+ * @typedef {import('@wailsio/runtime').Events.CustomEvents} AppEventData
  */
 
 /**

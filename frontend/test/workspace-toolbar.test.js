@@ -23,6 +23,7 @@ import { AbstractSurface, SurfaceEvent } from '../src/static/lens/abstract-surfa
 import { registerBlockKind } from '../src/static/renderers/block-kinds.js'
 import { SieveIcons } from '../src/static/base/icons.js'
 import { FakeInkProvider, UUID, exportPage, noteAttrs, settle } from './helpers/ink-lens-rig.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 // wysiwyg-surface imports its app helpers from their owner modules; four of
 // those owners (extensions.js, block-chrome.js, ai-target-decoration.js,
@@ -421,10 +422,11 @@ function blockProvider() {
   }
 }
 
-/** A NoteEditor presented in `mode`, shown by a WorkspaceToolbar. @param {string} [mode] */
-function shownNote(mode = 'wysiwyg') {
+/** A NoteEditor presented in `mode`, shown by a WorkspaceToolbar.
+ * @param {string} [mode] @param {FakeLensHost} [lensHost] */
+function shownNote(mode = 'wysiwyg', lensHost = new FakeLensHost()) {
   const el = host()
-  const editor = new FakeSurfaceNoteEditor('doc-1', { provider: blockProvider() })
+  const editor = new FakeSurfaceNoteEditor('doc-1', { provider: blockProvider(), lensHost })
   const toolbar = new WorkspaceToolbar(el)
   toolbar.show(editor)
   editor.presentSurface(mode, document.createElement('div'), mode === 'markdown' ? 'the body' : null)
@@ -440,9 +442,6 @@ const layout = (el) => {
 }
 
 describe("NoteEditor's toolbar", () => {
-  const prevWs = window.sieveWorkspace
-  afterEach(() => { window.sieveWorkspace = prevWs })
-
   it('is the surface\'s groups, each with a separator after, then the mode toggle and spelling, insert, Explain and Ask, Help, all at the start of the strip', () => {
     const { el } = shownNote()
     expect(layout(el)).toEqual([
@@ -496,45 +495,41 @@ describe("NoteEditor's toolbar", () => {
   // Spelling is a WORKSPACE setting: the button reads and writes the host's, not
   // the editor's, and repaints itself on the press rather than waiting for the
   // editor's next event (a toggle fires none).
-  it('the spellcheck button reflects the workspace setting and toggles it', () => {
-    const spell = { enabled: true, toggled: 0, toggle() { this.enabled = !this.enabled; this.toggled++ } }
-    window.sieveWorkspace = { spell }
-    const { el } = shownNote()
+  it('the spellcheck button reflects the host\'s setting and toggles it', () => {
+    const lensHost = new FakeLensHost({ spelling: true })
+    const { el } = shownNote('wysiwyg', lensHost)
     const btn = /** @type {HTMLElement} */ (el.querySelector('#tb-spellcheck-btn'))
     expect(btn.classList.contains('active')).toBe(true)
     btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect([spell.toggled, spell.enabled, btn.classList.contains('active')]).toEqual([1, false, false])
+    expect([lensHost.requestToggleSpelling.mock.calls.length, lensHost.getSpelling(), btn.classList.contains('active')]).toEqual([1, false, false])
   })
 
-  it('the spellcheck button is inert in a page with no workspace, never a throw', () => {
-    window.sieveWorkspace = undefined
-    const { el } = shownNote()
-    const btn = /** @type {HTMLElement} */ (el.querySelector('#tb-spellcheck-btn'))
-    expect(btn.classList.contains('active')).toBe(false)
-    expect(() => btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))).not.toThrow()
-  })
-
-  it.each([
-    ['tb-ask-btn', 'open'],
-    ['tb-explain-btn', 'explainActive'],
-  ])('%s asks the Ask panel to %s', (id, verb) => {
-    const askPanel = { open: vi.fn(), explainActive: vi.fn() }
-    window.sieveWorkspace = { askPanel }
-    const { el } = shownNote()
-    click(el, id)
-    expect(askPanel[/** @type {'open'|'explainActive'} */ (verb)]).toHaveBeenCalledTimes(1)
+  it('every button of a note mounted with no host is inert, never a throw', () => {
+    const el = host()
+    const editor = new FakeSurfaceNoteEditor('doc-1', { provider: blockProvider() })
+    new WorkspaceToolbar(el).show(editor)
+    editor.presentSurface('wysiwyg', document.createElement('div'), null)
+    expect(el.querySelector('#tb-spellcheck-btn')?.classList.contains('active')).toBe(false)
+    for (const id of ['tb-spellcheck-btn', 'tb-clip-btn', 'tb-attach-btn', 'tb-explain-btn', 'tb-ask-btn', 'tb-help-btn']) {
+      expect(() => click(el, id)).not.toThrow()
+    }
   })
 
   it.each([
-    ['tb-clip-btn', 'openWebClipDialog'],
-    ['tb-attach-btn', 'beginFileAttach'],
-  ])('%s asks the workspace to %s, naming no block kind', (id, verb) => {
-    const ws = { openWebClipDialog: vi.fn(), beginFileAttach: vi.fn() }
-    window.sieveWorkspace = ws
-    const { el, editor } = shownNote()
+    ['tb-ask-btn', 'requestAsk'],
+    ['tb-explain-btn', 'requestExplain'],
+    ['tb-clip-btn', 'requestWebClip'],
+    ['tb-attach-btn', 'requestAttach'],
+    ['tb-help-btn', 'requestHelp'],
+  ])('%s asks the host to %s, and nothing else, naming no block kind', (id, verb) => {
+    const lensHost = new FakeLensHost()
+    const { el, editor } = shownNote('wysiwyg', lensHost)
     const createBlock = vi.spyOn(editor, 'createBlock')
     click(el, id)
-    expect([ws[/** @type {'openWebClipDialog'|'beginFileAttach'} */ (verb)].mock.calls.length, createBlock.mock.calls.length]).toEqual([1, 0])
+    const verbs = /** @type {const} */ (['requestAsk', 'requestExplain', 'requestWebClip', 'requestAttach', 'requestHelp', 'requestToggleSpelling', 'requestOpen'])
+    expect(Object.fromEntries(verbs.map((v) => [v, lensHost[v].mock.calls.length]))).toEqual(
+      Object.fromEntries(verbs.map((v) => [v, v === verb ? 1 : 0])))
+    expect(createBlock).not.toHaveBeenCalled()
   })
 
   it.each([

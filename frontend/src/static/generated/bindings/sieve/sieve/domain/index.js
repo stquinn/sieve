@@ -14,6 +14,7 @@ export {
     Feature,
     JobInfo,
     OpenTarget,
+    Opened,
     Panel,
     PanelSizes,
     SearchField,
@@ -21,7 +22,8 @@ export {
     SieveBlock,
     Tab,
     TextEdit,
-    TextMark
+    TextMark,
+    UserIntent
 } from "./models.js";
 
 import * as $models from "./models.js";

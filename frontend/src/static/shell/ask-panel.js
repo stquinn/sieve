@@ -31,6 +31,7 @@ import { ComposerHints } from './composer-hints.js'
 import { ComposerMount } from './composer-mount.js'
 import { TargetChips } from './target-chips.js'
 import { QuestionList } from '../renderers/question-list.js'
+import { Panel } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 export class AskPanel {
   /** What the footer says while no mount can hold an answer, so only commands run. */
@@ -106,6 +107,7 @@ export class AskPanel {
       mentionService: this.#mentionService,
       commandService: this.#commandService,
       macroCatalog: (ws && /** @type {any} */ (ws).macroCatalog) || null,
+      lensHost: (ws && /** @type {any} */ (ws).lensHost) || null,
     })
     // The hint row takes the footer's left edge, so it is built FIRST — it
     // inserts at the front, and both chip rows insert before Send.
@@ -258,7 +260,7 @@ export class AskPanel {
    *  hands focus back and stays. */
   #dismiss() {
     if (this.#pinned && !this.#pinnedFor && this.#ws) {
-      this.#ws.session.TogglePanel('askpanel')
+      this.#ws.session.TogglePanel(Panel.PanelAskPanel)
         .catch((/** @type {unknown} */ err) => console.warn('[ask-panel] the panel could not be unpinned', err))
     }
     this.close()

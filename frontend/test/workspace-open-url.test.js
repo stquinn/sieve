@@ -1,6 +1,5 @@
-// workspace-open-url.test.js — openAddress over the real MentionService: Go
-// decides what a coordinate opens, and the workspace opens the uuid it answers
-// through the bound editor.
+// workspace-open-url.test.js — openAddress over the bound desktop: Go decides
+// what an address opens, and the workspace presents the tab it answers.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
@@ -36,11 +35,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// openAddress is the WHOLE of what JS knows about a coordinate: hand it over,
-// get back a uuid, open that. The grammar is Go's (#75) and the lookup is the
-// MentionService's, so these drive the REAL service over the bound editor's
-// Resolve — a stubbed resolver would prove nothing about the thing that broke.
-describe('SieveWorkspace.openAddress — Go decides what a coordinate opens', () => {
+// openAddress is the WHOLE of what JS knows about an address: hand it to the
+// bound desktop's Open, which decides what opening it is, and present the tab Go
+// answers when it answers one.
+describe('SieveWorkspace.openAddress — Go decides what an address opens', () => {
   const UUID = '2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00'
 
   /** @returns {{ws: any, services: ReturnType<typeof fakeServices>}} */
@@ -50,31 +48,34 @@ describe('SieveWorkspace.openAddress — Go decides what a coordinate opens', ()
     return { ws, services }
   }
 
+  /** @returns {string[]} the views fetched */
+  const fetched = () => /** @type {any} */ (global.fetch).mock.calls.map((/** @type {any[]} */ c) => c[0])
+
   it.each([
-    ['a container address', 'sieve://' + UUID, ''],
-    // The form the retired JS decode dropped on the floor: its guard returned
-    // early, so the click did nothing and said nothing.
-    ['a block address, opening its container', 'sieve://' + UUID + '/b7', 'b7'],
-  ])('asks Go what %s opens and opens the uuid it answers with', async (_name, address, blockId) => {
+    ['a container address: its tab, presented', 'sieve://' + UUID, { tab: { id: UUID, mode: 'wysiwyg' }, leaf: '' }, ['/ui/views/tabs', '/ui/views/editor?uuid=' + UUID + '&mode=wysiwyg']],
+    ['a block address: its container\'s tab, presented', 'sieve://' + UUID + '/b7', { tab: { id: UUID, mode: 'wysiwyg' }, leaf: 'b7' }, ['/ui/views/tabs', '/ui/views/editor?uuid=' + UUID + '&mode=wysiwyg']],
+    ['a file or a web page, which the desktop opened: nothing presented', 'https://example.com/a', { tab: null, leaf: '' }, []],
+  ])('hands Go %s', async (_name, address, opened, views) => {
     const { ws, services } = workspace()
-    services.editor.Resolve.mockResolvedValueOnce({ uri: address, uuid: UUID, blockId: blockId, kind: 'note', title: '' })
-    await ws.openAddress(address)
-    expect(services.editor.Resolve).toHaveBeenCalledWith(address)
-    expect(services.editor.OpenTab.mock.calls).toEqual([[UUID]])
+    services.desktop.Open.mockResolvedValueOnce(opened)
+    expect(await ws.openAddress(address)).toBe(true)
+    expect(services.desktop.Open.mock.calls).toEqual([[address]])
+    expect(fetched()).toEqual(views)
+    expect(services.editor.OpenTab).not.toHaveBeenCalled()
   })
 
-  it('opens nothing when Go says the address resolves to nothing', async () => {
+  it('opens nothing when Go refuses the address', async () => {
     const { ws, services } = workspace()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    services.editor.Resolve.mockRejectedValueOnce(new Error('node: address resolves to nothing'))
+    services.desktop.Open.mockRejectedValueOnce(new Error('open: node: address resolves to nothing'))
     expect(await ws.openAddress('sieve://gone')).toBe(false)
-    expect(services.editor.OpenTab).not.toHaveBeenCalled()
+    expect(fetched()).toEqual([])
   })
 
   it('an empty address opens nothing and never asks Go', async () => {
     const { ws, services } = workspace()
     expect(await ws.openAddress('')).toBe(false)
-    expect(services.editor.Resolve).not.toHaveBeenCalled()
+    expect(services.desktop.Open).not.toHaveBeenCalled()
     expect(ajax).not.toHaveBeenCalled()
   })
 })

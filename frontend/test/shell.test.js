@@ -71,6 +71,7 @@ import { blockInsertPos } from '../src/static/lens/document-editor/surfaces/ai-t
 import { blockIndexForInsert, emptyParagraphAnchor } from '../src/static/lens/document-editor/surfaces/block-position.js'
 import { buildAiContext, applyTargetHighlight } from '../src/static/lens/extensions.js'
 import { MountBinding } from '../src/static/shell/mount-binding.js'
+import { RunningJobs } from '../src/static/shell/running-jobs.js'
 import { ContainerModelFeed } from '../src/static/container/container-model-feed.js'
 import { documentRig, fakeServices, content, settle } from './helpers/service-rig.js'
 
@@ -88,6 +89,14 @@ afterEach(() => { vi.unstubAllGlobals() })
  *  @param {any} [services] */
 function newWorkspace(services = fakeServices()) {
   return new SieveWorkspace(/** @type {any} */ (services))
+}
+
+/** A promise a test settles by hand, so a call can be held mid-air. */
+function deferred() {
+  /** @type {(value?: any) => void} */ let resolve = () => {}
+  /** @type {(reason?: any) => void} */ let reject = () => {}
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
 }
 
 // ── Test doubles ─────────────────────────────────────────────────────────────
@@ -488,6 +497,27 @@ describe('SieveWorkspace', () => {
     expect(services.desktop.Listening).not.toHaveBeenCalled()
     await w.bootEvents()
     expect(services.desktop.Listening).toHaveBeenCalledTimes(1)
+  })
+
+  it('declares each active tab once the one before has settled, never one a later declaration superseded while it waited', async () => {
+    const services = fakeServices()
+    /** @type {Map<string, ReturnType<typeof deferred>>} */ const held = new Map()
+    services.editor.SetActiveTab.mockImplementation((/** @type {string} */ uuid) => {
+      const d = deferred()
+      held.set(uuid, d)
+      return d.promise
+    })
+    const w = newWorkspace(services)
+    w.openTab('A')
+    await w.bootEvents()
+    w.openTab('B')
+    w.openTab('C')
+    w.openTab('A')
+    await settle()
+    expect(services.editor.SetActiveTab.mock.calls).toEqual([['A']])
+    held.get('A')?.resolve()
+    await settle()
+    expect(services.editor.SetActiveTab.mock.calls).toEqual([['A'], ['A']])
   })
 
   it('workspace.activeTab.editor.uuid chain works', () => {
@@ -1051,13 +1081,6 @@ describe('NoteEditor lifecycle — a lens holds no wire (issue #96)', () => {
 describe('NoteEditor.setMode — the flip is ONE lens using both of its container\'s vocabularies', () => {
   afterEach(() => vi.useRealTimers())
 
-  /** A promise a test settles by hand, so a flip can be held mid-air. */
-  function deferred() {
-    let resolve, reject
-    const promise = new Promise((res, rej) => { resolve = res; reject = rej })
-    return { promise, resolve, reject }
-  }
-
   function flipRig(startMode = 'markdown') {
     const rig = noteRig('n')
     const root = document.createElement('div')
@@ -1508,7 +1531,7 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
   describe('openAddress reveals the leaf the address names', () => {
     /** @param {SieveWorkspace} w @param {string} uuid @param {string} blockId @param {string} [seek] */
     const openAt = async (w, uuid, blockId, seek) => {
-      vi.spyOn(w.mentionService, 'resolve').mockResolvedValue(/** @type {any} */ ({ found: true, uuid, blockId }))
+      vi.mocked(w.desktop.Open).mockResolvedValue(/** @type {any} */ ({ tab: { id: uuid, mode: 'wysiwyg' }, leaf: blockId }))
       expect(await w.openAddress('sieve://' + uuid + (blockId ? '/' + blockId : ''), seek)).toBe(true)
     }
     let prevHtmx
@@ -1551,6 +1574,11 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
       w.activateDocument('doc-a', edOpts)
       expect(revealed).toEqual([])
     })
+  })
+
+  it('a lens the workspace mounts is handed the workspace\'s lens host', () => {
+    const w = loggingWorkspace([])
+    expect(w.activateDocument('doc-a', edOpts).editor.lensHost).toBe(w.lensHost)
   })
 
   it('same-uuid re-activation keeps the editor instance and its model', () => {
@@ -1819,6 +1847,20 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     return { w, tab, ed, services, el: document.createElement('div') }
   }
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)) }
+
+  it('initEditor loads the container once the declaration naming it shown has settled', async () => {
+    const { w, tab, services, el } = loadRig({})
+    const declared = deferred()
+    services.editor.SetActiveTab.mockImplementation(() => declared.promise)
+    await w.bootEvents()
+    w.initEditor(el, 'doc-a')
+    await settle()
+    expect(services.editor.SetActiveTab.mock.calls).toEqual([['doc-a']])
+    expect(tab.mount.load).not.toHaveBeenCalled()
+    declared.resolve()
+    await settle()
+    expect(tab.mount.load).toHaveBeenCalledTimes(1)
+  })
 
   it('initEditor on initial open with scroll 0 delegates to activated({ scroll: 0, fresh: true, last: null })', async () => {
     const { w, ed, el } = loadRig({ scroll: 0 })
@@ -2184,18 +2226,21 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it.each([
-    ['a container the editor holds, once Go has written it', 'note', [['doc-a']]],
-    ['a prompt, once its editor has saved it', 'prompt', []],
-  ])('flushSave resolves quietly with no active editor, else saves %s', async (_name, kind, flushed) => {
+    ['a container the editor holds: its edits handed over, then one Flush, resolving once Go has written it', 'note', ['edits', 'flush doc-a'], [['doc-a']]],
+    ['a prompt, by its editor\'s own save, resolving once it has saved', 'prompt', ['save'], []],
+  ])('flushSave resolves quietly with no active editor, else saves %s', async (_name, kind, order, flushed) => {
     const services = fakeServices()
     const w = newWorkspace(services)
     await expect(w.flushSave()).resolves.toBeUndefined()
     const tab = w.openTab('doc-a', kind)
     const ed = new SieveEditor('doc-a', { provider: fakeProvider() })
-    ed.flushSave = vi.fn(() => Promise.resolve())
+    /** @type {string[]} */ const did = []
+    ed.flushSave = vi.fn(() => { did.push('save'); return Promise.resolve() })
+    ed.flushEdits = vi.fn(() => { did.push('edits') })
+    services.editor.Flush.mockImplementation((/** @type {string} */ uuid) => { did.push('flush ' + uuid); return Promise.resolve() })
     tab.attachEditor(ed)
     await expect(w.flushSave()).resolves.toBeUndefined()
-    expect(ed.flushSave).toHaveBeenCalledTimes(1)
+    expect(did).toEqual(order)
     expect(services.editor.Flush.mock.calls).toEqual(flushed)
   })
 
@@ -3791,12 +3836,12 @@ describe('AbstractEditor stats producer (P4.D)', () => {
   })
 })
 
-// ── P2.D: Workspace tab-lifecycle verbs (the external API facade) ─────────────
-// open/newNote/reorder/loadTabs are thin owners over htmx.ajax (stubbed to record
-// calls). close/closeAll/closeOthers funnel through #closeTabs: a JSON POST to
-// /api/tabs/close applied with htmx.swap, pruning in the afterSettleCallback — so
-// those tests stub fetch + htmx.swap and drive the settle to fire the prune.
-// reorder is fetched and swapped the same way.
+// ── Workspace tab-lifecycle verbs ────────────────────────────────────────────
+// open, newNote, newChat, reorder and close/closeAll/closeOthers make their bound
+// editor call, then fetch the tab strip (and the editor mounted for the active
+// tab) and apply it with htmx.swap, a close pruning in the afterSettleCallback;
+// loadTabs is htmx.ajax. These tests stub fetch, htmx.swap and htmx.ajax, and
+// the swap stub drives the settle so a close's prune fires.
 
 describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   let ws
@@ -3884,16 +3929,16 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   })
 
   it.each([
-    ['a web address, in the system browser', { uri: 'https://example.com/a' }, [['https://example.com/a']]],
-    ['no address: nothing', {}, []],
-  ])('opens what a lens asks to open on the web: %s', (_name, intent, opened) => {
-    ws.onEditorModeEvent({ type: SurfaceIntent.OPEN_URL, ...intent })
-    expect(services.desktop.OpenURL.mock.calls).toEqual(opened)
-    expect(ajaxCalls).toEqual([])
+    ['a web address', SurfaceIntent.OPEN_URL, { uri: 'https://example.com/a' }, [['https://example.com/a']]],
+    ['a file\'s address', SurfaceIntent.OPEN_FILE, { uri: 'sieve://doc/key' }, [['sieve://doc/key']]],
+    ['no address: nothing', SurfaceIntent.OPEN_URL, {}, []],
+  ])('opens what a lens asks to open as a file or on the web through openAddress, as Go decides: %s', (_name, type, intent, addresses) => {
+    const openAddress = vi.spyOn(ws, 'openAddress').mockResolvedValue(true)
+    ws.onEditorModeEvent({ type, ...intent })
+    expect(openAddress.mock.calls).toEqual(addresses)
   })
 
   it.each([
-    ['openFile', 'OpenAsset'],
     ['revealFile', 'RevealAsset'],
     ['exportFile', 'ExportAsset'],
   ])('%s hands the address to the bound desktop\'s %s and says whether it was taken', async (verb, bound) => {
@@ -3908,22 +3953,65 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     warn.mockRestore()
   })
 
-  it('when the window is asked to close, it acknowledges, saves, waits for the running jobs, then quits', async () => {
+  // The LensHost every lens is mounted with: each verb is a bound call or a
+  // workspace verb, and the settings topic going stale is the redraw signal.
+  it.each([
+    ['requestOpen', ['sieve://doc/b7', 'quoted'], 'Open', [['sieve://doc/b7']]],
+    ['requestReveal', ['sieve://doc/key'], 'RevealAsset', [['sieve://doc/key']]],
+    ['requestExport', ['sieve://doc/key'], 'ExportAsset', [['sieve://doc/key']]],
+  ])('the lens host\'s %s makes the bound desktop\'s %s call', async (verb, args, bound, calls) => {
+    services.desktop.Open.mockResolvedValue(/** @type {any} */ ({ tab: null, leaf: '' }))
+    ws.lensHost[verb](...args)
+    await settle()
+    expect(/** @type {any} */ (services.desktop)[bound].mock.calls).toEqual(calls)
+  })
+
+  it.each([
+    ['requestToggleSpelling', () => vi.spyOn(ws.spell, 'toggle').mockImplementation(() => {})],
+    ['requestWebClip', () => vi.spyOn(ws, 'openWebClipDialog').mockImplementation(() => {})],
+    ['requestAttach', () => vi.spyOn(ws, 'beginFileAttach').mockImplementation(() => {})],
+  ])('the lens host\'s %s is the workspace\'s own verb', (verb, spy) => {
+    const done = spy()
+    ws.lensHost[verb]()
+    expect(done).toHaveBeenCalledTimes(1)
+  })
+
+  it('the lens host\'s requestHelp shows the shortcuts dialog the menu shows', () => {
+    ws.lensHost.requestHelp()
+    expect(ajaxCalls.map((c) => [c.url, c.opts.target])).toEqual([['/ui/views/help', '#help-dialog-content']])
+  })
+
+  it('the lens host tells its listeners to redraw, a new look version first, when the settings go stale, and for no other topic', () => {
+    /** @type {number[]} */ const heard = []
+    const listener = { onRedraw: () => heard.push(ws.lensHost.getLookVersion()) }
+    ws.lensHost.subscribeRedraw(listener)
+    services.events.emit('workspace:invalidate', { topic: 'folders' })
+    services.events.emit('workspace:invalidate', { topic: 'settings' })
+    ws.lensHost.unsubscribeRedraw(listener)
+    services.events.emit('workspace:invalidate', { topic: 'settings' })
+    expect([heard, ws.lensHost.getLookVersion()]).toEqual([[1], 2])
+  })
+
+  it('when the window is asked to close, it acknowledges, saves, waits for the save to land and the running jobs to end, then quits', async () => {
     vi.useFakeTimers()
     const close = () => services.events.emit('app:closing')
     const order = /** @type {string[]} */ ([])
+    const saved = deferred()
     services.desktop.ClosingAck.mockImplementation(() => { order.push('ack'); return Promise.resolve() })
     services.desktop.Quit.mockImplementation(() => { order.push('quit'); return Promise.resolve() })
-    vi.spyOn(ws, 'flushSave').mockImplementation(() => { order.push('flush'); return Promise.resolve() })
+    vi.spyOn(ws, 'flushSave').mockImplementation(() => { order.push('flush'); return saved.promise.then(() => { order.push('saved') }) })
     ws.bootEditorLifecycle()
     const jobs = (/** @type {any[]} */ active) => document.dispatchEvent(new CustomEvent('sieve:jobs-changed', { detail: { active, queued: [] } }))
-    jobs([{ jobId: 'j1' }])
     close()
     await vi.advanceTimersByTimeAsync(2000)
     expect(order).toEqual(['ack', 'flush'])
+    jobs([{ jobId: 'j1' }])
+    saved.resolve()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(order).toEqual(['ack', 'flush', 'saved'])
     jobs([])
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(order).toEqual(['ack', 'flush', 'quit'])
+    await vi.advanceTimersByTimeAsync(RunningJobs.POLL_MS)
+    expect(order).toEqual(['ack', 'flush', 'saved', 'quit'])
     vi.useRealTimers()
   })
 
@@ -4046,6 +4134,29 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     await ws.close('doc-a')
     expect(ws.getTab('doc-a')).toBeNull()
     expect(ws.activeTab?.uuid).toBe('doc-b')
+  })
+
+  it('close of the active tab hands its editor\'s held edits to Go and saves before the close, whose call waits for theirs', async () => {
+    const tab = ws.activateDocument('doc-a', {})
+    const applied = deferred()
+    /** @type {string[]} */ const calls = []
+    services.editor.ApplyOp.mockImplementation((/** @type {string} */ uuid) => { calls.push('apply ' + uuid); return applied.promise })
+    services.editor.Flush.mockImplementation((/** @type {string} */ uuid) => { calls.push('flush ' + uuid); return Promise.resolve() })
+    services.editor.CloseTabs.mockImplementation((/** @type {string[]} */ ids) => { calls.push('close ' + ids.join(',')); return Promise.resolve({ id: 'after-close', mode: 'wysiwyg' }) })
+    tab.editor.flushEdits = () => tab.mount.provider.requestAddBlock('prose', { content: 'typed' })
+    const closed = ws.close('doc-a')
+    await settle()
+    expect(calls).toEqual(['apply doc-a'])
+    applied.resolve([])
+    await closed
+    expect(calls).toEqual(['apply doc-a', 'flush doc-a', 'close doc-a'])
+  })
+
+  it('close of a tab that is not active saves nothing first', async () => {
+    ws.activateDocument('doc-a', {})
+    await ws.close('doc-b')
+    expect(services.editor.Flush).not.toHaveBeenCalled()
+    expect(services.editor.CloseTabs.mock.calls).toEqual([[['doc-b']]])
   })
 
   it('closeActiveTab closes the active tab; noop when none active', async () => {

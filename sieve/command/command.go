@@ -12,10 +12,16 @@ import (
 
 const Category = "commands" // opaque to the engine; own worker pool
 
+// Status is which step of a command's lifecycle an Outcome is.
+type Status string
+
 const (
-	StatusPending  = "PENDING"
-	StatusComplete = "COMPLETE"
-	StatusError    = "ERROR"
+	// StatusPending is a command accepted, or its running block grown.
+	StatusPending Status = "PENDING"
+	// StatusComplete is a command finished; it is the last step.
+	StatusComplete Status = "COMPLETE"
+	// StatusError is a command failed; it is the last step.
+	StatusError Status = "ERROR"
 )
 
 // Family is a command family: the NAMESPACE/DISCOVERY axis of the command
@@ -234,7 +240,7 @@ func (b *Block) stampIdentity(id string) {
 }
 
 type Outcome struct {
-	Status string
+	Status Status
 	Block  *Block
 	Err    string
 }
@@ -332,7 +338,7 @@ func (rc *runningCommand) settle(out Outcome) Outcome {
 		out.Block = &Block{Kind: b.Kind, Attrs: b.Attrs}
 	case out.Status == StatusError:
 		out.Block = rc.block()
-		out.Block.Attrs["status"] = StatusError
+		out.Block.Attrs["status"] = string(StatusError)
 		out.Block.Attrs["error"] = out.Err
 	}
 	return out

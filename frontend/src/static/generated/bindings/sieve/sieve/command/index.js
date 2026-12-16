@@ -7,6 +7,7 @@ export {
     Family,
     Info,
     Invocation,
+    Status,
     Word
 } from "./models.js";
 

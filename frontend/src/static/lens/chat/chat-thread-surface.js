@@ -51,6 +51,8 @@ import { FIND_FEATURE } from '../../contract/container-update-listener.js'
  * @property {string} uuid the chat
  * @property {import('../../contract/ink-container-provider.js').InkPagePort|null} inkPages the
  *   host's InkPagePort, handed to every message's blocks
+ * @property {import('../../contract/lens-host.js').LensHost} lensHost the host's
+ *   LensHost, handed to every message's blocks
  * @property {(exchangeId: string) => void} retry
  * @property {(exchangeId: string, blockId: string) => void} retryHeld runs again
  *   the job of a block of the exchange's answer
@@ -648,8 +650,8 @@ export class ChatThreadSurface extends AbstractSurface {
       openFile: (/** @type {string} */ uri) => this.#host.onSurfaceEvent({ type: SurfaceIntent.OPEN_FILE, uri: uri }),
     }
     return {
-      question: new ChatMessage(ChatMessage.Side.QUESTION, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages }),
-      answer: new ChatMessage(ChatMessage.Side.ANSWER, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages,
+      question: new ChatMessage(ChatMessage.Side.QUESTION, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages, lensHost: this.#host.lensHost }),
+      answer: new ChatMessage(ChatMessage.Side.ANSWER, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages, lensHost: this.#host.lensHost,
         blockRetry: Object.freeze({ retry: (/** @type {string} */ blockId) => this.#host.retryHeld(exchangeId, blockId) }) }),
     }
   }

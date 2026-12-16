@@ -206,7 +206,7 @@ func (*streamRig) line(item interface{}) string {
 	case error:
 		var refused *PageRefused
 		if errors.As(f, &refused) && refused.Reason != "" {
-			return refused.Reason + " " + refused.PageID
+			return string(refused.Reason) + " " + refused.PageID
 		}
 		if errors.As(f, &refused) {
 			return "refused " + refused.PageID
@@ -259,7 +259,7 @@ func TestInkStream_ANoteWithNoPublishedLogIsSyncing(t *testing.T) {
 		}
 
 		for _, p := range []string{page(1).String(), ""} {
-			if got := rig.replies(uuid, p, ""); len(got) != 1 || rig.line(got[0]) != RefusalSyncing+" "+p {
+			if got := rig.replies(uuid, p, ""); len(got) != 1 || rig.line(got[0]) != string(domain.RefusalSyncing)+" "+p {
 				t.Errorf("page %q answered %v", p, got)
 			}
 		}

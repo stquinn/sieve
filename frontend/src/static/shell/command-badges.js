@@ -12,6 +12,7 @@ import { SieveBlock } from '../contract/sieve-block.js'
 import { CommandPopup } from './command-popup.js'
 import { rendererStyles } from '../renderers/renderer-style-registry.js'
 import { commandBadgesStyles } from './command-badges.styles.js'
+import { Status } from '../generated/bindings/sieve/sieve/command/models.js'
 
 /**
  * @typedef {object} BadgeEntry
@@ -80,13 +81,13 @@ export class CommandBadges {
 
   /** @param {BadgeEntry} entry @param {import('./command-service.js').CommandResult} r */
   #onResult(entry, r) {
-    if (r.status === 'COMPLETE' && !r.block && !entry.block) {
+    if (r.status === Status.StatusComplete && !r.block && !entry.block) {
       this.#remove(entry)
       return
     }
     if (r.block) {
       entry.block = new SieveBlock(r.block.kind, r.block.attrs)
-    } else if (r.status === 'ERROR') {
+    } else if (r.status === Status.StatusError) {
       if (entry.block) {
         // Merge the error into a FRESH block of the SAME kind (never a
         // hardcoded 'ai-block'); the block keeps its identity.
@@ -98,9 +99,9 @@ export class CommandBadges {
       }
     }
 
-    if (r.status === 'COMPLETE' || r.status === 'ERROR') {
+    if (r.status === Status.StatusComplete || r.status === Status.StatusError) {
       entry.state = 'holding'
-      entry.el.className = 'command-badge command-badge--holding' + (r.status === 'ERROR' ? ' command-badge--error' : '')
+      entry.el.className = 'command-badge command-badge--holding' + (r.status === Status.StatusError ? ' command-badge--error' : '')
       this.#summon(entry)
     } else if (entry.popup && entry.popup.visible) {
       entry.popup.update(entry.block, entry.meta)

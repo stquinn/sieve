@@ -30,11 +30,13 @@ import { RetryControl } from './retry-control.js'
 
 /**
  * What a record view is told: where a block's open intents go, the DrawnBlocks,
- * the InkPagePort and the BlockRetryPort every renderer it draws with is handed.
+ * the InkPagePort, the BlockRetryPort and the LensHost every renderer it draws
+ * with is handed.
  * @typedef {{open?: (uri: string, seek?: string) => void, openFile?: (uri: string) => void,
  *   drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null,
  *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null,
- *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null}} RecordOptions
+ *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null,
+ *   lensHost?: import('../contract/lens-host.js').LensHost|null}} RecordOptions
  */
 
 export class BlockRecordView {
@@ -44,6 +46,7 @@ export class BlockRecordView {
   /** @type {import('./drawn-blocks.js').DrawnBlocks|null} */ #drawnBlocks
   /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */ #inkPages
   /** @type {import('../contract/container-provider.js').BlockRetryPort|null} */ #blockRetry
+  /** @type {import('../contract/lens-host.js').LensHost|null} */ #lensHost
   /** @type {import('./block-renderer.js').BlockRenderer|null} */ #renderer = null
 
   /**
@@ -52,7 +55,7 @@ export class BlockRecordView {
    *   `open` is told the address a drawn block asks to open, and the text it
    *   seeks there when it names one; `openFile` is told the address of a file
    *   a drawn block asks to open. Without the one a target needs, that
-   *   open is not heard. `drawnBlocks`, `inkPages` and `blockRetry` are handed
+   *   open is not heard. `drawnBlocks`, `inkPages`, `blockRetry` and `lensHost` are handed
    *   to every renderer this view draws with; without `blockRetry` no Retry is
    *   placed.
    */
@@ -63,6 +66,7 @@ export class BlockRecordView {
     this.#drawnBlocks = options.drawnBlocks || null
     this.#inkPages = options.inkPages || null
     this.#blockRetry = options.blockRetry || null
+    this.#lensHost = options.lensHost || null
   }
 
   /**
@@ -76,7 +80,7 @@ export class BlockRecordView {
     const Renderer = getBlockRenderer(kind)
     if (!Renderer) return null
     const renderer = new Renderer(new SieveBlock(kind, this.#resolved(attrs || {})), null, undefined,
-      { readOnly: true, drawnBlocks: this.#drawnBlocks, container: this.#container, inkPages: this.#inkPages, blockRetry: this.#blockRetry })
+      { readOnly: true, drawnBlocks: this.#drawnBlocks, container: this.#container, inkPages: this.#inkPages, blockRetry: this.#blockRetry, lensHost: this.#lensHost })
     const dom = renderer.render()
     if (BlockRecordView.#writeOwnText(renderer, attrs || {})) renderer.update(renderer.block)
     this.#forwardOpen(renderer)

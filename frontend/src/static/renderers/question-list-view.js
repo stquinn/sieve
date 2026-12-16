@@ -57,14 +57,14 @@ export class QuestionListView {
    *   `open` is told the address an element asks to open and the text it seeks
    *   there, if any, and `openFile` the address of a file an element asks to
    *   open (BlockRecordView). Each element is in `drawnBlocks` under
-   *   its own id while it is drawn; its DOM still carries no id. `inkPages` is
-   *   handed to each element's renderer, and so is `blockRetry`, which only a
-   *   view drawing an answer is given.
+   *   its own id while it is drawn; its DOM still carries no id. `inkPages` and
+   *   `lensHost` are handed to each element's renderer, and so is `blockRetry`,
+   *   which only a view drawing an answer is given.
    */
   constructor(container, options = {}) {
     this.#container = String(container || '')
     this.#options = Object.freeze({ open: options.open, openFile: options.openFile, drawnBlocks: options.drawnBlocks || null,
-      inkPages: options.inkPages || null, blockRetry: options.blockRetry || null })
+      inkPages: options.inkPages || null, blockRetry: options.blockRetry || null, lensHost: options.lensHost || null })
   }
 
   /**

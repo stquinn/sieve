@@ -24,8 +24,10 @@ A mount is a HOST verb: `MountBinding` binds one uuid, hands the lens a provider
 container's model, and the lens reads-and-paints on `onChanged` — so the ORIGIN of a mutation (a
 lens verb, a menu, an AI job, the watcher) is indistinguishable by construction.
 
-Lenses are transport-blind: no `fetch` or WebSocket outside `container/` and the `shell/` services
-that own protocol traffic.
+Lenses are transport-blind: a lens reaches Go only through the provider it was handed. A bound
+call is made by `container/` and `shell/` alone, through `ServiceContext`; what Go tells the page
+reaches it as a typed Wails event through `DesktopBridge`. The `fetch` left is the shell's, for
+the fragments Go renders.
 
 ## 2. `contract/` — the Lens↔Host wall
 
@@ -47,6 +49,17 @@ that own protocol traffic.
 - `ContainerUpdateListener`.
 - `ContainerFeedListener` (`container-feed-listener.js`): host → lens, what happens to a container
   that is not its state.
+- `LensHost` (`lens-host.js`): what a host hands every lens it mounts (`lensHost` option, the
+  editor's `lensHost`) and the lens hands every renderer it draws (`lensHost` render option): the
+  host's own verbs and its look. The verbs are void: `requestOpen(address, seek?)`,
+  `requestReveal(address)`, `requestExport(address)` (an address is opaque: what opening it means
+  is the host's to decide, and the workspace's asks Go), `getSpelling()` /
+  `requestToggleSpelling()`, `requestWebClip()`, `requestAttach()`, `requestExplain()`,
+  `requestAsk()`, `requestHelp()`. The look is `getLookVersion()` and the redraw signal,
+  `subscribeRedraw(listener)` / `unsubscribeRedraw(listener)` with a `RedrawListener`'s `onRedraw`:
+  what was drawn from the host's look is stale. `INERT_LENS_HOST` is the host of a lens or renderer
+  mounted with none; a host that cannot do a verb spreads it. Nothing behind the wall reads a page
+  global or hears a `document` event for what a `LensHost` says.
 - `SelectionListener`, the typed `SieveBlock`, and `ContractViolation`.
 
 It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.js`.
@@ -65,8 +78,9 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
   entries passed) is made by its caller directly on the bound service.
 - `ContainerModel` is the client's ONE follower of a container. `getAbilities()` is the load
   answer's `abilities` (the generated `Ability` words; absent is false), passed on by every
-  provider adapter, each of which also answers `canTranscribe()` from it so a renderer, which may not
-  import the generated module, can ask. A feature's marks (`editor:marks`) are folded by their own word: a complete result replaces the
+  provider adapter, each of which also answers `canTranscribe()` from it so a renderer can ask: a
+  renderer may import the generated *models* (data and enums, which call nothing; today only
+  `renderers/asset-urls.js`, for `AssetRoute`) and nothing that calls Go. A feature's marks (`editor:marks`) are folded by their own word: a complete result replaces the
   feature's whole result in the order it came, any other only the blocks it names; a listener gets
   `onMarksChanged` per block touched, then `onMarkResult(feature, {count, blocks})`. Its `.meta`
   is the load answer's, replaced whole by a `container-updated`. The workspace hands each
@@ -348,7 +362,10 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   renders and removes itself in `destroy()`. Its `inkPages` option is the host's `InkPagePort`; a
   renderer drawing child blocks (`QuestionListView`, `BlockRecordView`, `ChatMessage`) hands it on.
   Its `blockRetry` option is a `BlockRetryPort`: a renderer with no writable provider retries
-  through it, and one with neither is inert (`canRetry` says which). A kind that draws its own Retry
+  through it, and one with neither is inert (`canRetry` says which). Its `lensHost` option is the
+  `LensHost` (`_lensHost`, the inert one when none was handed), handed on like `inkPages`;
+  `DiagramRenderer` redraws a rendered diagram on its redraw signal and keys what it remembers by
+  its look version. A kind that draws its own Retry
   says so as data (`static drawsOwnRetry`, true for `WebClipRenderer`, which draws its button
   whenever it `canRetry`).
 - The renderer root wears `BlockRenderer.TYPESET_CLASS` (`sieve-typeset`) beside its `rootClass`: the
@@ -553,7 +570,17 @@ lenses and the chat lens draw it in the toolbar.
   `inkPages` to each lens it mounts for a tab, whose surface hands it every renderer it builds (the
   WYSIWYG surface through the pane's render options); the Ask panel's composer and the command popup
   are not given it, and a page drawn there shows its image; it `adopt`s each mount's provider, `drop`s it before
-  the mount closes, and tells it of a deleted container.
+  the mount closes, and tells it of a deleted container. It builds the one `WorkspaceLensHost`
+  (`shell/workspace-lens-host.js`) and hands it as `lensHost` to each lens it mounts and to the Ask
+  panel's composer; the command popup draws with none. Its `requestOpen` is `openAddress`, which
+  hands the address to the bound desktop's `Open`: Go decides what it names and opens it (a web
+  page in the browser, an asset's file with the system's handler, else the container's tab, whose
+  leaf the answer names), and when it answers a tab the workspace presents it and its lens reveals
+  the leaf. A lens's `open-file` and `open-url` intents go the same way. `requestReveal` and
+  `requestExport` are the desktop's `RevealAsset` and `ExportAsset`; the toolbar verbs are the
+  workspace's spelling, insert dialogs and Ask panel, and `requestHelp` the shortcuts dialog the
+  menu shows (`MenuCommands.showDialog`). The redraw signal fires when the `settings` topic goes
+  stale (the theme is a setting).
 - `LensTable` (`shell/lens-table.js`): which lens and provider a container gets, keyed by the kind
   the server states (`data-kind`), never read off a uuid. A `Mounting` with `pinsAskPanel` pins
   the Ask panel open, not dismissible, while its tab is active.
@@ -585,7 +612,7 @@ lenses and the chat lens draw it in the toolbar.
 - `CommandService` (`shell/command-service.js`): slash-command dispatch and cancellation through
   the bound editor's `RunCommand` and `CancelCommand`. The page gives each command its id; the call
   answers the first step (PENDING, or a refusal, which rejects), and each later step arrives as the
-  `editor:command-result` event (`DesktopBridge.onCommandResult`) under that id. A step heard
+  `editor:command-result` event (heard through `DesktopBridge.on`) under that id. A step heard
   before the call answers makes the call's answer stale.
 - `MentionService`: the `@` picker's typeahead and address lookup, through the bound editor's
   `Mentions` and `Resolve`. It sends no limit: Go answers every durable thing whose name holds the
@@ -616,20 +643,24 @@ lenses and the chat lens draw it in the toolbar.
   and the only code that imports Wails: the runtime (`/wails/runtime.js`, imported as
   `@wailsio/runtime` through `index.html`'s import map) and the generated bindings, as its own
   static imports, so they load with the page. Each bound Go service is a member, and **the member is
-  the generated binding module itself**, unwrapped: `editor` (`bound.Editor`: `NewContainer`,
-  `Rename`, `Delete`, `NameNow`, `ActiveContainer`, whatever the container's kind), `desktop`
-  (`bound.Desktop`: the system browser and clipboard, the directory chooser, Show in Files, an
-  asset's open, reveal and export, the closing handshake) and `library` (`bound.Library`:
-  `OpenLibrary`, `CreateLibrary`). A call site speaks
-  the Go method's own name and is checked against the generated JSDoc, so a method added to
-  `bound.EditorPort` needs no JS beside its caller. What `editor` offers is the page's half of the
-  allow-list whose Go half is `bound.Services`. Its fourth member, `events`, is a `DesktopBridge`.
-  Its constructor takes an object of the same shape (`editor`, `desktop`, `library`, `events`'
-  runtime), which
-  is how a test builds one; `test/helpers/service-rig.js` `fakeServices()` is a whole fake of it.
+  the generated binding module itself**, unwrapped: `editor` (`bound.Editor`: the workspace's
+  service side by container uuid or kind: making, renaming, deleting and naming a container, its
+  tabs, loading it and every edit of it, its features, the commands), `session` (`bound.Session`:
+  its panels and their sizes), `prompts` (`bound.Prompts`: a prompt's addendum), `library`
+  (`bound.Library`: `OpenLibrary`, `CreateLibrary`, and moving a note between folders),
+  `notebooks` (`bound.Notebooks`: the live note, a page's ink, opening one on its tablet, syncing
+  one again, a diary's today) and `desktop` (`bound.Desktop`: the system browser and clipboard,
+  the directory chooser, Show in Files, an asset's open, reveal and export, the closing handshake,
+  `Listening`). A call site speaks the Go method's own name and is checked against the generated
+  JSDoc, so a method added to a port of `bound` needs no JS beside its caller. What these offer is
+  the page's half of the allow-list whose Go half is `bound.Services`. Its last member, `events`,
+  is a `DesktopBridge`. Its constructor takes an object of the same shape (the six bindings and
+  `events`' runtime), which is how a test builds one; `test/helpers/service-rig.js`
+  `fakeServices()` is a whole fake of it.
 - The page's entry (`shell/main.js`, the module `index.html` loads) builds the `ServiceContext`,
   then the `Workspace` over it, exposes it as `window.sieveWorkspace` and boots it (tab strip,
-  chrome, editor lifecycle, then the push channel), all before `DOMContentLoaded`. `Workspace`
+  chrome, editor lifecycle, then its events: `bootEvents`, after which the app's events reach the
+  views and the active tab is declared), all before `DOMContentLoaded`. `Workspace`
   passes the context to what needs it: `MountBinding` hands it to each provider beside the
   DocumentService. A page the desktop app does not host cannot load the runtime, so the entry
   fails to load and the page has no workspace. `shell/workspace.js` has no side effects, so a
@@ -652,8 +683,9 @@ lenses and the chat lens draw it in the toolbar.
   `LibraryActions` action or a dialog shown. `shell/main.js` builds it.
 - `LibraryActions` (`shell/library-actions.js`): opens or makes a library, as a menu command asks
   or an element declares (`data-action="open-library"`, `"create-library"`, a form
-  `"create-library-at"` with a `path`), after the running AI jobs end and the editor is saved; on
-  the `library` invalidate the page reloads whole. `shell/main.js` builds it.
+  `"create-library-at"` with a `path`), after the running AI jobs end and the editor's save has
+  landed; once the bound call answers the page reloads whole, over the library opened, and a
+  refusal is said and reloads nothing. `shell/main.js` builds it.
 - `JobsStatus` (`shell/jobs-status.js`): the AI jobs running and queued, from each `sieve:jobs-changed`
   snapshot: it draws the status bar's jobs slot and spins the tab of a document a job works on, and
   `running` counts them. The `Workspace` builds it (`Workspace.jobs`).
@@ -680,8 +712,9 @@ A lens answers with `AbstractEditor.toolbarContents()` = its surface's groups, t
 ## 7. Generated code
 
 Every word the page and Go share is a generated bindings enum: a `Topic`, a `ContainerChange`, a
-`SessionPart`, a `MenuVerb`, a `ChangeKind`, a `Feature`, an `AbilityWord`, a command `Word` and
-the `AssetRoute` prefix. JS speaks them only through the generated models, never a string literal.
+`SessionPart`, a `MenuVerb`, a `ChangeKind`, a `Feature`, an `AbilityWord`, a `ContainerKind`, a
+`Panel`, a `UserIntent`, a block op's `OpType`, a `PasteOutcome`, a tablet's `OpenOutcome`, a
+command `Word` and its `Status`, and the `AssetRoute` prefix. JS speaks them only through the generated models, never a string literal.
 What the page reads once at boot of the settings and the commands is the bound `PageSettings`;
 `Workspace.bootSettings` hands each value to its owner (`CommandService.setCommands`,
 `SpellControl.enabled`, `Workspace.maxAttachmentBytes`).
@@ -690,5 +723,7 @@ What the page reads once at boot of the settings and the commands is the bound `
 services `main` binds, through `go generate .` (`docs/how-to-build-and-release.md` §2), one folder
 per Go package with one `index.js` each: `sieve/` holds the `App` methods, `sieve/sieve/bound/` the
 bound services (one module per service), `sieve/sieve/domain/` the domain types they return, and
-`events/` the app's typed events. Only `ServiceContext` imports it; a call site reaches a bound
-method through the context's member, by the Go method's own name.
+`events/` the app's typed events. The generated *service* modules (`sieve/sieve/bound/`) and the
+Wails runtime are imported by `ServiceContext` alone; a call site reaches a bound method through
+the context's member, by the Go method's own name. The generated *models* — data and enums, which
+call nothing — and the `events` names are imported where they are used.

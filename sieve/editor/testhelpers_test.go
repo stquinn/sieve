@@ -810,3 +810,121 @@ func newChat(t testing.TB, chats *services.ChatService) *domain.Chat {
 	}
 	return made.(*domain.Chat)
 }
+
+// savedFact is one container told as saved: its saved state changed.
+type savedFact struct {
+	uuid string
+}
+
+// heardContainers is the ContainerEvents a test registers on the editor to hear what it tells,
+// and a ChatAnsweredListener. Every update and deletion is one line, in order (lines): the change,
+// with " created" on the update that made the container and, when peek is set, a space and what
+// peek read of the editor for the container as the update was told; "deleted {kind}" for a
+// deletion. Besides, a save (domain.ChangeState) is handed to whoever awaits one, through a
+// buffered channel that drops a save past what it holds, because a save is told from the debounce
+// timer's goroutine and must never block on a reader; an edit (domain.ChangeContent) keeps, per
+// container, whether it said a save was owed (edits); and any other change keeps the container's
+// uuid, with its name after it once withNames was asked (namings). Make one with
+// newHeardContainers.
+type heardContainers struct {
+	peek  func(uuid string) string
+	facts chan savedFact
+	// naming is whether namings keeps a container's name after its uuid.
+	naming   bool
+	mu       sync.Mutex
+	told     []string
+	named    []string
+	edited   map[string][]bool
+	answered []string
+}
+
+func newHeardContainers() *heardContainers {
+	return &heardContainers{facts: make(chan savedFact, 32), edited: map[string][]bool{}}
+}
+
+// withNames is h, keeping each container's name in namings.
+func (h *heardContainers) withNames() *heardContainers {
+	h.naming = true
+	return h
+}
+
+func (h *heardContainers) ContainerUpdated(u ContainerUpdated) {
+	line := string(u.Change)
+	if u.Created {
+		line += " created"
+	}
+	if h.peek != nil {
+		line += " " + h.peek(u.UUID)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.told = append(h.told, line)
+	switch u.Change {
+	case domain.ChangeState:
+		select {
+		case h.facts <- savedFact{uuid: u.UUID}:
+		default:
+		}
+	case domain.ChangeContent:
+		h.edited[u.UUID] = append(h.edited[u.UUID], u.Edited)
+	default:
+		named := u.UUID
+		if h.naming {
+			named += " " + u.Name
+		}
+		h.named = append(h.named, named)
+	}
+}
+
+func (h *heardContainers) ContainerDeleted(_ string, kind domain.ContainerKind) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.told = append(h.told, "deleted "+string(kind))
+}
+
+func (h *heardContainers) ChatAnswered(uuid string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.answered = append(h.answered, uuid)
+}
+
+// lines is every update and deletion told so far, one line each in order.
+func (h *heardContainers) lines() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.told)
+}
+
+// edits is whether a save was owed uuid each time it has been heard edited, in order.
+func (h *heardContainers) edits(uuid string) []bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.edited[uuid])
+}
+
+// answers is what ChatAnswered has heard so far, in order.
+func (h *heardContainers) answers() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.answered)
+}
+
+// namings is every container heard updated in another change than its content or its saved state
+// so far, in order.
+func (h *heardContainers) namings() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.named)
+}
+
+// await returns the next save told, or fails the test once within has passed.
+func (h *heardContainers) await(t *testing.T, within time.Duration) savedFact {
+	t.Helper()
+	select {
+	case fact := <-h.facts:
+		return fact
+	case <-time.After(within):
+		t.Fatalf("no save announced within %s", within)
+		return savedFact{}
+	}
+}

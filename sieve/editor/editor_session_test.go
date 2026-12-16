@@ -953,7 +953,7 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 					closing("after writing")
 					return "the final message", nil
 				})
-				saves := newRecordingSaves().withNames()
+				saves := newHeardContainers().withNames()
 				es.SetContainerEvents(saves)
 				es.SetChatAnsweredListener(saves)
 				if err := es.Open(uuid); err != nil {

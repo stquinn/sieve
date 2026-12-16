@@ -28,7 +28,7 @@ import { ASSET_DRAG_TYPE } from '../contract/container-provider.js'
 /** @typedef {import('../contract/container-provider.js').ContentEntry} ContentEntry */
 
 export class AssetPlacement {
-  /** @type {{activeTab: any, activeBlockEditor: () => any, openFile?: (uri: string) => any, revealFile?: (uri: string) => any, exportFile?: (uri: string) => any}} */ #ws
+  /** @type {{activeTab: any, activeBlockEditor: () => any, openAddress?: (uri: string) => any, revealFile?: (uri: string) => any, exportFile?: (uri: string) => any}} */ #ws
   /** @type {EventTarget} */ #root
   /** @type {(e: Event) => void} */ #onClick
   /** @type {(e: Event) => void} */ #onDragStart
@@ -36,7 +36,7 @@ export class AssetPlacement {
   /** @type {(e: Event) => void} */ #onDoubleClick
 
   /**
-   * @param {{activeTab: any, activeBlockEditor: () => any, openFile?: (uri: string) => any, revealFile?: (uri: string) => any, exportFile?: (uri: string) => any}} ws the workspace whose active tab receives placements
+   * @param {{activeTab: any, activeBlockEditor: () => any, openAddress?: (uri: string) => any, revealFile?: (uri: string) => any, exportFile?: (uri: string) => any}} ws the workspace whose active tab receives placements
    * @param {EventTarget} [root] the stable ancestor listened on (the document in the app)
    */
   constructor(ws, root) {
@@ -124,9 +124,9 @@ export class AssetPlacement {
     if (!(e.target instanceof Element) || e.target.closest('button')) return
     const row = e.target.closest('[data-asset-row]')
     const address = row?.getAttribute('data-asset-address') || ''
-    if (!address || typeof this.#ws.openFile !== 'function') return
+    if (!address || typeof this.#ws.openAddress !== 'function') return
     e.preventDefault()
-    this.#ws.openFile(address)
+    this.#ws.openAddress(address)
   }
 
   /** @param {DragEvent} e */
@@ -154,7 +154,7 @@ export class AssetPlacement {
     items.push({
       label: 'Open',
       action: () => {
-        if (address && typeof this.#ws.openFile === 'function') this.#ws.openFile(address)
+        if (address && typeof this.#ws.openAddress === 'function') this.#ws.openAddress(address)
       },
     })
     items.push({

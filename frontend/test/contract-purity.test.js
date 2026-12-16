@@ -33,6 +33,7 @@ describe('contract/ is a leaf package', () => {
       'container-update-listener.js',
       'ink-container-provider.js',
       'lens-capabilities.js',
+      'lens-host.js',
       'selection-listener.js',
       'sieve-block.js',
     ])
@@ -53,6 +54,7 @@ describe('contract/ is a leaf package', () => {
     const inkContainerProvider = await import('../src/static/contract/ink-container-provider.js')
     const containerUpdateListener = await import('../src/static/contract/container-update-listener.js')
     const lensCapabilities = await import('../src/static/contract/lens-capabilities.js')
+    const lensHost = await import('../src/static/contract/lens-host.js')
     const selectionListener = await import('../src/static/contract/selection-listener.js')
     const sieveBlock = await import('../src/static/contract/sieve-block.js')
     expect(chatContainerProvider).toBeTypeOf('object')
@@ -62,6 +64,7 @@ describe('contract/ is a leaf package', () => {
     expect(containerUpdateListener).toBeTypeOf('object')
     expect(lensCapabilities.LensCapability.BLOCKS).toBe('blocks')
     expect(lensCapabilities.LensCapability.ASK).toBe('ask')
+    expect(Object.isFrozen(lensHost.INERT_LENS_HOST)).toBe(true)
     expect(selectionListener).toBeTypeOf('object')
     expect(sieveBlock.SieveBlock).toBeTypeOf('function')
   })

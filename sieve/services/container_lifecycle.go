@@ -1,7 +1,6 @@
 package services
 
 import (
-	"strconv"
 	"sync"
 
 	"sieve/sieve/domain"
@@ -109,39 +108,9 @@ func (l *ContainerLifecycle) StoreChanged(change store.Change, c domain.Containe
 		l.ContainerCreated(c)
 	case store.ChangedRemoved:
 		if change.Was != nil {
-			if kind := (storedContainer{}).kind(change.Was); kind != "" {
+			if kind := (domain.StoredContainer{Storable: change.Was}).Kind(); kind != "" {
 				l.ContainerDeleted(change.UUID, kind)
 			}
 		}
 	}
-}
-
-// storedContainer reads what an event says of a stored container off its
-// storable, without parsing its body.
-type storedContainer struct{}
-
-// kind is the kind of the container ms is: a document's by the category it is
-// in, domain.ChatKind or domain.NotebookKind; "" for a storable that is no
-// container.
-func (storedContainer) kind(ms store.MetaStorable) domain.ContainerKind {
-	switch ms.Type() {
-	case store.TypeDocument:
-		switch ms.Category().Key {
-		case domain.LibraryCategory.Key:
-			return domain.KindNote
-		case domain.WorkingCopy.Key:
-			return domain.KindBuffer
-		}
-	case store.TypeChat:
-		return domain.ChatKind
-	case store.TypeNotebook:
-		return domain.NotebookKind
-	}
-	return ""
-}
-
-// version is the version ms is stored at; 0 when its .meta holds none.
-func (storedContainer) version(ms store.MetaStorable) int {
-	v, _ := strconv.Atoi(ms.Meta()["version"])
-	return v
 }

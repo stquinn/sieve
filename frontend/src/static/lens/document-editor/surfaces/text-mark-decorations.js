@@ -127,8 +127,8 @@ export class TextMarkDecorations {
 
   /**
    * The marks this set draws that `[from, to]` sits on, each carrying the block
-   * it was pushed for and the FEATURE that drew it — the one field the wire mark
-   * lacks, because it rides the frame envelope rather than the mark. Only marks
+   * it was pushed for and the FEATURE that drew it — the one field the host's
+   * mark lacks, because Go tells it once beside the marks rather than on each. Only marks
    * that RESOLVE are in it, so a caller acts on text the reader can see.
    *
    * A collapsed caret touches a mark it sits anywhere within, its edges

@@ -11,9 +11,9 @@
 // replaced on every jobs-changed snapshot. Keeping the mutable state on its own
 // singleton keeps StatusBadge pure.
 //
-// It NEVER asks: the server pushes the whole snapshot the moment the workspace
-// socket connects, and again on every change, so there is no window in which
-// this tracker is empty but the server is busy.
+// It NEVER asks: the app tells the whole snapshot once the page says it listens,
+// and again on every change, so there is no window in which this tracker is
+// empty but the server is busy.
 
 class JobStatusTracker {
   /** @type {Set<string>} */ #active = new Set()

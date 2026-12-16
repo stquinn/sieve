@@ -455,10 +455,32 @@ type Anchor struct {
 	AtFront      bool   `json:"atFront,omitempty" doc:"insert at position 0; ignored when afterBlockId is set"`
 }
 
+// OpType is which change a BlockOp makes.
+type OpType string
+
+const (
+	// OpCreateBlock puts a new block into the top-level order where the op's
+	// Anchor names.
+	OpCreateBlock OpType = "create-block"
+	// OpUpdateBlock merges the op's Attrs into the block it names, at any depth;
+	// its Aliases, when present, replace the block's.
+	OpUpdateBlock OpType = "update-block"
+	// OpReplaceBlock states the block it names whole, under the op's Kind.
+	OpReplaceBlock OpType = "replace-block"
+	// OpDeleteBlock removes the block it names from the top-level order.
+	OpDeleteBlock OpType = "delete-block"
+	// OpSetOrder installs the op's Order as the complete top-level order.
+	OpSetOrder OpType = "set-order"
+	// OpMove moves the block it names to the op's Index in the top-level order.
+	OpMove OpType = "move"
+	// OpReorder is OpMove.
+	OpReorder OpType = "reorder"
+)
+
 // BlockOp is a granular mutation of the BlockDoc tree, carried over the wire
 // (Stage C, spec §4). One op == one user-visible block change.
 type BlockOp struct {
-	Type    string `json:"type"` // "create-block","update-block","replace-block","delete-block","move","set-order"
+	Type    OpType `json:"type"`
 	BlockID string `json:"blockId"`
 	Kind    string `json:"kind,omitempty"`
 	// Attrs is the block's payload bag — uniform across kinds. Every kind's body
@@ -491,7 +513,7 @@ type BlockOp struct {
 // alone: a child is placed, replaced or removed only by the block holding it.
 func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 	switch op.Type {
-	case "update-block":
+	case OpUpdateBlock:
 		b := s.findBlock(op.BlockID)
 		if b == nil {
 			return fmt.Errorf("update-block: block %q not found", op.BlockID)
@@ -502,7 +524,7 @@ func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 		b.Merge(domain.SieveBlock{Attrs: op.Attrs, Aliases: op.Aliases})
 		return nil
 
-	case "replace-block":
+	case OpReplaceBlock:
 		// The slot takes the stated block whole — a change of kind cannot be a
 		// merge, because the old kind's payload means nothing to the new one. A
 		// block built from the op keeps the slot's aliases.
@@ -518,7 +540,7 @@ func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 		s.keep(current)
 		return nil
 
-	case "create-block":
+	case OpCreateBlock:
 		// create-block is a construction point: route through the factory so an
 		// op with no blockId gets one minted (given an id or generate one) rather
 		// than admitting an id-less block. The frontend normally supplies the id.
@@ -534,7 +556,7 @@ func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 		s.insertBlockAt(op.Index, nb)
 		return nil
 
-	case "delete-block":
+	case OpDeleteBlock:
 		removed, ok := s.removeBlock(op.BlockID)
 		if !ok {
 			return fmt.Errorf("delete-block: block %q not found", op.BlockID)
@@ -542,10 +564,10 @@ func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 		s.keep(removed)
 		return nil
 
-	case "set-order":
+	case OpSetOrder:
 		return s.setOrder(op.Order)
 
-	case "move", "reorder":
+	case OpMove, OpReorder:
 		if op.ParentID != "" {
 			return fmt.Errorf("move: a block is moved in the top-level order, not into parent %q", op.ParentID)
 		}

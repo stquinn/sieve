@@ -6,6 +6,8 @@
 // ContainerActions'.
 
 import { SieveIcons as IC } from '../base/icons.js'
+import { UserIntent } from '../generated/bindings/sieve/sieve/domain/models.js'
+import { OpenOutcome } from '../generated/bindings/sieve/sieve/ink/models.js'
 
 /** @typedef {import('../renderers/context-menu.js').MenuItem} MenuItem */
 /** @typedef {import('../renderers/context-menu.js').MenuOffer} MenuOffer */
@@ -16,7 +18,7 @@ import { SieveIcons as IC } from '../base/icons.js'
  * @typedef {object} ItemContext
  * @property {string} id
  * @property {string} [name]
- * @property {string} [intent] a note's declared intent, "keep", "trash" or ""
+ * @property {UserIntent} [intent] a note's declared intent, the zero intent when none
  * @property {boolean} [isTab]
  * @property {boolean} [isVirtual] a prompt with no addendum
  * @property {string} [deleteRefused] why a notebook may not be deleted, "" when it may
@@ -82,7 +84,7 @@ export class WorkspaceMenus {
   /** @param {ItemContext} ctx @returns {MenuItem[]} */
   #note(ctx) {
     const { id, intent } = ctx
-    const declare = (/** @type {string} */ to) => () => {
+    const declare = (/** @type {UserIntent} */ to) => () => {
       this.#services.editor.SetUserIntent(id, to)
         .catch((/** @type {Error} */ err) => this.#say('Could not mark the note: ' + err.message, true))
     }
@@ -91,9 +93,9 @@ export class WorkspaceMenus {
       { icon: IC.smartFile, label: 'Smart File', action: () => this.#workspace.fileContainer('file', id) },
       { icon: IC.smartMeta, label: 'Smart Metadata', action: () => this.#workspace.fileContainer('metadata', id) },
       { type: 'divider' },
-      { icon: IC.keep, label: 'Mark as Keep', cls: 'ctx-item--keep' + (intent === 'keep' ? ' ctx-item--active' : ''), action: declare('keep') },
-      { icon: IC.markTrash, label: 'Mark as Trash', cls: 'ctx-item--trash' + (intent === 'trash' ? ' ctx-item--active' : ''), action: declare('trash') },
-      ...(intent ? [{ icon: IC.clearIntent, label: 'Clear Intent', action: declare('') }] : []),
+      { icon: IC.keep, label: 'Mark as Keep', cls: 'ctx-item--keep' + (intent === UserIntent.IntentKeep ? ' ctx-item--active' : ''), action: declare(UserIntent.IntentKeep) },
+      { icon: IC.markTrash, label: 'Mark as Trash', cls: 'ctx-item--trash' + (intent === UserIntent.IntentTrash ? ' ctx-item--active' : ''), action: declare(UserIntent.IntentTrash) },
+      ...(intent ? [{ icon: IC.clearIntent, label: 'Clear Intent', action: declare(UserIntent.$zero) }] : []),
       { type: 'divider' },
       this.#rename(ctx, 'note'),
       ...this.#libraryItems(ctx, 'note', 'Note'),
@@ -114,7 +116,7 @@ export class WorkspaceMenus {
       { icon: IC.externalLink, label: 'Open on device', action: () => {
         this.#say('Opening ' + called + ' on the tablet…')
         notebooks.OpenOnTablet(id, '')
-          .then((/** @type {{outcome: string, message: string}} */ answer) => this.#say(answer.message, answer.outcome !== 'opened'))
+          .then((answer) => this.#say(answer.message, answer.outcome !== OpenOutcome.OpenOpened))
           .catch((/** @type {Error} */ err) => this.#say(err.message, true))
       } },
       { icon: IC.refresh, label: 'Resync', action: () => {

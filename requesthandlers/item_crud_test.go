@@ -623,7 +623,7 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 	if strings.Contains(item, "Filed plan") || !strings.HasPrefix(names[0], "Untitled ") {
 		t.Errorf("the item lists %v as\n%s", names, item)
 	}
-	for _, intent := range []string{"trash", ""} {
+	for _, intent := range []domain.UserIntent{domain.IntentTrash, ""} {
 		if _, err := sp.Documents.SetUserIntent(open, intent); err != nil {
 			t.Fatalf("intent %q: %v", intent, err)
 		}

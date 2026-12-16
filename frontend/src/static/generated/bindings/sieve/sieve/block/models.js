@@ -107,11 +107,10 @@ export class BlockOp {
     constructor($$source = {}) {
         if (!("type" in $$source)) {
             /**
-             * "create-block","update-block","replace-block","delete-block","move","set-order"
              * @member
-             * @type {string}
+             * @type {OpType}
              */
-            this["type"] = "";
+            this["type"] = OpType.$zero;
         }
         if (!("blockId" in $$source)) {
             /**
@@ -341,6 +340,55 @@ export class FrontendBlock {
         return new FrontendBlock(/** @type {Partial<FrontendBlock>} */($$parsedSource));
     }
 }
+
+/**
+ * OpType is which change a BlockOp makes.
+ * @readonly
+ * @enum {string}
+ */
+export const OpType = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * OpCreateBlock puts a new block into the top-level order where the op's
+     * Anchor names.
+     */
+    OpCreateBlock: "create-block",
+
+    /**
+     * OpUpdateBlock merges the op's Attrs into the block it names, at any depth;
+     * its Aliases, when present, replace the block's.
+     */
+    OpUpdateBlock: "update-block",
+
+    /**
+     * OpReplaceBlock states the block it names whole, under the op's Kind.
+     */
+    OpReplaceBlock: "replace-block",
+
+    /**
+     * OpDeleteBlock removes the block it names from the top-level order.
+     */
+    OpDeleteBlock: "delete-block",
+
+    /**
+     * OpSetOrder installs the op's Order as the complete top-level order.
+     */
+    OpSetOrder: "set-order",
+
+    /**
+     * OpMove moves the block it names to the op's Index in the top-level order.
+     */
+    OpMove: "move",
+
+    /**
+     * OpReorder is OpMove.
+     */
+    OpReorder: "reorder",
+};
 
 /**
  * PasteOutcome discriminates what a paste round-trip actually did. It is the tag of

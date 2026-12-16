@@ -619,6 +619,53 @@ export class OpenTarget {
 }
 
 /**
+ * Opened is what came of the desktop opening an address. Tab is the session's
+ * active tab when the address named a container, or a leaf inside one, and that
+ * container's tab was opened; nil when the address was handed to the system (a
+ * web page to the browser, an asset's file to its handler). Leaf is the block
+ * uuid or alias, as the address spelled it, for the container's lens to reveal;
+ * "" for the whole container.
+ */
+export class Opened {
+    /**
+     * Creates a new Opened instance.
+     * @param {Partial<Opened>} [$$source = {}] - The source object to create the Opened.
+     */
+    constructor($$source = {}) {
+        if (!("tab" in $$source)) {
+            /**
+             * @member
+             * @type {Tab | null}
+             */
+            this["tab"] = null;
+        }
+        if (!("leaf" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["leaf"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Opened instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Opened}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType6;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tab" in $$parsedSource) {
+            $$parsedSource["tab"] = $$createField0_0($$parsedSource["tab"]);
+        }
+        return new Opened(/** @type {Partial<Opened>} */($$parsedSource));
+    }
+}
+
+/**
  * Panel is a part of the workspace the session shows or hides.
  * @readonly
  * @enum {string}
@@ -824,7 +871,7 @@ export class SieveBlock {
      * @returns {SieveBlock}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType5;
+        const $$createField2_0 = $$createType7;
         const $$createField3_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("attrs" in $$parsedSource) {
@@ -1139,6 +1186,30 @@ export class TextMark {
     }
 }
 
+/**
+ * UserIntent is what a person has declared a document is for, which only their
+ * explicit act sets and nothing else writes: to keep it, or to trash it. The
+ * zero UserIntent is none declared.
+ * @readonly
+ * @enum {string}
+ */
+export const UserIntent = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * IntentKeep declares the document is to be kept.
+     */
+    IntentKeep: "keep",
+
+    /**
+     * IntentTrash declares the document is to be trashed.
+     */
+    IntentTrash: "trash",
+};
+
 // Private type creation functions
 const $$createType0 = TextMark.createFrom;
 const $$createType1 = $Create.Array($$createType0);
@@ -1150,4 +1221,6 @@ var $$createType3 = /** @type {(...args: any[]) => any} */(function $$initCreate
     return $$createType3(...args);
 });
 const $$createType4 = $Create.Array($Create.Any);
-const $$createType5 = $Create.Map($Create.Any, $Create.Any);
+const $$createType5 = Tab.createFrom;
+const $$createType6 = $Create.Nullable($$createType5);
+const $$createType7 = $Create.Map($Create.Any, $Create.Any);

@@ -4,11 +4,10 @@
 //
 // The renderer reports a target and names no mechanism; this adapter is where
 // that turns into an action:
-//   points (uri, not held) → the container, through workspace.openAddress. Go
-//     owns the address grammar, so this side never parses.
-//   holds  (mime — this block's own uri names bytes it holds) → the file,
-//     through workspace.openFile, handed the same opaque address. Show in Files,
-//     from the context menu, reveals the document's directory.
+//   the target's address, whatever it names, → the lens host's requestOpen. Go
+//     owns the address grammar and decides what opening it is, so this side
+//     never parses. For a file, the context menu also offers Show in Files and
+//     Export, the host's requestReveal and requestExport.
 //
 // Registration needs a TipTap runtime (NodeViewRegistry.register is an inert
 // no-op without one), so a marker Node.create is seeded BEFORE the import, the
@@ -17,9 +16,9 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { getBlockKind } from '../src/static/renderers/block-kinds.js'
 import { SummaryEditDialog } from '../src/static/lens/document-editor/summary-edit-dialog.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 const VENDOR = /** @type {any} */ (globalThis).TipTap
-const W = /** @type {any} */ (globalThis)
 
 /** @type {any} */ let adapter
 
@@ -106,79 +105,65 @@ describe('reference NodeView — schema and policy', () => {
 })
 
 describe('reference NodeView — double click opens where it lives', () => {
-  /** @type {any} */ let openAddress
-  /** @type {any} */ let openFile
-  /** @type {any} */ let revealFile
-  /** @type {any} */ let exportFile
+  /** @type {FakeLensHost} */ let lensHost
 
-  beforeEach(() => {
-    openAddress = vi.fn()
-    openFile = vi.fn()
-    revealFile = vi.fn()
-    exportFile = vi.fn()
-    W.sieveWorkspace = { openAddress: openAddress, openFile: openFile, revealFile: revealFile, exportFile: exportFile, activeEditor: null }
-  })
+  beforeEach(() => { document.body.innerHTML = ''; lensHost = new FakeLensHost() })
 
-  afterEach(() => {
-    delete W.sieveWorkspace
-    document.body.innerHTML = ''
-  })
+  afterEach(() => { document.body.innerHTML = '' })
 
+  /** @param {object} attrs */
+  function mountHosted(attrs) {
+    const ctx = Object.assign(ctxFor('doc-1'), { renderOptions: { lensHost } })
+    document.body.appendChild(adapter.makeNodeView(nodeOf(attrs), {}, () => 0, ctx).dom)
+  }
+
+  /** @param {object} attrs @returns {any[]} */
+  const menuFor = (attrs) => adapter.buildContextMenuItems({ node: nodeOf(attrs), getEditor: () => ({ uuid: 'doc-1' }), lensHost })
+
+  // The address is handed over whole, whatever it names: what opening it means
+  // (the container, or the file) is the host's to decide.
   it.each([
     ['a reference: the coordinate, seeking nothing', { uri: 'sieve://9f2b', cache: { title: 'Auth Design' } }, '.sieve-reference-chip', [['sieve://9f2b', undefined]]],
     ['a quote: the coordinate, and the quoted text it seeks there', { uri: 'sieve://9f2b/x1', displayAs: 'quote', cache: { quote: 'TrimSpace erases the signal.' } }, '.reference-block__quote', [['sieve://9f2b/x1', 'TrimSpace erases the signal.']]],
-  ])('POINTS: hands the workspace %s, and opens no file', (_name, attrs, drawn, calls) => {
-    mount(attrs, 'doc-1')
+    ['a held file: its address, never a path or a URL', { uri: 'sieve://doc-1/swagger.yml', cache: { title: 'Payments API', mime: 'text/yaml' } }, '.sieve-reference-chip', [['sieve://doc-1/swagger.yml', undefined]]],
+    ['a pointer at an asset: its address', { uri: 'sieve://doc-2/hello-world.rs', cache: { title: 'hello-world.rs', mime: 'sieve/asset' } }, '.sieve-reference-chip', [['sieve://doc-2/hello-world.rs', undefined]]],
+  ])('hands the host %s to open', (_name, attrs, drawn, calls) => {
+    mountHosted(attrs)
     const el = /** @type {HTMLElement} */ (document.querySelector(drawn))
     el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(openAddress.mock.calls).toEqual(calls)
-    expect(openFile).not.toHaveBeenCalled()
-  })
-
-  it('HOLDS: hands the workspace the file’s address to open — never a path or a URL', () => {
-    mount({ uri: 'sieve://doc-1/swagger.yml', cache: { title: 'Payments API', mime: 'text/yaml' } }, 'doc-1')
-    dblclickChip()
-    expect(openAddress).not.toHaveBeenCalled()
-    expect(openFile.mock.calls).toEqual([['sieve://doc-1/swagger.yml']])
-    expect(revealFile).not.toHaveBeenCalled()
-  })
-
-  it('a pointer at an asset opens the asset as a file — it names one, though it holds none', () => {
-    mount({ uri: 'sieve://doc-2/hello-world.rs', cache: { title: 'hello-world.rs', mime: 'sieve/asset' } }, 'doc-1')
-    dblclickChip()
-    expect(openAddress).not.toHaveBeenCalled()
-    expect(openFile.mock.calls).toEqual([['sieve://doc-2/hello-world.rs']])
-    const items = adapter.buildContextMenuItems({ node: nodeOf({ uri: 'sieve://doc-2/hello-world.rs', cache: { mime: 'sieve/asset' } }), getEditor: () => ({ uuid: 'doc-1' }) })
-    expect(items.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Open File', 'Show in Files', 'Export…', 'Copy Address'])
-    items[2].action()
-    expect(revealFile.mock.calls).toEqual([['sieve://doc-2/hello-world.rs']])
-    items[3].action()
-    expect(exportFile.mock.calls).toEqual([['sieve://doc-2/hello-world.rs']])
+    expect(lensHost.requestOpen.mock.calls).toEqual(calls)
+    expect(lensHost.requestReveal).not.toHaveBeenCalled()
   })
 
   it('does nothing for a block that addresses nothing', () => {
-    mount({}, 'doc-1')
+    mountHosted({})
     dblclickChip()
-    expect(openAddress).not.toHaveBeenCalled()
-    expect(openFile).not.toHaveBeenCalled()
-    expect(revealFile).not.toHaveBeenCalled()
+    expect(lensHost.requestOpen).not.toHaveBeenCalled()
   })
 
-  it('offers the same one rule from the context menu', () => {
-    const cites = adapter.buildContextMenuItems({ node: nodeOf({ uri: 'sieve://9f2b' }), getEditor: () => ({ uuid: 'doc-1' }) })
+  it('a node view mounted with no host opens nothing, never a throw', () => {
+    mount({ uri: 'sieve://9f2b', cache: { title: 'Auth Design' } }, 'doc-1')
+    expect(() => dblclickChip()).not.toThrow()
+  })
+
+  it('offers the same one verb from the context menu, and the file verbs for a file', () => {
+    const cites = menuFor({ uri: 'sieve://9f2b' })
     expect(cites[0]).toEqual({ type: 'header', label: 'Reference' })
     expect(cites.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Open Reference', 'Copy Address'])
     cites[1].action()
-    expect(openAddress.mock.calls).toEqual([['sieve://9f2b', undefined]])
+    expect(lensHost.requestOpen.mock.calls).toEqual([['sieve://9f2b', undefined]])
 
-    const holds = adapter.buildContextMenuItems({ node: nodeOf({ uri: 'sieve://doc-1/swagger.yml', cache: { mime: 'text/yaml' } }), getEditor: () => ({ uuid: 'doc-1' }) })
+    const holds = menuFor({ uri: 'sieve://doc-1/swagger.yml', cache: { mime: 'text/yaml' } })
     expect(holds.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Open File', 'Show in Files', 'Export…', 'Copy Filename'])
     holds[1].action()
-    expect(openFile.mock.calls).toEqual([['sieve://doc-1/swagger.yml']])
     holds[2].action()
-    expect(revealFile.mock.calls).toEqual([['sieve://doc-1/swagger.yml']])
     holds[3].action()
-    expect(exportFile.mock.calls).toEqual([['sieve://doc-1/swagger.yml']])
+    expect([lensHost.requestOpen.mock.calls[1], lensHost.requestReveal.mock.calls, lensHost.requestExport.mock.calls]).toEqual([
+      ['sieve://doc-1/swagger.yml', undefined], [['sieve://doc-1/swagger.yml']], [['sieve://doc-1/swagger.yml']],
+    ])
+
+    const asset = menuFor({ uri: 'sieve://doc-2/hello-world.rs', cache: { mime: 'sieve/asset' } })
+    expect(asset.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Open File', 'Show in Files', 'Export…', 'Copy Address'])
 
     // A block addressing nothing offers the header alone — no action that lies.
     expect(adapter.buildContextMenuItems({ node: nodeOf({}), getEditor: () => null }).length).toBe(1)

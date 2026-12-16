@@ -276,13 +276,13 @@ type EditorService interface {
 	// (domain.Session.MoveTab). An index that names no tab or position is refused,
 	// changing nothing.
 	MoveTab(from, to int) error
-	// SetUserIntent declares intent, "keep" or "trash", for container uuid; ""
+	// SetUserIntent declares intent for container uuid; the zero intent
 	// clears it. Only a document carries an intent, so the document's service
 	// writes it (services.DocumentService.SetUserIntent) and announces the change;
 	// any other container is domain.ErrNotADocument and a uuid naming no container
 	// domain.ErrNotContainer, either writing nothing. It returns the container as
 	// stored afterwards.
-	SetUserIntent(uuid, intent string) (domain.Container, error)
+	SetUserIntent(uuid string, intent domain.UserIntent) (domain.Container, error)
 	// Load is container uuid as the editor holds it, whether or not a tab holds
 	// it: read through the session open on it, or through one opened for the read
 	// alone and ended once read, so that a read leaves no session and no hold
@@ -1549,7 +1549,7 @@ func (es *editorService) Delete(uuid string) error {
 	return nil
 }
 
-func (es *editorService) SetUserIntent(uuid, intent string) (domain.Container, error) {
+func (es *editorService) SetUserIntent(uuid string, intent domain.UserIntent) (domain.Container, error) {
 	container, err := es.stored(uuid)
 	if err != nil {
 		return nil, err
@@ -1571,7 +1571,7 @@ func (es *editorService) UpdateMarkdown(uuid, markdown string) error {
 
 func (es *editorService) ApplyOp(uuid string, op block.BlockOp) (Changes, error) {
 	switch op.Type {
-	case "create-block":
+	case block.OpCreateBlock:
 		op.Index = es.ResolveAnchor(uuid, op.Anchor)
 		if op.Kind != "" {
 			id := op.BlockID
@@ -1587,9 +1587,9 @@ func (es *editorService) ApplyOp(uuid string, op block.BlockOp) (Changes, error)
 		if err := es.validateClientID(uuid, op.BlockID); err != nil {
 			return nil, err
 		}
-	case "update-block":
+	case block.OpUpdateBlock:
 		return es.applyBlockUpdate(uuid, op)
-	case "replace-block":
+	case block.OpReplaceBlock:
 		return es.replaceBlock(uuid, op)
 	}
 
@@ -1601,12 +1601,12 @@ func (es *editorService) ApplyOp(uuid string, op block.BlockOp) (Changes, error)
 		return nil, err
 	}
 	switch op.Type {
-	case "delete-block":
+	case block.OpDeleteBlock:
 		es.inspect(uuid, op.BlockID)
 		return Changes{{Kind: ChangeRemoved, ID: op.BlockID}}, nil
-	case "set-order", "move", "reorder":
+	case block.OpSetOrder, block.OpMove, block.OpReorder:
 		return Changes{{Kind: ChangeOrder, Order: shadow.BlockIDs()}}, nil
-	case "create-block":
+	case block.OpCreateBlock:
 		if blk, ok := shadow.SnapshotBlock(op.BlockID); ok {
 			c := es.change(uuid, ChangeInserted, blk)
 			c.Index = shadow.IndexOfBlock(op.BlockID)
@@ -1624,8 +1624,8 @@ func (es *editorService) ReplaceText(uuid string, edit domain.TextEdit) (Change,
 // read against; the block is as it was. It marshals as the page reads a
 // refusal's cause.
 type StaleText struct {
-	// Reason is always "stale".
-	Reason string `json:"reason"`
+	// Reason is always domain.RefusalStale.
+	Reason domain.Refusal `json:"reason"`
 	// BlockID is the block the edit named.
 	BlockID string `json:"blockId"`
 	err     error
@@ -1666,7 +1666,7 @@ func (es *editorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 	updater, _ := es.registry.TextUpdaterFor(blk.Kind)
 	if err := es.updateText(updater, &blk, edits); err != nil {
 		if errors.Is(err, block.ErrTextStale) {
-			return Change{}, &StaleText{Reason: "stale", BlockID: blockID, err: err}
+			return Change{}, &StaleText{Reason: domain.RefusalStale, BlockID: blockID, err: err}
 		}
 		return Change{}, err
 	}
@@ -1674,7 +1674,7 @@ func (es *editorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 	// is what puts the edit in the document. Passing the whole payload is safe —
 	// a merge is additive, and every key not rewritten merges back as itself.
 	merged, present, err := es.mergeAndReact(uuid, block.BlockOp{
-		Type:    "update-block",
+		Type:    block.OpUpdateBlock,
 		BlockID: blk.ID,
 		Kind:    blk.Kind,
 		Attrs:   blk.Attrs,
@@ -2190,7 +2190,7 @@ func (es *editorService) createBlock(uuid, kind, blockID string, overrides map[s
 		return Change{}, fmt.Errorf("no processor registered for kind %q", kind)
 	}
 	attrs := processor.InitAttrs(blockID, overrides)
-	if err = shadow.ApplyOp(block.BlockOp{Type: "create-block", BlockID: blockID, Kind: kind, Attrs: attrs, Aliases: aliases, Index: index}); err != nil {
+	if err = shadow.ApplyOp(block.BlockOp{Type: block.OpCreateBlock, BlockID: blockID, Kind: kind, Attrs: attrs, Aliases: aliases, Index: index}); err != nil {
 		return Change{}, err
 	}
 	es.dispatchHeld(uuid, blockID)

@@ -48,6 +48,7 @@ const WHOLE_FENCE = /^```([^\s`]*)[ \t]*\r?\n([\s\S]*?)\r?\n?```$/
  * @property {object|null} [mentionService]  the `@` typeahead's peer
  * @property {object|null} [macroCatalog]    what the `{` picker offers
  * @property {object|null} [commandService]  the `/` picker's peer
+ * @property {import('../contract/lens-host.js').LensHost|null} [lensHost]  the host's own verbs and redraw signal
  */
 
 /**

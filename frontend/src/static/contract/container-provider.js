@@ -148,9 +148,9 @@
  * The whole-container-as-text extension. The projection is Go-serialized; never
  * re-implement serialization client-side.
  *
- *   getContents()      — the authoritative whole projection. On a container with
- *                        a live channel this IS the hand-over: Go starts treating
- *                        the text as the truth.
+ *   getContents()      — the authoritative whole projection. On a container the
+ *                        editor holds open this IS the hand-over: Go starts
+ *                        treating the text as the truth.
  *   setContents(text)  — hand the entirety back. Go RE-PARSES, and the deltas
  *                        arrive down `onChanged`. Resolves once Go has taken it.
  *   flushContents(text)— keep this buffer, do NOT re-parse. Never use

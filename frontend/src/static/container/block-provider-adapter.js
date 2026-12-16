@@ -16,11 +16,7 @@
 
 import { ContractViolation } from '../contract/sieve-block.js'
 import { WholeContentAdapter } from './whole-content-adapter.js'
-
-// Go's PasteResult outcomes.
-const OUTCOME_BLOCK = 'block'
-const OUTCOME_CONTENT = 'content'
-const OUTCOME_NONE = 'none'
+import { OpType, PasteOutcome } from '../generated/bindings/sieve/sieve/block/models.js'
 
 // The paste kinds a PastePayload names (contract/container-provider.js).
 const PASTE_SMART = 'smart'
@@ -65,7 +61,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
   requestAddBlock(kind, attrs, afterBlockId) {
     if (!kind) throw new ContractViolation('requestAddBlock: kind is required')
     const named = attrs && typeof attrs.id === 'string' ? attrs.id : ''
-    this.#settle(this.#applyOp(Object.assign({ type: 'create-block', blockId: named, kind: kind, attrs: attrs || {} }, this.#anchorOf(afterBlockId))), 'requestAddBlock')
+    this.#settle(this.#applyOp(Object.assign({ type: OpType.OpCreateBlock, blockId: named, kind: kind, attrs: attrs || {} }, this.#anchorOf(afterBlockId))), 'requestAddBlock')
   }
 
   /**
@@ -74,7 +70,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
   requestSetBlock(blockId, patch) {
     const node = this.#model.getBlock(blockId)
     if (!node) return this.#drop('requestSetBlock', blockId)
-    this.#settle(this.#applyOp({ type: 'update-block', blockId: blockId, kind: node.kind, attrs: patch || {} }), 'requestSetBlock')
+    this.#settle(this.#applyOp({ type: OpType.OpUpdateBlock, blockId: blockId, kind: node.kind, attrs: patch || {} }), 'requestSetBlock')
   }
 
   /**
@@ -84,7 +80,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   requestReplaceBlock(blockId, kind, attrs) {
     if (!this.#model.getBlock(blockId)) return this.#drop('requestReplaceBlock', blockId)
-    this.#settle(this.#applyOp({ type: 'replace-block', blockId: blockId, kind: kind, attrs: attrs || {} }), 'requestReplaceBlock')
+    this.#settle(this.#applyOp({ type: OpType.OpReplaceBlock, blockId: blockId, kind: kind, attrs: attrs || {} }), 'requestReplaceBlock')
   }
 
   /**
@@ -95,7 +91,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   requestRemoveBlock(blockId) {
     if (!this.#model.getBlock(blockId)) return this.#drop('requestRemoveBlock', blockId)
-    this.#settle(this.#applyOp({ type: 'delete-block', blockId: blockId }), 'requestRemoveBlock')
+    this.#settle(this.#applyOp({ type: OpType.OpDeleteBlock, blockId: blockId }), 'requestRemoveBlock')
   }
 
   /**
@@ -119,7 +115,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
       return this.#drop('requestSetOrder: names a block the container does not hold', Array.from(order || []).join(','))
     }
     if (!statement.order) return  // nothing to say — an empty statement, or already so
-    this.#settle(this.#applyOp({ type: 'set-order', blockId: '', order: statement.order }), 'requestSetOrder')
+    this.#settle(this.#applyOp({ type: OpType.OpSetOrder, blockId: '', order: statement.order }), 'requestSetOrder')
   }
 
   /**
@@ -221,7 +217,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
       .then((result) => this.#decisionOf(result))
       .catch((e) => {
         console.warn('[block-provider] paste did not answer, replaying locally', e)
-        return { outcome: OUTCOME_NONE }
+        return { outcome: PasteOutcome.OutcomeNothing }
       })
   }
 
@@ -235,7 +231,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
     const editor = this._services.editor
     switch (p.kind || PASTE_SMART) {
       case PASTE_SLICE:
-        return this._documents.apply(uuid, () => editor.PasteSlice(uuid, anchor, p.slice || [])).then(() => ({ outcome: OUTCOME_BLOCK }))
+        return this._documents.apply(uuid, () => editor.PasteSlice(uuid, anchor, p.slice || [])).then(() => ({ outcome: PasteOutcome.OutcomeBlock }))
       case PASTE_PLACE:
         return this._documents.applyPasted(uuid, () => editor.Place(uuid, anchor, p.entries || []))
       case PASTE_NATIVE_CLIPBOARD:
@@ -273,7 +269,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
     if (!node) return this.#drop('flush', blockId)
     const patch = /** @type {Record<string, any>} */ ({})
     patch[CONTENT_ATTR[node.kind] || 'content'] = text
-    this.#settle(this.#applyOp({ type: 'update-block', blockId: blockId, kind: node.kind, attrs: patch }), 'flush')
+    this.#settle(this.#applyOp({ type: OpType.OpUpdateBlock, blockId: blockId, kind: node.kind, attrs: patch }), 'flush')
   }
 
   /**
@@ -304,9 +300,9 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   #decisionOf(result) {
     const r = result || {}
-    if (r.outcome === OUTCOME_BLOCK) return { outcome: OUTCOME_BLOCK }
-    if (r.outcome === OUTCOME_CONTENT && r.html) return { outcome: OUTCOME_CONTENT, content: r.html }
-    return { outcome: OUTCOME_NONE }
+    if (r.outcome === PasteOutcome.OutcomeBlock) return { outcome: PasteOutcome.OutcomeBlock }
+    if (r.outcome === PasteOutcome.OutcomeContent && r.html) return { outcome: PasteOutcome.OutcomeContent, content: r.html }
+    return { outcome: PasteOutcome.OutcomeNothing }
   }
 
   /**

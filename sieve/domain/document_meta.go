@@ -10,6 +10,18 @@ import (
 // MetaAiTimeLayout is the layout of AiLastEvaluated, the time the AI last did work on a thing.
 const MetaAiTimeLayout = "2006-01-02T15:04:05"
 
+// UserIntent is what a person has declared a document is for, which only their
+// explicit act sets and nothing else writes: to keep it, or to trash it. The
+// zero UserIntent is none declared.
+type UserIntent string
+
+const (
+	// IntentKeep declares the document is to be kept.
+	IntentKeep UserIntent = "keep"
+	// IntentTrash declares the document is to be trashed.
+	IntentTrash UserIntent = "trash"
+)
+
 // DocumentMeta is the typed contract over the map[string]string that travels
 // with every MetaStorable. Keys match the YAML frontmatter field names exactly.
 // Always access fields through this interface in business code — never read or

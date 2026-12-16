@@ -9,6 +9,7 @@
 import { Lens } from './lens.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { LensCapability } from '../contract/lens-capabilities.js'
+import { INERT_LENS_HOST } from '../contract/lens-host.js'
 import { SelectionModel } from './document-editor/selection-model.js'
 import { AddressStatus } from '../renderers/address-status.js'
 import { ButtonGroup, ToolbarButton, ToolbarPlace, ToolbarSeparator } from '../renderers/toolbar-button.js'
@@ -66,6 +67,10 @@ const EVERY_CAPABILITY = Object.freeze({
  * @property {import('../contract/ink-container-provider.js').InkPagePort|null} [inkPages]
  *   the host's InkPagePort, handed to every renderer this editor's surface
  *   builds. Optional: without it a notebook's page shows its image.
+ * @property {import('../contract/lens-host.js').LensHost|null} [lensHost]
+ *   the host's own verbs and its redraw signal, used by this editor and handed
+ *   to every renderer its surface builds. Optional: without it the editor has
+ *   the inert host, whose verbs do nothing.
  * @property {() => boolean} [fileDropsArriveNatively]
  *   whether the host delivers a file dropped on the page through
  *   `placeFileDrop`, asked at each drop. Optional: without it the page's own
@@ -125,6 +130,9 @@ export class AbstractEditor extends Lens {
   /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */
   #inkPages = null
 
+  /** @type {import('../contract/lens-host.js').LensHost} */
+  #lensHost = INERT_LENS_HOST
+
   /** @type {() => boolean} */
   #fileDropsArriveNatively
 
@@ -179,6 +187,7 @@ export class AbstractEditor extends Lens {
     this.#triggerPlacement = options.triggerPlacement || null
     this.#codeFormattingService = options.codeFormattingService || null
     this.#inkPages = options.inkPages || null
+    this.#lensHost = options.lensHost || INERT_LENS_HOST
     this.#fileDropsArriveNatively = options.fileDropsArriveNatively || (() => false)
     this.#viewState = options.viewState ?? null
     this.#capabilities = this.#deriveCapabilities()
@@ -359,6 +368,11 @@ export class AbstractEditor extends Lens {
    *  builds, or null.
    *  @returns {import('../contract/ink-container-provider.js').InkPagePort|null} */
   get inkPages() { return this.#inkPages }
+
+  /** The host's LensHost, which this editor speaks to and its surface hands
+   *  every renderer it builds; the inert one when the host gave none.
+   *  @returns {import('../contract/lens-host.js').LensHost} */
+  get lensHost() { return this.#lensHost }
 
   /** What this editor has learned about whether the coordinates its blocks render
    *  still resolve; null in bare constructions. Owned HERE, not by the workspace,
@@ -1169,11 +1183,10 @@ export class AbstractEditor extends Lens {
   }
 
   /**
-   * Flushes any pending debounced edit, then asks Go to persist. Both halves are
-   * FIRE-AND-FORGET: the save announces itself as a `container-updated`. The returned
-   * promise is already settled and exists only so a caller can chain work after
-   * the frames are on the wire — Go serves one socket's frames in order.
-   * PromptEditor overrides this with the awaited HTTP save path.
+   * Hands the provider any edit the surface's debounce still holds, then asks it
+   * to persist (`requestPersist`). Both are asked before this returns and neither
+   * is awaited: the save announces itself as a `container-updated`. The returned
+   * promise is already settled. PromptEditor overrides this with a save it awaits.
    * @returns {Promise<unknown>}
    */
   flushSave() {
@@ -1198,8 +1211,8 @@ export class AbstractEditor extends Lens {
   /**
    * Saves, and resolves when the save LANDS — a `container-updated` saying this
    * uuid is stored at a newer version, not the request that provoked it. Needed by work performed ELSEWHERE on what
-   * is on disk: frames on two sockets have no order between them, so "I sent a
-   * flush" is not "the bytes are down".
+   * is on disk: a call that reads the disk is not ordered with the save's, so "I
+   * asked for a flush" is not "the bytes are down".
    *
    * "Lands" means a version NEWER than the one this editor already knew. A uuid
    * match alone is not enough: a debounce write already in flight would settle the
@@ -1233,8 +1246,8 @@ export class AbstractEditor extends Lens {
   }
 
   /**
-   * Tears the editor session down: unmounts the surface and closes the document's
-   * live channel. Subclasses that extend destroy() must call super.destroy().
+   * Tears the editor session down: unmounts the surface and stops hearing its
+   * container. Subclasses that extend destroy() must call super.destroy().
    */
   destroy() {
     // A lens hands back only what it took: the surface, the subscription, the

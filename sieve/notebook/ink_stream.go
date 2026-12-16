@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"sieve/logger"
+	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
 )
 
@@ -92,17 +93,14 @@ type InkPageAnswer struct {
 	After []InkEvent `json:"after"`
 }
 
-// RefusalSyncing is the PageRefused.Reason of a page of a note with no
-// published log yet, which the view waits out: an InkLogRestarted follows once
-// it is published.
-const RefusalSyncing = "syncing"
-
 // PageRefused refuses a page asked of a notebook. It marshals as the page
 // reads a refusal's cause.
 type PageRefused struct {
-	// Reason is RefusalSyncing, or "" for any other refusal.
-	Reason string `json:"reason"`
-	PageID string `json:"pageId"`
+	// Reason is domain.RefusalSyncing for a page of a note with no published
+	// log yet, which an InkLogRestarted follows once it is published; the zero
+	// Refusal for any other refusal.
+	Reason domain.Refusal `json:"reason"`
+	PageID string         `json:"pageId"`
 	err    error
 }
 
@@ -214,9 +212,9 @@ func (w *tabletWindow) at(uuid, container string, page link.ID) (InkEvent, bool)
 // when there is one.
 func (s *inkStream) answerPage(uuid, pageID, renderer string) (InkPageAnswer, error) {
 	refuse := func(err error) (InkPageAnswer, error) {
-		reason := ""
+		var reason domain.Refusal
 		if errors.Is(err, ErrSyncing) {
-			reason = RefusalSyncing
+			reason = domain.RefusalSyncing
 		}
 		return InkPageAnswer{}, &PageRefused{Reason: reason, PageID: pageID, err: err}
 	}
