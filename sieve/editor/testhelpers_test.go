@@ -88,17 +88,24 @@ func newTestEditor(t *testing.T, registry *block.Registry, ds *services.Document
 // wires it: documents, chats and notebooks are written through their own services, which publish
 // on the event bus of st the editor hears, and which container a uuid names is
 // services.Containers' answer. It keeps no session's tabs. debounce is the autosave's; 0 is the
-// default.
-func newTestEditorOver(st store.Store, registry *block.Registry, ds *services.DocumentService, chats *services.ChatService, notebooks notebook.NotebookService, debounce time.Duration) *editorService {
-	return NewEditorService(EditorWiring{Documents: ds, Registry: registry, Debounce: debounce, Chats: chats, Notebooks: notebooks, Events: storeEvents.of(st),
-		Containers: services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks})}).(*editorService)
+// default. Each of wire wires it further before it is made.
+func newTestEditorOver(st store.Store, registry *block.Registry, ds *services.DocumentService, chats *services.ChatService, notebooks notebook.NotebookService, debounce time.Duration, wire ...func(*EditorWiring)) *editorService {
+	w := EditorWiring{Documents: ds, Registry: registry, Debounce: debounce, Chats: chats, Notebooks: notebooks, Events: storeEvents.of(st),
+		Containers: services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks})}
+	for _, wired := range wire {
+		wired(&w)
+	}
+	return NewEditorService(w).(*editorService)
 }
 
 // workspaceOver is a workspace over es and the services es is made with, as the composition root
 // wires one, wired further as each of wire leaves it.
 func workspaceOver(es *editorService, wire ...func(*WorkspaceWiring)) *workspaceService {
-	w := WorkspaceWiring{Editor: es, Documents: es.documents, State: es.state, Chats: es.chats, Notebooks: es.notebooks,
+	w := WorkspaceWiring{Editor: es, Documents: es.documents, State: es.state, Notebooks: es.notebooks,
 		Containers: es.containers, Nodes: es.nodes, Events: es.events}
+	if es.forChat != nil {
+		w.Chats = es.forChat.chats
+	}
 	for _, wired := range wire {
 		wired(&w)
 	}
@@ -475,15 +482,15 @@ func activate(es *editorService, uuid string) {
 	es.active = uuid
 }
 
-// openBlocks is the blocks of the session open under uuid, as the page is served them. Nothing
+// openBlocks is the blocks of the container open under uuid, as the page is served them. Nothing
 // open there fails the test.
 func openBlocks(t testing.TB, es *editorService, uuid string) []block.FrontendBlock {
 	t.Helper()
-	s := es.sessionFor(uuid)
-	if s == nil {
+	inst := es.instanceFor(uuid)
+	if inst == nil {
 		t.Fatalf("nothing is open under %q", uuid)
 	}
-	blocks, err := block.BlockDocToFrontendBlocks(s.blocks())
+	blocks, err := block.BlockDocToFrontendBlocks(inst.shadow.SnapshotBlocks())
 	if err != nil {
 		t.Fatalf("blocks of %q: %v", uuid, err)
 	}
@@ -492,8 +499,12 @@ func openBlocks(t testing.TB, es *editorService, uuid string) []block.FrontendBl
 
 // openNotebook is the shadow of the notebook open under uuid; nil when no notebook is open there.
 func openNotebook(es *editorService, uuid string) *block.ShadowNotebook {
-	n, _ := es.sessionFor(uuid).(notebookSession)
-	return n.shadow
+	inst := es.instanceFor(uuid)
+	if inst == nil {
+		return nil
+	}
+	shadow, _ := inst.shadow.(*block.ShadowNotebook)
+	return shadow
 }
 
 // idOf is the id of the first block changes holds, with err; "" when none holds a block.
@@ -699,7 +710,7 @@ func (hj *heldJobs) ran(id string) int {
 	return hj.runs[id]
 }
 
-// block is block id of the container as the open session holds it, or as stored when none is open.
+// block is block id of the container as the open instance holds it, or as stored when none is open.
 func (hj *heldJobs) block(t *testing.T, id string) domain.SieveBlock {
 	t.Helper()
 	blocks, err := hj.es.Blocks(hj.uuid)
@@ -846,8 +857,8 @@ type savedFact struct {
 // Besides, a save (domain.ChangeContent) is handed to whoever awaits one, through a buffered channel
 // that drops a save past what it holds, because a save is published from the debounce timer's
 // goroutine and must never block on a reader; any change but content keeps the
-// container's uuid, with its name after it once withNames was asked (namings); each Edited keeps,
-// per container, whether a save was owed (edits); and each ChatAnswered keeps its chat (answers).
+// container's uuid, with its name after it once withNames was asked (namings); each DocumentSaveState
+// keeps, per document, whether it was dirty (dirtied); and each ChatAnswered keeps its chat (answers).
 // Make one with newHeardContainers.
 type heardContainers struct {
 	peek  func(uuid string) string
@@ -857,12 +868,12 @@ type heardContainers struct {
 	mu       sync.Mutex
 	told     []string
 	named    []string
-	edited   map[string][]bool
+	dirty    map[string][]bool
 	answered []string
 }
 
 func newHeardContainers() *heardContainers {
-	return &heardContainers{facts: make(chan savedFact, 32), edited: map[string][]bool{}}
+	return &heardContainers{facts: make(chan savedFact, 32), dirty: map[string][]bool{}}
 }
 
 // withNames is h, keeping each container's name in namings.
@@ -879,10 +890,10 @@ func (h *heardContainers) Hear(e domain.Event) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.told = append(h.told, "deleted "+string(e.Kind))
-	case Edited:
+	case DocumentSaveState:
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		h.edited[e.UUID] = append(h.edited[e.UUID], e.Edited)
+		h.dirty[e.UUID] = append(h.dirty[e.UUID], e.Dirty)
 	case ChatAnswered:
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -923,11 +934,11 @@ func (h *heardContainers) lines() []string {
 	return slices.Clone(h.told)
 }
 
-// edits is whether a save was owed uuid each time an Edited was heard for it, in order.
-func (h *heardContainers) edits(uuid string) []bool {
+// dirtied is whether document uuid was dirty each time a DocumentSaveState was heard for it, in order.
+func (h *heardContainers) dirtied(uuid string) []bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return slices.Clone(h.edited[uuid])
+	return slices.Clone(h.dirty[uuid])
 }
 
 // answers is each chat heard answered so far, in order.

@@ -29,7 +29,7 @@ describe('StatusBar save state', () => {
     const ws = { get activeTab() { return active }, onActiveTabChanged: () => {} }
     // A target of its own: `document` outlives a test, and so would a listener on it.
     const wire = new EventTarget()
-    tell = (uuid, edited) => wire.dispatchEvent(new CustomEvent('sieve:editor-edited', { detail: { uuid, edited } }))
+    tell = (uuid, edited) => wire.dispatchEvent(new CustomEvent('sieve:document-save-state', { detail: { uuid, dirty: edited } }))
     resync = () => wire.dispatchEvent(new CustomEvent(InvalidationService.CONTAINERS_RESYNC))
     new StatusBar(/** @type {any} */ (ws), new SaveStates(wire))
   })

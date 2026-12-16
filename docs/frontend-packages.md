@@ -672,12 +672,12 @@ lenses and the chat lens draw it in the toolbar.
   re-dispatches each as a DOM event on `document`, passing the event's data through as it came: a
   topic (`workspace:invalidate`) as `sieve:invalidate-{topic}`, and each app event of its one table
   `REPUBLISHED` (`jobs:changed`, `container:deleted`, `container:updated`, `session:updated`,
-  `editor:edited`) as `sieve:{its name, ':' as '-'}` (`InvalidationService.domName`) with the
+  `document:save-state`) as `sieve:{its name, ':' as '-'}` (`InvalidationService.domName`) with the
   event's data as the detail (for a container update `uuid`, `kind`, the container's `name` and
   `meta`, `change` and `created`), which an `hx-trigger` filters on
   (`[detail.kind=='chat']`). A new event a view hears is its generated
-  name in that table and the view's listener. `SaveStates` holds the `edited` each
-  `sieve:editor-edited` last said, which the status bar, the Meta dot and the tab strip's
+  name in that table and the view's listener. `SaveStates` holds the `dirty` each
+  `sieve:document-save-state` last said (only a document is ever dirty), which the status bar, the Meta dot and the tab strip's
   edited marks paint from; a lens holding an edit it handed over lets it go when that event names
   its container. Once the page's views listen (`Workspace.bootEvents`, called last at
   boot) its `resync` declares each topic stale, publishes a session update of every part and

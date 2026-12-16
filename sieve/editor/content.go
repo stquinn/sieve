@@ -28,21 +28,22 @@ type Content struct {
 	// Abilities is what can be done with the container: inspection's and the
 	// AI's, merged.
 	Abilities map[domain.AbilityWord]bool `json:"abilities"`
-	// Traits is what the session holding the container open declares it is.
+	// Traits is what the container is (ContainerFunctions.traits).
 	Traits domain.ContainerTraits `json:"traits"`
 }
 
 func (es *editorService) Load(uuid string) (Content, error) {
-	h, _, err := es.hold(uuid, false)
+	holder := es.work("load")
+	inst, _, err := es.hold(uuid, holder)
 	if err != nil {
 		return Content{}, fmt.Errorf("load %s: %w", uuid, err)
 	}
-	defer es.release(h, false)
-	container, err := h.s.container(es, uuid)
+	defer es.release(inst, holder)
+	container, err := inst.functions.container(inst)
 	if err != nil {
 		return Content{}, fmt.Errorf("load %s: %w", uuid, err)
 	}
-	content := Content{Mode: "wysiwyg", Container: container, Traits: h.s.traits()}
+	content := Content{Mode: "wysiwyg", Container: container, Traits: inst.functions.traits(inst)}
 	if es.state != nil {
 		content.Tab, _ = es.state.LoadSession().Tab(uuid)
 	}
@@ -52,26 +53,28 @@ func (es *editorService) Load(uuid string) (Content, error) {
 	case content.Tab.Mode != "":
 		content.Mode = string(content.Tab.Mode)
 	}
-	if shadow, err := h.s.document(); err == nil {
+	if shadow, err := inst.document(); err == nil {
 		content.Body = shadow.ContentForSave()
 	}
 	if content.Mode != "markdown" {
-		content.Blocks, _ = block.BlockDocToFrontendBlocks(h.s.blocks())
+		content.Blocks, _ = block.BlockDocToFrontendBlocks(inst.shadow.SnapshotBlocks())
 	}
 	content.Abilities = es.abilities(uuid)
 	return content, nil
 }
 
 func (es *editorService) Restore(uuid string, version int) (Content, error) {
-	h, _, err := es.hold(uuid, false)
+	holder := es.work("restore")
+	inst, _, err := es.hold(uuid, holder)
 	if err != nil {
 		return Content{}, fmt.Errorf("restore %s: %w", uuid, err)
 	}
-	defer es.release(h, false)
-	shadow, err := h.s.document()
+	defer es.release(inst, holder)
+	shadow, err := inst.document()
 	if err != nil {
 		return Content{}, fmt.Errorf("restore %s: %w", uuid, err)
 	}
+	var r reloaded
 	err = shadow.WithFlushLock(func() error {
 		doc, err := es.documents.LoadByUUID(uuid)
 		if err != nil {
@@ -80,11 +83,13 @@ func (es *editorService) Restore(uuid string, version int) (Content, error) {
 		if _, err := es.documents.ReplaceWithVersion(doc, store.VersionRef{ID: strconv.Itoa(version)}); err != nil {
 			return err
 		}
-		return h.s.reload(es)
+		r, err = inst.functions.reload(inst)
+		return err
 	})
 	if err != nil {
 		return Content{}, fmt.Errorf("restore %s to version %d: %w", uuid, version, err)
 	}
+	es.takeUp(inst, r)
 	return es.Load(uuid)
 }
 

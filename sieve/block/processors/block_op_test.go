@@ -401,7 +401,7 @@ func TestShadowDocument_AStatementOfWhatItHoldsOwesNoSave(t *testing.T) {
 		if err := shadow.ApplyOp(op); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if got := shadow.OwesSave(); got != tc.wantOwing {
+		if got := shadow.Dirty(); got != tc.wantOwing {
 			t.Errorf("%s: the document owes a save: %v, want %v", tc.name, got, tc.wantOwing)
 		}
 	}
@@ -433,11 +433,11 @@ func TestShadowDocument_AChangeNoLensStatedIsOwedASaveUntilItIsWritten(t *testin
 		{"an attr deleted", func() { shadow.PatchBlock(domain.SieveBlock{ID: held.ID}, "content") }},
 	} {
 		tc.change()
-		if !shadow.OwesSave() {
+		if !shadow.Dirty() {
 			t.Errorf("%s: the document owes no save for %q", tc.name, shadow.ContentForSave())
 		}
 		save()
-		if shadow.OwesSave() {
+		if shadow.Dirty() {
 			t.Errorf("%s: the document owes a save after the save that wrote it", tc.name)
 		}
 	}

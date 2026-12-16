@@ -1,11 +1,11 @@
 // @ts-check
-// save-states.js — SaveStates: whether each container is edited, as the app
-// last said. The editor says it (`sieve:editor-edited`) each time it changes
-// for a container, so what is held here is replaced by each saying and never
-// worked out from a sequence of them.
+// save-states.js — SaveStates: whether each document is edited (dirty), as the
+// app last said. A document says it (`sieve:document-save-state`) each time it
+// changes, so what is held here is replaced by each saying and never worked
+// out from a sequence of them. No other container is ever edited.
 
 import { InvalidationService } from './invalidation-service.js'
-import { EditorEdited } from '../generated/bindings/events/index.js'
+import { DocumentSaveState } from '../generated/bindings/events/index.js'
 
 export class SaveStates {
   /** @type {Map<string, boolean>} uuid → whether a save is owed the container, for every container the editor has named */
@@ -15,9 +15,9 @@ export class SaveStates {
 
   /** @param {EventTarget} [target]  where the workspace's events are published; `document` in the app */
   constructor(target = document) {
-    target.addEventListener(InvalidationService.domName(EditorEdited), (e) => {
+    target.addEventListener(InvalidationService.domName(DocumentSaveState), (e) => {
       const detail = /** @type {CustomEvent} */ (e).detail
-      if (detail?.uuid) this.#set(String(detail.uuid), detail.edited === true)
+      if (detail?.uuid) this.#set(String(detail.uuid), detail.dirty === true)
     })
     target.addEventListener('sieve:container-deleted', (e) => {
       const uuid = /** @type {CustomEvent} */ (e).detail?.uuid

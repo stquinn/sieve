@@ -31,7 +31,7 @@ var ErrNotebookNameTooLong = fmt.Errorf("a notebook's name is at most %d bytes",
 // (domain.Notebook.Renamable).
 var ErrNotebookNamedByTablet = errors.New("the notebook is named by its tablet")
 
-// NodeListener is told that the Live view's node changed, so that a session open on it resolves it
+// NodeListener is told that the Live view's node changed, so that a container instance open on it resolves it
 // again. editor.EditorService implements it.
 type NodeListener interface {
 	Refresh(uuid string) error

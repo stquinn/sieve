@@ -41,7 +41,7 @@ export class InvalidationService {
    * @type {readonly string[]}
    */
   static REPUBLISHED = Object.freeze([
-    AppEvent.JobsChanged, AppEvent.ContainerDeleted, AppEvent.ContainerUpdated, AppEvent.SessionUpdated, AppEvent.EditorEdited,
+    AppEvent.JobsChanged, AppEvent.ContainerDeleted, AppEvent.ContainerUpdated, AppEvent.SessionUpdated, AppEvent.DocumentSaveState,
   ])
 
   /**

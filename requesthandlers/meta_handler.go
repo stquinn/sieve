@@ -44,7 +44,7 @@ type metaPanelData struct {
 	// KeepsAssets reports that what is shown is a container that keeps assets, of
 	// any kind, and so offers the Assets tab.
 	KeepsAssets bool
-	// ReadOnly reports that the container's open session takes no writes from a
+	// ReadOnly reports that the container, held open, takes no writes from a
 	// client, so its assets offer no Insert, drag or Delete.
 	ReadOnly bool
 	// InUseHint is why an in-use asset's Delete is disabled.
@@ -317,7 +317,7 @@ func (h *MetaHandler) buildMetaPanelData(uuidOrPromptName, tab string) metaPanel
 }
 
 // fillAssets fills data with the assets container uuid keeps, whatever kind of
-// container it is, and whether its open session takes writes. A uuid naming no
+// container it is, and whether it takes writes while held open. A uuid naming no
 // container that keeps assets leaves data without them.
 func (h *MetaHandler) fillAssets(data *metaPanelData, uuid string) {
 	if h.ServiceProvider.Assets == nil {

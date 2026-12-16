@@ -151,21 +151,21 @@ func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
 			shadow.rawAuthoritative = true
 			heard := 0
 			shadow.SetOnOwedChanged(func() { heard++ })
-			if shadow.OwesSave() {
+			if shadow.Dirty() {
 				t.Fatal("a document nobody changed owes a save")
 			}
 			shadow.SetMarkdown("first")
 			shadow.SetMarkdown("second")
-			if !shadow.OwesSave() || heard != 1 {
-				t.Fatalf("after two changes the document owes a save: %v, heard %d times; want true, once", shadow.OwesSave(), heard)
+			if !shadow.Dirty() || heard != 1 {
+				t.Fatalf("after two changes the document owes a save: %v, heard %d times; want true, once", shadow.Dirty(), heard)
 			}
 
 			ticket := shadow.BeginSave()
-			if shadow.OwesSave() {
+			if shadow.Dirty() {
 				t.Error("the document owes a save while the one that took its changes is being written")
 			}
-			if shadow.SetMarkdown(ticket.Content); shadow.OwesSave() || heard != 1 {
-				t.Errorf("stating what the document holds: owes %v, heard %d; want false, 1", shadow.OwesSave(), heard)
+			if shadow.SetMarkdown(ticket.Content); shadow.Dirty() || heard != 1 {
+				t.Errorf("stating what the document holds: owes %v, heard %d; want false, 1", shadow.Dirty(), heard)
 			}
 			if tc.during != nil {
 				tc.during(shadow)
@@ -179,7 +179,7 @@ func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
 			if settled != tc.wantSettled || reopened != tc.wantReopened {
 				t.Errorf("the save ended settled %v, reopened %v; want %v, %v", settled, reopened, tc.wantSettled, tc.wantReopened)
 			}
-			if got := shadow.OwesSave(); got != tc.wantOwing {
+			if got := shadow.Dirty(); got != tc.wantOwing {
 				t.Errorf("after the save the document owes one: %v, want %v", got, tc.wantOwing)
 			}
 			if heard != tc.wantHeard {
@@ -219,7 +219,7 @@ func TestShadowDocument_TellsWhetherASaveIsOwedBeforeAChangeReturns(t *testing.T
 			t.Cleanup(shadow.StopDebounce)
 			shadow.Blocks = []domain.SieveBlock{{ID: "fk-1", Kind: "fk", Attrs: map[string]interface{}{"id": "fk-1", "response": "first"}}}
 			var heard []bool
-			shadow.SetOnOwedChanged(func() { heard = append(heard, shadow.OwesSave()) })
+			shadow.SetOnOwedChanged(func() { heard = append(heard, shadow.Dirty()) })
 
 			tc.change(shadow)
 
@@ -253,7 +253,7 @@ func TestShadowDocument_OwesASaveExactlyWhileItsContentIsNotWhatIsStored(t *test
 		{"the edits are taken back", func() { shadow.SetMarkdown("stored") }, false, 4},
 	} {
 		step.act()
-		if got := shadow.OwesSave(); got != step.wantOwing || heard != step.wantHeard {
+		if got := shadow.Dirty(); got != step.wantOwing || heard != step.wantHeard {
 			t.Errorf("%s: owes a save %v, heard %d times; want %v, %d", step.name, got, heard, step.wantOwing, step.wantHeard)
 		}
 	}

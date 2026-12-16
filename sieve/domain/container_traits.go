@@ -23,8 +23,8 @@ const (
 )
 
 // ContainerTraits is what a container is, as far as a text service and the page
-// showing it need to know. A container's traits are declared by the type of
-// session holding it open and do not change while it is open.
+// showing it need to know. A container's traits are declared by its kind
+// (editor.ContainerFunctions) and do not change while it is open.
 type ContainerTraits struct {
 	HoldsText bool `json:"holdsText"` // it can hold blocks whose text can be read
 	ReadOnly  bool `json:"readOnly"`  // nothing a client sends can change that text

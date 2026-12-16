@@ -77,13 +77,16 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   `StoreChanged`, which tells it the same way. A hearer is called on the writing goroutine, inside
   the write: it returns promptly and writes nothing to the container it is told of.
   `EditorService` hears both and is the one author of what the page hears of a stored container:
-  the session holding the container open adopts a `content` or `meta` write, and then the page is
-  told `editor.ContainerUpdated` or `editor.ContainerDeleted`.
-- **Whether a save is owed** is the editor's own event, `editor.Edited` (`editor:edited`), published
-  each time the answer of `EditorService.OwesSave` for a container changes (an edit, an edit taken
-  back, a save written or not written) and for every owing container when the page begins to
-  listen (`TellEdited`). It is `ShadowDocument.OwesSave`: the hash of what the document would write
-  against `DocumentMeta.ContentHash`, which the store stamps on every write of the body.
+  the instance holding the container open adopts a `content` or `meta` write
+  (`ContainerFunctions.adopt`), and then the page is told `editor.ContainerUpdated` or
+  `editor.ContainerDeleted`.
+- **Only a document is dirty**, and says so with its own event, `editor.DocumentSaveState`
+  (`document:save-state`, `uuid`, `dirty`), published by the document's `ContainerFunctions` alone each
+  time `ShadowDocument.Dirty` changes (an edit, an edit taken back, a save written or not written)
+  and for every dirty open document when the page begins to listen (`EditorService.TellDirty`).
+  `Dirty` is the hash of what the document would write against `DocumentMeta.ContentHash`, which the
+  store stamps on every write of the body. A chat and a notebook are written as they change and are
+  never dirty.
 - **Optional kind capabilities read by the editor** (`block/processor_registry.go`, asked through
   `block.Registry`): `SteadyAttrs` names the keys a block always carries on the wire, and
   `JobAdmitter` is a kind that may refuse to run a block's job now, given the block and the
@@ -256,27 +259,53 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   `NewEditorService(EditorWiring{…})` returns: one open container's content. Its consumers hold the
   interface; `PageEditor` is the part of it the page may call, and it embeds the contracts it fulfils
   (`domain.Lifecycle`, `notebook.NodeListener`, `notebook.PageJobs`,
-  `command.DocumentFiler`). The package's own `FindInspector` and `InspectionEngine` read its sessions,
-  so each must be built over the value `NewEditorService` returned, and is set on it after
+  `command.DocumentFiler`). The package's own `FindInspector` and `InspectionEngine` read its open
+  containers, so each must be built over the value `NewEditorService` returned, and is set on it after
   (`SetInspectionEngine`); the engine hears the focus the editor publishes (`editor.FocusChanged`) on
   the bus, and the `ChatNamer` each chat answered (`editor.ChatAnswered`). A job whose run a call
   owes is started as that call's last act (deferred), so the call's answer is the state before the
-  job. It holds one session per open container, **held** by whoever needs it live: a
-  person from `Open` to `Close` (once, however often opened), and work for as long as it runs
+  job.
+- **An open container is a `ContainerInstance`** (`container_instance.go`): `EditorService` holds one
+  map, uuid to instance. The instance holds the container's shadow, behind the one small interface
+  every shadow answers (its blocks, the block holding a given one, where its text sits; a node's is
+  `oneBlock`, its one read-only block), what its blocks' jobs run against (the shadow itself, none for
+  a node), what is fixed while it is open (its AI abilities, a notebook's reload lock), its
+  `ContainerFunctions`, and who holds it open. A document verb asks the instance for its
+  `*block.ShadowDocument` (`ContainerInstance.document`) and any other kind answers `ErrNotDocument`.
+  The verbs (`ApplyOp`, `Paste`, `Extract`, `Flush`, the job machinery) stay on `EditorService` and
+  work on the shadow.
+- **Holders are named.** A container is held open by whoever needs it live, each by name: the person
+  (`personHolder`) from `Open` to `Close` (once, however often opened), and each piece of work by what
+  it is (`EditorService.work` names it, numbered: `load 7`, `run {block} 12`) for as long as it runs
   (`holding`, and a claimed run from its claim until its settle has landed, so a job on a closed
-  container runs, writes and settles in the session it was claimed in). Every holder of a uuid shares
-  that one session, and the last to let go ends it, saving as its kind saves on close. A uuid's load,
-  end, run claims and stuck-job surveys take turns (`lifecycles`): a hold arriving mid-load shares the
-  session, one arriving mid-end loads what the end saved, and no survey sees a block a claim has marked
-  DISPATCHED before its run is recorded. A person's `Open` brings the session's jobs up to date
-  whether it loaded the session or joined one work holds, and so does every save of settings for each
-  session open then (`ServiceProvider.UpdateSettings` → `EditorService.UpdateOpenJobs`): one walk over
-  every block, children at any depth (`JobHolder.UpdateJobs`), makes a stuck block PENDING again,
-  arms a block its kind reports out of date (`OutOfDate`) unless it is PENDING or DISPATCHED, and
-  dispatches every block then PENDING, each run told as the top-level block that holds it. A
-  notebook resets only its stuck pages: only a page's job runs there, and a page's transcription is
-  asked for by `PageTranscripts`. `Stop` (its `domain.Lifecycle`) ends every session whoever holds it; a hold let go
-  after ends nothing.
+  container runs, writes and settles in the instance it was claimed in). A hold is let go by name, a
+  name let go twice ends nothing, a release that leaves holders logs who they are, and the last to
+  let go ends the instance, closed as its kind closes. The holders are guarded by `editorService.mu`;
+  a uuid's opening, end, run claims and stuck-job surveys take turns (`lifecycles`), always taken
+  before `mu`: a hold arriving mid-open shares the instance, one arriving mid-end opens what the end
+  saved, and no survey sees a block a claim has marked DISPATCHED before its run is recorded. The
+  holders say who is present, never who made a change.
+- **What differs by kind is `ContainerFunctions`** (`container_functions.go`): a strategy chosen by
+  kind when the container opens, one implementation per kind made once with that kind's service
+  (`documentFunctions` over `DocumentService`, `chatFunctions` over `ChatService`,
+  `notebookFunctions` over `NotebookService`, `nodeFunctions` over the node resolver, which in the
+  library is the Live view). It opens the kind, saves, closes, reloads, adopts a write its service
+  told, removes, reads the stored container, states its traits, and holds the job rules that differ
+  (`admitRetry`, what a claim changed, what follows a settle, the stuck rule). None of it reaches back
+  into `EditorService`: what an instance must be told or ended for comes back as a fact (`reloaded`:
+  blocks to inspect, a block to tell, the container gone) and `EditorService` acts on it
+  (`takeUp`); a settle returns the jobs to dispatch next. The document's functions publish
+  `DocumentSaveState`, the chat's `ChatAnswered`. `notebook.NodeListener.Refresh` is the editor's, and
+  is a reload of the instance open on the node.
+- A person's `Open` brings the container's jobs up to date whether it opened the instance or joined
+  one work holds, and so does every save of settings for each container open then
+  (`ServiceProvider.UpdateSettings` → `EditorService.UpdateOpenJobs`): one walk over every block,
+  children at any depth (`JobHolder.UpdateJobs`), makes a stuck block PENDING again, arms a block its
+  kind reports out of date (`OutOfDate`) unless it is PENDING or DISPATCHED, and dispatches every
+  block then PENDING, each run told as the top-level block that holds it. A notebook resets only its
+  stuck pages: only a page's job runs there, and a page's transcription is asked for by
+  `PageTranscripts`. `Stop` (its `domain.Lifecycle`) ends every instance whoever holds it; a hold let
+  go after ends nothing.
 - `WorkspaceService` (`workspace_service.go`, `workspace_tabs.go`), `NewWorkspaceService(WorkspaceWiring{…})`
   over the `EditorService`: everything the page asks that is not one open container's content: the
   session's tabs and panels, making, renaming, deleting and naming a container by kind, commands,
@@ -352,11 +381,11 @@ for is `ErrNoService`.
 - `Rename` reads the kind through `Containers`, renames through its service, gives every session tab
   of the container its new name (the `StateService` it is built with), and on a chat's blank name
   tells the `ChatNamer` (in the same package) the naming is handed back.
-- `Delete` asks the editor to `Remove` the uuid: the editor holds the uuid's lifecycle (no session of
-  it loads or ends meanwhile) and deletes through the kind's service inside the open session's save
-  lock (`session.remove`), so no save runs beside the removal and none after it finds the container.
-  A delete that succeeds then drops the session, whoever holds it, writing nothing; one the service
-  refuses leaves it open. Closing the container's tabs is the page's, before it asks.
+- `Delete` asks the editor to `Remove` the uuid: the editor holds the uuid's lifecycle (no instance of
+  it opens or ends meanwhile) and deletes through the kind's service inside the open instance's save
+  lock (`ContainerFunctions.remove`), so no save runs beside the removal and none after it finds the
+  container. A delete that succeeds then drops the instance, whoever holds it, writing nothing; one
+  the service refuses leaves it open. Closing the container's tabs is the page's, before it asks.
 - `NameNow` names a document with its own metadata job (the editor's `UpdateMetadata`) and any other
   kind through the `domain.ContainerNamer` it is built with for the kind (`WorkspaceWiring.Namers`: the
   `ChatNamer`, `notebook.NoteNamer`; a namer is not the kind's service, since the chat's namer is the
@@ -375,9 +404,9 @@ facts and its name. Every container has the same parts:
   assets, version);
 - a **codec** in `block/`, and for a document and a chat the **format port** owned by `services/` that it implements;
 - a **service**, its one writer, which tells Go every write (`services.ContainerEvents`);
-- a **shadow** in `block/` that holds it open and a **session** in `editor/` over the shadow;
-  `EditorService.load` asks `services.Containers` which container a uuid names and opens it as its
-  kind;
+- a **shadow** in `block/` that holds it open, and its **`ContainerFunctions`** in `editor/`;
+  `EditorService.open` asks `services.Containers` which container a uuid names and opens it as its
+  kind, a `ContainerInstance` over the shadow;
 - a **Router source** in `editor/` (or `notebook/`) that answers its addresses, its body
   `Registry.Markdown` of its blocks (a document's, its stored markdown, which is the same reading).
 
@@ -388,14 +417,14 @@ facts and its name. Every container has the same parts:
 | Category | Library (`note`), WorkingCopy (`buffer`) | Chats | DigitalInk |
 | Format, codec | `DocumentFormat`, `DocumentCodec` | `ChatFormat`, `ChatCodec` | `NotebookCodec` |
 | Service | `DocumentService` | `ChatService` | `NotebookService` |
-| Shadow, session | `ShadowDocument`, `documentSession` | `ShadowChat`, `chatSession` | `ShadowNotebook`, `notebookSession` |
+| Shadow, functions | `ShadowDocument`, `documentFunctions` | `ShadowChat`, `chatFunctions` | `ShadowNotebook`, `notebookFunctions` |
 | Router source | `NotesSource` | `ChatSource` | `notebook.Notebooks` |
 
 Where they differ, and only there:
 
-- **Who writes while it is open.** A document is edited in the editor and flushed by its session.
-  A chat grows only by an exchange asked in its session and the answer's job. A notebook is written
-  by replication through `NotebookService`; its session writes only what its pages' jobs changed.
+- **Who writes while it is open.** A document is edited in the editor and flushed by its functions.
+  A chat grows only by an exchange asked while it is open and the answer's job. A notebook is written
+  by replication through `NotebookService`; its functions write only what its pages' jobs changed.
 - **How its blocks are read.** A chat and a notebook parse their content file at load, and one that
   will not parse does not load. A document loads whatever its body holds, so that a broken body can
   be mended as markdown, and parses it apart (`Document.Parse`).

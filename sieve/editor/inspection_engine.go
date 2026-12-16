@@ -175,7 +175,7 @@ type registration struct {
 // InspectionEngine turns an open document's text into marks, for every feature
 // that is switched on. It sits beside EditorService rather than inside it
 // because inspection is a READER of the block-text substrate and not part of the
-// document model: it only ever reads an open session's blocks, and mutates nothing there — the
+// document model: it only ever reads an open container's blocks, and mutates nothing there — the
 // registry, the enablement and the liveness queues below are the only state it
 // owns.
 //
@@ -285,7 +285,7 @@ func (e *InspectionEngine) SetWorkspaceFeature(feature domain.Feature, enabled b
 
 // SetDocumentFeature turns a document-scoped feature on or off for ONE open
 // container, and returns the changes an imperative its parameters carried made
-// to the container's blocks. A container whose session ends disables its
+// to the container's blocks. A container whose instance ends disables its
 // features implicitly.
 func (e *InspectionEngine) SetDocumentFeature(uuid string, feature domain.Feature, enabled bool, parameters map[string]any) (Changes, error) {
 	if uuid == "" {
@@ -363,14 +363,14 @@ func (e *InspectionEngine) registrationFor(feature domain.Feature) (registration
 }
 
 // AbilitiesOf is what can be done with uuid's text: every registered
-// inspector's abilities, offered or not by the traits of the session holding
-// uuid open. It is nil when no session is open.
+// inspector's abilities, offered or not by the traits of the container held
+// open under uuid. It is nil when nothing is open there.
 func (e *InspectionEngine) AbilitiesOf(uuid string) map[domain.AbilityWord]bool {
-	s := e.documents.sessionFor(uuid)
-	if s == nil {
+	inst := e.documents.instanceFor(uuid)
+	if inst == nil {
 		return nil
 	}
-	traits := s.traits()
+	traits := inst.functions.traits(inst)
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	abilities := map[domain.AbilityWord]bool{}
@@ -383,18 +383,18 @@ func (e *InspectionEngine) AbilitiesOf(uuid string) map[domain.AbilityWord]bool 
 }
 
 // CheckAndPush seeds uuid's pending-check queue with every block the open
-// session holds — the trigger when uuid becomes the active container — through
+// container holds — the trigger when uuid becomes the active container — through
 // the same enqueue path a live op takes. It does not push synchronously: the debounced drain that follows is
 // the sole place a marks frame is sent, so an open and a burst of typing produce
 // marks the same way, and a container that opens clean produces no traffic at
 // all. It only queues, so it is cheap enough to call on the goroutine that opens
-// the container. A uuid with no open session is a no-op.
+// the container. A uuid with nothing open is a no-op.
 func (e *InspectionEngine) CheckAndPush(uuid string) {
-	s := e.documents.sessionFor(uuid)
-	if s == nil {
+	inst := e.documents.instanceFor(uuid)
+	if inst == nil {
 		return
 	}
-	traits := s.traits()
+	traits := inst.functions.traits(inst)
 	// A seed delivers every whole feature's result again, as it stands, even
 	// one the client was last sent.
 	e.queueMu.Lock()
@@ -405,7 +405,7 @@ func (e *InspectionEngine) CheckAndPush(uuid string) {
 	}
 	e.queueMu.Unlock()
 	queued := map[string]bool{}
-	for _, place := range s.textPlaces() {
+	for _, place := range inst.shadow.TextPlaces() {
 		if !queued[place.Root] {
 			queued[place.Root] = true
 			e.enqueueWith(uuid, traits, place.Root)
@@ -436,17 +436,17 @@ func (e *InspectionEngine) focusChanged(f FocusChanged) {
 // enqueue marks top-level block blockID as due a recompute for uuid and
 // (re)arms the container's debounce timer. It is the sole intake to the
 // pending-check queue: CheckAndPush's seed and EditorService's changes both
-// reach it, and nothing else does. A uuid with no open session, or that is not
+// reach it, and nothing else does. A uuid with nothing open, or that is not
 // the active container, queues nothing.
 func (e *InspectionEngine) enqueue(uuid, blockID string) {
-	s := e.documents.sessionFor(uuid)
-	if s == nil {
+	inst := e.documents.instanceFor(uuid)
+	if inst == nil {
 		return
 	}
-	e.enqueueWith(uuid, s.traits(), blockID)
+	e.enqueueWith(uuid, inst.functions.traits(inst), blockID)
 }
 
-// enqueueWith is enqueue for a session whose traits the caller has read. Repeat
+// enqueueWith is enqueue for a container whose traits the caller has read. Repeat
 // calls collapse — the queue is a set, and each call cancels and reschedules the
 // one pending timer — so a typing burst against the same or different blocks
 // drains once, one debounce after the last enqueue. It is also THE GATE: a
@@ -521,7 +521,7 @@ func (e *InspectionEngine) ownAbility(inspector Inspector) domain.Ability {
 
 // closeDocument drops uuid's queue, cancels its timer and forgets every
 // document-scoped feature it had switched on. Called from editorService.Close: a
-// container that closes mid-debounce must not drain after — there is no session
+// container that closes mid-debounce must not drain after — there is no open container
 // left to read and no client left to push to — and its closing is the
 // implicit disable for everything scoped to it.
 func (e *InspectionEngine) closeDocument(uuid string) {
@@ -613,7 +613,7 @@ func (e *InspectionEngine) clear(uuid string, feature domain.Feature) {
 // drain is the pending-check queue's one consumer: for every block id queued
 // for uuid, recompute what each enabled feature says about every block
 // that bears text in it, at any depth, and decide what to push. A block absent
-// from the session (deleted before the timer fired) is forgotten. A block that
+// from the container (deleted before the timer fired) is forgotten. A block that
 // bears no text, itself or below it, is skipped: it was queued because SOME op
 // touched it, not because it participates.
 //
@@ -628,11 +628,11 @@ func (e *InspectionEngine) clear(uuid string, feature domain.Feature) {
 // whole result, assembled in reading order, when that result differs from the
 // last one it pushed.
 func (e *InspectionEngine) drain(uuid string) {
-	s := e.documents.sessionFor(uuid)
-	if s == nil {
+	inst := e.documents.instanceFor(uuid)
+	if inst == nil {
 		return
 	}
-	traits := s.traits()
+	traits := inst.functions.traits(inst)
 
 	e.queueMu.Lock()
 	q, ok := e.queues[uuid]
@@ -656,7 +656,7 @@ func (e *InspectionEngine) drain(uuid string) {
 	var queued []domain.SieveBlock
 	seen := map[string]bool{}
 	for blockID := range pending {
-		blk, present := s.holder(blockID)
+		blk, present := inst.shadow.SnapshotHolder(blockID)
 		if !present {
 			e.forget(q, blockID)
 			continue
@@ -707,7 +707,7 @@ func (e *InspectionEngine) drain(uuid string) {
 	if len(whole) == 0 {
 		return
 	}
-	order := s.textPlaces()
+	order := inst.shadow.TextPlaces()
 	for _, feature := range whole {
 		e.pushWhole(uuid, feature.inspector.Feature(), q, found[feature.inspector.Feature()], order, notifier)
 	}

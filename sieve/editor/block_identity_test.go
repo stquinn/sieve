@@ -253,7 +253,7 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 }
 
 // A container is held by a person once: a second person's Open of a uuid already
-// held is refused (ErrHeld) and leaves the session it holds as it was, the same
+// held is refused (ErrHeld) and leaves the instance it holds as it was, the same
 // shadow and the same minted ids.
 func TestOpen_ASecondPersonHoldIsRefused(t *testing.T) {
 	reg := newTestRegistry()
@@ -283,7 +283,7 @@ func TestOpen_ASecondPersonHoldIsRefused(t *testing.T) {
 	}
 }
 
-// Load-through-shadow: the open session's blocks are the OPEN shadow's blocks, so the
+// Load-through-shadow: the open instance's blocks are the OPEN shadow's blocks, so the
 // minted prose handle reaches the client as a real data-id (sync cache seeded).
 func TestOpenBlocks_AreTheShadowMintedIDs(t *testing.T) {
 	reg := newTestRegistry()

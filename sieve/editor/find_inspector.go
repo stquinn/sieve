@@ -145,7 +145,7 @@ func (f *FindInspector) marksIn(segment domain.TextSegment, term string, caseSen
 
 // replaceAll rewrites every current match in every block of uuid whose text can
 // be written, at any depth, one batch per block. It does nothing where the
-// session does not offer replace. It returns each block it rewrote.
+// container does not offer replace. It returns each block it rewrote.
 //
 // ONE BATCH PER BLOCK, never a loop of single edits: the first write moves the
 // text every later anchor was read against, so a loop would stale itself after
@@ -161,21 +161,21 @@ func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) Chang
 	if term == "" {
 		return nil
 	}
-	s := f.documents.sessionFor(uuid)
-	if s == nil || !s.traits().Offers(f.ability(domain.AbilityReplace)) {
+	inst := f.documents.instanceFor(uuid)
+	if inst == nil || !inst.functions.traits(inst).Offers(f.ability(domain.AbilityReplace)) {
 		return nil
 	}
 	replacement, _ := parameters[findReplacement].(string)
 	// Only a top-level block holding writable text is copied and read.
 	var roots []string
-	for _, place := range s.textPlaces() {
+	for _, place := range inst.shadow.TextPlaces() {
 		if place.Writable && (len(roots) == 0 || roots[len(roots)-1] != place.Root) {
 			roots = append(roots, place.Root)
 		}
 	}
 	var writable []block.TextBearing
 	for _, root := range roots {
-		if blk, ok := s.holder(root); ok {
+		if blk, ok := inst.shadow.SnapshotHolder(root); ok {
 			writable = append(writable, f.documents.registry.TextBearers([]domain.SieveBlock{blk})...)
 		}
 	}

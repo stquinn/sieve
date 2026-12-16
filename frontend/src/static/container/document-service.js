@@ -49,7 +49,7 @@ import { Refusal } from '../generated/bindings/sieve/sieve/domain/models.js'
  * @property {{mode: string}} meta  the mode the container is shown in
  * @property {number} scroll  the tab's saved offset
  * @property {boolean} presenting  whether the tab was left in Presentation Mode
- * @property {Readonly<ContainerTraits>} traits  what the session holding the container open declares it is
+ * @property {Readonly<ContainerTraits>} traits  what the container is, as its kind declares it
  */
 
 /** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').ContainerTraits} ContainerTraits */

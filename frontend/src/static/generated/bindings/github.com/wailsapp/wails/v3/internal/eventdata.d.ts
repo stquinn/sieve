@@ -28,9 +28,9 @@ declare module "@wailsio/runtime" {
             "app:files-dropped": main$0.FileDrop;
             "container:deleted": editor$0.ContainerDeleted;
             "container:updated": editor$0.ContainerUpdated;
+            "document:save-state": editor$0.DocumentSaveState;
             "editor:block-changed": editor$0.BlockChanged;
             "editor:command-result": editor$0.CommandResult;
-            "editor:edited": editor$0.Edited;
             "editor:marks": editor$0.Marks;
             "jobs:changed": services$0.JobsSnapshot;
             "menu:command": main$0.MenuCommand;

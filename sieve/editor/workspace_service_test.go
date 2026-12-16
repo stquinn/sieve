@@ -54,7 +54,7 @@ func TestWorkspaceService_NewContainerMakesWhatThePageCanMake(t *testing.T) {
 			if stored, err := ws.stored(made.UUID()); err != nil || stored.Kind() != tc.kind {
 				t.Errorf("stored as %v, %v", stored, err)
 			}
-			if es.sessionFor(made.UUID()) != nil {
+			if es.instanceFor(made.UUID()) != nil {
 				t.Error("the new container was opened")
 			}
 		})
@@ -193,8 +193,8 @@ func TestWorkspaceService_DeleteEndsTheSessionOnlyOnceTheContainerIsGone(t *test
 		if err := es.UpdateMarkdown(uuid, "# Edited\n"); err != nil {
 			t.Fatal(err)
 		}
-		if err := ws.Delete(ident.New()); !errors.Is(err, domain.ErrNotContainer) || es.sessionFor(uuid) == nil {
-			t.Fatalf("Delete of nothing: %v, and the open session ended: %v", err, es.sessionFor(uuid) == nil)
+		if err := ws.Delete(ident.New()); !errors.Is(err, domain.ErrNotContainer) || es.instanceFor(uuid) == nil {
+			t.Fatalf("Delete of nothing: %v, and the open instance ended: %v", err, es.instanceFor(uuid) == nil)
 		}
 		nb := notebooks.add(t, func(string) map[string]string { return domain.NotebookFacts{Title: "Ideas"}.Meta() })
 		if err := es.Open(nb); err != nil {
@@ -202,15 +202,15 @@ func TestWorkspaceService_DeleteEndsTheSessionOnlyOnceTheContainerIsGone(t *test
 		}
 		stillOffered := errors.New("still offered")
 		notebooks.refuse = stillOffered
-		if err := ws.Delete(nb); !errors.Is(err, stillOffered) || es.sessionFor(nb) == nil {
-			t.Fatalf("a refused Delete: %v, and its open session ended: %v", err, es.sessionFor(nb) == nil)
+		if err := ws.Delete(nb); !errors.Is(err, stillOffered) || es.instanceFor(nb) == nil {
+			t.Fatalf("a refused Delete: %v, and its open instance ended: %v", err, es.instanceFor(nb) == nil)
 		}
 		notebooks.refuse = nil
 		for _, gone := range []string{nb, uuid} {
 			if err := ws.Delete(gone); err != nil {
 				t.Fatalf("Delete: %v", err)
 			}
-			if es.sessionFor(gone) != nil {
+			if es.instanceFor(gone) != nil {
 				t.Error("the session outlived its container")
 			}
 		}
@@ -459,8 +459,8 @@ func TestWorkspaceService_ATabHoldsWhatItShowsUntilItCloses(t *testing.T) {
 	if es.held(uuid) {
 		t.Error("the document is still held with its tab closed")
 	}
-	if _, err := es.Load(uuid); err != nil || es.sessionFor(uuid) != nil {
-		t.Errorf("Load with the tab closed = %v, leaving a session %v", err, es.sessionFor(uuid))
+	if _, err := es.Load(uuid); err != nil || es.instanceFor(uuid) != nil {
+		t.Errorf("Load with the tab closed = %v, leaving a session %v", err, es.instanceFor(uuid))
 	}
 
 	if _, err := ws.OpenTab("prompt:a"); err != nil || es.held("prompt:a") {

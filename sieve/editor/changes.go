@@ -78,7 +78,9 @@ type TextReplaced struct {
 const (
 	EventBlockChanged domain.EventName = "editor:block-changed"
 	EventMarks        domain.EventName = "editor:marks"
-	EventEdited       domain.EventName = "editor:edited"
+	// EventDocumentSaveState is what the page hears of whether an open document is
+	// dirty.
+	EventDocumentSaveState domain.EventName = "document:save-state"
 	// EventContainerUpdated and EventContainerDeleted are what the page hears
 	// of a stored container.
 	EventContainerUpdated domain.EventName = "container:updated"
@@ -136,15 +138,17 @@ type Marks struct {
 
 func (Marks) EventName() domain.EventName { return EventMarks }
 
-// Edited is whether the container open under UUID holds content no save has
-// written. The editor publishes it each time that answer changes, and for every
-// container owing a save when the page begins to listen (TellEdited).
-type Edited struct {
-	UUID   string `json:"uuid"`
-	Edited bool   `json:"edited"`
+// DocumentSaveState is whether the document open under UUID is dirty: whether it
+// holds content no save has written (block.ShadowDocument.Dirty). A document's
+// functions publish it each time that answer changes, and for every dirty
+// document when the page begins to listen (EditorService.TellDirty). No other
+// container is ever dirty.
+type DocumentSaveState struct {
+	UUID  string `json:"uuid"`
+	Dirty bool   `json:"dirty"`
 }
 
-func (Edited) EventName() domain.EventName { return EventEdited }
+func (DocumentSaveState) EventName() domain.EventName { return EventDocumentSaveState }
 
 // ChatAnswered is the job of an exchange of chat UUID, or of a block in its
 // answer, having ended, in success or not, and the chat as it then stood saved.

@@ -10,7 +10,7 @@ export {
     ContainerDeleted,
     ContainerUpdated,
     Content,
-    Edited,
+    DocumentSaveState,
     Marks,
     PagePanels,
     PageSession,

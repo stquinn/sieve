@@ -27,6 +27,11 @@ export const ContainerDeleted = "container:deleted";
 export const ContainerUpdated = "container:updated";
 
 /**
+ * Name of the custom event "document:save-state".
+ */
+export const DocumentSaveState = "document:save-state";
+
+/**
  * Name of the custom event "editor:block-changed".
  */
 export const EditorBlockChanged = "editor:block-changed";
@@ -35,11 +40,6 @@ export const EditorBlockChanged = "editor:block-changed";
  * Name of the custom event "editor:command-result".
  */
 export const EditorCommandResult = "editor:command-result";
-
-/**
- * Name of the custom event "editor:edited".
- */
-export const EditorEdited = "editor:edited";
 
 /**
  * Name of the custom event "editor:marks".

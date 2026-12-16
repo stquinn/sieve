@@ -575,7 +575,7 @@ describe('AbstractEditor surface events + domain API (P2.B / P4.F)', () => {
 
   it('holds an edit from a doc-changed until its surface has handed it over and the host is heard on it, and says so once each way', () => {
     // Whether the container is SAVED is not this lens's to say: the editor's
-    // editor-edited carries that. The lens says only that it holds an edit
+    // document-save-state carries that. The lens says only that it holds an edit
     // the container has not been handed, which is what the chrome shows before
     // the wire has heard of it.
     vi.useFakeTimers()
@@ -584,8 +584,8 @@ describe('AbstractEditor surface events + domain API (P2.B / P4.F)', () => {
       ed.presentSurface('markdown', document.createElement('div'), 'x')
       const held = []
       ed.onEvent((ev) => { if (ev.type === 'held-edits') held.push(ev.held) })
-      const heard = (uuid) => document.dispatchEvent(new CustomEvent('sieve:editor-edited', {
-        detail: { uuid, edited: true },
+      const heard = (uuid) => document.dispatchEvent(new CustomEvent('sieve:document-save-state', {
+        detail: { uuid, dirty: true },
       }))
       expect(ed.holdsEdits).toBe(false)
 
@@ -2300,7 +2300,7 @@ describe('SieveWorkspace and the session (shell/workspace.js bootEditorLifecycle
 
   const marked = () => [...document.querySelectorAll('#tabs-area [data-tab-id]')]
     .filter((el) => !(/** @type {HTMLElement} */ (el.querySelector('[data-tab-edited]'))).hidden).map((el) => /** @type {HTMLElement} */ (el).dataset.tabId)
-  const tell = (/** @type {string} */ uuid, /** @type {boolean} */ edited) => fire('sieve:editor-edited', { uuid, edited })
+  const tell = (/** @type {string} */ uuid, /** @type {boolean} */ edited) => fire('sieve:document-save-state', { uuid, dirty: edited })
 
   it('marks a tab from what the wire last said of its container, and again each time the strip is painted', async () => {
     const { w } = await shown()

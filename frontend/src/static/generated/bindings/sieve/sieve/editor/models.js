@@ -455,7 +455,7 @@ export class Content {
         }
         if (!("traits" in $$source)) {
             /**
-             * Traits is what the session holding the container open declares it is.
+             * Traits is what the container is (ContainerFunctions.traits).
              * @member
              * @type {domain$0.ContainerTraits}
              */
@@ -493,14 +493,16 @@ export class Content {
 }
 
 /**
- * Edited is whether the container open under UUID holds content no save has
- * written. The editor publishes it each time that answer changes, and for every
- * container owing a save when the page begins to listen (TellEdited).
+ * DocumentSaveState is whether the document open under UUID is dirty: whether it
+ * holds content no save has written (block.ShadowDocument.Dirty). A document's
+ * functions publish it each time that answer changes, and for every dirty
+ * document when the page begins to listen (EditorService.TellDirty). No other
+ * container is ever dirty.
  */
-export class Edited {
+export class DocumentSaveState {
     /**
-     * Creates a new Edited instance.
-     * @param {Partial<Edited>} [$$source = {}] - The source object to create the Edited.
+     * Creates a new DocumentSaveState instance.
+     * @param {Partial<DocumentSaveState>} [$$source = {}] - The source object to create the DocumentSaveState.
      */
     constructor($$source = {}) {
         if (!("uuid" in $$source)) {
@@ -510,25 +512,25 @@ export class Edited {
              */
             this["uuid"] = "";
         }
-        if (!("edited" in $$source)) {
+        if (!("dirty" in $$source)) {
             /**
              * @member
              * @type {boolean}
              */
-            this["edited"] = false;
+            this["dirty"] = false;
         }
 
         Object.assign(this, $$source);
     }
 
     /**
-     * Creates a new Edited instance from a string or object.
+     * Creates a new DocumentSaveState instance from a string or object.
      * @param {any} [$$source = {}]
-     * @returns {Edited}
+     * @returns {DocumentSaveState}
      */
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new Edited(/** @type {Partial<Edited>} */($$parsedSource));
+        return new DocumentSaveState(/** @type {Partial<DocumentSaveState>} */($$parsedSource));
     }
 }
 

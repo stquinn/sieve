@@ -278,10 +278,10 @@ func (s *ShadowDocument) contentHash() string {
 	return domain.HashContent([]byte(s.deriveMarkdown()))
 }
 
-// OwesSave reports whether the document holds content the store does not: it
+// Dirty reports whether the document holds content the store does not: it
 // serialises the document as a save would and compares its hash with the
 // stored one.
-func (s *ShadowDocument) OwesSave() bool {
+func (s *ShadowDocument) Dirty() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.debt.owes(s.contentHash())
@@ -298,7 +298,7 @@ func (s *ShadowDocument) StoredAs(hash string) {
 	s.tellOwed()
 }
 
-// SetOnOwedChanged registers who hears the answer of OwesSave change because
+// SetOnOwedChanged registers who hears the answer of Dirty change because
 // the document did: when it comes to hold content the store does not, and when
 // it comes to hold what is stored again. A save ending is told by its caller.
 // It is called on the goroutine of the call that changed the document, after

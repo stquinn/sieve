@@ -1215,7 +1215,7 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 	}
 }
 
-// A chat's Assets tab lists the files it keeps, as a note's does, and its session takes no writes
+// A chat's Assets tab lists the files it keeps, as a note's does, and it takes no writes
 // from a client, so a row offers Export but no Insert, no drag and no Delete.
 func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
 	srv, sp := newItemServer(t)

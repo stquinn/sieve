@@ -191,7 +191,7 @@ func TestFindInspector_ReplaceAllLeavesTextNobodyCanWrite(t *testing.T) {
 			if !asChat {
 				want[proseA], want[proseB], want[placed] = "a lead", "a tail", "a --> B"
 			}
-			for _, bearer := range c.es.registry.TextBearers(c.es.sessionFor(c.uuid).blocks()) {
+			for _, bearer := range c.es.registry.TextBearers(c.es.instanceFor(c.uuid).shadow.SnapshotBlocks()) {
 				if text, named := want[bearer.Block.ID]; named && bearer.Segments[0].Text != text {
 					t.Errorf("block %s reads %q, want %q", bearer.Block.ID, bearer.Segments[0].Text, text)
 				}

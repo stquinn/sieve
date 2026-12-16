@@ -280,7 +280,7 @@ func (e *toldEvents) lines() []string {
 	return lines
 }
 
-// take is the uuid of every write a session holding the notebook open adopts (a change of its
+// take is the uuid of every write an editor holding the notebook open adopts (a change of its
 // content or its .meta, not its making) published since it was last asked.
 func (e *toldEvents) take() []string {
 	e.mu.Lock()

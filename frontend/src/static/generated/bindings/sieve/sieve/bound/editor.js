@@ -195,8 +195,8 @@ export function Flush(uuid) {
 
 /**
  * Load is container uuid as the editor holds it, whether or not a tab holds
- * it: read through the session open on it, or through one opened for the read
- * alone and ended once read, so that a read leaves no session and no hold
+ * it: read through the instance open on it, or through one opened for the read
+ * alone and ended once read, so that a read leaves no instance and no hold
  * behind. A uuid that names no container or node is refused.
  * @param {string} uuid
  * @returns {$CancellablePromise<editor$0.Content>}
@@ -292,8 +292,8 @@ export function ReplaceText(uuid, edit) {
 /**
  * Restore makes version of document uuid its content again, written through
  * DocumentService.ReplaceWithVersion, and returns the document as Load serves
- * it. The session open on the document adopts what
- * was restored, its unsaved edits dropped, and no save of the session runs
+ * it. The instance open on the document adopts what
+ * was restored, its unsaved edits dropped, and no save of the instance runs
  * between the write and the adoption. Any container but a document is refused
  * (ErrNotDocument), and so is a version its history does not hold.
  * @param {string} uuid

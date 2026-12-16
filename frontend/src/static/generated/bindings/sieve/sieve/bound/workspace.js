@@ -68,8 +68,8 @@ export function CloseTabs(ids) {
 
 /**
  * Delete removes container uuid through the service that owns its kind, which
- * may refuse it, as EditorService.Remove runs a removal: no session of uuid
- * loads or ends meanwhile, one that succeeds ends the session holding it open,
+ * may refuse it, as EditorService.Remove runs a removal: no instance of uuid
+ * opens or ends meanwhile, one that succeeds ends the instance holding it open,
  * whoever holds it, writing nothing, and one that is refused leaves it as it
  * was. A uuid naming no container is domain.ErrNotContainer, and a kind no
  * service owns ErrNoService; either ends nothing.

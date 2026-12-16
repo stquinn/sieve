@@ -43,12 +43,12 @@ func notebookPage(id string, attrs map[string]interface{}) domain.SieveBlock {
 // newNotebookEditor builds an editor that opens notebooks, wired the way the composition root wires
 // it, over the notebook storeIdeas stores. The ink-page kind is registered as the composition root
 // registers it. Filing goes to a counting filer on a real engine.
-func newNotebookEditor(t *testing.T) (*editorService, *fakeNotebooks, string, *countingFiler) {
+func newNotebookEditor(t *testing.T, wire ...func(*EditorWiring)) (*editorService, *fakeNotebooks, string, *countingFiler) {
 	t.Helper()
 	reg := newTestRegistry()
 	chats, notebooks, ds, st := newTestChats(t, reg)
 	reg.Register(notebook.NewInkPageKind(reg))
-	es := newTestEditorOver(st, reg, ds, chats, notebooks, 0)
+	es := newTestEditorOver(st, reg, ds, chats, notebooks, 0, wire...)
 	es.engine = newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker(nil))
 	filer := &countingFiler{seen: map[string]int{}}
 	es.ai = filer
@@ -104,13 +104,13 @@ func editNotebook(t *testing.T, notebooks *fakeNotebooks, uuid string, edit func
 // transcript's block is held by its page, which is the top-level block of its text. Open or closed,
 // its blocks are its pages, an asset a page names is held by that page and its strokes log, which
 // its .meta names, by the notebook itself.
-func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
+func TestOpenNotebook_ANotebookIsItsPages(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
 	if err := es.Open(uuid); err != nil {
 		t.Fatal(err)
 	}
-	if es.sessionFor(uuid) == nil || es.shadowFor(uuid) != nil {
-		t.Fatalf("want a session that is no document")
+	if es.instanceFor(uuid) == nil || es.shadowFor(uuid) != nil {
+		t.Fatalf("want an instance that is no document")
 	}
 	blocks := openBlocks(t, es, uuid)
 	if len(blocks) != 2 || blocks[0].ID != notebookPage1 || blocks[1].ID != notebookPage2 || blocks[1].Kind != notebook.KindInkPage {
@@ -135,11 +135,11 @@ func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 	if meta.Title() != "Ideas" || meta["uuid"] != uuid || meta.PageAspect() != 0.75 || meta.PageCount() != 2 {
 		t.Errorf(".meta = %v; want the notebook's .meta", meta)
 	}
-	s := es.sessionFor(uuid)
-	if page, held := s.holder(transcribed); !held || page.ID != notebookPage1 {
+	inst := es.instanceFor(uuid)
+	if page, held := inst.shadow.SnapshotHolder(transcribed); !held || page.ID != notebookPage1 {
 		t.Errorf("holder of a transcript block = %v, %v; want page 1", page.ID, held)
 	}
-	if places := s.textPlaces(); len(places) != 1 || places[0].ID != transcribed || places[0].Root != notebookPage1 {
+	if places := inst.shadow.TextPlaces(); len(places) != 1 || places[0].ID != transcribed || places[0].Root != notebookPage1 {
 		t.Errorf("textPlaces = %+v", places)
 	}
 	for _, state := range []string{"open", "closed"} {
@@ -170,10 +170,10 @@ func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 	}
 }
 
-// A write to an open notebook is adopted by its session, which then holds the pages as written,
+// A write to an open notebook is adopted by its instance, which then holds the pages as written,
 // and raises no block event: the service that wrote it announces the notebook, and the page reads
 // it again.
-func TestNotebookSession_AReloadIsAdoptedAndRaisesNoBlockEvent(t *testing.T) {
+func TestOpenNotebook_AReloadIsAdoptedAndRaisesNoBlockEvent(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		edit func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock
@@ -217,14 +217,14 @@ func TestNotebookSession_AReloadIsAdoptedAndRaisesNoBlockEvent(t *testing.T) {
 				ids = append(ids, page.ID)
 			}
 			if !slices.Equal(ids, tc.want) {
-				t.Errorf("the session holds %v, want %v", ids, tc.want)
+				t.Errorf("the instance holds %v, want %v", ids, tc.want)
 			}
 		})
 	}
 }
 
-// A write of an open notebook reaches its session, which then holds what was written.
-func TestNotebookSession_AWriteReachesTheOpenSession(t *testing.T) {
+// A write of an open notebook reaches its instance, which then holds what was written.
+func TestOpenNotebook_AWriteReachesTheOpenNotebook(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -233,7 +233,7 @@ func TestNotebookSession_AWriteReachesTheOpenSession(t *testing.T) {
 		t.Fatalf("Update: %v", err)
 	}
 	if meta := domain.NotebookMeta(openNotebook(es, uuid).Meta()); meta.SyncedSeq() != 2 {
-		t.Errorf("the session still holds %v", meta.SyncedSeq())
+		t.Errorf("the instance still holds %v", meta.SyncedSeq())
 	}
 }
 
@@ -313,7 +313,7 @@ func storedPage(t *testing.T, notebooks *fakeNotebooks, uuid, id string) domain.
 // written; and then its Settled runs. An open notebook tells the client the page DISPATCHED and then
 // COMPLETE, and stays open; a closed one is held open by the job's run from its claim until its write
 // has landed, and closed then.
-func TestNotebookSession_APagesJobRunsOpenOrClosed(t *testing.T) {
+func TestOpenNotebook_APagesJobRunsOpenOrClosed(t *testing.T) {
 	for _, open := range []bool{true, false} {
 		t.Run(fmt.Sprint("open=", open), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -358,7 +358,7 @@ func TestNotebookSession_APagesJobRunsOpenOrClosed(t *testing.T) {
 				if runs, settled := kind.runs.Load(), kind.settled.Load(); runs != 1 || settled != 1 {
 					t.Errorf("%d runs, %d settles; want one of each", runs, settled)
 				}
-				if held := es.sessionFor(uuid) != nil; held != open {
+				if held := es.instanceFor(uuid) != nil; held != open {
 					t.Errorf("the notebook is open: %v, want %v", held, open)
 				}
 				if open {
@@ -375,7 +375,7 @@ func TestNotebookSession_APagesJobRunsOpenOrClosed(t *testing.T) {
 }
 
 // However many ask for a page's job at once, it is claimed and run once.
-func TestNotebookSession_APagesJobIsClaimedOnce(t *testing.T) {
+func TestOpenNotebook_APagesJobIsClaimedOnce(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
 	kind := transcribing(t, es.registry)
 	hold := make(chan struct{})
@@ -406,7 +406,7 @@ func TestNotebookSession_APagesJobIsClaimedOnce(t *testing.T) {
 // again it runs again and lands. A page whose kind refuses its job now is refused with the kind's
 // answer and nothing is stored; a page being transcribed, a transcript's block and a block the
 // notebook does not hold are refused.
-func TestNotebookSession_APagesJobFailsSaysWhyAndRunsAgain(t *testing.T) {
+func TestOpenNotebook_APagesJobFailsSaysWhyAndRunsAgain(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
 	kind := transcribing(t, es.registry)
 	if err := es.Open(uuid); err != nil {
@@ -461,7 +461,7 @@ func TestNotebookSession_APagesJobFailsSaysWhyAndRunsAgain(t *testing.T) {
 
 // A page left DISPATCHED by a run that is gone is recovered: when a person opens its notebook, and
 // when its jobs are recovered with the notebook closed, which is closed again after.
-func TestNotebookSession_AStuckPageIsRecovered(t *testing.T) {
+func TestOpenNotebook_AStuckPageIsRecovered(t *testing.T) {
 	for _, how := range []string{"opened", "recovered closed"} {
 		t.Run(how, func(t *testing.T) {
 			es, notebooks, uuid, _ := newNotebookEditor(t)
@@ -481,7 +481,7 @@ func TestNotebookSession_AStuckPageIsRecovered(t *testing.T) {
 			if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != block.BlockStatusComplete || kind.runs.Load() != 1 {
 				t.Errorf("a stuck page after %d runs is stored %v", kind.runs.Load(), page.Attrs)
 			}
-			if held := es.sessionFor(uuid) != nil; held != (how == "opened") {
+			if held := es.instanceFor(uuid) != nil; held != (how == "opened") {
 				t.Errorf("the notebook is open: %v", held)
 			}
 		})
@@ -491,7 +491,7 @@ func TestNotebookSession_AStuckPageIsRecovered(t *testing.T) {
 // What an AI can do with a notebook, or with a document open beside it, is its AI ability words while
 // an AI is configured when it opens, and nothing otherwise: a document's is to transcribe its pages made
 // from an image.
-func TestNotebookSession_OffersItsAIAbilitiesWhileAnAIIsConfigured(t *testing.T) {
+func TestOpenNotebook_OffersItsAIAbilitiesWhileAnAIIsConfigured(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		tier    domain.Tier
@@ -503,8 +503,7 @@ func TestNotebookSession_OffersItsAIAbilitiesWhileAnAIIsConfigured(t *testing.T)
 		{"without one", domain.TierDumb, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			es, _, uuid, _ := newNotebookEditor(t)
-			es.tier = func() domain.Tier { return tc.tier }
+			es, _, uuid, _ := newNotebookEditor(t, func(w *EditorWiring) { w.Tier = func() domain.Tier { return tc.tier } })
 			doc := newBuffer(t, es.documents)
 			var err error
 			if doc, err = es.documents.Save(doc); err != nil {
@@ -556,9 +555,8 @@ func (r *nodeResolver) set(attrs map[string]interface{}, gone bool) {
 // wired as the composition root wires it, and the uuid of the notebook it opens (storeIdeas).
 func newNodeEditor(t *testing.T) (*editorService, *nodeResolver, string) {
 	t.Helper()
-	es, _, ideas, _ := newNotebookEditor(t)
 	nodes := &nodeResolver{uuid: "019a0000-0000-7000-8000-00000000beef", attrs: map[string]interface{}{"page": "p1"}}
-	es.nodes = nodes
+	es, _, ideas, _ := newNotebookEditor(t, func(w *EditorWiring) { w.Nodes = nodes })
 	return es, nodes, ideas
 }
 
@@ -573,7 +571,7 @@ func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	note := seedNoteWithBlocks(t, es.documents, "A note.\n")
-	chat, err := es.chats.New(domain.ChatKind)
+	chat, err := es.forChat.chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,13 +600,13 @@ func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
 		})
 	}
 	const nothing = "019a0000-0000-7000-8000-00000000dead"
-	if err := es.Open(nothing); err == nil || es.sessionFor(nothing) != nil {
-		t.Errorf("Open of a uuid naming nothing = %v, session %v", err, es.sessionFor(nothing))
+	if err := es.Open(nothing); err == nil || es.instanceFor(nothing) != nil {
+		t.Errorf("Open of a uuid naming nothing = %v, instance %v", err, es.instanceFor(nothing))
 	}
 }
 
-// Load reads what a uuid names whether or not anyone holds it open, with the traits of the session
-// it opens as, and a read of one nobody holds leaves no session behind; a read of one a tab holds
+// Load reads what a uuid names whether or not anyone holds it open, with the traits of the kind
+// it opens as, and a read of one nobody holds leaves no instance behind; a read of one a tab holds
 // leaves the tab's hold as it was. A uuid naming nothing is refused, opening nothing.
 func TestEditorService_LoadsWhatAUuidNamesWithoutAHold(t *testing.T) {
 	es, nodes, ideas := newNodeEditor(t)
@@ -616,7 +614,7 @@ func TestEditorService_LoadsWhatAUuidNamesWithoutAHold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := es.chats.New(domain.ChatKind)
+	chat, err := es.forChat.chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -648,19 +646,19 @@ func TestEditorService_LoadsWhatAUuidNamesWithoutAHold(t *testing.T) {
 				if content.Traits.ReloadOnContentChange != tc.reloads {
 					t.Errorf("Load (held %t) traits = %+v, want reloading on a content change: %t", held, content.Traits, tc.reloads)
 				}
-				if open := es.sessionFor(tc.uuid) != nil; open != held || es.held(tc.uuid) != held {
-					t.Errorf("after Load (held %t): a session open %t, held %t", held, open, es.held(tc.uuid))
+				if open := es.instanceFor(tc.uuid) != nil; open != held || es.held(tc.uuid) != held {
+					t.Errorf("after Load (held %t): an instance open %t, held %t", held, open, es.held(tc.uuid))
 				}
 			}
 		})
 	}
 	const nothing = "019a0000-0000-7000-8000-00000000dead"
-	if _, err := es.Load(nothing); err == nil || es.sessionFor(nothing) != nil {
-		t.Errorf("Load of a uuid naming nothing = %v, session %v", err, es.sessionFor(nothing))
+	if _, err := es.Load(nothing); err == nil || es.instanceFor(nothing) != nil {
+		t.Errorf("Load of a uuid naming nothing = %v, instance %v", err, es.instanceFor(nothing))
 	}
 }
 
-func TestNodeSession_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *testing.T) {
+func TestOpenNode_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *testing.T) {
 	es, nodes, _ := newNodeEditor(t)
 	heard := hearJobs(es, nodes.uuid, &heardBlocks{})
 	if err := es.Open(nodes.uuid); err != nil {
@@ -682,41 +680,41 @@ func TestNodeSession_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *tes
 		t.Fatalf("told %+v, want the node's block once, carrying its new attrs", got)
 	}
 	if blocks := openBlocks(t, es, nodes.uuid); blocks[0].Attrs["page"] != "p2" {
-		t.Errorf("the session still holds %v", blocks[0].Attrs["page"])
+		t.Errorf("the instance still holds %v", blocks[0].Attrs["page"])
 	}
 
 	nodes.set(nil, true)
 	if err := es.Refresh(nodes.uuid); err != nil {
 		t.Fatalf("Refresh of a node gone: %v", err)
 	}
-	if got := heard.all(); es.sessionFor(nodes.uuid) != nil || len(got) != 1 {
-		t.Errorf("a node that no longer resolves: session %v, told %+v", es.sessionFor(nodes.uuid), got)
+	if got := heard.all(); es.instanceFor(nodes.uuid) != nil || len(got) != 1 {
+		t.Errorf("a node that no longer resolves: instance %v, told %+v", es.instanceFor(nodes.uuid), got)
 	}
 	if err := es.Open(nodes.uuid); err == nil {
 		t.Error("Open of a node that no longer resolves succeeded")
 	}
 }
 
-// A notebook and a node are read-only sessions: every document verb refuses them, naming
+// A notebook and a node are read-only containers: every document verb refuses them, naming
 // what they are, and leaves what they hold as it was. A node holds no jobs: an answer is refused, and
 // a dispatch or a run of a job does nothing; a notebook's jobs are its pages' alone.
-func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
-	for _, session := range []struct {
+func TestReadOnlyContainers_RefuseEveryDocumentVerb(t *testing.T) {
+	for _, ro := range []struct {
 		name, says string
 		holdsJobs  bool
 		open       func(t *testing.T) (es *editorService, uuid, kind string)
 	}{
-		{"notebook", "is a notebook", true, func(t *testing.T) (*editorService, string, string) {
+		{"notebook", "is a " + string(domain.NotebookKind), true, func(t *testing.T) (*editorService, string, string) {
 			es, _, uuid, _ := newNotebookEditor(t)
 			return es, uuid, domain.PageKind
 		}},
-		{"node", "is a " + nodeKind + " node", false, func(t *testing.T) (*editorService, string, string) {
+		{"node", "is a " + nodeKind, false, func(t *testing.T) (*editorService, string, string) {
 			es, nodes, _ := newNodeEditor(t)
 			return es, nodes.uuid, nodeKind
 		}},
 	} {
-		t.Run(session.name, func(t *testing.T) {
-			es, uuid, kind := session.open(t)
+		t.Run(ro.name, func(t *testing.T) {
+			es, uuid, kind := ro.open(t)
 			if err := es.Open(uuid); err != nil {
 				t.Fatalf("Open: %v", err)
 			}
@@ -754,12 +752,12 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 					_, err := es.Extract(uuid, kind, entries, block.ActionTransform, uuid)
 					return err
 				}},
-				{"jobs", true, func() error { _, err := es.sessionFor(uuid).jobs(); return err }},
+				{"jobs", true, func() error { _, err := es.instanceFor(uuid).jobs(); return err }},
 				{"append-to-answer", true, func() error {
 					return es.AppendToAnswer(domain.Exchange{Container: uuid, Block: uuid}, domain.NewSieveBlock(block.KindProse, "", nil), false)
 				}},
 			} {
-				if tc.jobs && session.holdsJobs {
+				if tc.jobs && ro.holdsJobs {
 					continue
 				}
 				t.Run(tc.name, func(t *testing.T) {
@@ -767,8 +765,8 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 					if !errors.Is(err, ErrNotDocument) {
 						t.Errorf("err = %v, want ErrNotDocument", err)
 					}
-					if err != nil && !strings.Contains(err.Error(), session.says) {
-						t.Errorf("err = %v, want it to say it %s", err, session.says)
+					if err != nil && !strings.Contains(err.Error(), ro.says) {
+						t.Errorf("err = %v, want it to say it %s", err, ro.says)
 					}
 				})
 			}
@@ -784,7 +782,7 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 			es.RunJob(context.Background(), uuid, uuid)
 			es.WaitForJobs()
 			if after := openBlocks(t, es, uuid); fmt.Sprint(after) != fmt.Sprint(before) {
-				t.Errorf("a refused verb changed the session: %+v → %+v", before, after)
+				t.Errorf("a refused verb changed the container: %+v → %+v", before, after)
 			}
 		})
 	}
@@ -793,7 +791,7 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 // A verb aimed at one of a notebook's pages, or at a block of a page's transcript, is refused and
 // writes nothing: a patch and a replace as ErrNotDocument; a page's retry is its kind's to answer,
 // which refuses it with nothing to transcribe with; a transcript block runs no job of its own.
-func TestNotebookSession_RefusesEditsAtAPageOrATranscriptBlock(t *testing.T) {
+func TestOpenNotebook_RefusesEditsAtAPageOrATranscriptBlock(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -830,7 +828,7 @@ func TestNotebookSession_RefusesEditsAtAPageOrATranscriptBlock(t *testing.T) {
 
 // Closing a notebook, and every filing verb asked of it, files nothing and writes nothing, and its
 // view lets go of the note it held.
-func TestNotebookSession_CloseFilesNothingAndLetsGoOfItsInk(t *testing.T) {
+func TestOpenNotebook_CloseFilesNothingAndLetsGoOfItsInk(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		es, notebooks, uuid, filer := newNotebookEditor(t)
 		before, err := notebooks.Load(uuid)
@@ -861,11 +859,11 @@ func TestNotebookSession_CloseFilesNothingAndLetsGoOfItsInk(t *testing.T) {
 }
 
 // An open notebook answers what it is called, and a write that changes its name, a new title among
-// its facts or a rename, reaches the open session.
-func TestNotebookSession_ANewNameReachesTheOpenSession(t *testing.T) {
+// its facts or a rename, reaches the open notebook.
+func TestOpenNotebook_ANewNameReachesTheOpenNotebook(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
 	if openNotebook(es, uuid) != nil {
-		t.Error("a notebook no session holds is open")
+		t.Error("a notebook nobody holds is open")
 	}
 	if err := es.Open(uuid); err != nil {
 		t.Fatal(err)
@@ -919,7 +917,7 @@ func answerTexts(exchange domain.SieveBlock) []string {
 // workspace is told the chat as it is then called, and that the views of chats
 // are stale. The end of the exchange's job is heard once, after the save that
 // holds its answer.
-func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
+func TestOpenChat_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		written []string // blocks the model writes with add_to_answer
@@ -977,7 +975,7 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 				}
 				es.WaitForJobs()
 
-				if open := es.sessionFor(uuid) != nil; open == closes {
+				if open := es.instanceFor(uuid) != nil; open == closes {
 					t.Errorf("the chat is open: %v, want %v", open, !closes)
 				}
 				if got, want := saves.namings(), []string{uuid + " What is a chat? And a turn?"}; fmt.Sprint(got) != fmt.Sprint(want) {
@@ -1019,7 +1017,7 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 // retried, and nothing is asked of a closed chat. A job a restart stranded is
 // run again when the chat is opened, however lately it was claimed, and what
 // was asked after it goes in the same run.
-func TestChatSession_TheListOnlyGrows(t *testing.T) {
+func TestOpenChat_TheListOnlyGrows(t *testing.T) {
 	var fails atomic.Bool
 	fails.Store(true)
 	es, chats, _, uuid := newChatEditor(t, func(domain.Exchange, string) (string, error) {
@@ -1041,7 +1039,7 @@ func TestChatSession_TheListOnlyGrows(t *testing.T) {
 		t.Errorf("a retry in a closed chat: %v", err)
 	}
 	es.WaitForJobs()
-	if es.sessionFor(uuid) != nil {
+	if es.instanceFor(uuid) != nil {
 		t.Error("a retry left a closed chat open")
 	}
 	if _, err := es.AppendExchange(uuid, []domain.SieveBlock{prose("Closed?")}); !errors.Is(err, ErrNotOpen) {
@@ -1074,7 +1072,8 @@ func TestChatSession_TheListOnlyGrows(t *testing.T) {
 			t.Errorf("a retry of %s was taken", name)
 		}
 	}
-	if err := es.sessionFor(uuid).admitRetry(blocks[0].Elements(block.AnswerAttr)[0].ID); err != nil {
+	inst := es.instanceFor(uuid)
+	if err := inst.functions.admitRetry(inst, blocks[0].Elements(block.AnswerAttr)[0].ID); err != nil {
 		t.Errorf("a block nested in an answer is refused by the chat's own rule: %v", err)
 	}
 	if _, err := es.AppendExchange(uuid, nil); err == nil {
@@ -1119,10 +1118,10 @@ func TestChatSession_TheListOnlyGrows(t *testing.T) {
 // is told so; the run's QUESTION holds them all with the settled turn in its
 // THREAD. It is the same when the chat is closed before the answer settles: the
 // runs hold the chat open, the settle runs the batch, and the chat closes once
-// the batch settles. A chat reopened before the answer settles joins the session
+// the batch settles. A chat reopened before the answer settles joins the instance
 // the run holds and does not run that answer again: it is still running.
 // Exchanges left waiting on disk go the same way when the chat is next opened.
-func TestChatSession_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
+func TestOpenChat_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 	for _, before := range []string{"stays open", "closes", "closes and reopens"} {
 		closes := before == "closes"
 		t.Run("before it settles the chat "+before, func(t *testing.T) {
@@ -1180,7 +1179,7 @@ func TestChatSession_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 					t.Errorf("the batch's prompt does not hold %q:\n%s", says, runs[1].input)
 				}
 			}
-			if open := es.sessionFor(uuid) != nil; open == closes {
+			if open := es.instanceFor(uuid) != nil; open == closes {
 				t.Errorf("the chat is open: %v, want %v", open, !closes)
 			}
 			if !closes {
@@ -1228,28 +1227,32 @@ func TestChatSession_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 	}
 }
 
-// Each session kind states what its container is; a session holding one block
+// Each kind's functions state what its container is; a node holding one block
 // holds text when its kind bears text or holds children, asked of the kind.
-func TestSessions_StateTheirTraits(t *testing.T) {
+func TestContainerFunctions_StateTheirTraits(t *testing.T) {
 	reg := newTestRegistry()
 	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 	readOnly := func(holds bool) domain.ContainerTraits {
 		return domain.ContainerTraits{HoldsText: holds, ReadOnly: true, ReloadOnContentChange: true}
 	}
+	node := func(kind string) *ContainerInstance {
+		return &ContainerInstance{shadow: &oneBlock{blk: domain.SieveBlock{Kind: kind}, registry: reg}}
+	}
 	for _, tc := range []struct {
-		name    string
-		session session
-		want    domain.ContainerTraits
+		name      string
+		functions ContainerFunctions
+		inst      *ContainerInstance
+		want      domain.ContainerTraits
 	}{
-		{"a document", documentSession{}, domain.ContainerTraits{HoldsText: true}},
-		{"a chat", chatSession{}, domain.ContainerTraits{HoldsText: true, ReadOnly: true}},
-		{"a block of a text-bearing kind", &nodeSession{blk: domain.SieveBlock{Kind: block.KindProse}, registry: reg}, readOnly(true)},
-		{"a block of a parent kind", &nodeSession{blk: domain.SieveBlock{Kind: block.KindAIBlock}, registry: reg}, readOnly(true)},
-		{"a block of any other kind", &nodeSession{blk: domain.SieveBlock{Kind: "no-such-kind"}, registry: reg}, readOnly(false)},
-		{"a notebook", notebookSession{}, readOnly(true)},
+		{"a document", &documentFunctions{}, &ContainerInstance{}, domain.ContainerTraits{HoldsText: true}},
+		{"a chat", &chatFunctions{}, &ContainerInstance{}, domain.ContainerTraits{HoldsText: true, ReadOnly: true}},
+		{"a notebook", &notebookFunctions{}, &ContainerInstance{}, readOnly(true)},
+		{"a node of a text-bearing kind", &nodeFunctions{registry: reg}, node(block.KindProse), readOnly(true)},
+		{"a node of a parent kind", &nodeFunctions{registry: reg}, node(block.KindAIBlock), readOnly(true)},
+		{"a node of any other kind", &nodeFunctions{registry: reg}, node("no-such-kind"), readOnly(false)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.session.traits(); got != tc.want {
+			if got := tc.functions.traits(tc.inst); got != tc.want {
 				t.Errorf("traits = %+v, want %+v", got, tc.want)
 			}
 		})
@@ -1257,9 +1260,9 @@ func TestSessions_StateTheirTraits(t *testing.T) {
 }
 
 // A person who opens a container while a job's settle is being saved in it, the container closed
-// when the job was asked for, joins the session the job's run holds: the job runs once and lands,
-// and when the run lets go the person's session stays open, and the next job's update lands in it.
-func TestSessions_APersonJoinsTheSessionAJobHolds(t *testing.T) {
+// when the job was asked for, joins the instance the job's run holds: the job runs once and lands,
+// and when the run lets go the person's instance stays open, and the next job's update lands in it.
+func TestContainerInstance_APersonJoinsTheInstanceAJobHolds(t *testing.T) {
 	for _, kind := range heldJobKinds {
 		t.Run(kind.name, func(t *testing.T) {
 			hj := kind.build(t)
@@ -1280,10 +1283,10 @@ func TestSessions_APersonJoinsTheSessionAJobHolds(t *testing.T) {
 				t.Errorf("the job ran %d times and is stored %v; want once, landed", runs, hj.stored(t, first).Attrs)
 			}
 			es.mu.RLock()
-			held := es.sessions[uuid]
+			held := es.instances[uuid]
 			es.mu.RUnlock()
 			if held == nil {
-				t.Fatal("the job's end closed the session the person opened")
+				t.Fatal("the job's end closed the instance the person opened")
 			}
 
 			hj.open(second)
@@ -1292,10 +1295,10 @@ func TestSessions_APersonJoinsTheSessionAJobHolds(t *testing.T) {
 			}
 			es.WaitForJobs()
 			es.mu.RLock()
-			still := es.sessions[uuid]
+			still := es.instances[uuid]
 			es.mu.RUnlock()
 			if still != held || !hj.landed(hj.block(t, second)) {
-				t.Errorf("the later job's update did not land in the person's session: same session %v, block %v", still == held, hj.block(t, second).Attrs)
+				t.Errorf("the later job's update did not land in the person's instance: same instance %v, block %v", still == held, hj.block(t, second).Attrs)
 			}
 		})
 	}
@@ -1303,7 +1306,7 @@ func TestSessions_APersonJoinsTheSessionAJobHolds(t *testing.T) {
 
 // Two jobs asked for in a closed container each run once and both land in what is stored; the
 // container closes once both have settled.
-func TestSessions_TwoJobsInAClosedContainerBothLand(t *testing.T) {
+func TestContainerInstance_TwoJobsInAClosedContainerBothLand(t *testing.T) {
 	for _, kind := range heldJobKinds {
 		t.Run(kind.name, func(t *testing.T) {
 			hj := kind.build(t)
@@ -1321,16 +1324,16 @@ func TestSessions_TwoJobsInAClosedContainerBothLand(t *testing.T) {
 					t.Errorf("block %s: its job ran %d times and it is stored %v; want once, landed", id, runs, blk.Attrs)
 				}
 			}
-			if hj.es.sessionFor(hj.uuid) != nil {
+			if hj.es.instanceFor(hj.uuid) != nil {
 				t.Error("the container is still open after both jobs settled")
 			}
 		})
 	}
 }
 
-// An open that arrives while a session is ending, its last holder gone, waits until the end's save
+// An open that arrives while an instance is ending, its last holder gone, waits until the end's save
 // has written before it loads, and so holds what the end saved.
-func TestSessions_AnOpenWhileOneEndsLoadsWhatTheEndSaved(t *testing.T) {
+func TestContainerInstance_AnOpenWhileOneEndsLoadsWhatTheEndSaved(t *testing.T) {
 	for _, kind := range heldJobKinds {
 		t.Run(kind.name, func(t *testing.T) {
 			hj := kind.build(t)
@@ -1366,23 +1369,16 @@ func TestSessions_AnOpenWhileOneEndsLoadsWhatTheEndSaved(t *testing.T) {
 			if overlapped := hj.writes.loadsOverlapped(); overlapped != 0 {
 				t.Errorf("%d loads were made before the end's save had written", overlapped)
 			}
-			if got := hj.block(t, id).StringAttr("note"); got != "edited" || es.sessionFor(uuid) == nil {
-				t.Errorf("the open holds note %q, open %v; want what the end saved", got, es.sessionFor(uuid) != nil)
+			if got := hj.block(t, id).StringAttr("note"); got != "edited" || es.instanceFor(uuid) == nil {
+				t.Errorf("the open holds note %q, open %v; want what the end saved", got, es.instanceFor(uuid) != nil)
 			}
 		})
 	}
 }
 
-// pausedClaim is a session whose next claim of a run marks the block DISPATCHED (JobHolder.TryDispatch)
-// and then waits, before its run is recorded, until the test closes proceed; claimed is closed once
-// it waits.
-type pausedClaim struct {
-	session
-	paused *pausingHolder
-}
-
-func (p pausedClaim) jobs() (block.JobHolder, error) { return p.paused, nil }
-
+// pausingHolder is what the jobs of an open container run against, whose next claim of a run marks
+// the block DISPATCHED (JobHolder.TryDispatch) and then waits, before its run is recorded, until the
+// test closes proceed; claimed is closed once it waits.
 type pausingHolder struct {
 	block.JobHolder
 	once    sync.Once
@@ -1399,27 +1395,27 @@ func (p *pausingHolder) TryDispatch(id string) (domain.SieveBlock, bool) {
 	return blk, ok
 }
 
-// A person's open that joins a session work holds recovers a block left DISPATCHED with no run
+// A person's open that joins an instance work holds recovers a block left DISPATCHED with no run
 // behind it, and leaves one whose run is live alone, including one a claim has marked DISPATCHED and
 // whose run it has yet to record: each job runs once.
-func TestSessions_APersonsOpenRecoversOnlyWhatNoRunHolds(t *testing.T) {
+func TestContainerInstance_APersonsOpenRecoversOnlyWhatNoRunHolds(t *testing.T) {
 	stale := map[string]interface{}{"createdAt": "", block.DispatchedAtAttr: ""}
 	for _, kind := range heldJobKinds {
 		t.Run(kind.name, func(t *testing.T) {
 			hj := kind.build(t)
 			es, uuid, claiming, stranded := hj.es, hj.uuid, hj.ids[0], hj.ids[1]
-			work, _, err := es.hold(uuid, false)
+			work, _, err := es.hold(uuid, "test work")
 			if err != nil {
 				t.Fatalf("hold: %v", err)
 			}
-			jobs, _ := work.s.jobs()
+			jobs, _ := work.jobs()
 			if err := jobs.Requeue(claiming); err != nil {
 				t.Fatalf("Requeue: %v", err)
 			}
 			jobs.PatchBlock(domain.SieveBlock{ID: claiming, Attrs: stale})
 			holder := &pausingHolder{JobHolder: jobs, claimed: make(chan struct{}), proceed: make(chan struct{})}
 			es.mu.Lock()
-			work.s = pausedClaim{session: work.s, paused: holder}
+			work.jobHolder = holder
 			es.mu.Unlock()
 
 			dispatched := make(chan struct{})
@@ -1450,7 +1446,7 @@ func TestSessions_APersonsOpenRecoversOnlyWhatNoRunHolds(t *testing.T) {
 				hj.open(id)
 			}
 			es.WaitForJobs()
-			es.release(work, false)
+			es.release(work, "test work")
 
 			for _, id := range hj.ids {
 				if runs, blk := hj.ran(id), hj.block(t, id); runs != 1 || !hj.landed(blk) {
@@ -1461,20 +1457,74 @@ func TestSessions_APersonsOpenRecoversOnlyWhatNoRunHolds(t *testing.T) {
 	}
 }
 
-// Stop ends every session whoever holds it: a hold let go after it ends nothing, and leaves a
-// session opened since open and unsaved.
-func TestSessions_StopEndsEveryHold(t *testing.T) {
+// A container is held open by name. A hold is taken and let go by its name, and a name holding it
+// already takes no second hold; a release that leaves holders keeps it open, saying who they are,
+// and the last release ends it; a name let go twice, or let go after the container opened again,
+// ends nothing. No two pieces of work are given one name.
+func TestContainerInstance_IsHeldOpenByName(t *testing.T) {
 	for _, kind := range heldJobKinds {
 		t.Run(kind.name, func(t *testing.T) {
 			hj := kind.build(t)
 			es, uuid := hj.es, hj.uuid
-			work, _, err := es.hold(uuid, false)
+			if a, b := es.work("load"), es.work("load"); a == b {
+				t.Fatalf("two pieces of work are both named %q", a)
+			}
+			heldBy := func() []string {
+				es.mu.RLock()
+				defer es.mu.RUnlock()
+				if inst := es.instances[uuid]; inst != nil {
+					return inst.heldBy()
+				}
+				return nil
+			}
+			inst, took, err := es.hold(uuid, "a")
+			if err != nil || !took {
+				t.Fatalf("hold a: took %v, %v", took, err)
+			}
+			if again, took, _ := es.hold(uuid, "b"); again != inst || !took {
+				t.Fatalf("hold b: the same instance %v, took %v", again == inst, took)
+			}
+			if _, took, _ := es.hold(uuid, "a"); took {
+				t.Error("a name holding the container took a second hold")
+			}
+			if got := heldBy(); !slices.Equal(got, []string{"a", "b"}) {
+				t.Errorf("held by %v, want [a b]", got)
+			}
+			for range 2 {
+				es.release(inst, "a")
+				if got := heldBy(); es.instanceFor(uuid) != inst || !slices.Equal(got, []string{"b"}) {
+					t.Fatalf("after a let go: open %v, held by %v; want open, held by [b]", es.instanceFor(uuid) == inst, got)
+				}
+			}
+			es.release(inst, "b")
+			if es.instanceFor(uuid) != nil {
+				t.Fatal("the last release left the container open")
+			}
+			if err := es.Open(uuid); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			es.release(inst, "b")
+			if got := heldBy(); !slices.Equal(got, []string{personHolder}) {
+				t.Errorf("a late release of the ended instance's holder: held by %v, want the person alone", got)
+			}
+		})
+	}
+}
+
+// Stop ends every instance whoever holds it: a hold let go after it ends nothing, and leaves a
+// container opened since open and unsaved.
+func TestContainerInstance_StopEndsEveryHold(t *testing.T) {
+	for _, kind := range heldJobKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			hj := kind.build(t)
+			es, uuid := hj.es, hj.uuid
+			work, _, err := es.hold(uuid, "test work")
 			if err != nil {
 				t.Fatalf("hold: %v", err)
 			}
 			es.Stop()
-			if es.sessionFor(uuid) != nil {
-				t.Fatal("Stop left a session work holds open")
+			if es.instanceFor(uuid) != nil {
+				t.Fatal("Stop left a container work holds open")
 			}
 			if err := es.Open(uuid); err != nil {
 				t.Fatalf("Open: %v", err)
@@ -1483,14 +1533,14 @@ func TestSessions_StopEndsEveryHold(t *testing.T) {
 			if err != nil {
 				t.Fatalf("stored: %v", err)
 			}
-			es.release(work, false)
+			es.release(work, "test work")
 			after, err := es.stored(uuid)
 			if err != nil {
 				t.Fatalf("stored: %v", err)
 			}
-			if es.sessionFor(uuid) == nil || after.Version() != before.Version() {
-				t.Errorf("a late release: open %v, version %d → %d; want the session opened since open and unsaved",
-					es.sessionFor(uuid) != nil, before.Version(), after.Version())
+			if es.instanceFor(uuid) == nil || after.Version() != before.Version() {
+				t.Errorf("a late release: open %v, version %d → %d; want the container opened since open and unsaved",
+					es.instanceFor(uuid) != nil, before.Version(), after.Version())
 			}
 		})
 	}
@@ -1573,7 +1623,7 @@ func closeWith(t *testing.T, es *editorService, uuid string, el domain.SieveBloc
 // and one left PENDING is run, once; one up to date is not. Its run is told to the client as the
 // top-level block that is it or holds it. A container closed when settings are saved is brought up
 // to date when it is next opened.
-func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
+func TestContainerInstance_BringTheirJobsUpToDate(t *testing.T) {
 	reg := newTestRegistry()
 	open := func(t *testing.T, es *editorService, _ *datedKind, uuid string) {
 		if err := es.Open(uuid); err != nil {
@@ -1665,7 +1715,7 @@ func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
 // document, and in the answer of a document's ai-block or a chat's exchange. Its job runs once and
 // it is COMPLETE again, and its run is told to the client as the top-level block that is it or
 // holds it.
-func TestSessions_AFinishedBlockIsRunAgainWhereverItIsHeld(t *testing.T) {
+func TestContainerInstance_AFinishedBlockIsRunAgainWhereverItIsHeld(t *testing.T) {
 	reg := newTestRegistry()
 	for _, holder := range datedHolders {
 		t.Run(holder.name, func(t *testing.T) {

@@ -27,9 +27,9 @@ function configure() {
         "app:files-dropped": $$createType0,
         "container:deleted": $$createType1,
         "container:updated": $$createType2,
-        "editor:block-changed": $$createType3,
-        "editor:command-result": $$createType4,
-        "editor:edited": $$createType5,
+        "document:save-state": $$createType3,
+        "editor:block-changed": $$createType4,
+        "editor:command-result": $$createType5,
         "editor:marks": $$createType6,
         "jobs:changed": $$createType7,
         "menu:command": $$createType8,
@@ -44,9 +44,9 @@ function configure() {
 const $$createType0 = main$0.FileDrop.createFrom;
 const $$createType1 = editor$0.ContainerDeleted.createFrom;
 const $$createType2 = editor$0.ContainerUpdated.createFrom;
-const $$createType3 = editor$0.BlockChanged.createFrom;
-const $$createType4 = editor$0.CommandResult.createFrom;
-const $$createType5 = editor$0.Edited.createFrom;
+const $$createType3 = editor$0.DocumentSaveState.createFrom;
+const $$createType4 = editor$0.BlockChanged.createFrom;
+const $$createType5 = editor$0.CommandResult.createFrom;
 const $$createType6 = editor$0.Marks.createFrom;
 const $$createType7 = services$0.JobsSnapshot.createFrom;
 const $$createType8 = main$0.MenuCommand.createFrom;

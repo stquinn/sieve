@@ -62,7 +62,7 @@ func init() {
 	application.RegisterEvent[services.JobsSnapshot](string(services.EventJobsChanged))
 	application.RegisterEvent[editor.BlockChanged](string(editor.EventBlockChanged))
 	application.RegisterEvent[editor.Marks](string(editor.EventMarks))
-	application.RegisterEvent[editor.Edited](string(editor.EventEdited))
+	application.RegisterEvent[editor.DocumentSaveState](string(editor.EventDocumentSaveState))
 	application.RegisterEvent[editor.CommandResult](string(editor.EventCommandResult))
 	application.RegisterEvent[editor.SessionUpdated](string(editor.EventSessionUpdated))
 	application.RegisterEvent[notebook.InkEvent](string(notebook.EventInk))
@@ -100,7 +100,7 @@ func (a *App) Listening() {
 		a.Publish(current.Jobs.Snapshot())
 	}
 	if current.Editor != nil {
-		current.Editor.TellEdited()
+		current.Editor.TellDirty()
 	}
 }
 

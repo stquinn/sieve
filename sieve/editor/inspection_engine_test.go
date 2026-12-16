@@ -1362,15 +1362,18 @@ func TestInspectionEngine_AQueuedElementIsInspectedThroughItsHolder(t *testing.T
 	}
 }
 
-// AbilitiesOf derives a container's abilities from its session's traits and
-// each inspector's declared needs; with no session open there are none.
-func TestInspectionEngine_AbilitiesOfDerivesFromTheSessionsTraits(t *testing.T) {
+// AbilitiesOf derives a container's abilities from its traits and
+// each inspector's declared needs; with nothing open there are none.
+func TestInspectionEngine_AbilitiesOfDerivesFromTheContainersTraits(t *testing.T) {
 	c := openInspected(t, true, "", "", answeredExchange("q", "a"))
 	doc := openInspected(t, false, "lead", "tail")
 	const textNode, otherNode = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b10", "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b11"
 	c.es.mu.Lock()
-	c.es.sessions[textNode] = &heldSession{uuid: textNode, s: &nodeSession{blk: domain.SieveBlock{ID: textNode, Kind: block.KindProse}, registry: c.es.registry}, person: true}
-	c.es.sessions[otherNode] = &heldSession{uuid: otherNode, s: &nodeSession{blk: domain.SieveBlock{ID: otherNode, Kind: "no-such-kind"}, registry: c.es.registry}, person: true}
+	for uuid, kind := range map[string]string{textNode: block.KindProse, otherNode: "no-such-kind"} {
+		inst := &ContainerInstance{uuid: uuid, shadow: &oneBlock{blk: domain.SieveBlock{ID: uuid, Kind: kind}, registry: c.es.registry}, functions: c.es.forNode}
+		inst.take(personHolder)
+		c.es.instances[uuid] = inst
+	}
 	c.es.mu.Unlock()
 
 	all := func(find, replace, spell bool) map[domain.AbilityWord]bool {

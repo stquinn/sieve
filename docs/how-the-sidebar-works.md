@@ -67,7 +67,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   the chat's service) and its tabs; "Naming a chat" below. Delete asks first, in the delete
   dialog's chat wording, and its form is `data-action="delete"`: the chat's tab is closed when it
   has one, then the bound `Editor.Delete` removes the chat and its files (`ChatService.Delete`, the
-  chat's service) and ends its open session. The bound services are `sieve/bound`'s,
+  chat's service) and ends its open instance. The bound services are `sieve/bound`'s,
   reached through `ServiceContext` (`docs/frontend-packages.md`).
 - Its list is a listing, not a search: `ChatService.Recent`, every chat by its `.meta`, most
   recently modified first (a body is opened only for an untitled chat's name), so a change to
@@ -133,22 +133,22 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 
 A stored container (a document, a chat, a notebook) is written by its service alone, which tells Go
 each write once it is on disk (`services.ContainerWritten`, `services.ContainerRemoved`: events only
-Go hears). `EditorService` hears them, has the session holding the container open, if any, take the
+Go hears). `EditorService` hears them, has the instance holding the container open, if any, take the
 write in, and then tells the page: it is the one author of what the page hears of a container
 (`docs/go-packages.md`, container events). The page hears two typed Wails events for it:
 `container:updated` (an `editor.ContainerUpdated`: the container's report, with `created` on the
 write that made it) and `container:deleted` (`uuid`, `kind`). `change` says what changed, so a
 listener can tell whether it cares: `content` (its stored content was written: a save, a chat's
 exchange, a notebook's page, a file changed on disk), `meta` (its `.meta` changed, or it was made)
-and `location` (it was filed or moved). Whether a document is unsaved is not a container write: the
-editor publishes it as `editor:edited` (`uuid`, `edited`) each time it changes (the hash of what its
-open session would write is not the `content_hash` the store stamped in its `.meta` beside the
-version; nothing is counted or remembered), and a page that begins to listen (the bound
-`Desktop.Listening`) is told each edited document. A write the file watcher sees in the Library
+and `location` (it was filed or moved). Whether a document is unsaved is not a container write:
+only a document is dirty, and its functions publish `document:save-state` (`uuid`, `dirty`) each time it
+changes (the hash of what its open shadow would write is not the `content_hash` the store stamped
+in its `.meta` beside the version; nothing is counted or remembered), and a page that begins to
+listen (the bound `Desktop.Listening`) is told each dirty document. A write the file watcher sees in the Library
 behind the app's back (`FileStore.Changes`, `Containers.Changed`, the owning service's
 `StoreChanged`) is told as `content`, `meta`, or deleted, an open container's
 included. `InvalidationService` publishes each as a DOM
-event on `document` (`sieve:editor-edited` for the editor's), the container's report and the update's fields flattened into its detail, and
+event on `document` (`sieve:document-save-state` for a document's dirtiness), the container's report and the update's fields flattened into its detail, and
 a view that lists one kind filters on it. What is not a container's write is a
 `workspace:invalidate` event naming a `Topic`: `prompts`, `settings`, `library`, `folders` (a folder
 made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (the link, its
@@ -167,7 +167,7 @@ publishes it naming every part, with no session, when it begins to listen.
 | The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:session-updated` of the `tabs`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
 | The Meta panel's container (`meta_panel.html`, `[data-meta-refresh]`) | what it shows of the uuid shown | `sieve:container-updated[detail.uuid==…]` on every `change` but `content` |
 | The prompts (`#prompts-panel`) | the prompt library | `sieve:invalidate-prompts` |
-| The tab strip (`TabStrip`, `shell/tab-strip.js`) | the open tabs, each container's name, kind, filed state, intent, mode | painted by the `Workspace` from each session it is given: `detail.session` of every `sieve:session-updated`, a session verb's answer, and the bound `Workspace.Session` it reads at boot, on `notes:changed`, and on a `meta` or `location` `sieve:container-updated` (or a new name) of a uuid the session holds. Its edited marks and the status bar's save state are painted in place from `SaveStates`, which hears `sieve:editor-edited` |
+| The tab strip (`TabStrip`, `shell/tab-strip.js`) | the open tabs, each container's name, kind, filed state, intent, mode | painted by the `Workspace` from each session it is given: `detail.session` of every `sieve:session-updated`, a session verb's answer, and the bound `Workspace.Session` it reads at boot, on `notes:changed`, and on a `meta` or `location` `sieve:container-updated` (or a new name) of a uuid the session holds. Its edited marks and the status bar's save state are painted in place from `SaveStates`, which hears `sieve:document-save-state` (`detail.dirty`) |
 
 Every `sieve:container-updated` trigger names a `detail.change`: one that names none refetches on
 every save. Every trigger also names `from:document`, and the local `*:changed from:body` events a response's

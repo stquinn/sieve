@@ -211,8 +211,8 @@ when the page has an image and by a full stop when it has none. Its
 log, its kept drawing, and the SVG of any diagram in its transcript; its body stays its transcript, empty until it is
 transcribed. A command run on a page with nothing to read refuses quoting that summary, so
 `/summary` on a page awaiting its transcript says it is not transcribed yet. An open note offers find over every
-page's transcript (its session holds text), and neither replace nor spelling, since it is read-only; the result is in page
-order, and a page's changes raised by the session re-inspect it.
+page's transcript (it holds text), and neither replace nor spelling, since it is read-only; the result is in page
+order, and a page's changes the open notebook adopts re-inspect it.
 
 ## 8. Naming
 
@@ -294,8 +294,8 @@ answers the pages; the strokes log is held by the notebook itself, through its `
 
 **A page's transcription is its job.** `InkPageKind.DescribeJob` describes it
 (`PageTranscripts.job`), and the job framework claims, runs, applies and reports it as it does a code
-block's language or an ai-block's answer, open or closed: the notebook's session holds jobs
-(`notebookSession.jobs` is its `ShadowNotebook`), and the job's run holds a closed notebook open from
+block's language or an ai-block's answer, open or closed: the open notebook holds jobs
+(its `ContainerInstance`'s jobs are its `ShadowNotebook`), and the job's run holds a closed notebook open from
 its claim until its write has landed, then lets it close (`EditorService`'s holds, `docs/go-packages.md`),
 as a closed chat is for its answer.
 The job, in the AI pool, named "Transcribing {note}, page {n}", draws the page, transcribes it through

@@ -236,7 +236,7 @@ func TestEditorService_CloseFlushesAndRemovesShadow(t *testing.T) {
 	es.Close(uuid)
 
 	// Shadow must be gone after Close.
-	stillOpen := es.sessionFor(uuid) != nil
+	stillOpen := es.instanceFor(uuid) != nil
 	if stillOpen {
 		t.Error("expected shadow to be removed after Close")
 	}
@@ -252,10 +252,10 @@ func TestEditorService_CloseFlushesAndRemovesShadow(t *testing.T) {
 }
 
 // Each write a container's service publishes is heard by whoever subscribes after the editor once
-// the session holding the container open has taken the write in: a notebook's session adopts the
+// the instance holding the container open has taken the write in: a notebook's instance adopts the
 // notebook as stored before its content or its .meta is heard. Each write is published once, as
 // its service made it.
-func TestEditorService_EachWriteIsHeardOnceTheSessionHasIt(t *testing.T) {
+func TestEditorService_EachWriteIsHeardOnceTheOpenContainerHasIt(t *testing.T) {
 	type rig struct {
 		es       *editorService
 		notebook string
@@ -320,7 +320,7 @@ func TestEditorService_EachWriteIsHeardOnceTheSessionHasIt(t *testing.T) {
 			}
 		}, nil, []string{"deleted buffer"}},
 		{"a chat made", nil, func(t *testing.T, r rig, _ string) {
-			if _, err := r.es.chats.New(domain.ChatKind); err != nil {
+			if _, err := r.es.forChat.chats.New(domain.ChatKind); err != nil {
 				t.Fatal(err)
 			}
 		}, nil, []string{"meta created"}},
@@ -484,9 +484,9 @@ func TestEditorService_ARefusedSaveAnnouncesNothing(t *testing.T) {
 }
 
 // Restore makes a version of a document its content again and serves it as Load does. The
-// session open on it adopts what was restored, through the codec so marker ids survive, and its
+// instance open on it adopts what was restored, through the codec so marker ids survive, and its
 // unsaved edits do not overwrite the restore on its next flush; restoring a document no tab
-// holds leaves no session behind. A version its history does not hold, and a container that is no
+// holds leaves no instance behind. A version its history does not hold, and a container that is no
 // document, are refused.
 func TestEditorService_RestoreServesTheRestoredVersion(t *testing.T) {
 	for _, held := range []bool{true, false} {
@@ -532,8 +532,8 @@ func TestEditorService_RestoreServesTheRestoredVersion(t *testing.T) {
 			if stored, _ := ds.LoadByUUID(uuid); !strings.Contains(string(stored.Body()), "alpha") {
 				t.Errorf("the restore was overwritten: %q", stored.Body())
 			}
-			if open := es.sessionFor(uuid) != nil; open != held || es.held(uuid) != held {
-				t.Errorf("after Restore: a session open %t, held %t; want both %t", open, es.held(uuid), held)
+			if open := es.instanceFor(uuid) != nil; open != held || es.held(uuid) != held {
+				t.Errorf("after Restore: an instance open %t, held %t; want both %t", open, es.held(uuid), held)
 			}
 
 			if _, err := es.Restore(uuid, alpha+99); err == nil {
@@ -542,7 +542,7 @@ func TestEditorService_RestoreServesTheRestoredVersion(t *testing.T) {
 			if stored, _ := ds.LoadByUUID(uuid); !strings.Contains(string(stored.Body()), "alpha") {
 				t.Errorf("a refused restore wrote %q", stored.Body())
 			}
-			chat := newChat(t, es.chats)
+			chat := newChat(t, es.forChat.chats)
 			if _, err := es.Restore(chat.UUID(), 1); !errors.Is(err, ErrNotDocument) {
 				t.Errorf("Restore of a chat = %v, want ErrNotDocument", err)
 			}
@@ -584,32 +584,34 @@ func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
 	})
 }
 
-// A document owes a save exactly while it holds content the store does not,
-// and says so each time that changes: when an edit makes it so, however many
-// edits follow, when edits are taken back, and when a save lands. It has said
-// so by the time the edit returns, and whoever hears it, asking the editor
-// whether a save is owed, is answered with the edit in it. A save that is not
-// written leaves it owing, and a flush of a document that owes nothing tells
-// nobody.
-func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
+// A document is dirty exactly while it holds content the store does not, and
+// says so (DocumentSaveState) each time that changes: when an edit makes it so,
+// however many edits follow, when edits are taken back, and when a save lands.
+// It has said so by the time the edit returns, and what it says is the shadow
+// with the edit in it. A save that is not written leaves it dirty, a flush of
+// a clean document tells nobody, and TellDirty tells a dirty document once
+// more.
+func TestEditorService_ADocumentSaysWhenItIsDirty(t *testing.T) {
 	reg := newTestRegistry()
 	// stored stands in an edit for the document's body as the store holds it.
 	const stored = "\x00stored"
 	for _, tc := range []struct {
 		name  string
 		edits []string
-		// wantEdited is whether the edits leave a save owed, and wantTold what
-		// the editor answered of whether a save is owed each time the document
-		// said that changed.
-		wantEdited bool
-		wantTold   []bool
-		wantOwing  bool
-		wantSaved  bool
+		// wantDirty is whether the edits leave the document dirty, and wantTold
+		// what it said each time that changed.
+		wantDirty bool
+		wantTold  []bool
+		// wantFlushed is what the flush leaves it, and wantFlushTold what the
+		// flush told.
+		wantFlushed   bool
+		wantFlushTold []bool
+		wantSaved     bool
 	}{
-		{"edits that are written", []string{"first", "second"}, true, []bool{true}, false, true},
-		{"an edit taken back", []string{"first", stored}, false, []bool{true, false}, false, false},
-		{"an edit whose save is refused", []string{"   "}, true, []bool{true}, true, false},
-		{"no edit at all", nil, false, nil, false, false},
+		{"edits that are written", []string{"first", "second"}, true, []bool{true}, false, []bool{false}, true},
+		{"an edit taken back", []string{"first", stored}, false, []bool{true, false}, false, nil, false},
+		{"an edit whose save is refused", []string{"   "}, true, []bool{true}, true, []bool{true}, false},
+		{"no edit at all", nil, false, nil, false, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ds, st := newTestDocumentService(t, reg)
@@ -624,8 +626,8 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 			doc, _ = ds.LoadByUUID(uuid)
 			saves := newHeardContainers()
 			es.events.Subscribe(saves)
-			if es.OwesSave(uuid) {
-				t.Fatal("a document just opened owes a save")
+			if es.shadowFor(uuid).Dirty() {
+				t.Fatal("a document just opened is dirty")
 			}
 
 			for _, edit := range tc.edits {
@@ -634,23 +636,27 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 				}
 				es.UpdateMarkdown(uuid, edit)
 			}
-			if got := es.OwesSave(uuid); got != tc.wantEdited {
-				t.Errorf("after its edits the document owes a save: %v, want %v", got, tc.wantEdited)
+			if got := es.shadowFor(uuid).Dirty(); got != tc.wantDirty {
+				t.Errorf("after its edits the document is dirty: %v, want %v", got, tc.wantDirty)
 			}
-			told := saves.edits(uuid)
-			es.TellEdited()
-			if got := saves.edits(uuid)[len(told):]; slices.Equal(got, []bool{true}) != tc.wantEdited || len(got) > 1 {
-				t.Errorf("TellEdited told the document edited %v, want it told so: %v", got, tc.wantEdited)
+			told := saves.dirtied(uuid)
+			es.TellDirty()
+			if got := saves.dirtied(uuid)[len(told):]; slices.Equal(got, []bool{true}) != tc.wantDirty || len(got) > 1 {
+				t.Errorf("TellDirty told the document dirty %v, want it told so: %v", got, tc.wantDirty)
 			}
 			if got := told; !slices.Equal(got, tc.wantTold) {
-				t.Errorf("when the edits returned, whoever heard the document change was answered %v, want %v", got, tc.wantTold)
+				t.Errorf("when the edits returned, the document had said it was dirty %v, want %v", got, tc.wantTold)
 			}
 
+			before := len(saves.dirtied(uuid))
 			if err := es.Flush(uuid); err != nil {
 				t.Fatalf("Flush: %v", err)
 			}
-			if got := es.OwesSave(uuid); got != tc.wantOwing {
-				t.Errorf("after the flush the document owes a save: %v, want %v", got, tc.wantOwing)
+			if got := es.shadowFor(uuid).Dirty(); got != tc.wantFlushed {
+				t.Errorf("after the flush the document is dirty: %v, want %v", got, tc.wantFlushed)
+			}
+			if got := saves.dirtied(uuid)[before:]; !slices.Equal(got, tc.wantFlushTold) {
+				t.Errorf("the flush told the document dirty %v, want %v", got, tc.wantFlushTold)
 			}
 			// The hash the store stamped is of the very bytes it holds: the ones
 			// the shadow handed it, which is what the shadow's own hash is of.
@@ -2423,7 +2429,7 @@ func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
 	})
 }
 
-// Without a notebook service a notebook does not open, and leaves no session
+// Without a notebook service a notebook does not open, and leaves no instance
 // behind; with nothing to say which container a uuid names, it opens as no
 // container, and its blocks are refused as no container's.
 func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
@@ -2436,8 +2442,8 @@ func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
 	if err := unwritable.Open(nb); err == nil {
 		t.Fatal("a notebook opened without its service")
 	}
-	if unwritable.sessionFor(nb) != nil {
-		t.Error("a session was left behind for the notebook")
+	if unwritable.instanceFor(nb) != nil {
+		t.Error("an instance was left behind for the notebook")
 	}
 
 	es := NewEditorService(EditorWiring{Events: storeEvents.of(st), Documents: ds, Registry: reg}).(*editorService)
