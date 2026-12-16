@@ -107,7 +107,7 @@ func TestNativeClipboard_SmartImageClaimsTheReadersEntry(t *testing.T) {
 func TestPaste_TheClipboardImageTakesTheOrdinaryPastePath(t *testing.T) {
 	es, uuid := newClipboardEditor(t)
 	clip := &fakeClipboard{entries: []block.ContentEntry{onePixelPNG(t)}}
-	es.SetNativeClipboard(clip)
+	es.clipboard = clip
 
 	res := es.Paste(uuid, atFront, nil).Result
 
@@ -139,14 +139,14 @@ func TestPaste_TheClipboardImageTakesTheOrdinaryPastePath(t *testing.T) {
 // The index is the caret's, not an append: a paste lands where the user is.
 func TestPaste_TheClipboardImageLandsAtTheGivenIndex(t *testing.T) {
 	es, uuid := newClipboardEditor(t)
-	es.SetNativeClipboard(&fakeClipboard{entries: []block.ContentEntry{
+	es.clipboard = &fakeClipboard{entries: []block.ContentEntry{
 		{MIMEType: "text/uri-list", Content: writeDropped(t, "first.yml", "openapi: 3.0.0") + "\r\n"},
-	}})
+	}}
 	if res := es.Paste(uuid, atFront, nil).Result; !res.IsBlock() {
 		t.Fatalf("setup paste failed: %q", res.Outcome)
 	}
 
-	es.SetNativeClipboard(&fakeClipboard{entries: []block.ContentEntry{onePixelPNG(t)}})
+	es.clipboard = &fakeClipboard{entries: []block.ContentEntry{onePixelPNG(t)}}
 	if res := es.Paste(uuid, atFront, nil).Result; !res.IsBlock() {
 		t.Fatalf("image paste failed: %q", res.Outcome)
 	}
@@ -169,9 +169,9 @@ func TestPaste_TheClipboardCopiedFilesTakeTheDropIngestion(t *testing.T) {
 		writeDropped(t, "first.yml", "openapi: 3.0.0"),
 		writeDropped(t, "second.pdf", "%PDF-1.4 second"),
 	}, "\r\n") + "\r\n"
-	es.SetNativeClipboard(&fakeClipboard{entries: []block.ContentEntry{
+	es.clipboard = &fakeClipboard{entries: []block.ContentEntry{
 		{MIMEType: "text/uri-list", Content: list},
-	}})
+	}}
 
 	if res := es.Paste(uuid, atFront, nil).Result; !res.IsBlock() {
 		t.Fatalf("copied files must create blocks, got %q", res.Outcome)
@@ -207,9 +207,9 @@ func TestPaste_TheClipboardCopiedFileOverTheCeilingIsSkipped(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	es.SetNativeClipboard(&fakeClipboard{entries: []block.ContentEntry{
+	es.clipboard = &fakeClipboard{entries: []block.ContentEntry{
 		{MIMEType: "text/uri-list", Content: "file://" + path + "\r\n"},
-	}})
+	}}
 
 	if res := es.Paste(uuid, atFront, nil).Result; res.Outcome != block.OutcomeNothing {
 		t.Errorf("outcome = %q, want nothing", res.Outcome)
@@ -231,7 +231,7 @@ func TestPaste_TheClipboardNothingUsableIsNothing(t *testing.T) {
 	for name, clip := range cases {
 		t.Run(name, func(t *testing.T) {
 			es, uuid := newClipboardEditor(t)
-			es.SetNativeClipboard(clip)
+			es.clipboard = clip
 			if res := es.Paste(uuid, atFront, nil).Result; res.Outcome != block.OutcomeNothing {
 				t.Errorf("outcome = %q, want nothing", res.Outcome)
 			}
@@ -246,7 +246,7 @@ func TestPaste_TheClipboardNothingUsableIsNothing(t *testing.T) {
 // nil shadow.
 func TestPaste_TheClipboardUnopenedDocumentIsNothing(t *testing.T) {
 	es, _ := newClipboardEditor(t)
-	es.SetNativeClipboard(&fakeClipboard{entries: []block.ContentEntry{onePixelPNG(t)}})
+	es.clipboard = &fakeClipboard{entries: []block.ContentEntry{onePixelPNG(t)}}
 	if res := es.Paste("no-such-uuid", atFront, nil).Result; res.Outcome != block.OutcomeNothing {
 		t.Errorf("outcome = %q, want nothing", res.Outcome)
 	}
@@ -279,7 +279,7 @@ func TestPaste_NeverReadsAFileItWasNotGiven(t *testing.T) {
 			if tc.bucket {
 				bucket.paths = []string{path}
 			}
-			es.SetPendingDrops(bucket)
+			es.pendingDrops = bucket
 
 			es.Paste(uuid, atFront, tc.views(path))
 
@@ -344,7 +344,7 @@ func TestDraftPaste(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			es, uuid := newDraftPasteEditor(t)
-			es.SetNativeClipboard(tc.clip)
+			es.clipboard = tc.clip
 			container := uuid
 			if tc.unknown {
 				container = "0190c9a4-0000-7000-8000-000000000000"

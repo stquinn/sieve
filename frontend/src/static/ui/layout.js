@@ -122,7 +122,7 @@
         const promptsHeight = promptsPanel ? promptsPanel.offsetHeight : 0;
         const askPanelHeight = askPanel ? askPanel.offsetHeight : 0;
 
-        window.sieveWorkspace.session.Resize({
+        window.sieveWorkspace.workspace.Resize({
             sidebarWidth: sidebarWidth,
             metaWidth: metaWidth,
             promptsHeight: promptsHeight,

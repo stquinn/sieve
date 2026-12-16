@@ -59,22 +59,22 @@ export class DocumentService {
    *  the text it was read against, or it could not be made. */
   static TextReplaceOutcome = Object.freeze({ OK: 'ok', STALE: Refusal.RefusalStale, ERROR: 'error' })
 
-  /** @type {Pick<import('../shell/service-context.js').ServiceContext, 'editor'>} */ #services
+  /** @type {Pick<import('../shell/service-context.js').ServiceContext, 'editor' | 'workspace'>} */ #services
   /** @type {import('./container-model-feed.js').ContainerModelFeed} */ #feed
   /** @type {CallChain} */ #chain = new CallChain()
   /** @type {SpellControl} */ #spelling
 
   /**
-   * @param {Pick<import('../shell/service-context.js').ServiceContext, 'editor'>} services
+   * @param {Pick<import('../shell/service-context.js').ServiceContext, 'editor' | 'workspace'>} services
    * @param {import('./container-model-feed.js').ContainerModelFeed} feed the
    *   models a call's result is folded into
    */
   constructor(services, feed) {
-    if (!services || !services.editor) throw new ContractViolation('DocumentService: construct over the bound editor')
+    if (!services || !services.editor || !services.workspace) throw new ContractViolation('DocumentService: construct over the bound editor and workspace')
     if (!feed || typeof feed.get !== 'function') throw new ContractViolation('DocumentService: construct over the ContainerModelFeed')
     this.#services = services
     this.#feed = feed
-    this.#spelling = new SpellControl(services.editor)
+    this.#spelling = new SpellControl(services.workspace)
   }
 
   /** @returns {SpellControl} whether spelling is checked in every document, and its verbs */
@@ -184,7 +184,7 @@ export class DocumentService {
    */
   closeTabs(uuids) {
     const ids = Array.from(uuids)
-    return this.#chain.enqueueAcross(ids, () => this.#services.editor.CloseTabs(ids))
+    return this.#chain.enqueueAcross(ids, () => this.#services.workspace.CloseTabs(ids))
   }
 
   /** Folds what a call changed into the container's model, in order.

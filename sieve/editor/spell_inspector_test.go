@@ -233,16 +233,16 @@ func TestSpellInspector_UnlearningAWordFlagsItAgainInEveryOpenDocument(t *testin
 func TestSpellInspector_AcceptingAWordClearsItInEveryOpenDocument(t *testing.T) {
 	cases := []struct {
 		name   string
-		accept func(es *editorService, word string)
+		accept func(ws *workspaceService, word string)
 	}{
-		{name: "IgnoreWord", accept: (*editorService).IgnoreWord},
-		{name: "LearnWord", accept: (*editorService).LearnWord},
+		{name: "IgnoreWord", accept: (*workspaceService).IgnoreWord},
+		{name: "LearnWord", accept: (*workspaceService).LearnWord},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// Its own dictionary: Learn teaches the service it is given, and the
 			// package-wide one is shared by every other test here.
-			engine, _, es, uuids := openInspectedDocs(t, newTestRegistry(), services.NewSpellService(nil), 0,
+			engine, inspector, es, uuids := openInspectedDocs(t, newTestRegistry(), services.NewSpellService(nil), 0,
 				proseRegion(proseA, "a zzblorp here"),
 				proseRegion(proseB, "another zzblorp there"))
 			clock, notifier := staged(engine)
@@ -254,7 +254,7 @@ func TestSpellInspector_AcceptingAWordClearsItInEveryOpenDocument(t *testing.T) 
 				}
 			}
 
-			tc.accept(es, "zzblorp")
+			tc.accept(workspaceOver(es, func(w *WorkspaceWiring) { w.Spell = inspector }), "zzblorp")
 			if ran := clock.fire(); ran != 1 {
 				t.Fatalf("accept: fire ran %d drains, want the active container's one", ran)
 			}

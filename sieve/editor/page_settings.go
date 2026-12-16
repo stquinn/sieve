@@ -19,10 +19,8 @@ type PageSettings struct {
 	AssetURLPrefix domain.AssetRoute `json:"assetUrlPrefix"`
 }
 
-func (es *editorService) PageSettings() PageSettings {
-	es.mu.RLock()
-	state, commands := es.state, es.commands
-	es.mu.RUnlock()
+func (ws *workspaceService) PageSettings() PageSettings {
+	state, commands := ws.state, ws.commands
 	page := PageSettings{
 		SpellcheckEnabled: true,
 		Commands:          []command.Info{},

@@ -1,8 +1,8 @@
 // @ts-check
 
 /**
- * The bound editor's methods a container action calls (ServiceContext's `editor`).
- * @typedef {Pick<import('./service-context.js').EditorBindings, 'Rename' | 'Delete' | 'NameNow'>} ActionEditor
+ * The bound workspace's methods a container action calls (ServiceContext's `workspace`).
+ * @typedef {Pick<import('./service-context.js').WorkspaceBindings, 'Rename' | 'Delete' | 'NameNow'>} ActionWorkspace
  */
 
 /**
@@ -16,7 +16,7 @@
 
 /**
  * ContainerActions — does to a container what an element Go rendered declares,
- * by calling the bound editor. The element carries what it is as data and no
+ * by calling the bound workspace. The element carries what it is as data and no
  * script:
  *
  *  - `form[data-action="rename"][data-uuid]`, submitted: the container is renamed
@@ -48,19 +48,19 @@ export class ContainerActions {
   static #SUBMITTED = Object.freeze([ContainerActions.RENAME, ContainerActions.DELETE, ContainerActions.RESTORE])
 
   /** @type {EventTarget} */ #root
-  /** @type {ActionEditor} */ #editor
+  /** @type {ActionWorkspace} */ #workspace
   /** @type {ActionTabs} */ #tabs
   /** @type {(e: Event) => void} */ #onSubmit
   /** @type {(e: Event) => void} */ #onClick
 
   /**
    * @param {EventTarget} root where the declaring elements are rendered; `document` in the app
-   * @param {ActionEditor} editor
+   * @param {ActionWorkspace} workspace
    * @param {ActionTabs} tabs
    */
-  constructor(root, editor, tabs) {
+  constructor(root, workspace, tabs) {
     this.#root = root
-    this.#editor = editor
+    this.#workspace = workspace
     this.#tabs = tabs
     this.#onSubmit = (e) => this.#submitted(e)
     this.#onClick = (e) => this.#clicked(e)
@@ -89,7 +89,7 @@ export class ContainerActions {
     form.closest('dialog')?.close()
     if (action === ContainerActions.RENAME) {
       const field = /** @type {HTMLInputElement|null} */ (form.elements.namedItem('name'))
-      this.#editor.Rename(uuid, field ? field.value : '').catch((err) => this.#say(this.#words(err), true))
+      this.#workspace.Rename(uuid, field ? field.value : '').catch((err) => this.#say(this.#words(err), true))
     } else if (action === ContainerActions.RESTORE) {
       this.#tabs.restore(uuid, Number(form.dataset.version)).catch((err) => this.#say(this.#words(err), true))
     } else {
@@ -101,7 +101,7 @@ export class ContainerActions {
   async #delete(uuid) {
     try {
       await this.#tabs.closeIfOpen(uuid)
-      await this.#editor.Delete(uuid)
+      await this.#workspace.Delete(uuid)
     } catch (err) {
       this.#say(this.#words(err), true)
     }
@@ -114,7 +114,7 @@ export class ContainerActions {
     if (!el || !uuid || el.dataset.action !== ContainerActions.NAME_NOW) return
     const status = /** @type {HTMLElement|null} */ (el.parentElement?.querySelector('[data-action-status]') ?? null)
     const naming = el.dataset.name ? 'Naming ' + el.dataset.name + '…' : 'Naming…'
-    this.#editor.NameNow(uuid).then(
+    this.#workspace.NameNow(uuid).then(
       () => this.#show(status, naming, false),
       (err) => this.#show(status, this.#words(err) || el.dataset.failure || '', true))
   }

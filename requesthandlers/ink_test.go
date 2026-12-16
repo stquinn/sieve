@@ -522,7 +522,7 @@ func TestInk_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 		if _, err := w.sp.Notebooks.InkPage(view, inkPage1.String(), ""); err != nil {
 			t.Fatalf("the Live view's page: %v", err)
 		}
-		w.sp.Editor.Focus(view)
+		w.sp.Workspace.Focus(view)
 		get("/ui/views/meta?uuid=" + view)
 		get("/ui/views/meta")
 		get("/ui/views/tabs")

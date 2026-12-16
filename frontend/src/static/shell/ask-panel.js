@@ -254,13 +254,13 @@ export class AskPanel {
   }
 
   /** Dismisses the panel. "View Ask panel on/off" and "pin" are ONE persisted
-   *  boolean, so when pinned ON, ✕ untoggles it through the bound session's
+   *  boolean, so when pinned ON, ✕ untoggles it through the bound workspace's
    *  TogglePanel, as the View menu does; a transient ambient open just hands
    *  focus back and hides. A panel pinned for a container is not dismissed: it
    *  hands focus back and stays. */
   #dismiss() {
     if (this.#pinned && !this.#pinnedFor && this.#ws) {
-      this.#ws.session.TogglePanel(Panel.PanelAskPanel)
+      this.#ws.workspace.TogglePanel(Panel.PanelAskPanel)
         .catch((/** @type {unknown} */ err) => console.warn('[ask-panel] the panel could not be unpinned', err))
     }
     this.close()

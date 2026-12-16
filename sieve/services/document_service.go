@@ -34,6 +34,17 @@ type DocumentFormat interface {
 // ErrBlankDocumentName is a document renamed to a blank name.
 var ErrBlankDocumentName = errors.New("a document's name cannot be blank")
 
+// PageFolders is what the page may call of DocumentService: to move a note
+// between the library's folders.
+type PageFolders interface {
+	// Move moves note uuid into the folder at the path folder within the
+	// LibraryCategory (e.g. "ai-stuff" or "projects/go"), made when it is not
+	// there; "" is the LibraryCategory's root. The filename is preserved. It
+	// returns the document moved, and is told as the document's move
+	// (ContainerMoved).
+	Move(uuid, folder string) (domain.Document, error)
+}
+
 // DocumentService owns every store.TypeDocument storable: the buffers of the
 // WorkingCopy and the notes of the Library. It is their one writer, and tells
 // its lifecycle listeners of each write: a content Save as Saved, the content
@@ -584,10 +595,6 @@ func (ds *DocumentService) AllUUIDs() ([]string, error) {
 	return out, nil
 }
 
-// Move relocates note uuid to a different folder within the LibraryCategory. folder is
-// the target folder path (e.g. "ai-stuff" or "projects/go"). An empty folder
-// moves the note to the LibraryCategory root. The filename is preserved. It is
-// told as updated.
 func (ds *DocumentService) Move(uuid string, folderName string) (domain.Document, error) {
 	ds.writes.Lock()
 	defer ds.writes.Unlock()

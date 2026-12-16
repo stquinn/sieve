@@ -1,6 +1,6 @@
 // @ts-check
 // command-service.js — CommandService: slash-command discovery, resolution,
-// dispatch and cancellation, through the bound editor's RunCommand and
+// dispatch and cancellation, through the bound workspace's RunCommand and
 // CancelCommand.
 
 import { ContractViolation } from '../contract/sieve-block.js'
@@ -26,13 +26,13 @@ import * as AppEvent from '../generated/bindings/events/index.js'
  */
 
 /**
- * What CommandService needs of the page's services: the bound editor's command
+ * What CommandService needs of the page's services: the bound workspace's command
  * verbs and the events that tell a command's later steps.
  * @typedef {object} CommandServices
  * @property {{
  *   RunCommand: (id: string, inv: Record<string, any>) => Promise<CommandResult>,
  *   CancelCommand: (id: string) => Promise<void>,
- * }} editor
+ * }} workspace
  * @property {Pick<import('./desktop-bridge.js').DesktopBridge, 'on'>} events
  */
 
@@ -56,9 +56,9 @@ export class CommandService {
    * @param {CommandServiceOptions} [options]
    */
   constructor(services, options = {}) {
-    if (!services || !services.editor || typeof services.editor.RunCommand !== 'function' ||
+    if (!services || !services.workspace || typeof services.workspace.RunCommand !== 'function' ||
         !services.events || typeof services.events.on !== 'function') {
-      throw new ContractViolation('CommandService requires the bound editor and its events')
+      throw new ContractViolation('CommandService requires the bound workspace and its events')
     }
     this.#services = services
     this.#commands = options.commands || []
@@ -150,7 +150,7 @@ export class CommandService {
     }
     // A later step can be told before the call answers its first; the first is
     // then stale and is not told.
-    this.#services.editor.RunCommand(id, invocation).then(
+    this.#services.workspace.RunCommand(id, invocation).then(
       (first) => { if (!told) this.#settle(first) },
       (err) => this.#settle({ id, cmd: commandName, status: Status.StatusError, error: String((err && err.message) || err) })
     )
@@ -163,7 +163,7 @@ export class CommandService {
       cancel: () => {
         this.#running.delete(id)
         listeners.clear()
-        this.#services.editor.CancelCommand(id).catch((err) => console.warn('[command] cancel', id, err))
+        this.#services.workspace.CancelCommand(id).catch((err) => console.warn('[command] cancel', id, err))
       }
     }
   }

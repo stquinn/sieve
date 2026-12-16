@@ -21,12 +21,6 @@ type PendingDropSource interface {
 	TakeDrop(maxWait time.Duration) []string
 }
 
-func (es *editorService) SetPendingDrops(s PendingDropSource) {
-	es.mu.Lock()
-	defer es.mu.Unlock()
-	es.pendingDrops = s
-}
-
 func (es *editorService) Drop(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted {
 	index := es.ResolveAnchor(uuid, anchor)
 	files := es.takeDrop()

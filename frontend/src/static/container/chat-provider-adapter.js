@@ -2,7 +2,7 @@
 // The host's ChatContainerProvider over (model, DocumentService, ChatServices): a
 // chat's exchanges read as the model holds them, a question asked, and an
 // unanswered exchange or a block of an answer retried, and the chat named now or
-// by hand by the bound editor. Semantics are contract/chat-container-provider.js's.
+// by hand by the bound workspace. Semantics are contract/chat-container-provider.js's.
 // Like every adapter it writes nothing to the model: an exchange reaches the lens
 // as the change Go returned, folded by the host, and its answer as its block
 // changing.
@@ -17,7 +17,8 @@ import { ContractViolation } from '../contract/sieve-block.js'
  * The bound services a chat is asked, retried and named through, as the host's
  * service context offers them.
  * @typedef {object} ChatServices
- * @property {Pick<import('../shell/service-context.js').EditorBindings, 'AppendExchange' | 'RetryBlockJob' | 'Rename' | 'NameNow'>} editor
+ * @property {Pick<import('../shell/service-context.js').EditorBindings, 'AppendExchange' | 'RetryBlockJob'>} editor
+ * @property {Pick<import('../shell/service-context.js').WorkspaceBindings, 'Rename' | 'NameNow'>} workspace
  */
 
 export class ChatProviderAdapter extends ProviderAdapter {
@@ -34,8 +35,8 @@ export class ChatProviderAdapter extends ProviderAdapter {
     if (!documentService || typeof documentService.apply !== 'function') {
       throw new ContractViolation('ChatProviderAdapter: construct over the DocumentService')
     }
-    if (!services || typeof services.editor?.AppendExchange !== 'function' || typeof services.editor?.NameNow !== 'function') {
-      throw new ContractViolation('ChatProviderAdapter: construct over the bound editor')
+    if (!services || typeof services.editor?.AppendExchange !== 'function' || typeof services.workspace?.NameNow !== 'function') {
+      throw new ContractViolation('ChatProviderAdapter: construct over the bound editor and workspace')
     }
     this.#documents = documentService
     this.#services = services
@@ -89,8 +90,8 @@ export class ChatProviderAdapter extends ProviderAdapter {
   }
 
   /** @returns {Promise<void>} */
-  nameNow() { return this.#services.editor.NameNow(this.getUuid()) }
+  nameNow() { return this.#services.workspace.NameNow(this.getUuid()) }
 
   /** @param {string} name @returns {Promise<void>} */
-  rename(name) { return this.#services.editor.Rename(this.getUuid(), String(name == null ? '' : name)).then(() => {}) }
+  rename(name) { return this.#services.workspace.Rename(this.getUuid(), String(name == null ? '' : name)).then(() => {}) }
 }

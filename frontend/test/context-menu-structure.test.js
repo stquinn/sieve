@@ -962,7 +962,7 @@ describe('the notebook and Live menus', () => {
 
   it.each([
     ['Resync syncs the note again through the bound notebooks', 'Resync', 'notebooks', 'Resync', 'Resyncing Ideas from the tablet…'],
-    ['Refresh name and summary names the note now through the bound editor', 'Refresh name and summary', 'editor', 'NameNow', 'Naming Ideas…'],
+    ['Refresh name and summary names the note now through the bound workspace', 'Refresh name and summary', 'workspace', 'NameNow', 'Naming Ideas…'],
   ])('%s and says it has begun', async (_name, label, service, method, says) => {
     const ws = { ...services, ...workspace }
     itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: false }), label).click()
@@ -1017,13 +1017,13 @@ describe('the note and prompt menus', () => {
     ['Mark as Keep', '', 'keep'],
     ['Mark as Trash', 'keep', 'trash'],
     ['Clear Intent', 'trash', ''],
-  ])('%s declares the intent through the bound editor', (label, intent, declared) => {
+  ])('%s declares the intent through the bound workspace', (label, intent, declared) => {
     itemNamed(openOn({ type: 'note', id: 'n1', name: 'Plans', intent }), label).click()
-    expect(services.editor.SetUserIntent.mock.calls).toEqual([['n1', declared]])
+    expect(services.workspace.SetUserIntent.mock.calls).toEqual([['n1', declared]])
   })
 
   it('an intent the session refuses is said in the status bar', async () => {
-    services.editor.SetUserIntent.mockRejectedValueOnce(new Error('no document n1'))
+    services.workspace.SetUserIntent.mockRejectedValueOnce(new Error('no document n1'))
     itemNamed(openOn({ type: 'note', id: 'n1', name: 'Plans', intent: '' }), 'Mark as Keep').click()
     await settle()
     expect(said.at(-1)?.detail).toEqual({ text: 'Could not mark the note: no document n1', error: true })

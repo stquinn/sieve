@@ -473,12 +473,12 @@ describe('SieveWorkspace', () => {
   it('reads the page settings at boot and hands each to its owner', async () => {
     const services = fakeServices()
     const commands = [{ name: 'now', description: 'the time', family: 'util', resultKind: 'command-result' }]
-    services.editor.PageSettings.mockResolvedValueOnce({ spellcheckEnabled: false, commands, assetUrlPrefix: '/ui/assets/' })
+    services.workspace.PageSettings.mockResolvedValueOnce({ spellcheckEnabled: false, commands, assetUrlPrefix: '/ui/assets/' })
     const w = newWorkspace(services)
     expect([spellChecked(w), w.commandService.list()]).toEqual([true, []])
     await w.bootSettings()
     expect([spellChecked(w), w.commandService.list()]).toEqual([false, commands])
-    expect(services.editor.PageSettings).toHaveBeenCalledTimes(1)
+    expect(services.workspace.PageSettings).toHaveBeenCalledTimes(1)
   })
 
   // Every formatter it holds runs in the browser; a lens handed none offers no Format at all.
@@ -490,7 +490,7 @@ describe('SieveWorkspace', () => {
 
   it('keeps each owner\'s own setting when no library is open to read them from', async () => {
     const services = fakeServices()
-    services.editor.PageSettings.mockRejectedValueOnce(new Error('no library'))
+    services.workspace.PageSettings.mockRejectedValueOnce(new Error('no library'))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const w = newWorkspace(services)
     await expect(w.bootSettings()).resolves.toBeUndefined()
@@ -1575,13 +1575,13 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
     expect([tabA.editor.viewState, w.getTab('doc-b').viewState]).toEqual([state, null])
   })
 
-  it("tab switch: the outgoing tab's scroll is kept through the bound editor, as a whole offset", () => {
+  it("tab switch: the outgoing tab's scroll is kept through the bound workspace, as a whole offset", () => {
     const services = fakeServices()
     const w = newWorkspace(services)
     const tabA = w.activateDocument('doc-a', edOpts)
     vi.spyOn(tabA.editor, 'getSelectionContext').mockReturnValue(/** @type {any} */ ({ scroll: 420.6 }))
     w.activateDocument('doc-b', edOpts)
-    expect(services.editor.SetScroll.mock.calls).toEqual([['doc-a', 421]])
+    expect(services.workspace.SetScroll.mock.calls).toEqual([['doc-a', 421]])
   })
 
   // The leaf an address names, and the text sought there, reach the lens of the
@@ -2226,7 +2226,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     const { w, ed, el, services } = loadRig({})
     w.initEditor(el, 'doc-a')
     await settle()
-    const sent = services.editor.SetPresenting
+    const sent = services.workspace.SetPresenting
     expect(await w.togglePresentation()).toBe(true)
     expect(ed.presenting).toBe(true)
     expect(document.body.classList.contains('presenting')).toBe(true)
@@ -2243,7 +2243,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     w.initEditor(el, 'doc-a')
     await settle()
     cripple(ed)
-    const sent = services.editor.SetPresenting
+    const sent = services.workspace.SetPresenting
     expect(await w.togglePresentation()).toBe(false)
     expect(sent).not.toHaveBeenCalled()
     expect(document.body.classList.contains('presenting')).toBe(false)
@@ -3827,21 +3827,21 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   it.each([
     ['a note', 'doc-1', '/ui/views/editor?uuid=doc-1&mode=wysiwyg'],
     ['a prompt, its id encoded in the query', 'prompt:file', '/ui/views/editor?uuid=prompt%3Afile&mode=wysiwyg'],
-  ])('open opens %s through the bound editor, then swaps the strip and the editor mounted for the tab as one', async (_name, id, editor) => {
+  ])('open opens %s through the bound workspace, then swaps the strip and the editor mounted for the tab as one', async (_name, id, editor) => {
     /** @type {any[]} */ const swaps = []
     window.htmx.swap = (target, content, swapSpec, swapOptions) => {
       swaps.push({ target, content, swapSpec })
       swapOptions.afterSettleCallback()
     }
     await ws.open(id)
-    expect(services.editor.OpenTab.mock.calls).toEqual([[id]])
+    expect(services.workspace.OpenTab.mock.calls).toEqual([[id]])
     expect(fetchCalls.map((c) => c.url)).toEqual(['/ui/views/tabs', editor])
     expect(swaps).toEqual([{ target: '#htmx-tabbar', content: '<div>tabbar</div><div>editor</div>', swapSpec: { swapStyle: 'innerHTML' } }])
     expect(ajaxCalls).toEqual([])
   })
 
   it('open says in the status bar why the editor refused, presents nothing, and rejects', async () => {
-    services.editor.OpenTab.mockImplementation(() => Promise.reject(new Error('nothing is named ghost')))
+    services.workspace.OpenTab.mockImplementation(() => Promise.reject(new Error('nothing is named ghost')))
     /** @type {any[]} */ const said = []
     const hear = (/** @type {any} */ e) => said.push(e.detail)
     document.addEventListener('sieve:status-message', hear)
@@ -3989,14 +3989,14 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   it.each([
     ['newNote', 'buffer'],
     ['newChat', 'chat'],
-  ])('%s makes a %s through the bound editor, then opens it in a tab', async (verb, kind) => {
+  ])('%s makes a %s through the bound workspace, then opens it in a tab', async (verb, kind) => {
     await ws[verb]()
-    expect(services.editor.NewContainer.mock.calls).toEqual([[kind]])
-    expect(services.editor.OpenTab.mock.calls).toEqual([['new-' + kind]])
+    expect(services.workspace.NewContainer.mock.calls).toEqual([[kind]])
+    expect(services.workspace.OpenTab.mock.calls).toEqual([['new-' + kind]])
   })
 
   it('newChat says in the status bar why the editor refused, and opens nothing', async () => {
-    services.editor.NewContainer.mockImplementation(() => Promise.reject(new Error('this kind of container is not made here')))
+    services.workspace.NewContainer.mockImplementation(() => Promise.reject(new Error('this kind of container is not made here')))
     /** @type {any[]} */ const said = []
     const hear = (/** @type {any} */ e) => said.push(e.detail)
     document.addEventListener('sieve:status-message', hear)
@@ -4012,17 +4012,17 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   ])('closeIfOpen of a container %s', async (_name, open, want) => {
     renderStrip(...open)
     await ws.closeIfOpen('chat-1')
-    expect(services.editor.CloseTabs.mock.calls.map((c) => 'close ' + c[0].join(','))).toEqual(want)
+    expect(services.workspace.CloseTabs.mock.calls.map((c) => 'close ' + c[0].join(','))).toEqual(want)
   })
 
-  it('reorder moves the tab through the bound editor, then swaps the strip outside htmx\'s request queue and resolves once it has settled', async () => {
+  it('reorder moves the tab through the bound workspace, then swaps the strip outside htmx\'s request queue and resolves once it has settled', async () => {
     /** @type {any[]} */ const swaps = []
     window.htmx.swap = (target, content, swapSpec, swapOptions) => {
       swaps.push({ target, content, swapSpec })
       swapOptions.afterSettleCallback()
     }
     await ws.reorder(2, 0)
-    expect(services.editor.MoveTab.mock.calls).toEqual([[2, 0]])
+    expect(services.workspace.MoveTab.mock.calls).toEqual([[2, 0]])
     expect(ajaxCalls).toEqual([])
     expect(fetchCalls.map((c) => c.url)).toEqual(['/ui/views/tabs'])
     expect(swaps).toEqual([{ target: '#htmx-tabbar', content: '<div>tabbar</div>', swapSpec: { swapStyle: 'innerHTML' } }])
@@ -4040,12 +4040,12 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     expect(swaps).toEqual([{ target: '#htmx-tabbar', content: '<div>tabbar</div>', swapSpec: { swapStyle: 'innerHTML' } }])
   })
 
-  it('close closes the id SET through the bound editor, presents the tab it answers and prunes after the swap settles', async () => {
+  it('close closes the id SET through the bound workspace, presents the tab it answers and prunes after the swap settles', async () => {
     ws.openTab('doc-a')
     ws.openTab('doc-b') // doc-b active
-    services.editor.CloseTabs.mockResolvedValue({ id: 'doc-b', mode: 'markdown' })
+    services.workspace.CloseTabs.mockResolvedValue({ id: 'doc-b', mode: 'markdown' })
     await ws.close('doc-a') // background close
-    expect(services.editor.CloseTabs.mock.calls).toEqual([[['doc-a']]])
+    expect(services.workspace.CloseTabs.mock.calls).toEqual([[['doc-a']]])
     expect(fetchCalls.map((c) => c.url)).toEqual(['/ui/views/tabs', '/ui/views/editor?uuid=doc-b&mode=markdown'])
     expect(ws.getTab('doc-a')).toBeNull()          // pruned
     expect(ws.activeTab?.uuid).toBe('doc-b')       // active untouched
@@ -4055,7 +4055,7 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     renderStrip('doc-a', 'doc-b', 'doc-c') // all three are open in the session…
     ws.openTab('doc-b')                    // …but only doc-b was ever JS-activated
     await ws.closeOthers('doc-b')
-    expect(services.editor.CloseTabs.mock.calls[0][0].sort()).toEqual(['doc-a', 'doc-c'])
+    expect(services.workspace.CloseTabs.mock.calls[0][0].sort()).toEqual(['doc-a', 'doc-c'])
     expect(ws.getTab('doc-b')).not.toBeNull()      // the kept tab survives
   })
 
@@ -4086,7 +4086,7 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     /** @type {string[]} */ const calls = []
     services.editor.ApplyOp.mockImplementation((/** @type {string} */ uuid) => { calls.push('apply ' + uuid); return applied.promise })
     services.editor.Flush.mockImplementation((/** @type {string} */ uuid) => { calls.push('flush ' + uuid); return Promise.resolve() })
-    services.editor.CloseTabs.mockImplementation((/** @type {string[]} */ ids) => { calls.push('close ' + ids.join(',')); return Promise.resolve({ id: 'after-close', mode: 'wysiwyg' }) })
+    services.workspace.CloseTabs.mockImplementation((/** @type {string[]} */ ids) => { calls.push('close ' + ids.join(',')); return Promise.resolve({ id: 'after-close', mode: 'wysiwyg' }) })
     tab.editor.flushEdits = () => tab.mount.provider.requestAddBlock('prose', { content: 'typed' })
     const closed = ws.close('doc-a')
     await settle()
@@ -4100,22 +4100,22 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     ws.activateDocument('doc-a', {})
     await ws.close('doc-b')
     expect(services.editor.Flush).not.toHaveBeenCalled()
-    expect(services.editor.CloseTabs.mock.calls).toEqual([[['doc-b']]])
+    expect(services.workspace.CloseTabs.mock.calls).toEqual([[['doc-b']]])
   })
 
   it('closeActiveTab closes the active tab; noop when none active', async () => {
     ws.closeActiveTab() // no active tab
-    expect(services.editor.CloseTabs).not.toHaveBeenCalled()
+    expect(services.workspace.CloseTabs).not.toHaveBeenCalled()
     ws.openTab('doc-x')
     await ws.closeActiveTab()
-    expect(services.editor.CloseTabs.mock.calls).toEqual([[['doc-x']]])
+    expect(services.workspace.CloseTabs.mock.calls).toEqual([[['doc-x']]])
   })
 
   it('closeAll closes every OPEN tab id (from the rendered strip, not #tabs) and prunes them', async () => {
     renderStrip('doc-a', 'doc-b', 'doc-c') // three open in the session
     ws.openTab('doc-b')                    // only one JS-activated — strip is the source of truth
     await ws.closeAll()
-    expect(services.editor.CloseTabs.mock.calls[0][0].sort()).toEqual(['doc-a', 'doc-b', 'doc-c'])
+    expect(services.workspace.CloseTabs.mock.calls[0][0].sort()).toEqual(['doc-a', 'doc-b', 'doc-c'])
     expect(ws.getTab('doc-b')).toBeNull()  // the JS-activated one is pruned
   })
 

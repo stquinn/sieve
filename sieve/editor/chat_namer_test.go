@@ -76,6 +76,7 @@ type chatNamerRig struct {
 	t         *testing.T
 	chats     *services.ChatService
 	editor    *editorService
+	workspace *workspaceService
 	st        *filestore.FileStore
 	clock     *clocktest.Clock
 	describer *fakeChatDescriber
@@ -103,7 +104,7 @@ func newChatNamerRig(t *testing.T, exchanges ...domain.SieveBlock) *chatNamerRig
 	return rig
 }
 
-// newNamer is a namer over the rig, started and naming the editor's chats, as a Sieve starting
+// newNamer is a namer over the rig, started and naming the workspace's chats, as a Sieve starting
 // again builds it.
 func (rig *chatNamerRig) newNamer() *ChatNamer {
 	state, err := services.NewStateService(rig.st, "", nil, nil)
@@ -117,7 +118,9 @@ func (rig *chatNamerRig) newNamer() *ChatNamer {
 	}
 	n := NewChatNamer(rig.chats, rig.editor.registry, rig.describer, rig.engine, rig.tracker, state)
 	n.now, n.afterFunc = rig.clock.Now, rig.clock.AfterFunc
-	rig.editor.SetNamer(domain.ChatKind, n)
+	rig.workspace = workspaceOver(rig.editor, func(w *WorkspaceWiring) {
+		w.Namers = map[domain.ContainerKind]domain.ContainerNamer{domain.ChatKind: n}
+	})
 	n.Start()
 	rig.t.Cleanup(n.Stop)
 	return n
@@ -358,14 +361,14 @@ func TestChatNamer_AStoppedNamerNamesNothing(t *testing.T) {
 	})
 }
 
-// A name given by hand through the editor is kept by every later description, which describes the
+// A name given by hand through the workspace is kept by every later description, which describes the
 // rest; a blank one hands naming back to the namer, and the chat is described at once and named by
 // its description.
 func TestChatNamer_KeepsANameGivenByHandUntilItIsCleared(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rig := newChatNamerRig(t, answeredExchange("What errors can a parser raise?", "Three kinds."))
 		rig.settled(0)
-		if _, err := rig.editor.Rename(rig.uuid, "  Mine  "); err != nil {
+		if _, err := rig.workspace.Rename(rig.uuid, "  Mine  "); err != nil {
 			t.Fatal(err)
 		}
 		rig.named("Mine", parserChat.Summary, 1)
@@ -377,7 +380,7 @@ func TestChatNamer_KeepsANameGivenByHandUntilItIsCleared(t *testing.T) {
 		rig.settled(chatSettle)
 		rig.named("Mine", "Ranked.", 2)
 
-		if _, err := rig.editor.Rename(rig.uuid, ""); err != nil {
+		if _, err := rig.workspace.Rename(rig.uuid, ""); err != nil {
 			t.Fatal(err)
 		}
 		rig.settled(0)

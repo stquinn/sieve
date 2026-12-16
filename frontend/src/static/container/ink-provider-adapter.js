@@ -21,7 +21,7 @@ import * as AppEvent from '../generated/bindings/events/index.js'
 /**
  * The bound services a notebook's pages, ink and naming are reached through,
  * as the host's service context offers them.
- * @typedef {Pick<import('../shell/service-context.js').ServiceContext, 'editor' | 'notebooks' | 'events'>} InkServices
+ * @typedef {Pick<import('../shell/service-context.js').ServiceContext, 'editor' | 'workspace' | 'notebooks' | 'events'>} InkServices
  */
 
 export class InkProviderAdapter extends ProviderAdapter {
@@ -38,8 +38,8 @@ export class InkProviderAdapter extends ProviderAdapter {
     if (!documentService || typeof documentService.call !== 'function') {
       throw new ContractViolation('InkProviderAdapter: construct over the DocumentService')
     }
-    if (!services || !services.notebooks || !services.editor || !services.events) {
-      throw new ContractViolation('InkProviderAdapter: construct over the bound notebooks, editor and events')
+    if (!services || !services.notebooks || !services.editor || !services.workspace || !services.events) {
+      throw new ContractViolation('InkProviderAdapter: construct over the bound notebooks, editor, workspace and events')
     }
     this.#documents = documentService
     this.#services = services
@@ -93,7 +93,7 @@ export class InkProviderAdapter extends ProviderAdapter {
 
   /** @returns {Promise<void>} */
   refreshDescription() {
-    return this.#services.editor.NameNow(this.getUuid())
+    return this.#services.workspace.NameNow(this.getUuid())
   }
 
   /** @returns {boolean} whether the container's abilities say `describe` */
@@ -120,7 +120,7 @@ export class InkProviderAdapter extends ProviderAdapter {
 
   /** @param {string} pageId @returns {Promise<string>} */
   newDocumentFromTranscript(pageId) {
-    return this.#services.editor.NewDocumentFromTranscript(this.getUuid(), pageId)
+    return this.#services.workspace.NewDocumentFromTranscript(this.getUuid(), pageId)
   }
 
   /**

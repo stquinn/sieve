@@ -12,8 +12,9 @@
 import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Create } from "@wailsio/runtime";
 
 /**
- * Addendum is the addendum of the prompt whose id is id; "" when it has
- * none. An id that names no prompt is refused.
+ * Addendum returns the addendum of the task whose PromptEntry.ID is id: empty
+ * text when the task has none, never its brief. An id that names no task is
+ * refused.
  * @param {string} id
  * @returns {$CancellablePromise<string>}
  */
@@ -22,8 +23,8 @@ export function Addendum(id) {
 }
 
 /**
- * RemoveAddendum removes the addendum of the prompt whose id is id; a
- * prompt with none is left as it is.
+ * RemoveAddendum removes the addendum of the task whose PromptEntry.ID is id,
+ * as DeleteAddendum removes it. An id that names no task is refused.
  * @param {string} id
  * @returns {$CancellablePromise<void>}
  */
@@ -32,8 +33,9 @@ export function RemoveAddendum(id) {
 }
 
 /**
- * SaveAddendum keeps body as the addendum of the prompt whose id is id. An
- * id that names no prompt is refused.
+ * SaveAddendum stores body as the addendum of the task whose PromptEntry.ID is
+ * id. Empty or whitespace-only body deletes it: no empty addendum is stored. An
+ * id that names no task is refused.
  * @param {string} id
  * @param {string} body
  * @returns {$CancellablePromise<void>}

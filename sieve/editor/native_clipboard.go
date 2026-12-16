@@ -22,12 +22,6 @@ type NativeClipboardPort interface {
 	Entries() ([]block.ContentEntry, error)
 }
 
-func (es *editorService) SetNativeClipboard(c NativeClipboardPort) {
-	es.mu.Lock()
-	defer es.mu.Unlock()
-	es.clipboard = c
-}
-
 // pasteClipboard makes a block out of whatever the OS clipboard is holding, at
 // index.
 //

@@ -23,13 +23,13 @@ describe('CommandService', () => {
 
   /** The invocation the nth RunCommand call carried, and the id it was given. */
   const ran = (n = 0) => {
-    const [id, inv] = services.editor.RunCommand.mock.calls[n]
+    const [id, inv] = services.workspace.RunCommand.mock.calls[n]
     return { id, inv }
   }
 
   beforeEach(() => build(commands))
 
-  it('needs the bound editor and its events', () => {
+  it('needs the bound workspace and its events', () => {
     expect(() => new CommandService(/** @type {any} */ ({}))).toThrow(ContractViolation)
   })
 
@@ -66,7 +66,7 @@ describe('CommandService', () => {
   it('a step told before the call answers makes the call\'s answer stale', async () => {
     /** @type {(r: any) => void} */
     let answer = () => {}
-    services.editor.RunCommand.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+    services.workspace.RunCommand.mockImplementationOnce(() => new Promise((r) => { answer = r }))
     const results = []
     const handle = service.dispatch('btw', 'hello', {}, (res) => { results.push(res) })
 
@@ -78,7 +78,7 @@ describe('CommandService', () => {
   })
 
   it('a command refused at once is an ERROR result saying why', async () => {
-    services.editor.RunCommand.mockImplementationOnce(() => Promise.reject(new Error('unknown command "nope"')))
+    services.workspace.RunCommand.mockImplementationOnce(() => Promise.reject(new Error('unknown command "nope"')))
     const results = []
     service.dispatch('nope', '', {}, (res) => { results.push(res) })
     await settle()
@@ -93,7 +93,7 @@ describe('CommandService', () => {
     const results = []
     const handle = service.dispatch('btw', 'cancel me', {}, (res) => { results.push(res) })
     handle.cancel()
-    expect(services.editor.CancelCommand).toHaveBeenCalledWith(handle.id)
+    expect(services.workspace.CancelCommand).toHaveBeenCalledWith(handle.id)
 
     services.events.emit('editor:command-result', { id: handle.id, cmd: 'btw', status: 'COMPLETE' })
     await settle()
@@ -148,7 +148,7 @@ describe('CommandService', () => {
       build(filing)
       expect(() => service.dispatchFiling(/** @type {any} */ ('smartFile'), 'doc-42')).toThrow(ContractViolation)
       expect(() => service.dispatchFiling('file', '')).toThrow(ContractViolation)
-      expect(services.editor.RunCommand).not.toHaveBeenCalled()
+      expect(services.workspace.RunCommand).not.toHaveBeenCalled()
     })
   })
 })

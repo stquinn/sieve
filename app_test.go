@@ -140,10 +140,10 @@ func TestOpen_DecidesWhatAnAddressOpens(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ed := &openingEditor{resolveErr: tc.resolveErr}
+			ws := &openingWorkspace{resolveErr: tc.resolveErr}
 			current := &sieve.ServiceProvider{
-				Assets: services.NewAssetService(oneAsset{key: "install.sh"}, ""),
-				Editor: ed,
+				Assets:    services.NewAssetService(oneAsset{key: "install.sh"}, ""),
+				Workspace: ws,
 			}
 			if tc.noStore {
 				current = nil
@@ -154,8 +154,8 @@ func TestOpen_DecidesWhatAnAddressOpens(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("Open(%q) = %v, want an error carrying %q", tc.address, err, tc.wantErr)
 				}
-				if len(ed.opened) != 0 {
-					t.Errorf("Open(%q) opened tabs %v, want none", tc.address, ed.opened)
+				if len(ws.opened) != 0 {
+					t.Errorf("Open(%q) opened tabs %v, want none", tc.address, ws.opened)
 				}
 				return
 			}
@@ -165,22 +165,23 @@ func TestOpen_DecidesWhatAnAddressOpens(t *testing.T) {
 			if opened.Tab == nil || opened.Tab.ID != tc.wantTab || opened.Leaf != tc.wantLeaf {
 				t.Errorf("Open(%q) = %+v, want the tab of %s revealing %q", tc.address, opened, tc.wantTab, tc.wantLeaf)
 			}
-			if !slices.Equal(ed.opened, []string{tc.wantTab}) {
-				t.Errorf("Open(%q) opened tabs %v, want [%s]", tc.address, ed.opened, tc.wantTab)
+			if !slices.Equal(ws.opened, []string{tc.wantTab}) {
+				t.Errorf("Open(%q) opened tabs %v, want [%s]", tc.address, ws.opened, tc.wantTab)
 			}
 		})
 	}
 }
 
-// openingEditor is an EditorService that resolves an address to its container
-// and leaf, or refuses it with resolveErr, and records each tab OpenTab opens.
-type openingEditor struct {
-	editor.EditorService
+// openingWorkspace is a WorkspaceService that resolves an address to its
+// container and leaf, or refuses it with resolveErr, and records each tab OpenTab
+// opens.
+type openingWorkspace struct {
+	editor.WorkspaceService
 	resolveErr error
 	opened     []string
 }
 
-func (e *openingEditor) Resolve(uri string) (domain.OpenTarget, error) {
+func (e *openingWorkspace) Resolve(uri string) (domain.OpenTarget, error) {
 	if e.resolveErr != nil {
 		return domain.OpenTarget{}, e.resolveErr
 	}
@@ -191,7 +192,7 @@ func (e *openingEditor) Resolve(uri string) (domain.OpenTarget, error) {
 	return domain.OpenTarget{URI: uri, UUID: addr.Container, BlockID: addr.Leaf}, nil
 }
 
-func (e *openingEditor) OpenTab(id string) (domain.Tab, error) {
+func (e *openingWorkspace) OpenTab(id string) (domain.Tab, error) {
 	e.opened = append(e.opened, id)
 	return domain.Tab{ID: id, Active: true}, nil
 }
@@ -612,12 +613,12 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	app.Listening()
 	told.hears(t, "the jobs snapshot", func(e *application.CustomEvent) bool { return e.Name == jobsChangedEvent })
 
-	made, err := app.orch.Bound().Editor.NewContainer(domain.KindBuffer)
+	made, err := app.orch.Bound().Workspace.NewContainer(domain.KindBuffer)
 	if err != nil {
-		t.Fatalf("the bound editor: %v", err)
+		t.Fatalf("the bound workspace: %v", err)
 	}
 	if _, err := current.Containers.Load(made.UUID()); err != nil {
-		t.Errorf("what the bound editor made is not in the new library: %v", err)
+		t.Errorf("what the bound workspace made is not in the new library: %v", err)
 	}
 	told.hears(t, "the new library's container", func(e *application.CustomEvent) bool {
 		u, ok := e.Data.(editor.ContainerUpdated)

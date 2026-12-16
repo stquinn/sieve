@@ -591,7 +591,7 @@ func TestSettingsSaveRoutes_BringOpenJobsUpToDate(t *testing.T) {
 			h, _ := newTestSettingsHandler(t)
 			sp := h.ServiceProvider
 			reader := settingsReader{FencedDeserializer: block.FencedDeserializer{Kind: "settings-reader"}, state: sp.State}
-			rig := newContainerRig(t, sp.Store, time.Hour, nil)
+			rig := newContainerRig(t, sp.Store, time.Hour, nil, nil)
 			rig.registry.Register(reader)
 			sp.Editor = rig.es
 			doc, err := rig.ds.Save(newBuffer(t, rig.ds))
@@ -669,7 +669,7 @@ func TestSettingsSaveRoute_PersistsAutoTranscribe(t *testing.T) {
 func withLearnedWords(t *testing.T, h *SettingsHandler, words ...string) {
 	t.Helper()
 	sp := h.ServiceProvider
-	sp.Editor = newContainerRig(t, sp.Store, time.Hour, nil).es
+	sp.Editor = newContainerRig(t, sp.Store, time.Hour, nil, nil).es
 	sp.Inspection = editor.NewInspectionEngine(sp.Editor)
 	sp.RegisterInspectors(services.NewSpellService(sp.State))
 	for _, word := range words {
@@ -811,14 +811,14 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 		t.Fatal(err)
 	}
 	sp.Containers = services.NewContainers(sp.Store, map[string]services.ContainerService{store.TypeDocument: sp.Documents, store.TypeChat: sp.Chats, store.TypeNotebook: sp.Notebooks})
-	sp.Editor = editor.NewEditorService(sp.Documents, sp.State, sp.Registry, 0)
-	sp.Editor.SetChats(sp.Chats)
-	sp.Editor.SetNotebooks(sp.Notebooks)
-	sp.Editor.SetContainers(sp.Containers)
+	sp.Editor = editor.NewEditorService(editor.EditorWiring{Documents: sp.Documents, State: sp.State, Registry: sp.Registry,
+		Chats: sp.Chats, Notebooks: sp.Notebooks, Containers: sp.Containers})
 	t.Cleanup(sp.Editor.Stop)
 	sp.Nodes = editor.NewRouter()
 	sp.RegisterNodeSources()
 	sp.Search = sp.Nodes
+	sp.Workspace = editor.NewWorkspaceService(editor.WorkspaceWiring{Editor: sp.Editor, Documents: sp.Documents, State: sp.State,
+		Chats: sp.Chats, Notebooks: sp.Notebooks, Containers: sp.Containers, Nodes: sp.Nodes})
 	r := chi.NewRouter()
 	h.RegisterPaths(r)
 	(&InkHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)

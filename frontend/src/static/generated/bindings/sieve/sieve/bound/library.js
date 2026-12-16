@@ -27,8 +27,11 @@ export function CreateLibrary(path) {
 }
 
 /**
- * Move moves document uuid into the folder at the path folder, made when it
- * is not there; "" is the library's top. It returns the document moved.
+ * Move moves note uuid into the folder at the path folder within the
+ * LibraryCategory (e.g. "ai-stuff" or "projects/go"), made when it is not
+ * there; "" is the LibraryCategory's root. The filename is preserved. It
+ * returns the document moved, and is told as the document's move
+ * (ContainerMoved).
  * @param {string} uuid
  * @param {string} folder
  * @returns {$CancellablePromise<domain$0.Document>}

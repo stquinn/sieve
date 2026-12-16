@@ -205,7 +205,6 @@ func openInspectedDocs(t *testing.T, reg *block.Registry, spell *services.SpellS
 	}
 	es.SetInspectionEngine(engine)
 	es.SetFocusListener(engine)
-	es.SetSpell(inspector)
 	return engine, inspector, es, uuids
 }
 
@@ -654,7 +653,7 @@ func TestInspectionEngine_TogglingClearsEverythingAndThenRestoresIt(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	es.state = settings
+	ws := workspaceOver(es, func(w *WorkspaceWiring) { w.State, w.Inspection = settings, engine })
 
 	engine.CheckAndPush(uuid)
 	if ran := clock.fire(); ran != 1 {
@@ -663,7 +662,7 @@ func TestInspectionEngine_TogglingClearsEverythingAndThenRestoresIt(t *testing.T
 
 	spell := func(on bool) {
 		t.Helper()
-		if err := es.SetWorkspaceFeature(domain.FeatureSpellCheck, on, nil); err != nil {
+		if err := ws.SetWorkspaceFeature(domain.FeatureSpellCheck, on, nil); err != nil {
 			t.Fatalf("SetWorkspaceFeature(%v): %v", on, err)
 		}
 		if kept := settings.LoadSettings().SpellcheckEnabled(); kept != on {

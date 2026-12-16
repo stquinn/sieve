@@ -45,8 +45,13 @@ func NewNotebookService(st store.Store, …) (NotebookService, error)
 
 ## 3. Other interfaces
 
-- **A bound port** (`sieve/bound`): the narrow set of methods the page may call, embedded in a
-  one-line struct. It is a security boundary, narrower than the service's interface.
+- **A page interface** (`PageEditor`, `PageWorkspace`, `PageNotebooks`, `PagePrompts`, …): the
+  narrow set of methods the page may call, declared beside the service and embedded by the service's
+  own interface, which adds its Go-only methods. It is a security boundary, narrower than the
+  service's interface. `sieve/bound` declares nothing of its own for such a service: each bound
+  struct is one line embedding the page interface (`Workspace{editor.PageWorkspace}`), so its method
+  set, which Wails binds, is the page interface's. Only a page interface whose implementation sits
+  above `bound` (`PageLibrary`, `PageDesktop`) is declared there.
 - Nothing else. No wrapper type, no method that only forwards, no interface that mirrors another.
 
 ## 4. Tests

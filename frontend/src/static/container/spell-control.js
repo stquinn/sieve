@@ -1,6 +1,6 @@
 // @ts-check
 // spell-control.js — SpellControl: whether spelling is checked, and the
-// spelling verbs, through the bound editor. Accepting a word for now
+// spelling verbs, through the bound workspace. Accepting a word for now
 // (IgnoreWord) or for good (LearnWord) is a judgement about that word; the
 // switch turns the feature itself on or off (SetWorkspaceFeature, the one
 // switch every text-service producer shares, naming spelling as its subject).
@@ -14,20 +14,20 @@
 import { Feature } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /**
- * What SpellControl needs of the bound editor.
- * @typedef {object} SpellEditor
- * @property {import('../shell/service-context.js').EditorBindings['SetWorkspaceFeature']} SetWorkspaceFeature
+ * What SpellControl needs of the bound workspace.
+ * @typedef {object} SpellWorkspace
+ * @property {import('../shell/service-context.js').WorkspaceBindings['SetWorkspaceFeature']} SetWorkspaceFeature
  * @property {(word: string) => Promise<void>} IgnoreWord
  * @property {(word: string) => Promise<void>} LearnWord
  */
 
 export class SpellControl {
-  /** @type {SpellEditor} */ #editor
+  /** @type {SpellWorkspace} */ #workspace
   /** @type {boolean} */ #enabled = true
 
-  /** @param {SpellEditor} editor the bound editor */
-  constructor(editor) {
-    this.#editor = editor
+  /** @param {SpellWorkspace} workspace the bound workspace */
+  constructor(workspace) {
+    this.#workspace = workspace
   }
 
   /** @returns {boolean} whether spell checking is on; on until the persisted setting is read */
@@ -44,7 +44,7 @@ export class SpellControl {
    */
   check(enabled) {
     this.#enabled = !!enabled
-    this.#editor.SetWorkspaceFeature(Feature.FeatureSpellCheck, this.#enabled, {})
+    this.#workspace.SetWorkspaceFeature(Feature.FeatureSpellCheck, this.#enabled, {})
       .catch((err) => console.warn('[spell] switch', err))
   }
 
@@ -54,7 +54,7 @@ export class SpellControl {
    */
   ignore(word) {
     if (!word) return
-    this.#editor.IgnoreWord(word).catch((err) => console.warn('[spell] ignore', err))
+    this.#workspace.IgnoreWord(word).catch((err) => console.warn('[spell] ignore', err))
   }
 
   /**
@@ -63,6 +63,6 @@ export class SpellControl {
    */
   learn(word) {
     if (!word) return
-    this.#editor.LearnWord(word).catch((err) => console.warn('[spell] learn', err))
+    this.#workspace.LearnWord(word).catch((err) => console.warn('[spell] learn', err))
   }
 }

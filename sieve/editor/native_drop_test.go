@@ -224,7 +224,7 @@ func newDropEditor(t *testing.T, reg *block.Registry) (*editorService, string) {
 	reg.Register(processors.NewReferenceProcessor(svc, reg))
 
 	es := newTestEditor(t, reg, ds, fs, 0)
-	es.SetServices(svc)
+	es.services = svc
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(""))
 	doc, _ = ds.Save(doc)
@@ -266,10 +266,10 @@ var atFront = block.Anchor{AtFront: true}
 
 func TestDrop_ADropIsOneBlockPerFileInDragOrder(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
-	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(
+	es.pendingDrops = &fakeDropBucket{paths: dropPaths(
 		writeDropped(t, "first.yml", "openapi: 3.0.0"),
 		writeDropped(t, "second.pdf", "%PDF-1.4 second"),
-	)})
+	)}
 
 	pasted := es.Drop(uuid, atFront, nil)
 	res := pasted.Result
@@ -307,12 +307,12 @@ func TestDrop_ADropIsOneBlockPerFileInDragOrder(t *testing.T) {
 // document.
 func TestDrop_ADropWithNoAnchorAppends(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
-	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(writeDropped(t, "first.yml", "openapi: 3.0.0"))})
+	es.pendingDrops = &fakeDropBucket{paths: dropPaths(writeDropped(t, "first.yml", "openapi: 3.0.0"))}
 	if res := es.Drop(uuid, atFront, nil).Result; !res.IsBlock() {
 		t.Fatalf("setup drop failed: %q", res.Outcome)
 	}
 
-	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(writeDropped(t, "second.yml", "openapi: 3.1.0"))})
+	es.pendingDrops = &fakeDropBucket{paths: dropPaths(writeDropped(t, "second.yml", "openapi: 3.1.0"))}
 	if res := es.Drop(uuid, block.Anchor{}, nil).Result; !res.IsBlock() {
 		t.Fatalf("append drop failed: %q", res.Outcome)
 	}
@@ -329,10 +329,10 @@ func TestDrop_ADropWithNoAnchorAppends(t *testing.T) {
 // One unreadable file among several does not cost the others their drop.
 func TestDrop_ADropSkipsUnreadableFiles(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
-	es.SetPendingDrops(&fakeDropBucket{paths: append(
+	es.pendingDrops = &fakeDropBucket{paths: append(
 		[]string{filepath.Join(t.TempDir(), "gone.pdf")},
 		dropPaths(writeDropped(t, "here.yml", "openapi: 3.0.0"))...,
-	)})
+	)}
 
 	if res := es.Drop(uuid, atFront, nil).Result; !res.IsBlock() {
 		t.Fatalf("the readable file must still land, got %q", res.Outcome)
@@ -350,7 +350,7 @@ func TestDrop_ADropSkipsUnreadableFiles(t *testing.T) {
 // tells the frontend to leave the caret's empty paragraph where it is.
 func TestDrop_ADropOfNothingReadableIsNothing(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
-	es.SetPendingDrops(&fakeDropBucket{paths: []string{filepath.Join(t.TempDir(), "gone.pdf")}})
+	es.pendingDrops = &fakeDropBucket{paths: []string{filepath.Join(t.TempDir(), "gone.pdf")}}
 	if pasted := es.Drop(uuid, atFront, nil); pasted.Result.Outcome != block.OutcomeNothing || len(pasted.Changes) != 0 {
 		t.Errorf("pasted %+v, want nothing", pasted)
 	}
@@ -363,7 +363,7 @@ func TestDrop_ADropOfNothingReadableIsNothing(t *testing.T) {
 // nil shadow.
 func TestDrop_ADropIntoAnUnopenedDocumentIsNothing(t *testing.T) {
 	es, _ := newDropEditor(t, newTestRegistry())
-	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(writeDropped(t, "a.yml", "x: 1"))})
+	es.pendingDrops = &fakeDropBucket{paths: dropPaths(writeDropped(t, "a.yml", "x: 1"))}
 	if res := es.Drop("no-such-uuid", atFront, nil).Result; res.Outcome != block.OutcomeNothing {
 		t.Errorf("outcome = %q, want nothing", res.Outcome)
 	}
@@ -423,7 +423,7 @@ func TestDrop_TakesTheBucketThenTheFilesItsViewsNameThenItsViews(t *testing.T) {
 			if tc.bucket != nil {
 				bucket.paths = tc.bucket(t)
 			}
-			es.SetPendingDrops(bucket)
+			es.pendingDrops = bucket
 
 			es.Drop(uuid, atFront, tc.views(t))
 

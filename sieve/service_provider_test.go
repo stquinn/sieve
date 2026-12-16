@@ -67,7 +67,7 @@ func registrationReady(t *testing.T) *ServiceProvider {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
 	s := &ServiceProvider{Store: fs, Registry: registry, Documents: documents}
-	s.Editor = editor.NewEditorService(documents, nil, registry, 0)
+	s.Editor = editor.NewEditorService(editor.EditorWiring{Documents: documents, Registry: registry})
 	t.Cleanup(s.Editor.Stop)
 	s.Inspection = editor.NewInspectionEngine(s.Editor)
 	return s
@@ -183,12 +183,12 @@ func TestServiceProvider_ANewProviderClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	}
 }
 
-// The bound editor, pointed by the orchestrator at the open library's editor, renames and deletes a
+// The bound workspace, pointed by the orchestrator at the open library's workspace, renames and deletes a
 // container of every kind made in Sieve through the service that owns the kind, which applies its
 // rules: a rename takes each tab of the container with it, and what the service refuses (a blank
 // document name) renames neither the container nor its tab. A chat is named now by the chats' namer,
 // which with no AI configured refuses in its own words.
-func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testing.T) {
+func TestServiceProvider_TheBoundWorkspaceActsThroughTheServiceOfEachKind(t *testing.T) {
 	orch := NewLifecycleOrchestrator(testLibraries(), &Wiring{Jobs: services.NewJobTracker(nil)}, func(*ServiceProvider) {}, nil, newLibrary(t, nil), "")
 	bound := orch.Bound()
 	if err := orch.Start(); err != nil {
@@ -199,7 +199,7 @@ func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testin
 
 	made := func(kind domain.ContainerKind) func(t *testing.T) string {
 		return func(t *testing.T) string {
-			c, err := bound.Editor.NewContainer(kind)
+			c, err := bound.Workspace.NewContainer(kind)
 			if err != nil {
 				t.Fatalf("NewContainer: %v", err)
 			}
@@ -235,7 +235,7 @@ func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testin
 			}); err != nil {
 				t.Fatal(err)
 			}
-			renamed, err := bound.Editor.Rename(uuid, tc.to)
+			renamed, err := bound.Workspace.Rename(uuid, tc.to)
 			wantTab := tc.to
 			if tc.refused != nil {
 				if !errors.Is(err, tc.refused) {
@@ -248,7 +248,7 @@ func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testin
 			if tabs := s.State.LoadSession().Tabs; len(tabs) != 1 || tabs[0].DisplayName != wantTab {
 				t.Errorf("tabs %+v, want its tab called %q", tabs, wantTab)
 			}
-			if err := bound.Editor.Delete(uuid); err != nil {
+			if err := bound.Workspace.Delete(uuid); err != nil {
 				t.Fatalf("Delete: %v", err)
 			}
 			if _, err := s.Containers.Load(uuid); !errors.Is(err, domain.ErrNotContainer) {
@@ -257,11 +257,11 @@ func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testin
 		})
 	}
 
-	chat, err := bound.Editor.NewContainer(domain.ChatKind)
+	chat, err := bound.Workspace.NewContainer(domain.ChatKind)
 	if err != nil {
 		t.Fatalf("NewContainer: %v", err)
 	}
-	if err := bound.Editor.NameNow(context.Background(), chat.UUID()); !errors.Is(err, editor.ErrChatNamingUnavailable) ||
+	if err := bound.Workspace.NameNow(context.Background(), chat.UUID()); !errors.Is(err, editor.ErrChatNamingUnavailable) ||
 		err.Error() != "No AI is configured in Settings, so nothing can name this chat." {
 		t.Errorf("NameNow = %v, want the chats' namer's refusal in its words", err)
 	}
@@ -718,7 +718,7 @@ func syncedSieve(t *testing.T, records []link.Record) (*ServiceProvider, *transc
 }
 
 // A tablet's note synced over the link is stored as a notebook of its pages, called by the note's
-// title, and is opened by the editor as a notebook. The editor, as the bound port, renames it, taking its tab with
+// title, and is opened by the editor as a notebook. The workspace, as the page calls it, renames it, taking its tab with
 // it, and deletes it, through the notebook service.
 func TestServiceProvider_ATabletsNoteIsStoredAsANotebook(t *testing.T) {
 	s, _, _, uuid := syncedSieve(t, tabletLog(tabletStroke))
@@ -741,14 +741,14 @@ func TestServiceProvider_ATabletsNoteIsStoredAsANotebook(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var port bound.EditorPort = s.Editor
-	if renamed, err := port.Rename(uuid, "Trips"); err != nil || renamed.Name() != "Trips" {
+	page := bound.Workspace{PageWorkspace: s.Workspace}
+	if renamed, err := page.Rename(uuid, "Trips"); err != nil || renamed.Name() != "Trips" {
 		t.Errorf("Rename = %v, %v; want it called Trips", renamed, err)
 	}
 	if tabs := s.State.LoadSession().Tabs; len(tabs) != 1 || tabs[0].DisplayName != "Trips" {
 		t.Errorf("tabs %+v, want its tab called Trips", tabs)
 	}
-	if err := port.Delete(uuid); err != nil {
+	if err := page.Delete(uuid); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, err := s.Containers.Load(uuid); !errors.Is(err, domain.ErrNotContainer) {
@@ -789,11 +789,11 @@ func TestServiceProvider_APagesTranscriptIsCopiedIntoADocumentOfItsOwn(t *testin
 	}
 	s.Editor.WaitForJobs()
 
-	uuid, err := s.Editor.NewDocumentFromTranscript(note, tabletPage.String())
+	uuid, err := s.Workspace.NewDocumentFromTranscript(note, tabletPage.String())
 	if err != nil || uuid == "" || uuid == note {
 		t.Fatalf("new document: %q, %v", uuid, err)
 	}
-	if _, err := s.Editor.OpenTab(uuid); err != nil {
+	if _, err := s.Workspace.OpenTab(uuid); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := s.Editor.Load(uuid)
@@ -809,7 +809,7 @@ func TestServiceProvider_APagesTranscriptIsCopiedIntoADocumentOfItsOwn(t *testin
 		t.Errorf("the note's transcript after New document: %q, runs %v", pg.Status(), transcriber.ran())
 	}
 
-	if made, err := s.Editor.NewDocumentFromTranscript(uuid, tabletPage.String()); err == nil {
+	if made, err := s.Workspace.NewDocumentFromTranscript(uuid, tabletPage.String()); err == nil {
 		t.Errorf("a document's transcript made %q", made)
 	}
 }
@@ -831,7 +831,7 @@ func TestServiceProvider_ANotebookLoadsAsItsPages(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, _, uuid := syncedSieve(t, tabletLog(tc.ops...))
-			if _, err := s.Editor.OpenTab(uuid); err != nil {
+			if _, err := s.Workspace.OpenTab(uuid); err != nil {
 				t.Fatal(err)
 			}
 			loaded, err := s.Editor.Load(uuid)

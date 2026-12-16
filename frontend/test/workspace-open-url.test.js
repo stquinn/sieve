@@ -60,7 +60,7 @@ describe('SieveWorkspace.openAddress — Go decides what an address opens', () =
     expect(await ws.openAddress(address)).toBe(true)
     expect(services.desktop.Open.mock.calls).toEqual([[address]])
     expect(fetched()).toEqual(views)
-    expect(services.editor.OpenTab).not.toHaveBeenCalled()
+    expect(services.workspace.OpenTab).not.toHaveBeenCalled()
   })
 
   it('opens nothing when Go refuses the address', async () => {

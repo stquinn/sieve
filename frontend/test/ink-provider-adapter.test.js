@@ -25,8 +25,8 @@ const syncing = (pageId) => ({ pageId, seq: 0, key: '', after: [], refused: Refu
 function rig(abilities) {
   const r = documentRig({ uuid: UUID, kind: 'digital-note' })
   r.model.applyLoad({ uuid: UUID, blocks: [{ id: 'p1', kind: 'ink-page', attrs: {} }], meta: { note_title: 'Ideas' }, abilities })
-  const { notebooks, editor, events } = r.services
-  return Object.assign(r, { provider: new InkProviderAdapter(r.model, r.documentService, /** @type {any} */ (r.services)), notebooks, editor, events })
+  const { notebooks, editor, workspace, events } = r.services
+  return Object.assign(r, { provider: new InkProviderAdapter(r.model, r.documentService, /** @type {any} */ (r.services)), notebooks, editor, workspace, events })
 }
 
 const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
@@ -153,18 +153,18 @@ describe('InkProviderAdapter', () => {
   })
 
   it('refreshDescription resolves once the host accepted it, and rejects with the host\'s words', async () => {
-    const { provider, editor } = rig()
+    const { provider, workspace } = rig()
     await expect(provider.refreshDescription()).resolves.toBeUndefined()
-    expect(editor.NameNow).toHaveBeenCalledWith(UUID)
-    editor.NameNow.mockRejectedValueOnce(goError('This notebook has no ink to name it from.'))
+    expect(workspace.NameNow).toHaveBeenCalledWith(UUID)
+    workspace.NameNow.mockRejectedValueOnce(goError('This notebook has no ink to name it from.'))
     await expect(provider.refreshDescription()).rejects.toThrow('This notebook has no ink to name it from.')
   })
 
   it('newDocumentFromTranscript resolves the new document\'s uuid', async () => {
-    const { provider, editor } = rig()
-    editor.NewDocumentFromTranscript.mockResolvedValueOnce('doc-2')
+    const { provider, workspace } = rig()
+    workspace.NewDocumentFromTranscript.mockResolvedValueOnce('doc-2')
     await expect(provider.newDocumentFromTranscript('p1')).resolves.toBe('doc-2')
-    expect(editor.NewDocumentFromTranscript).toHaveBeenCalledWith(UUID, 'p1')
+    expect(workspace.NewDocumentFromTranscript).toHaveBeenCalledWith(UUID, 'p1')
   })
 
   it('turns each ink event of its notebook into its feed event, in order, and nothing else into one', () => {

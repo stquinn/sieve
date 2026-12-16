@@ -49,7 +49,7 @@ func newNotebookEditor(t *testing.T) (*editorService, *fakeNotebooks, string, *c
 	chats, notebooks, ds, st := newTestChats(t, reg)
 	reg.Register(notebook.NewInkPageKind(reg))
 	es := newTestEditorOver(st, reg, ds, chats, notebooks, 0)
-	es.SetEngine(newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker(nil)))
+	es.engine = newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker(nil))
 	filer := &countingFiler{seen: map[string]int{}}
 	es.ai = filer
 	t.Cleanup(es.Stop)
@@ -504,7 +504,7 @@ func TestNotebookSession_OffersItsAIAbilitiesWhileAnAIIsConfigured(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			es, _, uuid, _ := newNotebookEditor(t)
-			es.SetTier(func() domain.Tier { return tc.tier })
+			es.tier = func() domain.Tier { return tc.tier }
 			doc := newBuffer(t, es.documents)
 			var err error
 			if doc, err = es.documents.Save(doc); err != nil {
@@ -558,7 +558,7 @@ func newNodeEditor(t *testing.T) (*editorService, *nodeResolver, string) {
 	t.Helper()
 	es, _, ideas, _ := newNotebookEditor(t)
 	nodes := &nodeResolver{uuid: "019a0000-0000-7000-8000-00000000beef", attrs: map[string]interface{}{"page": "p1"}}
-	es.SetNodes(nodes)
+	es.nodes = nodes
 	return es, nodes, ideas
 }
 
@@ -954,8 +954,8 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 					return "the final message", nil
 				})
 				saves := newHeardContainers().withNames()
-				es.SetContainerEvents(saves)
-				es.SetChatAnsweredListener(saves)
+				rewire(es, func(es *editorService) { es.events = saves })
+				rewire(es, func(es *editorService) { es.answered = saves })
 				if err := es.Open(uuid); err != nil {
 					t.Fatalf("Open: %v", err)
 				}

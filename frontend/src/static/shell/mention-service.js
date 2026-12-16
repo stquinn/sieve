@@ -1,6 +1,6 @@
 // @ts-check
 // MentionService: the `@` picker's typeahead and its address lookup, through
-// the bound editor's Mentions and Resolve.
+// the bound workspace's Mentions and Resolve.
 //
 // It is the ONLY place the picker reaches Go, and debouncing is not its
 // business: it asks whatever it is asked, whenever it is asked.
@@ -36,21 +36,21 @@ import { ContractViolation } from '../contract/sieve-block.js'
  */
 
 /**
- * What MentionService needs of the bound editor.
- * @typedef {object} MentionEditor
+ * What MentionService needs of the bound workspace.
+ * @typedef {object} MentionWorkspace
  * @property {(q: string) => Promise<MentionCandidate[]>} Mentions
- * @property {import('./service-context.js').EditorBindings['Resolve']} Resolve
+ * @property {import('./service-context.js').WorkspaceBindings['Resolve']} Resolve
  */
 
 export class MentionService {
-  /** @type {MentionEditor} */ #editor
+  /** @type {MentionWorkspace} */ #workspace
 
-  /** @param {MentionEditor} editor the bound editor */
-  constructor(editor) {
-    if (!editor || typeof editor.Mentions !== 'function' || typeof editor.Resolve !== 'function') {
-      throw new ContractViolation('MentionService requires the bound editor')
+  /** @param {MentionWorkspace} workspace the bound workspace */
+  constructor(workspace) {
+    if (!workspace || typeof workspace.Mentions !== 'function' || typeof workspace.Resolve !== 'function') {
+      throw new ContractViolation('MentionService requires the bound workspace')
     }
-    this.#editor = editor
+    this.#workspace = workspace
   }
 
   /**
@@ -61,7 +61,7 @@ export class MentionService {
    * @returns {Promise<MentionCandidate[]>}
    */
   search(query) {
-    return this.#editor.Mentions(query || '').then(
+    return this.#workspace.Mentions(query || '').then(
       (candidates) => (Array.isArray(candidates) ? candidates : []),
       (err) => {
         console.warn('[mention] search', err)
@@ -81,7 +81,7 @@ export class MentionService {
   resolve(uri) {
     const address = (uri || '').trim()
     if (!address) return Promise.resolve(null)
-    return this.#editor.Resolve(address).then(
+    return this.#workspace.Resolve(address).then(
       (/** @type {import('../generated/bindings/sieve/sieve/domain/models.js').OpenTarget} */ target) => ({ ...target, found: true, error: '' }),
       (err) => ({ uri: address, found: false, uuid: '', blockId: '', kind: '', title: '', error: String((err && err.message) || err) })
     )

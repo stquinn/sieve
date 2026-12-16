@@ -18,41 +18,35 @@ func methodNames(t reflect.Type) []string {
 	return names
 }
 
-// Services binds each service once, and a bound service is its ports' methods and no others: the
-// Wails runtime binds the exported method set of the pointer it is given, so the port interfaces
-// are the allow-list.
-func TestServices_BindExactlyTheirPorts(t *testing.T) {
-	s := &bound.Services{Editor: &bound.Editor{}, Session: &bound.Session{}, Prompts: &bound.Prompts{}, Library: &bound.Library{}, Notebooks: &bound.Notebooks{}, Desktop: &bound.Desktop{}}
-	ports := map[reflect.Type][]reflect.Type{
-		reflect.TypeFor[*bound.Editor]():    {reflect.TypeFor[bound.EditorPort]()},
-		reflect.TypeFor[*bound.Session]():   {reflect.TypeFor[bound.SessionPort]()},
-		reflect.TypeFor[*bound.Prompts]():   {reflect.TypeFor[bound.PromptsPort]()},
-		reflect.TypeFor[*bound.Library]():   {reflect.TypeFor[bound.LibraryPort](), reflect.TypeFor[bound.FoldersPort]()},
-		reflect.TypeFor[*bound.Notebooks](): {reflect.TypeFor[bound.NotebooksPort]()},
-		reflect.TypeFor[*bound.Desktop]():   {reflect.TypeFor[bound.DesktopPort]()},
-	}
+// Services binds each of its fields once, and a bound service is the methods of the page
+// interfaces it embeds and no others: the Wails runtime binds the exported method set of the
+// pointer it is given, so a method declared on a bound struct here would be bound beside them.
+func TestServices_BindEachFieldItsPageInterfacesAlone(t *testing.T) {
+	s := &bound.Services{Editor: &bound.Editor{}, Workspace: &bound.Workspace{}, Prompts: &bound.Prompts{},
+		Library: &bound.Library{}, Notebooks: &bound.Notebooks{}, Desktop: &bound.Desktop{}}
+	fields := reflect.ValueOf(s).Elem()
 	all := s.All()
-	if len(all) != len(ports) {
-		t.Fatalf("binds %d services, want %d", len(all), len(ports))
+	if len(all) != fields.NumField() {
+		t.Fatalf("binds %d services, want one for each of the %d fields", len(all), fields.NumField())
 	}
-	for _, service := range all {
-		typ := reflect.TypeOf(service.Instance())
-		allowed, ok := ports[typ]
-		if !ok {
-			t.Errorf("binds %v, which is no service with ports", typ)
+	for i, service := range all {
+		if service.Instance() != fields.Field(i).Interface() {
+			t.Errorf("binds %T in the place of %s", service.Instance(), fields.Type().Field(i).Name)
 			continue
 		}
-		delete(ports, typ)
+		typ := reflect.TypeOf(service.Instance())
 		var want []string
-		for _, port := range allowed {
-			want = append(want, methodNames(port)...)
+		for j := range typ.Elem().NumField() {
+			field := typ.Elem().Field(j)
+			if !field.Anonymous || field.Type.Kind() != reflect.Interface {
+				t.Errorf("%v holds %s, which is no page interface it embeds", typ, field.Name)
+				continue
+			}
+			want = append(want, methodNames(field.Type)...)
 		}
 		slices.Sort(want)
 		if got := methodNames(typ); !slices.Equal(got, want) {
-			t.Errorf("%v binds %v, want its ports' %v", typ, got, want)
+			t.Errorf("%v binds %v, want its page interfaces' %v", typ, got, want)
 		}
-	}
-	for missing := range ports {
-		t.Errorf("%v is not bound", missing)
 	}
 }

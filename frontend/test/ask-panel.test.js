@@ -202,7 +202,7 @@ function fakeWorkspace(editor) {
   const subs = []
   return {
     _editor: editor,
-    session: fakeServices().session,
+    workspace: fakeServices().workspace,
     /** The mount the active tab holds — the host end of the container facade. */
     _mount: null,
     get activeTab() {
@@ -292,12 +292,12 @@ describe('AskPanel — DOM wiring + open/close/toggle', () => {
     expect(el.classList.contains('is-open')).toBe(true)
   })
 
-  it('Escape while pinned untoggles through the bound session (no ✕ — the panel has no header)', () => {
+  it('Escape while pinned untoggles through the bound workspace (no ✕ — the panel has no header)', () => {
     mountPanelDom({ open: true, pinned: true })
     const ws = fakeWorkspace(fakeEditor())
     build(ws)
     escape()
-    expect(ws.session.TogglePanel.mock.calls).toEqual([['askpanel']])
+    expect(ws.workspace.TogglePanel.mock.calls).toEqual([['askpanel']])
   })
 
   it('a Ctrl+Shift+A jump-out (close) while pinned does NOT touch the persisted pin', () => {
@@ -305,7 +305,7 @@ describe('AskPanel — DOM wiring + open/close/toggle', () => {
     const ws = fakeWorkspace(fakeEditor())
     const { panel } = build(ws)
     panel.close()                                     // jump-out, not dismiss
-    expect(ws.session.TogglePanel).not.toHaveBeenCalled() // pin state untouched
+    expect(ws.workspace.TogglePanel).not.toHaveBeenCalled() // pin state untouched
   })
 
   it('toggle() opens when closed', () => {
@@ -964,7 +964,7 @@ describe('AskPanel — command mode is derived from the draft (#126)', () => {
   function commandPlane(commands = VERBS) {
     /** @type {any[]} */ const frames = []
     const services = fakeServices()
-    services.editor.RunCommand.mockImplementation((/** @type {string} */ id, /** @type {any} */ inv) => {
+    services.workspace.RunCommand.mockImplementation((/** @type {string} */ id, /** @type {any} */ inv) => {
       frames.push(inv)
       return Promise.resolve({ id, cmd: inv.cmd, status: 'PENDING' })
     })

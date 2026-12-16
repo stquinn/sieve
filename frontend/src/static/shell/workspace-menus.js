@@ -28,7 +28,7 @@ import { OpenOutcome } from '../generated/bindings/sieve/sieve/ink/models.js'
 /**
  * The bound services the menus call.
  * @typedef {object} MenuServices
- * @property {Pick<import('./service-context.js').EditorBindings, 'SetUserIntent' | 'NameNow'>} editor
+ * @property {Pick<import('./service-context.js').WorkspaceBindings, 'SetUserIntent' | 'NameNow'>} workspace
  * @property {Pick<import('./service-context.js').NotebooksBindings, 'OpenOnTablet' | 'Resync' | 'LiveNote'>} notebooks
  * @property {Pick<import('./service-context.js').PromptsBindings, 'RemoveAddendum'>} prompts
  * @property {Pick<import('./service-context.js').DesktopBindings, 'ShowInFiles'>} desktop
@@ -85,7 +85,7 @@ export class WorkspaceMenus {
   #note(ctx) {
     const { id, intent } = ctx
     const declare = (/** @type {UserIntent} */ to) => () => {
-      this.#services.editor.SetUserIntent(id, to)
+      this.#services.workspace.SetUserIntent(id, to)
         .catch((/** @type {Error} */ err) => this.#say('Could not mark the note: ' + err.message, true))
     }
     return [
@@ -125,7 +125,7 @@ export class WorkspaceMenus {
           .catch((/** @type {Error} */ err) => this.#say('Could not resync ' + called + ': ' + err.message, true))
       } },
       { icon: IC.refresh, label: 'Refresh name and summary', action: () => {
-        this.#services.editor.NameNow(id)
+        this.#services.workspace.NameNow(id)
           .then(() => this.#say('Naming ' + called + '…'))
           .catch((/** @type {Error} */ err) => this.#say(err.message, true))
       } },

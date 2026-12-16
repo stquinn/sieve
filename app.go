@@ -830,7 +830,7 @@ func (a *App) bindChord(item *application.MenuItem, chord string) *application.M
 
 // ── Desktop ───────────────────────────────────────────────────────────────────
 
-var _ bound.DesktopPort = (*App)(nil)
+var _ bound.PageDesktop = (*App)(nil)
 
 // errNotAttached is the error of a desktop verb asked for before the App is
 // attached to the Wails application.
@@ -959,11 +959,11 @@ func (a *App) Open(address string) (domain.Opened, error) {
 			return domain.Opened{}, a.openAsset(asset)
 		}
 	}
-	target, err := current.Editor.Resolve(address)
+	target, err := current.Workspace.Resolve(address)
 	if err != nil {
 		return domain.Opened{}, fmt.Errorf("open: %w", err)
 	}
-	tab, err := current.Editor.OpenTab(target.UUID)
+	tab, err := current.Workspace.OpenTab(target.UUID)
 	if err != nil {
 		return domain.Opened{}, fmt.Errorf("open: %w", err)
 	}

@@ -11,7 +11,7 @@ import { DocumentService } from '../../src/static/container/document-service.js'
 import { ContainerModelFeed } from '../../src/static/container/container-model-feed.js'
 import { ContainerModel } from '../../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../../src/static/container/block-provider-adapter.js'
-import { Editor, Desktop, Library, Notebooks, Prompts, Session } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
+import { Editor, Desktop, Library, Notebooks, Prompts, Workspace } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
 import { ChangeKind } from '../../src/static/generated/bindings/sieve/sieve/editor/models.js'
 import { PasteOutcome } from '../../src/static/generated/bindings/sieve/sieve/block/models.js'
 import { Status } from '../../src/static/generated/bindings/sieve/sieve/command/models.js'
@@ -152,18 +152,13 @@ function fakeBinding(binding, answers) {
  * An object of ServiceContext's shape: every function each bound service's
  * generated binding exports, as a spy that resolves, and the desktop app's
  * events (a FakeEvents). The calls that answer data answer the least a caller
- * reads: the editor's tab verbs a tab of the id asked, in wysiwyg; its Load,
- * Restore and EnterWysiwyg an empty container; every call that changes blocks
- * no change; a lookup nothing.
+ * reads: the workspace's tab verbs a tab of the id asked, in wysiwyg; the
+ * editor's Load, Restore and EnterWysiwyg an empty container; every call that
+ * changes blocks no change; a lookup nothing.
  */
 export function fakeServices() {
   return {
     editor: /** @type {any} */ (fakeBinding(Editor, {
-      NewContainer: (/** @type {string} */ kind) => Promise.resolve({ uuid: 'new-' + kind, kind, name: '', meta: {} }),
-      Rename: (/** @type {string} */ uuid, /** @type {string} */ name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} }),
-      OpenTab: (/** @type {string} */ id) => Promise.resolve({ id, mode: 'wysiwyg' }),
-      CloseTabs: () => Promise.resolve({ id: 'after-close', mode: 'wysiwyg' }),
-      SetUserIntent: (/** @type {string} */ uuid) => Promise.resolve({ uuid }),
       Load: (/** @type {string} */ uuid) => Promise.resolve(content(uuid)),
       Restore: (/** @type {string} */ uuid) => Promise.resolve(content(uuid)),
       EnterWysiwyg: (/** @type {string} */ uuid) => Promise.resolve(content(uuid)),
@@ -175,13 +170,19 @@ export function fakeServices() {
       DetectExtractions: () => Promise.resolve([]),
       DraftPaste: () => Promise.resolve([]),
       ReplaceText: (/** @type {string} */ _uuid, /** @type {any} */ edit) => Promise.resolve({ changes: [change.replaced(edit.blockId, edit.blockId, 'prose')] }),
+    })),
+    workspace: /** @type {any} */ (fakeBinding(Workspace, {
+      NewContainer: (/** @type {string} */ kind) => Promise.resolve({ uuid: 'new-' + kind, kind, name: '', meta: {} }),
+      Rename: (/** @type {string} */ uuid, /** @type {string} */ name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} }),
+      OpenTab: (/** @type {string} */ id) => Promise.resolve({ id, mode: 'wysiwyg' }),
+      CloseTabs: () => Promise.resolve({ id: 'after-close', mode: 'wysiwyg' }),
+      SetUserIntent: (/** @type {string} */ uuid) => Promise.resolve({ uuid }),
       NewDocumentFromTranscript: () => Promise.resolve(''),
       Mentions: () => Promise.resolve([]),
       Resolve: (/** @type {string} */ uri) => Promise.resolve({ uri, uuid: '', blockId: '', kind: '', title: '' }),
       RunCommand: (/** @type {string} */ id, /** @type {any} */ inv) => Promise.resolve({ id, cmd: inv.cmd, status: Status.StatusPending }),
       PageSettings: () => Promise.resolve({ spellcheckEnabled: true, commands: [], assetUrlPrefix: '/ui/assets/' }),
     })),
-    session: /** @type {any} */ (fakeBinding(Session, {})),
     prompts: /** @type {any} */ (fakeBinding(Prompts, { Addendum: () => Promise.resolve('') })),
     notebooks: /** @type {any} */ (fakeBinding(Notebooks, {
       LiveNote: () => Promise.resolve(''),

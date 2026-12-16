@@ -17,8 +17,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as notebook$0 from "../notebook/models.js";
 
 /**
- * DiaryToday is the address where the diary of the device deviceID opens
- * today, or for "" the diary newest written in; no such diary is refused.
+ * DiaryToday is the address where the diary of the device deviceID opens today, or for "" the
+ * diary whose newest chunk is the newest held (Status.Diary): its Chunk for today, at the last
+ * of its pages named today's date (YYYY-MM-DD), else at its last page; the chunk alone when it
+ * has no pages. No such diary, or one with no chunks, is ErrNoSuchPage.
  * @param {string} deviceID
  * @returns {$CancellablePromise<string>}
  */
@@ -27,11 +29,12 @@ export function DiaryToday(deviceID) {
 }
 
 /**
- * InkPage answers page pageID of notebook uuid, or of the notebook the
- * Live view mirrors for its uuid, drawn by renderer when it kept a drawing,
- * and holds the note open for uuid's view: its ink arrives as notebook:ink
- * events. A note with no published log yet is answered refused as
- * domain.RefusalSyncing; any other page refused is an error.
+ * InkPage answers page pageID of notebook uuid, or for the Live view's uuid of the notebook it
+ * mirrors, and holds that notebook's note open for uuid's view until ReleaseInk: the ink events
+ * of a note held are told for the views holding it (InkEvents). renderer, the version of the
+ * asker's ink renderer, asks for the drawing that renderer kept of the page as the note stands,
+ * when there is one. While the note has no published log yet the page is not an error: it is
+ * answered refused as domain.RefusalSyncing.
  * @param {string} uuid
  * @param {string} pageID
  * @param {string} renderer
@@ -44,8 +47,9 @@ export function InkPage(uuid, pageID, renderer) {
 }
 
 /**
- * KeepDrawing keeps drawing, made at key of page pageID of notebook uuid,
- * while the note still stands at key.
+ * KeepDrawing keeps drawing, an SVG document made at key (InkPageAnswer.Key) of page pageID of
+ * notebook uuid, for the renderer it names, while the note is held open and still stands at key;
+ * otherwise it keeps nothing. The Live view keeps none.
  * @param {string} uuid
  * @param {string} pageID
  * @param {string} key
@@ -57,8 +61,7 @@ export function KeepDrawing(uuid, pageID, key, drawing) {
 }
 
 /**
- * LiveNote is the uuid of the notebook the Live view mirrors; "" when it
- * mirrors none.
+ * LiveNote is the uuid of the notebook the Live view mirrors; "" when it mirrors none.
  * @returns {$CancellablePromise<string>}
  */
 export function LiveNote() {
@@ -66,9 +69,12 @@ export function LiveNote() {
 }
 
 /**
- * OpenOnTablet asks the tablet notebook uuid came from to open it at the
- * page pageID names, "" leaving the page to the tablet, and returns what
- * came of it. A uuid that names no notebook from a tablet is refused.
+ * OpenOnTablet asks the tablet notebook uuid came from to open it at the page pageID names
+ * (ink.InkService.OpenNote) and answers what came of it, in words naming the tablet. pageID is a page id as the note's pages
+ * list it; "", or one that does not parse or is not one of the note's pages, is sent as the nil
+ * page id, leaving the page to the tablet. The tablet must be connected now: nothing is queued for
+ * a later session. A uuid that names no notebook from a companion is ErrNoSuchNote. It may be
+ * called from any goroutine and never holds up the session.
  * @param {string} uuid
  * @param {string} pageID
  * @returns {$CancellablePromise<notebook$0.Opening>}
@@ -80,9 +86,8 @@ export function OpenOnTablet(uuid, pageID) {
 }
 
 /**
- * PageDrawn answers the drawing of a page asked of the page under request
- * (the notebook:draw-page event) with drawing. An answer nothing waits for is
- * refused.
+ * PageDrawn hands drawing, the page's answer to the drawing asked of it under request, to the
+ * drawer waiting for it (PageDrawer.Drawn). An answer nothing waits for is refused.
  * @param {string} request
  * @param {notebook$0.DrawnPage} drawing
  * @returns {$CancellablePromise<void>}
@@ -92,8 +97,8 @@ export function PageDrawn(request, drawing) {
 }
 
 /**
- * PageViewed tells the transcripts page pageID of notebook uuid was looked
- * at.
+ * PageViewed hands page pageID of notebook uuid to the page transcripts as looked at; what comes
+ * of it is logged.
  * @param {string} uuid
  * @param {string} pageID
  * @returns {$CancellablePromise<void>}
@@ -103,10 +108,9 @@ export function PageViewed(uuid, pageID) {
 }
 
 /**
- * Resync sets the log of notebook uuid aside and syncs it again from its
- * first record. The tablet it came from must be connected and list it now;
- * otherwise, and for a uuid that names no notebook from a tablet, it is
- * refused, changing nothing.
+ * Resync sets the log of notebook uuid aside and syncs it again from its first record. The tablet
+ * it came from must be connected now and list the note: otherwise it is ErrNotOffered and nothing
+ * changes. A uuid that names no notebook is ErrNoSuchPage.
  * @param {string} uuid
  * @returns {$CancellablePromise<void>}
  */

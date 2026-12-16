@@ -37,7 +37,7 @@ func newGuardEditorService(t *testing.T) (*editorService, *services.DocumentServ
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
-	es.SetEngine(newTestEngine(t, map[string]int{"ai": 2}, 2, services.NewJobTracker(nil)))
+	es.engine = newTestEngine(t, map[string]int{"ai": 2}, 2, services.NewJobTracker(nil))
 
 	filer := &countingFiler{seen: map[string]int{}}
 	es.ai = filer // white-box: the field is the docFiler seam

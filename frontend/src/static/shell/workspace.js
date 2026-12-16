@@ -183,7 +183,7 @@ export class SieveWorkspace {
     this.#feed = new ContainerModelFeed()
     this.#documentService = new DocumentService(services, this.#feed)
     this.#commandService = new CommandService(services)
-    this.#mentionService = new MentionService(services.editor)
+    this.#mentionService = new MentionService(services.workspace)
     this.#inkConnections = new InkConnections(this.#documentService, this.#feed, this.#mentionService, services)
     this.#draftPaste = new DraftPaste(services.editor)
     this.#codeFormattingService = new CodeFormattingService([new PrettierFormatter()])
@@ -195,7 +195,7 @@ export class SieveWorkspace {
     if (typeof document !== 'undefined') {
       this.#jobs = new JobsStatus(document).attach()
       this.#dwell = new FocusDwell(document, (uuid) => {
-        this.#services.editor.Focus(uuid).catch((err) => console.warn('[workspace] focus failed', uuid, err))
+        this.#services.workspace.Focus(uuid).catch((err) => console.warn('[workspace] focus failed', uuid, err))
       })
       this.#contextMenu = new ContextMenu(document)
       new EditorContextMenu(this.#documentService.spelling, SieveIcons).register(this.#contextMenu)
@@ -206,8 +206,8 @@ export class SieveWorkspace {
   /** @returns {import('./service-context.js').DesktopBindings} the bound desktop, for the page's scripts that are not modules */
   get desktop() { return this.#services.desktop }
 
-  /** @returns {import('./service-context.js').SessionBindings} the bound session, for the page's scripts that are not modules */
-  get session() { return this.#services.session }
+  /** @returns {import('./service-context.js').WorkspaceBindings} the bound workspace, for the page's scripts that are not modules */
+  get workspace() { return this.#services.workspace }
 
   /** @returns {import('./service-context.js').LibraryBindings} the bound library, for the page's scripts that are not modules */
   get library() { return this.#services.library }
@@ -271,10 +271,10 @@ export class SieveWorkspace {
   get activeTab() { return this.#activeTab }
 
   // These are the ONLY front-end entry points for tab mutation and the tabbar
-  // render. Each asks the bound editor, then presents what the session now holds.
+  // render. Each asks the bound workspace, then presents what the session now holds.
 
   /**
-   * Opens (or focuses) the container for a uuid through the bound editor, which
+   * Opens (or focuses) the container for a uuid through the bound workspace, which
    * decides what the uuid is, then presents the tab it answers: the strip, and
    * the editor mounted with the tab's kind, whose re-init drives
    * activateDocument — so there is no client prune here. A refusal is said in
@@ -282,7 +282,7 @@ export class SieveWorkspace {
    * @param {string} uuid @returns {Promise<any>}
    */
   open(uuid) {
-    return this.#services.editor.OpenTab(uuid)
+    return this.#services.workspace.OpenTab(uuid)
       .then((tab) => this.#present(tab))
       .catch((err) => { this.#sayFailure(err); throw err })
   }
@@ -348,14 +348,14 @@ export class SieveWorkspace {
 
   /** Makes a buffer and opens it in a tab. @returns {Promise<any>} */
   newNote() {
-    return this.#services.editor.NewContainer(ContainerKind.KindBuffer)
+    return this.#services.workspace.NewContainer(ContainerKind.KindBuffer)
       .then((buffer) => this.open(buffer.uuid))
       .catch((err) => this.#sayFailure(err))
   }
 
   /** Makes a chat and opens it in a tab. @returns {Promise<any>} */
   newChat() {
-    return this.#services.editor.NewContainer(ContainerKind.ChatKind)
+    return this.#services.workspace.NewContainer(ContainerKind.ChatKind)
       .then((chat) => this.open(chat.uuid))
       .catch((err) => this.#sayFailure(err))
   }
@@ -414,7 +414,7 @@ export class SieveWorkspace {
   }
 
   /**
-   * The ONE close path: the bound editor closes the id SET, once every call made
+   * The ONE close path: the bound workspace closes the id SET, once every call made
    * about those containers has settled, and owns the active-tab re-point, the
    * Smart-Close filing and the empty-becomes-fresh-note. When the active tab is
    * among them its editor's edits are saved first (flushSave), so the calls
@@ -442,7 +442,7 @@ export class SieveWorkspace {
    * @returns {Promise<any>}
    */
   reorder(fromIdx, toPos) {
-    return this.#services.editor.MoveTab(fromIdx, toPos)
+    return this.#services.workspace.MoveTab(fromIdx, toPos)
       .then(() => window.htmx ? this.#swapStrip(this.#fetchText('/ui/views/tabs')) : undefined)
   }
 
@@ -783,7 +783,7 @@ export class SieveWorkspace {
     const before = ed.presenting
     const now = await ed.togglePresentation()
     if (now !== before) {
-      this.#services.editor.SetPresenting(ed.uuid, now).catch((err) => console.warn('[workspace] set-presenting failed', ed.uuid, err))
+      this.#services.workspace.SetPresenting(ed.uuid, now).catch((err) => console.warn('[workspace] set-presenting failed', ed.uuid, err))
     }
     this.#mirrorPresenting()
     return now
@@ -1171,14 +1171,14 @@ export class SieveWorkspace {
   }
 
   /** Pulls a tab's scroll coordinate — a PULL, never a push — and persists it
-   *  through the bound editor. Fire-and-forget: scroll is caret-class state.
+   *  through the bound workspace. Fire-and-forget: scroll is caret-class state.
    *  @param {SieveTab} tab */
   #persistScroll(tab) {
     if (this.#scrollPersistTimer) { clearTimeout(this.#scrollPersistTimer); this.#scrollPersistTimer = null }
     const ctx = tab.editor ? tab.editor.getSelectionContext() : null
     if (!ctx || ctx.scroll == null) return
     if (!tab.uuid) return
-    this.#services.editor.SetScroll(tab.uuid, Math.round(ctx.scroll))
+    this.#services.workspace.SetScroll(tab.uuid, Math.round(ctx.scroll))
       .catch((err) => console.warn('[workspace] scroll', tab.uuid, err))
   }
 
@@ -1230,7 +1230,7 @@ export class SieveWorkspace {
     if (!this.#statusBar) this.#statusBar = new StatusBar(this, this.#saveStates)
     if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this, this.#lensHost.desktop).attach()
-    if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.editor, this).attach()
+    if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.workspace, this).attach()
     if (this.#contextMenu && !this.#contextMenuAttached) {
       this.#contextMenuAttached = true
       this.#contextMenu.attach()
@@ -1264,7 +1264,7 @@ export class SieveWorkspace {
   }
 
   /**
-   * Reads the page's settings once (the bound editor's PageSettings) and hands
+   * Reads the page's settings once (the bound workspace's PageSettings) and hands
    * each to its owner: the commands to the CommandService, and whether spelling
    * is checked to the DocumentService's SpellControl. With no library open there
    * are none, and each owner keeps its own default.
@@ -1272,7 +1272,7 @@ export class SieveWorkspace {
    */
   bootSettings() {
     return Promise.resolve()
-      .then(() => this.#services.editor.PageSettings())
+      .then(() => this.#services.workspace.PageSettings())
       .then((settings) => {
         this.#commandService.setCommands(settings.commands)
         this.#documentService.spelling.enabled = settings.spellcheckEnabled

@@ -38,8 +38,8 @@ type LifecycleOrchestrator interface {
 	Current() *ServiceProvider
 	// Bound is every service the page calls. It is one value for the run, as Wails binds it once.
 	// Its Library opens libraries through the orchestrator itself and its Desktop is the one it
-	// was made with; every other port is pointed at the current provider's service as each is
-	// made current, and is nil in the no-library state.
+	// was made with; every other page interface is pointed at the current provider's service as
+	// each is made current, and is nil in the no-library state.
 	Bound() *bound.Services
 	// Close closes the current provider, as the app quits.
 	Close()
@@ -53,12 +53,12 @@ type LibraryListener func(current *ServiceProvider)
 // built by providers, each announced to listener. desktop is what the page asks of the desktop.
 // cliArg and envVar are the command line's and the environment's choice of the library Start
 // opens; either may be "".
-func NewLifecycleOrchestrator(library services.LibraryService, providers ProviderFactory, listener LibraryListener, desktop bound.DesktopPort, cliArg, envVar string) LifecycleOrchestrator {
+func NewLifecycleOrchestrator(library services.LibraryService, providers ProviderFactory, listener LibraryListener, desktop bound.PageDesktop, cliArg, envVar string) LifecycleOrchestrator {
 	o := &lifecycleOrchestrator{
 		library: library, providers: providers, listener: listener, cliArg: cliArg, envVar: envVar,
 	}
-	o.bound = &bound.Services{Editor: &bound.Editor{}, Session: &bound.Session{}, Prompts: &bound.Prompts{}, Library: &bound.Library{LibraryPort: o},
-		Notebooks: &bound.Notebooks{}, Desktop: &bound.Desktop{DesktopPort: desktop}}
+	o.bound = &bound.Services{Editor: &bound.Editor{}, Workspace: &bound.Workspace{}, Prompts: &bound.Prompts{}, Library: &bound.Library{PageLibrary: o},
+		Notebooks: &bound.Notebooks{}, Desktop: &bound.Desktop{PageDesktop: desktop}}
 	return o
 }
 
@@ -168,10 +168,10 @@ func (o *lifecycleOrchestrator) open(path string) error {
 		previous.Close()
 	}
 	o.current.Store(next)
-	o.bound.Editor.EditorPort = next.Editor
-	o.bound.Session.SessionPort, o.bound.Prompts.PromptsPort = next.State, next.Prompts
-	o.bound.Library.FoldersPort = next.Documents
-	o.bound.Notebooks.NotebooksPort = next.Notebooks
+	o.bound.Editor.PageEditor, o.bound.Workspace.PageWorkspace = next.Editor, next.Workspace
+	o.bound.Prompts.PagePrompts = next.Prompts
+	o.bound.Library.PageFolders = next.Documents
+	o.bound.Notebooks.PageNotebooks = next.Notebooks
 	logger.Info("library open", "root", lib.Ref)
 	o.listener(next)
 	return nil

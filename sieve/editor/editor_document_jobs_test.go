@@ -46,7 +46,7 @@ func TestEditorService_CloseDocument_filesEveryDocOnceBoundedByPool(t *testing.T
 
 		ds, st := newTestDocumentService(t, reg)
 		es := newTestEditor(t, reg, ds, st, 0)
-		es.SetEngine(newTestEngine(t, map[string]int{"ai": poolSize}, poolSize, services.NewJobTracker(nil)))
+		es.engine = newTestEngine(t, map[string]int{"ai": poolSize}, poolSize, services.NewJobTracker(nil))
 
 		ids := []string{"a", "b", "c", "d", "e"}
 		filer := &recordingFiler{seen: map[string]int{}, release: make(chan struct{})}

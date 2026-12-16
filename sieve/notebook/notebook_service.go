@@ -37,6 +37,47 @@ type NodeListener interface {
 	Refresh(uuid string) error
 }
 
+// PageNotebooks is what the page may call of NotebookService: the notebook the
+// Live view mirrors, a page's ink and its drawing, a notebook opened on its
+// tablet or synced again, and a diary's today.
+type PageNotebooks interface {
+	// LiveNote is the uuid of the notebook the Live view mirrors; "" when it mirrors none.
+	LiveNote() string
+	// OpenOnTablet asks the tablet notebook uuid came from to open it at the page pageID names
+	// (ink.InkService.OpenNote) and answers what came of it, in words naming the tablet. pageID is a page id as the note's pages
+	// list it; "", or one that does not parse or is not one of the note's pages, is sent as the nil
+	// page id, leaving the page to the tablet. The tablet must be connected now: nothing is queued for
+	// a later session. A uuid that names no notebook from a companion is ErrNoSuchNote. It may be
+	// called from any goroutine and never holds up the session.
+	OpenOnTablet(uuid, pageID string) (Opening, error)
+	// DiaryToday is the address where the diary of the device deviceID opens today, or for "" the
+	// diary whose newest chunk is the newest held (Status.Diary): its Chunk for today, at the last
+	// of its pages named today's date (YYYY-MM-DD), else at its last page; the chunk alone when it
+	// has no pages. No such diary, or one with no chunks, is ErrNoSuchPage.
+	DiaryToday(deviceID string) (string, error)
+	// Resync sets the log of notebook uuid aside and syncs it again from its first record. The tablet
+	// it came from must be connected now and list the note: otherwise it is ErrNotOffered and nothing
+	// changes. A uuid that names no notebook is ErrNoSuchPage.
+	Resync(uuid string) error
+	// InkPage answers page pageID of notebook uuid, or for the Live view's uuid of the notebook it
+	// mirrors, and holds that notebook's note open for uuid's view until ReleaseInk: the ink events
+	// of a note held are told for the views holding it (InkEvents). renderer, the version of the
+	// asker's ink renderer, asks for the drawing that renderer kept of the page as the note stands,
+	// when there is one. While the note has no published log yet the page is not an error: it is
+	// answered refused as domain.RefusalSyncing.
+	InkPage(uuid, pageID, renderer string) (InkPageAnswer, error)
+	// KeepDrawing keeps drawing, an SVG document made at key (InkPageAnswer.Key) of page pageID of
+	// notebook uuid, for the renderer it names, while the note is held open and still stands at key;
+	// otherwise it keeps nothing. The Live view keeps none.
+	KeepDrawing(uuid, pageID, key, drawing string)
+	// PageViewed hands page pageID of notebook uuid to the page transcripts as looked at; what comes
+	// of it is logged.
+	PageViewed(uuid, pageID string)
+	// PageDrawn hands drawing, the page's answer to the drawing asked of it under request, to the
+	// drawer waiting for it (PageDrawer.Drawn). An answer nothing waits for is refused.
+	PageDrawn(request string, drawing DrawnPage) error
+}
+
 // NotebookService owns every notebook: every store.TypeNotebook storable. It is to a domain.Notebook
 // what services.ChatService is to a domain.Chat, and the one writer of a notebook's files: its .meta,
 // which holds its facts, and its content file, which holds its pages. A notebook is born in
@@ -79,6 +120,7 @@ type NodeListener interface {
 //
 // The setters are wiring: each must be called before the service is shared.
 type NotebookService interface {
+	PageNotebooks
 	services.ContainerService
 	domain.Lifecycle
 	// SetNodeListener registers who is told that the Live view's node changed.
@@ -106,46 +148,11 @@ type NotebookService interface {
 	// Notebook is notebook uuid as the Meta panel shows it. A uuid that names no notebook is
 	// ErrNoSuchPage.
 	Notebook(uuid string) (NotebookMeta, error)
-	// OpenOnTablet asks the tablet notebook uuid came from to open it at the page pageID names
-	// (ink.InkService.OpenNote) and answers what came of it, in words naming the tablet. pageID is a page id as the note's pages
-	// list it; "", or one that does not parse or is not one of the note's pages, is sent as the nil
-	// page id, leaving the page to the tablet. The tablet must be connected now: nothing is queued for
-	// a later session. A uuid that names no notebook from a companion is ErrNoSuchNote. It may be
-	// called from any goroutine and never holds up the session.
-	OpenOnTablet(uuid, pageID string) (Opening, error)
-	// Resync sets the log of notebook uuid aside and syncs it again from its first record. The tablet
-	// it came from must be connected now and list the note: otherwise it is ErrNotOffered and nothing
-	// changes. A uuid that names no notebook is ErrNoSuchPage.
-	Resync(uuid string) error
 	// Deletion is whether Sieve's copy of notebook uuid may be deleted now, and what its deletion
 	// means. A uuid that names no notebook is ErrNoSuchPage.
 	Deletion(uuid string) (Deletion, error)
-	// DiaryToday is the address where the diary of the device deviceID opens today, or for "" the
-	// diary whose newest chunk is the newest held (Status.Diary): its Chunk for today, at the last
-	// of its pages named today's date (YYYY-MM-DD), else at its last page; the chunk alone when it
-	// has no pages. No such diary, or one with no chunks, is ErrNoSuchPage.
-	DiaryToday(deviceID string) (string, error)
-	// LiveNote is the uuid of the notebook the Live view mirrors; "" when it mirrors none.
-	LiveNote() string
-	// InkPage answers page pageID of notebook uuid, or for the Live view's uuid of the notebook it
-	// mirrors, and holds that notebook's note open for uuid's view until ReleaseInk: the ink events
-	// of a note held are told for the views holding it (InkEvents). renderer, the version of the
-	// asker's ink renderer, asks for the drawing that renderer kept of the page as the note stands,
-	// when there is one. While the note has no published log yet the page is not an error: it is
-	// answered refused as domain.RefusalSyncing.
-	InkPage(uuid, pageID, renderer string) (InkPageAnswer, error)
-	// KeepDrawing keeps drawing, an SVG document made at key (InkPageAnswer.Key) of page pageID of
-	// notebook uuid, for the renderer it names, while the note is held open and still stands at key;
-	// otherwise it keeps nothing. The Live view keeps none.
-	KeepDrawing(uuid, pageID, key, drawing string)
-	// PageViewed hands page pageID of notebook uuid to the page transcripts as looked at; what comes
-	// of it is logged.
-	PageViewed(uuid, pageID string)
 	// ReleaseInk is the view of uuid, a notebook or the Live view, no longer holding any note open.
 	ReleaseInk(uuid string)
-	// PageDrawn hands drawing, the page's answer to the drawing asked of it under request, to the
-	// drawer waiting for it (PageDrawer.Drawn). An answer nothing waits for is refused.
-	PageDrawn(request string, drawing DrawnPage) error
 	// ReconcileJob is PageLogs.ReconcileJob of the notebooks' page logs.
 	ReconcileJob() services.JobDescriptor
 

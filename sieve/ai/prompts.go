@@ -16,6 +16,22 @@ type PromptEntry struct {
 	IsVirtual   bool   `json:"isVirtual"`   // true if the task has no addendum
 }
 
+// PagePrompts is what the page may call of PromptService: a task's addendum,
+// read, kept and removed, each by the task's PromptEntry.ID.
+type PagePrompts interface {
+	// Addendum returns the addendum of the task whose PromptEntry.ID is id: empty
+	// text when the task has none, never its brief. An id that names no task is
+	// refused.
+	Addendum(id string) (string, error)
+	// SaveAddendum stores body as the addendum of the task whose PromptEntry.ID is
+	// id. Empty or whitespace-only body deletes it: no empty addendum is stored. An
+	// id that names no task is refused.
+	SaveAddendum(id, body string) error
+	// RemoveAddendum removes the addendum of the task whose PromptEntry.ID is id,
+	// as DeleteAddendum removes it. An id that names no task is refused.
+	RemoveAddendum(id string) error
+}
+
 // PromptService owns the AI tasks and each task's addendum: the text this
 // installation adds to the task's brief, stored as {name}.addendum.md in the
 // Prompts category (store/{hostname}/prompts/). A {name}.md in that category
@@ -141,9 +157,6 @@ func (ps *PromptService) loadAddendum(name string) string {
 	return string(s.Body())
 }
 
-// Addendum returns the addendum of the task whose PromptEntry.ID is id: empty
-// text when the task has none, never its brief. An id that names no task is
-// refused.
 func (ps *PromptService) Addendum(id string) (string, error) {
 	name, err := ps.taskName(id)
 	if err != nil {
@@ -152,9 +165,6 @@ func (ps *PromptService) Addendum(id string) (string, error) {
 	return ps.loadAddendum(name), nil
 }
 
-// SaveAddendum stores text as the addendum of the task whose PromptEntry.ID is
-// id. Empty or whitespace-only text deletes it: no empty addendum is stored. An
-// id that names no task is refused.
 func (ps *PromptService) SaveAddendum(id string, text string) error {
 	name, err := ps.taskName(id)
 	if err != nil {
@@ -184,8 +194,6 @@ func (ps *PromptService) DeleteAddendum(name string) error {
 	return nil
 }
 
-// RemoveAddendum removes the addendum of the task whose PromptEntry.ID is id,
-// as DeleteAddendum removes it. An id that names no task is refused.
 func (ps *PromptService) RemoveAddendum(id string) error {
 	name, err := ps.taskName(id)
 	if err != nil {

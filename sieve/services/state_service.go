@@ -55,6 +55,10 @@ type StateService interface {
 	// RenameTabs gives every session tab of id the display name name and saves
 	// the session when any tab's name changed. It reports whether any did.
 	RenameTabs(id, name string) (bool, error)
+	// UpdateTab applies change to the session's tab of id and saves the session;
+	// a session with no tab of id changes nothing. change runs inside
+	// UpdateSession's edit and is bound as edit is.
+	UpdateTab(id string, change func(*domain.Tab)) error
 	// LoadSettings is the settings as stored, merged with the defaults. It is
 	// the caller's own and shares no map or slice with what is held here or
 	// with what another caller holds. The first read with no settings file
@@ -171,6 +175,18 @@ func (ss *stateService) RenameTabs(id, name string) (bool, error) {
 		}
 	})
 	return renamed && err == nil, err
+}
+
+func (ss *stateService) UpdateTab(id string, change func(*domain.Tab)) error {
+	_, err := ss.UpdateSession(func(session *domain.Session) {
+		for i := range session.Tabs {
+			if session.Tabs[i].ID == id {
+				change(&session.Tabs[i])
+				return
+			}
+		}
+	})
+	return err
 }
 
 func (ss *stateService) TogglePanel(panel domain.Panel) error {

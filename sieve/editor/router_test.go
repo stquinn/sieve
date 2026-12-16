@@ -409,7 +409,7 @@ func TestRouter_FederatesDocumentsAndChats(t *testing.T) {
 
 // The @ picker asks for durable things by name, with no limit, and is answered a list, never nil;
 // a blank query, or no Router, offers nothing and asks nothing.
-func TestEditorService_MentionsAsksTheRouterForDurableNames(t *testing.T) {
+func TestWorkspaceService_MentionsAsksTheRouterForDurableNames(t *testing.T) {
 	offer := domain.Candidate{URI: "sieve://" + testContainerUUID, Title: "Auth Design", Kind: "note"}
 	for _, tc := range []struct {
 		name     string
@@ -422,13 +422,13 @@ func TestEditorService_MentionsAsksTheRouterForDurableNames(t *testing.T) {
 		{name: "no router", q: "auth", noRouter: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			es := NewEditorService(nil, nil, newTestRegistry(), 0)
 			source := &fakeSource{name: "notes", candidates: []domain.Candidate{offer}}
+			var wiring WorkspaceWiring
 			if !tc.noRouter {
-				es.SetRouter(NewRouter(source))
+				wiring.Router = NewRouter(source)
 			}
 
-			got := es.Mentions(tc.q)
+			got := NewWorkspaceService(wiring).Mentions(tc.q)
 
 			if got == nil || len(got) != tc.want {
 				t.Fatalf("Mentions(%q) = %#v, want %d candidates and never nil", tc.q, got, tc.want)
@@ -449,20 +449,19 @@ func TestEditorService_MentionsAsksTheRouterForDurableNames(t *testing.T) {
 }
 
 // Resolve answers where an address opens through the Router, and with no Router refuses.
-func TestEditorService_ResolveOpensThroughTheRouter(t *testing.T) {
+func TestWorkspaceService_ResolveOpensThroughTheRouter(t *testing.T) {
 	uri := "sieve://" + testContainerUUID
-	es := NewEditorService(nil, nil, newTestRegistry(), 0)
-	if _, err := es.Resolve(uri); err == nil {
+	if _, err := NewWorkspaceService(WorkspaceWiring{}).Resolve(uri); err == nil {
 		t.Error("Resolve with no Router answered no error")
 	}
-	es.SetRouter(NewRouter(&fakeSource{name: "notes", nodes: map[string]domain.NodeDescriptor{
+	ws := NewWorkspaceService(WorkspaceWiring{Router: NewRouter(&fakeSource{name: "notes", nodes: map[string]domain.NodeDescriptor{
 		uri: {URI: uri, ID: testContainerUUID, Kind: "note", Title: "Auth Design"},
-	}}))
-	target, err := es.Resolve(uri + "/" + testBlockUUID)
+	}})})
+	target, err := ws.Resolve(uri + "/" + testBlockUUID)
 	if err != nil || target.UUID != testContainerUUID || target.BlockID != testBlockUUID || target.Title != "Auth Design" {
 		t.Errorf("Resolve = %+v, %v; want the container to open and the block to reveal", target, err)
 	}
-	if _, err := es.Resolve("sieve://" + testMissingUUID); err == nil {
+	if _, err := ws.Resolve("sieve://" + testMissingUUID); err == nil {
 		t.Error("an address resolving to nothing answered no error")
 	}
 }

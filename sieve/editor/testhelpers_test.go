@@ -89,11 +89,27 @@ func newTestEditor(t *testing.T, registry *block.Registry, ds *services.Document
 // container a uuid names is services.Containers' answer. It keeps no session's tabs. debounce is
 // the autosave's; 0 is the default.
 func newTestEditorOver(st store.Store, registry *block.Registry, ds *services.DocumentService, chats *services.ChatService, notebooks notebook.NotebookService, debounce time.Duration) *editorService {
-	es := NewEditorService(ds, nil, registry, debounce).(*editorService)
-	es.SetChats(chats)
-	es.SetNotebooks(notebooks)
-	es.SetContainers(services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks}))
-	return es
+	return NewEditorService(EditorWiring{Documents: ds, Registry: registry, Debounce: debounce, Chats: chats, Notebooks: notebooks,
+		Containers: services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks})}).(*editorService)
+}
+
+// workspaceOver is a workspace over es and the services es is made with, as the composition root
+// wires one, wired further as each of wire leaves it.
+func workspaceOver(es *editorService, wire ...func(*WorkspaceWiring)) *workspaceService {
+	w := WorkspaceWiring{Editor: es, Documents: es.documents, State: es.state, Chats: es.chats, Notebooks: es.notebooks,
+		Containers: es.containers, Nodes: es.nodes}
+	for _, wired := range wire {
+		wired(&w)
+	}
+	return NewWorkspaceService(w).(*workspaceService)
+}
+
+// rewire changes es's wiring as change leaves it, under the lock its collaborators are read under:
+// how a test swaps a collaborator once es is in use.
+func rewire(es *editorService, change func(*editorService)) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	change(es)
 }
 
 // fakeNotebooks stands in for the notebook service. It holds the notebooks it is given (add) in
@@ -440,7 +456,7 @@ func (h *heardBlocks) all() []BlockChanged {
 // hearJobs has h hear the blocks es tells of, and makes uuid the active container. It returns h.
 func hearJobs(es *editorService, uuid string, h *heardBlocks) *heardBlocks {
 	activate(es, uuid)
-	es.SetBlockEvents(h)
+	rewire(es, func(es *editorService) { es.blockEvents = h })
 	return h
 }
 

@@ -578,7 +578,7 @@ function switchSettingsTab(el, tabName) {
   var hidden = document.getElementById('last-settings-panel-input');
   if (hidden) hidden.value = tabName;
   
-  window.sieveWorkspace.session.ShowSettingsPanel(tabName).catch(function(err) {
+  window.sieveWorkspace.workspace.ShowSettingsPanel(tabName).catch(function(err) {
     console.error('[settings] could not remember the panel', err);
   });
 }

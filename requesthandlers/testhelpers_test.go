@@ -30,8 +30,9 @@ func newTestFileStore(t *testing.T) *filestore.FileStore {
 }
 
 // containerRig is the services of every kind of container over one store, the state, and an editor
-// over them, wired as the composition root wires them: the editor opens what services.Containers
-// says a uuid names, writes each container through its own service and hears every notebook write.
+// and a workspace over them, wired as the composition root wires them: the editor opens what
+// services.Containers says a uuid names, writes each container through its own service and hears
+// every notebook write.
 // Its sessions are closed, and its notebooks stop syncing, when the test ends.
 type containerRig struct {
 	state      services.StateService
@@ -40,6 +41,7 @@ type containerRig struct {
 	notebooks  notebook.NotebookService
 	containers *services.Containers
 	es         editor.EditorService
+	ws         editor.WorkspaceService
 	registry   *block.Registry
 	nodes      *editor.Router
 }
@@ -54,8 +56,9 @@ func newTestRegistry() *block.Registry {
 
 // newContainerRig is the containerRig over fs, whose notebooks sync from the tablets tablets
 // reaches, or from none when it is nil, and are wired as each of wire leaves them; debounce is the
-// editor's autosave, 0 the default.
-func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, tablets radio.Radio, wire ...func(*notebook.Wiring)) containerRig {
+// editor's autosave, 0 the default. The editor is wired as editorWire leaves it, when it is not nil,
+// and tells its container events to the recorder hearEvents answers for it.
+func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, tablets radio.Radio, editorWire func(*editor.EditorWiring), wire ...func(*notebook.Wiring)) containerRig {
 	t.Helper()
 	registry := newTestRegistry()
 	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry))
@@ -72,16 +75,22 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, table
 		t.Fatalf("NewChatService: %v", err)
 	}
 	containers := services.NewContainers(fs, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks})
-	es := editor.NewEditorService(ds, state, registry, debounce)
-	es.SetChats(chats)
-	es.SetNotebooks(notebooks)
-	es.SetContainers(containers)
-	nodes := editor.NewRouter(editor.NewNotesSource(ds, registry), editor.NewChatSource(chats, registry), notebooks.Source(), notebooks.LiveView())
-	es.SetNodes(nodes)
+	heard := &heardEvents{}
+	w := editor.EditorWiring{Documents: ds, State: state, Registry: registry, Debounce: debounce, Chats: chats, Notebooks: notebooks,
+		Containers: containers, ContainerEvents: heard,
+		Nodes: editor.NewRouter(editor.NewNotesSource(ds, registry), editor.NewChatSource(chats, registry), notebooks.Source(), notebooks.LiveView())}
+	if editorWire != nil {
+		editorWire(&w)
+	}
+	es := editor.NewEditorService(w)
+	heardBy.Store(es, heard)
 	notebooks.SetNodeListener(es)
 	notebooks.SetPageJobs(es)
 	t.Cleanup(es.Stop)
-	return containerRig{state: state, ds: ds, chats: chats, notebooks: notebooks, containers: containers, es: es, registry: registry, nodes: nodes}
+	ws := editor.NewWorkspaceService(editor.WorkspaceWiring{Editor: es, Documents: ds, State: state, Chats: chats, Notebooks: notebooks,
+		Containers: containers, Nodes: w.Nodes})
+	nodes, _ := w.Nodes.(*editor.Router)
+	return containerRig{state: state, ds: ds, chats: chats, notebooks: notebooks, containers: containers, es: es, ws: ws, registry: registry, nodes: nodes}
 }
 
 // notebooksOver is the notebook service over fs, registry and state, syncing from the tablets
@@ -109,8 +118,9 @@ func notebooksOver(t *testing.T, fs store.Store, registry *block.Registry, state
 // synctest bubble.
 func newTestProvider(t *testing.T, fs store.Store, debounce time.Duration, tablets radio.Radio, wire ...func(*notebook.Wiring)) *sieve.ServiceProvider {
 	t.Helper()
-	rig := newContainerRig(t, fs, debounce, tablets, wire...)
-	return &sieve.ServiceProvider{Registry: rig.registry, Store: fs, Documents: rig.ds, Notebooks: rig.notebooks, Chats: rig.chats, Containers: rig.containers, Editor: rig.es, State: rig.state, Nodes: rig.nodes}
+	rig := newContainerRig(t, fs, debounce, tablets, nil, wire...)
+	return &sieve.ServiceProvider{Registry: rig.registry, Store: fs, Documents: rig.ds, Notebooks: rig.notebooks, Chats: rig.chats, Containers: rig.containers,
+		Editor: rig.es, Workspace: rig.ws, State: rig.state, Nodes: rig.nodes}
 }
 
 // frameWait is the least a test waits for what it expects to happen on another
@@ -144,11 +154,18 @@ type heardEvents struct {
 // viewEvent is a requesthandlers.ViewEvents call, by its name.
 type viewEvent string
 
-// hearEvents is a recorder told every container event of es.
+// heardBy is the recorder each editor a containerRig made tells its container events to.
+var heardBy sync.Map // editor.EditorService → *heardEvents
+
+// hearEvents is the recorder told every container event of es, a containerRig's editor, read up to
+// now: what it drains is what es tells from now on.
 func hearEvents(es editor.EditorService) *heardEvents {
-	h := &heardEvents{}
-	es.SetContainerEvents(h)
-	return h
+	h, _ := heardBy.Load(es)
+	heard := h.(*heardEvents)
+	heard.mu.Lock()
+	defer heard.mu.Unlock()
+	heard.read = len(heard.told)
+	return heard
 }
 
 func (h *heardEvents) hear(e any) {

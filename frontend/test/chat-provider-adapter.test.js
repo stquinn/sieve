@@ -1,7 +1,7 @@
 // @ts-check
 // chat-provider-adapter.test.js — a chat's provider: its exchanges read as the
 // follower model holds them, and a question asked, an unanswered exchange
-// retried and the chat named now or by hand as calls on the bound editor. The read minimum and the feed are
+// retried and the chat named now or by hand as calls on the bound editor and workspace. The read minimum and the feed are
 // the base adapter's (provider-adapter.test.js).
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
@@ -95,10 +95,10 @@ describe('ChatProviderAdapter', () => {
   })
 
   it.each([
-    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'editor', 'NameNow', [CHAT]],
-    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('  Mine  '), 'editor', 'Rename', [CHAT, '  Mine  ']],
-    ['rename to blank', (/** @type {ChatProviderAdapter} */ chat) => chat.rename(''), 'editor', 'Rename', [CHAT, '']],
-  ])('%s calls the bound editor and resolves once it is taken', async (_name, call, service, method, args) => {
+    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'workspace', 'NameNow', [CHAT]],
+    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('  Mine  '), 'workspace', 'Rename', [CHAT, '  Mine  ']],
+    ['rename to blank', (/** @type {ChatProviderAdapter} */ chat) => chat.rename(''), 'workspace', 'Rename', [CHAT, '']],
+  ])('%s calls the bound workspace and resolves once it is taken', async (_name, call, service, method, args) => {
     const { chat, model, services } = rig()
     const before = model.getOrder()
     await expect(call(chat)).resolves.toBeUndefined()
@@ -107,9 +107,9 @@ describe('ChatProviderAdapter', () => {
   })
 
   it.each([
-    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'editor', 'NameNow'],
-    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('Mine'), 'editor', 'Rename'],
-  ])('%s rejects with the host\'s words when the editor refuses', async (_name, call, service, method) => {
+    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'workspace', 'NameNow'],
+    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('Mine'), 'workspace', 'Rename'],
+  ])('%s rejects with the host\'s words when the workspace refuses', async (_name, call, service, method) => {
     const { chat, services } = rig()
     const refusing = /** @type {any} */ (services)[service][method]
     refusing.mockImplementation(() => Promise.reject(new Error('This chat has no answer to name it from yet.')))

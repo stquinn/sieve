@@ -11,7 +11,6 @@ import (
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
-	"sieve/sieve/bound"
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
@@ -47,6 +46,7 @@ type ServiceProvider struct {
 	Prompts     *ai.PromptService
 	AI          *ai.AIService
 	Editor      editor.EditorService
+	Workspace   editor.WorkspaceService
 	Inspection  *editor.InspectionEngine
 	Spell       *editor.SpellInspector
 	Find        *editor.FindInspector
@@ -152,7 +152,6 @@ func (s *ServiceProvider) RegisterInspectors(spell *services.SpellService) {
 	s.Inspection.Register(s.Spell, editor.ScopeWorkspace)
 	s.Find = editor.NewFindInspector(s.Editor)
 	s.Inspection.Register(s.Find, editor.ScopeDocument)
-	s.Editor.SetSpell(s.Spell)
 }
 
 // BlockServices returns the scoped dependency bag for block processors.
@@ -188,8 +187,8 @@ func (s *ServiceProvider) CommandSet() []command.Command {
 	var namer domain.ContainerNamer
 	if s != nil {
 		nodes = s.Nodes
-		if s.Editor != nil {
-			namer = s.Editor
+		if s.Workspace != nil {
+			namer = s.Workspace
 		}
 	}
 	return []command.Command{
@@ -227,11 +226,6 @@ var (
 	_ block.PlantumlPort       = (*services.PlantumlService)(nil)
 	_ services.DocumentFormat  = (*block.DocumentCodec)(nil)
 	_ services.ChatFormat      = (*block.ChatCodec)(nil)
-	_ bound.EditorPort         = editor.EditorService(nil)
-	_ bound.SessionPort        = services.StateService(nil)
-	_ bound.PromptsPort        = (*ai.PromptService)(nil)
-	_ bound.FoldersPort        = (*services.DocumentService)(nil)
-	_ bound.NotebooksPort      = notebook.NotebookService(nil)
 	_ editor.NodeSource        = (*notebook.LiveView)(nil)
 	_ editor.NodeSource        = (*notebook.Notebooks)(nil)
 	_ domain.NodeResolver      = (*editor.Router)(nil)
@@ -338,24 +332,20 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	}
 	s.ApplyRetention(settings.MaxHistoryVersions)
 	autosave := time.Duration(settings.AutosaveDebounce) * time.Second
-	s.Editor = editor.NewEditorService(s.Documents, s.State, s.Registry, autosave)
-	s.Editor.SetServices(s.BlockServices())
-	s.Editor.SetChats(s.Chats)
-	s.Editor.SetNotebooks(s.Notebooks)
-	s.Editor.SetContainers(s.Containers)
-	s.Editor.SetNodes(s.Nodes)
-	s.Editor.SetRouter(s.Nodes)
-	s.Editor.SetPrompts(s.Prompts)
+	// The chat namer hears a chat's jobs end from the Editor. The Workspace names every container
+	// on demand: a document through the Editor, a chat and a notebook through their namers.
+	s.ChatNamer = editor.NewChatNamer(s.Chats, s.Registry, s.AI, s.Engine, s.Jobs, s.State)
+	s.Editor = editor.NewEditorService(editor.EditorWiring{
+		Documents: s.Documents, State: s.State, Registry: s.Registry, Debounce: autosave,
+		Chats: s.Chats, Notebooks: s.Notebooks, Containers: s.Containers, Nodes: s.Nodes,
+		Services: s.BlockServices(), Jobs: s.Jobs, Engine: s.Engine, AI: s.AI, Tier: s.AI.Tier,
+		// The OS clipboard, read outside the webview. On a cgo-off build this is the package's
+		// no-op half, so a native-clipboard paste answers "nothing" rather than failing.
+		Clipboard: clipboard.New(), PendingDrops: nativedrop.Default,
+		ContainerEvents: w.Containers, BlockEvents: w.Blocks, Answered: s.ChatNamer,
+	})
 	s.Notebooks.SetNodeListener(s.Editor)
 	s.Notebooks.SetPageJobs(s.Editor)
-	// The OS clipboard, read outside the webview. On a cgo-off build this is the
-	// package's no-op half, so a native-clipboard paste answers "nothing" rather
-	// than failing.
-	s.Editor.SetNativeClipboard(clipboard.New())
-	s.Editor.SetPendingDrops(nativedrop.Default)
-	s.Editor.SetContainerEvents(w.Containers)
-	s.Editor.SetJobs(s.Jobs)
-	s.Editor.SetBlockEvents(w.Blocks)
 	// Inspection reads the open documents the Editor owns, so it is built with it
 	// and after it. The dictionary parse happens here, once.
 	s.Inspection = editor.NewInspectionEngine(s.Editor)
@@ -372,17 +362,15 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	// change re-checks what the reader is now looking at.
 	s.Editor.SetInspectionEngine(s.Inspection)
 	s.Editor.SetFocusListener(s.Inspection)
-	s.Editor.SetEngine(s.Engine)
-	s.Editor.SetAI(s.AI)
-	s.Editor.SetTier(s.AI.Tier)
 	s.Commands.SetEngine(s.Engine)
-	s.Editor.SetCommands(s.Commands, w.Commands)
-	// The chat namer hears a chat's jobs end from the Editor. The Editor names every container on
-	// demand: a document itself, a chat and a notebook through their namers.
-	s.ChatNamer = editor.NewChatNamer(s.Chats, s.Registry, s.AI, s.Engine, s.Jobs, s.State)
-	s.Editor.SetChatAnsweredListener(s.ChatNamer)
-	s.Editor.SetNamer(domain.ChatKind, s.ChatNamer)
-	s.Editor.SetNamer(domain.NotebookKind, s.Notebooks.Namer())
+	s.Workspace = editor.NewWorkspaceService(editor.WorkspaceWiring{
+		Editor: s.Editor, Documents: s.Documents, State: s.State, Chats: s.Chats, Notebooks: s.Notebooks,
+		Containers: s.Containers, Nodes: s.Nodes, Prompts: s.Prompts, Router: s.Nodes,
+		Spell: s.Spell, Inspection: s.Inspection, Commands: s.Commands, CommandEvents: w.Commands,
+		Namers: map[domain.ContainerKind]domain.ContainerNamer{
+			domain.ChatKind: s.ChatNamer, domain.NotebookKind: s.Notebooks.Namer(),
+		},
+	})
 	for _, cmd := range s.CommandSet() {
 		s.Commands.Register(cmd)
 	}

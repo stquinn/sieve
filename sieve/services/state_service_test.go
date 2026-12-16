@@ -497,3 +497,20 @@ func TestStateService_SessionVerbsSaveAndTellTheirChange(t *testing.T) {
 		})
 	}
 }
+
+// UpdateTab changes the session's tab of its id alone, and saves it so another service over the
+// same files reads it; an id no tab has changes nothing.
+func TestStateService_UpdateTabChangesThatTabAlone(t *testing.T) {
+	ss, _, reopened := newCountedStateService(t, &stateTold{})
+	if _, err := ss.UpdateSession(func(s *domain.Session) { s.Tabs = []domain.Tab{{ID: "a"}, {ID: "b"}} }); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"b", "none"} {
+		if err := ss.UpdateTab(id, func(tab *domain.Tab) { tab.Scroll += 42 }); err != nil {
+			t.Fatalf("UpdateTab(%s): %v", id, err)
+		}
+	}
+	if tabs := reopened().LoadSession().Tabs; len(tabs) != 2 || tabs[0].Scroll != 0 || tabs[1].Scroll != 42 {
+		t.Errorf("the tabs stored are %+v, want b's alone scrolled", tabs)
+	}
+}

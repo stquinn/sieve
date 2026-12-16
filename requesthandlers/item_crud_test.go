@@ -65,22 +65,22 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	rig := newContainerRig(t, fs, 0, nil)
-	ds, es, notebooks, chats, containers, state := rig.ds, rig.es, rig.notebooks, rig.chats, rig.containers, rig.state
+	transitions := &countedJobs{}
+	jobs := services.NewJobTracker(transitions)
+	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
+	t.Cleanup(engine.Stop)
+	rig := newContainerRig(t, fs, 0, nil, func(w *editor.EditorWiring) {
+		w.Jobs, w.Engine = jobs, engine
+		w.Nodes = editor.NewRouter(editor.NewNotesSource(w.Documents, w.Registry), editor.NewChatSource(w.Chats, w.Registry), w.Notebooks.Source())
+	})
+	ds, notebooks, chats, containers, state, nodes := rig.ds, rig.notebooks, rig.chats, rig.containers, rig.state, rig.nodes
 	tmpl, err := NewTemplates(os.DirFS(".."))
 	if err != nil {
 		t.Fatalf("NewTemplates: %v", err)
 	}
-	transitions := &countedJobs{}
-	jobs := services.NewJobTracker(transitions)
-	es.SetJobs(jobs)
-	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
-	t.Cleanup(engine.Stop)
-	es.SetEngine(engine)
-	nodes := editor.NewRouter(editor.NewNotesSource(ds, rig.registry), editor.NewChatSource(chats, rig.registry), notebooks.Source())
-	es.SetNodes(nodes)
 	sp := &sieve.ServiceProvider{
-		Registry: rig.registry, Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Editor: es, Jobs: jobs, Engine: engine,
+		Registry: rig.registry, Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers,
+		Editor: rig.es, Workspace: rig.ws, Jobs: jobs, Engine: engine,
 		Nodes: nodes, Search: nodes,
 		Assets: services.NewAssetService(fs, ""),
 	}
@@ -103,10 +103,10 @@ type countedJobs struct{ atomic.Int32 }
 
 func (c *countedJobs) JobsChanged(services.JobsSnapshot) { c.Add(1) }
 
-// openTab opens a tab of id, as the page's bound editor does.
+// openTab opens a tab of id, as the page's bound workspace does.
 func openTab(t *testing.T, sp *sieve.ServiceProvider, id string) domain.Tab {
 	t.Helper()
-	tab, err := sp.Editor.OpenTab(id)
+	tab, err := sp.Workspace.OpenTab(id)
 	if err != nil {
 		t.Fatalf("OpenTab(%s): %v", id, err)
 	}
@@ -129,10 +129,10 @@ func openedView(t *testing.T, srv *httptest.Server, sp *sieve.ServiceProvider, i
 	return view.String()
 }
 
-// closeTabs closes the tabs of ids, as the page's bound editor does.
+// closeTabs closes the tabs of ids, as the page's bound workspace does.
 func closeTabs(t *testing.T, sp *sieve.ServiceProvider, ids ...string) {
 	t.Helper()
-	if _, err := sp.Editor.CloseTabs(ids); err != nil {
+	if _, err := sp.Workspace.CloseTabs(ids); err != nil {
 		t.Fatalf("CloseTabs(%v): %v", ids, err)
 	}
 }
@@ -586,7 +586,7 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 	}
 
 	_, filed := seedNotesInFolder(t, srv, sp, "Work", "Filed plan")
-	buffer, err := sp.Editor.NewContainer(domain.KindBuffer)
+	buffer, err := sp.Workspace.NewContainer(domain.KindBuffer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -871,7 +871,7 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 	}
 
 	before := viewed()
-	if err := sp.Editor.MoveTab(2, 0); err != nil {
+	if err := sp.Workspace.MoveTab(2, 0); err != nil {
 		t.Fatalf("MoveTab: %v", err)
 	}
 	do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", "")
@@ -891,7 +891,7 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 	}
 
 	tick()
-	fresh, err := sp.Editor.NewContainer(domain.KindBuffer)
+	fresh, err := sp.Workspace.NewContainer(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("NewContainer: %v", err)
 	}

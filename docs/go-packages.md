@@ -32,7 +32,7 @@ The root package `sieve` (`service_provider.go`) is the composition root and imp
 | `notebook` | `block`, `domain`, `services`, `ink`, `ink/link` |
 | `ink` | `ink/link`, `ink/radio` |
 | `ink/link`, `ink/radio`, `lang`, `fencedblock` | nothing |
-| `bound` | `block`, `command`, `domain`, `editor`, `notebook` (and Wails' `application`) |
+| `bound` | `ai`, `block`, `domain`, `editor`, `notebook`, `services` (and Wails' `application`) |
 
 Regenerate this table with
 `go list -f '{{.ImportPath}}: {{join .Imports " "}}' ./sieve/...`.
@@ -245,11 +245,12 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 ### `sieve/editor/`
 
 - `EditorService`, an interface (`docs/how-to-idiomatic-go.md` §1) with `editorService` behind it, which
-  `NewEditorService` returns. Its consumers hold the interface; `bound.EditorPort` is the part of it the
-  page may call, and it embeds the contracts it fulfils (`domain.Lifecycle`, `domain.ContainerNamer`,
-  `notebook.ContainerChangeListener`, `notebook.PageJobs`, `command.DocumentFiler`). The package's own
-  `FindInspector` and `InspectionEngine` read its sessions, so each must be built over the value
-  `NewEditorService` returned. It holds one session per open container, **held** by whoever needs it live: a
+  `NewEditorService(EditorWiring{…})` returns: one open container's content. Its consumers hold the
+  interface; `PageEditor` is the part of it the page may call, and it embeds the contracts it fulfils
+  (`domain.Lifecycle`, `services.ContainerLifecycleListener`, `notebook.NodeListener`, `notebook.PageJobs`,
+  `command.DocumentFiler`). The package's own `FindInspector` and `InspectionEngine` read its sessions,
+  so each must be built over the value `NewEditorService` returned, and is set on it after
+  (`SetInspectionEngine`, `SetFocusListener`). It holds one session per open container, **held** by whoever needs it live: a
   person from `Open` to `Close` (once, however often opened), and work for as long as it runs
   (`holding`, and a claimed run from its claim until its settle has landed, so a job on a closed
   container runs, writes and settles in the session it was claimed in). Every holder of a uuid shares
@@ -265,6 +266,13 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   notebook resets only its stuck pages: only a page's job runs there, and a page's transcription is
   asked for by `PageTranscripts`. `Stop` (its `domain.Lifecycle`) ends every session whoever holds it; a hold let go
   after ends nothing.
+- `WorkspaceService` (`workspace_service.go`, `workspace_tabs.go`), `NewWorkspaceService(WorkspaceWiring{…})`
+  over the `EditorService`: everything the page asks that is not one open container's content: the
+  session's tabs and panels, making, renaming, deleting and naming a container by kind, commands,
+  mentions and addresses, the spelling dictionary, the workspace-wide feature switches and the page's
+  settings. `PageWorkspace` is the part of it the page may call; it also answers
+  `domain.ContainerNamer` and `FillEmptySession`. It holds the editor and calls down to it for what is
+  open (`Open`, `Close`, `Remove`, `NewDocument`, `UpdateMetadata`); the editor holds no workspace.
 - `Router` + `NotesSource` + `ChatSource` (+ `notebook.Notebooks`, registered by the root) = address → Node. A leaf is answered by `block.ContainerLeaves`, the one lookup of a block id, alias or asset key inside a container. Every node carries its container's `Root`.
 - `ChatNamer`: names and describes chats (`docs/how-the-sidebar-works.md`, "Naming a chat"). It is
   here, not in `services/`, because it asks `AIService`; it stores through `ChatService`.
@@ -298,39 +306,44 @@ for a test outside the package, since only a tablet's sync makes one. `sieve/ink
 ### `sieve/bound/` — what the page may call
 
 Every Go service the page calls through the Wails bindings, and nothing else. `Services` has one
-field per bound service and `All()` hands them to Wails. Each service is a port, the interface
-listing the methods the page may call, and a one-line struct embedding it (`Editor{EditorPort}`):
-Wails binds the struct's method set, which is the port's, so a method not in the port is neither
-bound nor generated (`bound_test.go` pins each struct's methods to its ports'). A port is satisfied
-by the service that owns the data as it stands (`editor.EditorService`), so no method forwards.
-`LifecycleOrchestrator.Bound()` is the one value, whose ports the orchestrator sets to each
-library's services as it opens, under the lock it opens libraries under, and `main.go` passes
-`All()` to Wails beside `App`. A library switch is safe without a guard here because the page
-calls nothing while one runs: its workspace stops before it asks (`docs/frontend-packages.md`).
-Only the root imports it.
+field per bound service and `All()` hands them to Wails. Each is a one-line struct embedding the
+service's **page interface**, the interface listing the methods the page may call, declared beside
+the service it belongs to and embedded by that service's own interface: `Editor{editor.PageEditor}`,
+`Workspace{editor.PageWorkspace}`, `Prompts{ai.PagePrompts}`, `Notebooks{notebook.PageNotebooks}`,
+`Library{PageLibrary; services.PageFolders}`. Wails binds the struct's method set, which is the page
+interface's, so a method not in it is neither bound nor generated (`bound_test.go` pins each struct's
+methods to the interfaces it embeds). The service that owns the data satisfies it as it stands, so
+no method forwards. Two page interfaces are declared in `bound` itself because their implementation is
+above it: `PageLibrary` (the `LifecycleOrchestrator`, in the root) and `PageDesktop` (`App`, in
+`main`). `LifecycleOrchestrator.Bound()` is the one value, whose embedded fields the orchestrator sets
+to each library's services as it opens, under the lock it opens libraries under, and `main.go` passes
+`All()` to Wails beside `App`. A library switch is safe without a guard here because the page calls
+nothing while one runs: its workspace stops before it asks (`docs/frontend-packages.md`). Only the
+root imports it.
 
-`EditorService` is the page's entry point, the service side of the workspace: the page asks it what
-it wants done to a container, by uuid or by kind, and it delegates down. `EditorPort` is
-`NewContainer(kind)`, `Rename(uuid, name)`, `Delete(uuid)` and `NameNow(uuid)`; each adds only what
-is about a container being open and calls down to the service that owns the kind:
+`EditorService` and `WorkspaceService` are the page's entry point: the page asks the editor about an
+open container's content by uuid, and the workspace about everything else, by uuid or by kind, and
+each delegates down. The workspace's `NewContainer(kind)`, `Rename(uuid, name)`, `Delete(uuid)` and
+`NameNow(uuid)` each add only what is about a container being open and call down to the service that
+owns the kind:
 
-The editor holds a `services.ContainerService` for each kind, from the services it is built and set
-with (`DocumentService` for a buffer and a note, `SetChats`, `SetNotebooks`); a kind it holds none
+The workspace holds a `services.ContainerService` for each kind, from the services it is built with
+(`DocumentService` for a buffer and a note, `ChatService`, `NotebookService`); a kind it holds none
 for is `ErrNoService`.
 
 - `NewContainer` makes the kind through its service (`ContainerService.New`) and opens nothing.
 - `Rename` reads the kind through `Containers`, renames through its service, gives every session tab
   of the container its new name (the `StateService` it is built with), and on a chat's blank name
   tells the `ChatNamer` (in the same package) the naming is handed back.
-- `Delete` holds the uuid's lifecycle (no session of it loads or ends meanwhile) and deletes through
-  the kind's service inside the open session's save lock (`session.remove`), so no save runs beside
-  the removal and none after it finds the container. A delete that succeeds then drops the session,
-  whoever holds it, writing nothing; one the service refuses leaves it open. Closing the container's
-  tabs is the page's, before it asks.
-- `NameNow` names a document with its own metadata job and any other kind through the
-  `domain.ContainerNamer` registered for the kind (`SetNamer`: the `ChatNamer`, `notebook.NoteNamer`; a
-  namer is not the kind's service, since the chat's namer is the editor's own and the services name
-  nothing);
+- `Delete` asks the editor to `Remove` the uuid: the editor holds the uuid's lifecycle (no session of
+  it loads or ends meanwhile) and deletes through the kind's service inside the open session's save
+  lock (`session.remove`), so no save runs beside the removal and none after it finds the container.
+  A delete that succeeds then drops the session, whoever holds it, writing nothing; one the service
+  refuses leaves it open. Closing the container's tabs is the page's, before it asks.
+- `NameNow` names a document with its own metadata job (the editor's `UpdateMetadata`) and any other
+  kind through the `domain.ContainerNamer` it is built with for the kind (`WorkspaceWiring.Namers`: the
+  `ChatNamer`, `notebook.NoteNamer`; a namer is not the kind's service, since the chat's namer is the
+  editor package's own and the services name nothing);
   a refusal is an error that says itself in words. The `/metadata` command names through it too.
 
 A bound container comes back as its `domain.ContainerReport` (uuid, kind, name, whole `.meta`): the

@@ -29,17 +29,8 @@ type CommandEvents interface {
 	CommandResult(r CommandResult)
 }
 
-func (es *editorService) SetCommands(commands *command.Registry, events CommandEvents) {
-	es.mu.Lock()
-	defer es.mu.Unlock()
-	es.commands = commands
-	es.commandEvents = events
-}
-
-func (es *editorService) RunCommand(id string, inv command.Invocation) (CommandResult, error) {
-	es.mu.RLock()
-	commands, events := es.commands, es.commandEvents
-	es.mu.RUnlock()
+func (ws *workspaceService) RunCommand(id string, inv command.Invocation) (CommandResult, error) {
+	commands, events := ws.commands, ws.commandEvents
 	if id == "" {
 		return CommandResult{}, errors.New("a command needs an id")
 	}
@@ -55,12 +46,9 @@ func (es *editorService) RunCommand(id string, inv command.Invocation) (CommandR
 	return first, nil
 }
 
-func (es *editorService) CancelCommand(id string) {
-	es.mu.RLock()
-	commands := es.commands
-	es.mu.RUnlock()
-	if commands != nil {
-		commands.Cancel(id)
+func (ws *workspaceService) CancelCommand(id string) {
+	if ws.commands != nil {
+		ws.commands.Cancel(id)
 	}
 }
 

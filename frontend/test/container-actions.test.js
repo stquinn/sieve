@@ -1,6 +1,6 @@
 // @ts-check
 // container-actions.test.js — what a dialog's form or a menu item Go rendered declares done to a
-// container is done through the bound editor: renamed, deleted after its tab is closed, named now,
+// container is done through the bound workspace: renamed, deleted after its tab is closed, named now,
 // or restored to a version through the workspace, with what came of it shown beside the element or
 // said in the status bar.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'

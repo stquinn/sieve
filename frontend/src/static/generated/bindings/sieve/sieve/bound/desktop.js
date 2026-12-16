@@ -76,7 +76,7 @@ export function Listening() {
  * whose leaf is an asset of its container with the desktop's own handler
  * for the file when its name is viewable (domain.AssetName.Viewable), else
  * revealed in the file manager; any other sieve:// address in its
- * container's tab, opened as the editor's OpenTab opens one and answered
+ * container's tab, opened as the workspace's OpenTab opens one and answered
  * with the leaf, a block uuid or alias, to reveal there. Anything else, and
  * an address that resolves to nothing, is refused, opening nothing.
  * @param {string} address

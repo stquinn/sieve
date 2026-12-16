@@ -39,10 +39,10 @@ This file is in every session's context. **Budget: under 20 KB** (`wc -c CLAUDE.
 | Block model: codec, registry, ports, shadow document | `sieve/block/` (DocumentCodec, RegionScanner, ShadowDocument, Registry) |
 | Block processors, one per kind | `sieve/block/processors/` |
 | AI subsystem | `sieve/ai/` (AIService; `cli.go` = the CLI runner and per-backend args; prompts) |
-| Editor: EditorService, Router + sources (address → Node), InspectionEngine + inspectors (spell, find) | `sieve/editor/` |
+| Editor: EditorService, WorkspaceService, Router + sources (address → Node), InspectionEngine + inspectors (spell, find) | `sieve/editor/` |
 | Slash commands; Sieve's MCP server | `sieve/command/`; `sieve/mcp/` |
 | **Ink** (SieveInk companions): `InkService` (the link); replication, naming, transcripts, Diary are `sieve/notebook/` | `sieve/ink/`, `ink/link/`, `ink/radio/` — **`docs/how-ink-works.md`**; contract `docs/ink-contract.md` |
-| **What the page may call** (bound services; their types and events reach JS as generated bindings) | `sieve/bound/`; `frontend/src/static/generated/bindings/` |
+| **What the page may call** (each embeds a service's `Page*` interface; generated into JS) | `sieve/bound/`; `frontend/src/static/generated/bindings/` |
 | HTTP router assembly | `handlers.go` (`apiHandler`, package main) → `requesthandlers/registry.go` (`Registry.Mount`, the SOLE route-assembly site) |
 | One file per HTTP concern | `requesthandlers/*.go` |
 | Go HTML templates (HTMX fragments); app shell | `frontend/src/templates/*.html`; `frontend/src/index.html` |

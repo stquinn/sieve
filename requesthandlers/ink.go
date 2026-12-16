@@ -159,7 +159,7 @@ func (h *InkHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uuid := chi.URLParam(r, "uuid")
-	if err := h.ServiceProvider.Editor.Delete(uuid); err != nil {
+	if err := h.ServiceProvider.Workspace.Delete(uuid); err != nil {
 		if errors.Is(err, domain.ErrNotContainer) {
 			http.Error(w, "No such notebook.", http.StatusNotFound)
 			return
@@ -183,7 +183,7 @@ func (h *InkHandler) handleRename(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
 		return
 	}
-	_, err := h.ServiceProvider.Editor.Rename(chi.URLParam(r, "uuid"), r.FormValue("name"))
+	_, err := h.ServiceProvider.Workspace.Rename(chi.URLParam(r, "uuid"), r.FormValue("name"))
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)

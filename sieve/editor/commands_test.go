@@ -36,10 +36,10 @@ type heardCommands struct{ steps []CommandResult }
 
 func (h *heardCommands) CommandResult(r CommandResult) { h.steps = append(h.steps, r) }
 
-// newCommandEditor is an editor running the command "gated", of family ai, on a job engine of its
-// own, its later steps told to the heardCommands returned. It must be built inside a synctest
+// newCommandWorkspace is a workspace running the command "gated", of family ai, on a job engine of
+// its own, its later steps told to the heardCommands returned. It must be built inside a synctest
 // bubble.
-func newCommandEditor(t *testing.T) (*editorService, *heardCommands, chan struct{}) {
+func newCommandWorkspace(t *testing.T) (*workspaceService, *heardCommands, chan struct{}) {
 	t.Helper()
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)
@@ -49,14 +49,14 @@ func newCommandEditor(t *testing.T) (*editorService, *heardCommands, chan struct
 	gate := make(chan struct{})
 	commands.Register(&gatedCommand{family: command.FamilyAI, gate: gate})
 	heard := &heardCommands{}
-	es.SetCommands(commands, heard)
-	return es, heard, gate
+	ws := workspaceOver(es, func(w *WorkspaceWiring) { w.Commands, w.CommandEvents = commands, heard })
+	return ws, heard, gate
 }
 
 // A command's call returns its PENDING step, the block standing for its answer under the id the
 // page gave it, and every later step is told under that id: the command settled, or nothing once
 // it is cancelled.
-func TestEditorService_RunCommandReturnsThePendingStepAndTellsTheRest(t *testing.T) {
+func TestWorkspaceService_RunCommandReturnsThePendingStepAndTellsTheRest(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		cancel bool
@@ -67,9 +67,9 @@ func TestEditorService_RunCommandReturnsThePendingStepAndTellsTheRest(t *testing
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				es, heard, gate := newCommandEditor(t)
+				ws, heard, gate := newCommandWorkspace(t)
 
-				pending, err := es.RunCommand("c-1", command.Invocation{Family: command.FamilyAI, Cmd: "gated", Text: "hi"})
+				pending, err := ws.RunCommand("c-1", command.Invocation{Family: command.FamilyAI, Cmd: "gated", Text: "hi"})
 				if err != nil {
 					t.Fatalf("RunCommand: %v", err)
 				}
@@ -79,7 +79,7 @@ func TestEditorService_RunCommandReturnsThePendingStepAndTellsTheRest(t *testing
 				}
 
 				if tc.cancel {
-					es.CancelCommand("c-1")
+					ws.CancelCommand("c-1")
 				}
 				close(gate)
 				synctest.Wait()
@@ -103,7 +103,7 @@ func TestEditorService_RunCommandReturnsThePendingStepAndTellsTheRest(t *testing
 }
 
 // A command refused at once is an error of the call, and nothing is told of it.
-func TestEditorService_RunCommandRefusedAtOnceIsAnError(t *testing.T) {
+func TestWorkspaceService_RunCommandRefusedAtOnceIsAnError(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		id   string
@@ -117,11 +117,11 @@ func TestEditorService_RunCommandRefusedAtOnceIsAnError(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				es, heard, _ := newCommandEditor(t)
+				ws, heard, _ := newCommandWorkspace(t)
 				if tc.none {
-					es.SetCommands(nil, heard)
+					ws.commands = nil
 				}
-				if _, err := es.RunCommand(tc.id, tc.inv); err == nil {
+				if _, err := ws.RunCommand(tc.id, tc.inv); err == nil {
 					t.Error("RunCommand answered no error")
 				}
 				synctest.Wait()
@@ -142,8 +142,8 @@ type settingsHeld struct {
 func (s settingsHeld) LoadSettings() domain.Settings { return s.settings }
 
 // The page's settings are the persisted ones, each absent one its default, and the commands
-// registered; an editor with neither state nor commands answers every default.
-func TestEditorService_PageSettingsAreThePersistedSettingsAndTheCommands(t *testing.T) {
+// registered; a workspace with neither state nor commands answers every default.
+func TestWorkspaceService_PageSettingsAreThePersistedSettingsAndTheCommands(t *testing.T) {
 	off := false
 	for _, tc := range []struct {
 		name     string
@@ -163,14 +163,14 @@ func TestEditorService_PageSettingsAreThePersistedSettingsAndTheCommands(t *test
 		t.Run(tc.name, func(t *testing.T) {
 			reg := newTestRegistry()
 			ds, _ := newTestDocumentService(t, reg)
-			es := NewEditorService(ds, tc.state, reg, 0).(*editorService)
+			es := NewEditorService(EditorWiring{Documents: ds, Registry: reg}).(*editorService)
 			t.Cleanup(es.Stop)
+			wiring := WorkspaceWiring{Editor: es, State: tc.state}
 			if tc.commands {
-				commands := command.NewRegistry()
-				commands.Register(&gatedCommand{family: command.FamilyAI})
-				es.SetCommands(commands, &heardCommands{})
+				wiring.Commands = command.NewRegistry()
+				wiring.Commands.Register(&gatedCommand{family: command.FamilyAI})
 			}
-			if got := es.PageSettings(); !reflect.DeepEqual(got, tc.want) {
+			if got := NewWorkspaceService(wiring).PageSettings(); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("PageSettings = %+v, want %+v", got, tc.want)
 			}
 		})

@@ -108,7 +108,7 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
 - `SpellControl` (`container/spell-control.js`, owned by `DocumentService` as `spelling`): spelling
   is checked in every document or in none, so its one switch (`enabled`, `check(enabled)`, the
   bound `SetWorkspaceFeature`) is shared by every document's provider, whose `isSpellChecked` /
-  `requestSpellCheck` read and turn it; it also carries the bound editor's `IgnoreWord` /
+  `requestSpellCheck` read and turn it; it also carries the bound workspace's `IgnoreWord` /
   `LearnWord` verbs, which the editor context menu calls.
 - `InkConnections` (`ink-connections.js`) is the host's `InkPagePort`: one connection per notebook
   in the window, shared by every page shown of it. A notebook mounted in a tab is `adopt`ed and its
@@ -627,11 +627,11 @@ lenses and the chat lens draw it in the toolbar.
   Down forward and past the newest an empty draft; emptiness and an edit are read from the
   container, not the surface.
 - `CommandService` (`shell/command-service.js`): slash-command dispatch and cancellation through
-  the bound editor's `RunCommand` and `CancelCommand`. The page gives each command its id; the call
+  the bound workspace's `RunCommand` and `CancelCommand`. The page gives each command its id; the call
   answers the first step (PENDING, or a refusal, which rejects), and each later step arrives as the
   `editor:command-result` event (heard through `DesktopBridge.on`) under that id. A step heard
   before the call answers makes the call's answer stale.
-- `MentionService`: the `@` picker's typeahead and address lookup, through the bound editor's
+- `MentionService`: the `@` picker's typeahead and address lookup, through the bound workspace's
   `Mentions` and `Resolve`. It sends no limit: Go answers every durable thing whose name holds the
   query, ranked, and the popover's list scrolls.
 - `DraftPaste`: the bound editor's `DraftPaste`. A paste the draft's container cannot place (an image, or a clipboard the page cannot read) is built by Go into blocks, any bytes kept as assets of the container being asked; `AskPanel` places them in the draft at the caret through `ComposerMount.insert`.
@@ -660,16 +660,17 @@ lenses and the chat lens draw it in the toolbar.
   and the only code that imports Wails: the runtime (`/wails/runtime.js`, imported as
   `@wailsio/runtime` through `index.html`'s import map) and the generated bindings, as its own
   static imports, so they load with the page. Each bound Go service is a member, and **the member is
-  the generated binding module itself**, unwrapped: `editor` (`bound.Editor`: the workspace's
-  service side by container uuid or kind: making, renaming, deleting and naming a container, its
-  tabs, loading it and every edit of it, its features, the commands), `session` (`bound.Session`:
-  its panels and their sizes), `prompts` (`bound.Prompts`: a prompt's addendum), `library`
+  the generated binding module itself**, unwrapped: `editor` (`bound.Editor`: an open
+  container's content by its uuid: loading it and every edit of it, its features, its jobs, the
+  active tab), `workspace` (`bound.Workspace`: the workspace by container uuid or kind: making,
+  renaming, deleting and naming a container, its tabs, the commands, mentions and addresses, the
+  spelling dictionary, the page's settings, the panels and their sizes), `prompts` (`bound.Prompts`: a prompt's addendum), `library`
   (`bound.Library`: `OpenLibrary`, `CreateLibrary`, and moving a note between folders),
   `notebooks` (`bound.Notebooks`: the live note, a page's ink, opening one on its tablet, syncing
   one again, a diary's today) and `desktop` (`bound.Desktop`: the system browser and clipboard,
   the directory chooser, Show in Files, an asset's open, reveal and export, the closing handshake,
   `Listening`). A call site speaks the Go method's own name and is checked against the generated
-  JSDoc, so a method added to a port of `bound` needs no JS beside its caller. What these offer is
+  JSDoc, so a method added to a page interface needs no JS beside its caller. What these offer is
   the page's half of the allow-list whose Go half is `bound.Services`. Its last member, `events`,
   is a `DesktopBridge`. Its constructor takes an object of the same shape (the six bindings and
   `events`' runtime), which is how a test builds one; `test/helpers/service-rig.js`
