@@ -789,8 +789,6 @@ describe('InkPageRenderer', () => {
         const { renderer, dom } = drawnIn(wire, 'p1')
         await wire.connect()
         const svg = svgOf(dom)
-        const heard = vi.fn()
-        wire.documents.observeInk(wire.uuid, heard)
         wire.port.deleted(wire.uuid)
         expect([svgOf(dom), strokeEls(dom, 's-p1').length, renderer.inkDrawn, wire.open]).toEqual([svg, 1, true, false])
         renderer.update(new SieveBlock('ink-page', { ...renderer.block.payload, name: 'Renamed' }))

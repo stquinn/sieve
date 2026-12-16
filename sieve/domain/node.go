@@ -86,11 +86,11 @@ type NodeClaimer interface {
 // holds coordinates as opaque strings and asks for one of these, leaving the
 // scheme, the pin rule and the container/leaf split decided in Go.
 type OpenTarget struct {
-	URI     string // the address it was derived from
-	UUID    string // the container to open
-	BlockID string // the block to reveal inside it; empty for a whole container
-	Kind    string // the container's own noun: "note", "buffer", a block kind
-	Title   string
+	URI     string `json:"uri"`     // the address it was derived from
+	UUID    string `json:"uuid"`    // the container to open
+	BlockID string `json:"blockId"` // the block to reveal inside it; empty for a whole container
+	Kind    string `json:"kind"`    // the container's own noun: "note", "buffer", a block kind
+	Title   string `json:"title"`
 }
 
 // Candidate is one hit of a search, and the one hit type every consumer reads:

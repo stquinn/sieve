@@ -4,7 +4,7 @@
 // contract/container-provider.js's and contract/container-feed-listener.js's.
 
 import { ContractViolation } from '../contract/sieve-block.js'
-import { Ability } from '../generated/protocol.js'
+import { AbilityWord } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {import('../contract/container-feed-listener.js').ContainerFeedListener} ContainerFeedListener */
 /** @typedef {import('../contract/container-feed-listener.js').ContainerFeedEvent} ContainerFeedEvent */
@@ -32,7 +32,7 @@ export class ProviderAdapter {
   getAbilities() { return this.#model.getAbilities() }
 
   /** @returns {boolean} whether the container's abilities say `transcribe` */
-  canTranscribe() { return this.getAbilities()[Ability.TRANSCRIBE] === true }
+  canTranscribe() { return this.getAbilities()[AbilityWord.AbilityTranscribe] === true }
 
   /** @returns {string} */
   getName() { return this.#model.getName() }

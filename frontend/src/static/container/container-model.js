@@ -13,6 +13,7 @@
 // where a reference is not a thing that can be returned.
 
 import { ContractViolation } from '../contract/sieve-block.js'
+import { ChangeKind } from '../generated/bindings/sieve/sieve/editor/models.js'
 
 /**
  * One child of the container, as JSON-shaped data.
@@ -81,41 +82,10 @@ import { ContractViolation } from '../contract/sieve-block.js'
  * @property {boolean} [created]  true on the write that made the container; absent otherwise
  */
 
-/**
- * A block as the editor serves it (`block.FrontendBlock`).
- * @typedef {{id: string, kind?: string, attrs?: Record<string, any>}} ServedBlock
- */
-
-/**
- * One change a page call made to the container's blocks (`editor.Change`).
- * `block` is the top-level block as it stands after the call, whole.
- *
- * @typedef {object} BlockChange
- * @property {string} kind  one of ContainerModel.ChangeKind
- * @property {ServedBlock|null} [block]  the block inserted, updated or replaced
- * @property {string} [markdown]  the block's serialized form, when its kind has one
- * @property {number} [index]  where an inserted block stands among the top-level blocks
- * @property {string} [replaces]  the id of the block a replaced block took the slot of
- * @property {string} [id]  the id of the block removed
- * @property {string[]} [order]  every top-level block's id, in the order now held
- */
-
-/**
- * A change to one block that no page call made (`editor.BlockChanged`): `block`
- * whole, in the slot of `replaces` when it names one.
- * @typedef {{uuid: string, block: ServedBlock, replaces?: string}} BlockChanged
- */
-
-/**
- * One feature's marks (`editor.Marks`). Each block's entry and each mark are
- * spelled as Go names their fields.
- *
- * @typedef {object} MarksFound
- * @property {string} uuid
- * @property {string} feature
- * @property {boolean} complete  the feature's whole result, replacing all held for it
- * @property {Array<{BlockID: string, Marks: Array<Record<string, any>>|null}>} blocks
- */
+/** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').Change} BlockChange */
+/** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').BlockChanged} BlockChanged */
+/** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').Marks} MarksFound */
+/** @typedef {import('../generated/bindings/sieve/sieve/block/models.js').FrontendBlock} ServedBlock */
 
 // A block arriving without a kind is a WYSIWYG block, and the surface's own
 // default for one is 'code'. Two independent defaults for the same absent field
@@ -123,15 +93,6 @@ import { ContractViolation } from '../contract/sieve-block.js'
 const DEFAULT_BLOCK_KIND = 'code'
 
 export class ContainerModel {
-  /** What one BlockChange did, as the editor's `ChangeKind` spells it. */
-  static ChangeKind = Object.freeze({
-    INSERTED: 'inserted',
-    UPDATED: 'updated',
-    REPLACED: 'replaced',
-    REMOVED: 'removed',
-    ORDER: 'order',
-  })
-
   /** @type {string} */ #uuid
   /** @type {string} */ #kind
   /** @type {string} */ #name = ''
@@ -280,19 +241,19 @@ export class ContainerModel {
     const c = change || /** @type {BlockChange} */ ({ kind: '' })
     const block = c.block
     switch (c.kind) {
-      case ContainerModel.ChangeKind.INSERTED:
+      case ChangeKind.ChangeInserted:
         if (block) this.#applyInsert(block, c.index, c.markdown)
         break
-      case ContainerModel.ChangeKind.UPDATED:
+      case ChangeKind.ChangeUpdated:
         if (block) this.#applyUpdate(block)
         break
-      case ContainerModel.ChangeKind.REPLACED:
+      case ChangeKind.ChangeReplaced:
         if (block) this.#applyReplace(c.replaces || block.id, block)
         break
-      case ContainerModel.ChangeKind.REMOVED:
+      case ChangeKind.ChangeRemoved:
         this.#applyRemove(c.id || '')
         break
-      case ContainerModel.ChangeKind.ORDER:
+      case ChangeKind.ChangeOrder:
         this.#applyOrderChanged(c.order)
         break
     }
@@ -355,9 +316,8 @@ export class ContainerModel {
     /** @type {Array<{blockId: string, marks: ReadonlyArray<Readonly<SieveTextMark>>}>} */
     const named = []
     for (const b of Array.isArray(f.blocks) ? f.blocks : []) {
-      if (!b || !b.BlockID) continue
-      const marks = (b.Marks || []).map((m) => this.#markOf(m))
-      named.push({ blockId: b.BlockID, marks: this.#deepFreeze(marks) })
+      if (!b || !b.blockId) continue
+      named.push({ blockId: b.blockId, marks: this.#deepFreeze(b.marks || []) })
     }
     const before = this.#marks.get(f.feature) || new Map()
     const held = f.complete ? new Map() : new Map(before)
@@ -380,21 +340,6 @@ export class ContainerModel {
     for (const listener of this.#listeners) {
       for (const b of touched) this.#deliverMarks(listener, f.feature, b.blockId, b.marks)
       this.#deliverResult(listener, f.feature, result)
-    }
-  }
-
-  /** One mark as a lens reads it, from Go's spelling of it.
-   *  @param {Record<string, any>} m @returns {SieveTextMark} */
-  #markOf(m) {
-    return {
-      locator: String(m.Locator || ''),
-      quote: String(m.Quote || ''),
-      occurrence: Number(m.Occurrence || 0),
-      grain: String(m.Grain || ''),
-      start: Number(m.Start || 0),
-      end: Number(m.End || 0),
-      class: String(m.Class || ''),
-      suggestions: Array.isArray(m.Suggestions) ? m.Suggestions.map(String) : [],
     }
   }
 

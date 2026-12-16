@@ -418,12 +418,12 @@ type EditorService interface {
 	// find is switched for the dialog asking, and returns the changes an imperative
 	// its parameters carried made to the container's blocks (find's replace-all).
 	// A feature nothing registers, or one switched for the workspace, is refused.
-	SetFeature(uuid, feature string, enabled bool, parameters map[string]any) (Changes, error)
+	SetFeature(uuid string, feature domain.Feature, enabled bool, parameters map[string]any) (Changes, error)
 	// AppendExchange asks question in the open chat uuid and answers the new
 	// exchange, inserted, as the change it made. The question blocks become,
 	// verbatim and in order, the question elements of a new ai-block, made by the
-	// ai-block processor's InitAttrs and so born PENDING; an element with no id is
-	// given one. The exchange is appended after the last and the chat saved. Its
+	// ai-block processor's InitAttrs and so born PENDING; an element with no id
+	// keeps the one its attrs carry, and one carrying none is given one. The exchange is appended after the last and the chat saved. Its
 	// job is dispatched now when the chat is idle; while another exchange is being
 	// answered it waits PENDING, and goes, folded with whatever else was asked
 	// meanwhile, as the next run (ShadowChat.TryDispatch). A question element born
@@ -473,7 +473,10 @@ type EditorService interface {
 	// with parameters, and every open container agrees at once. Spelling's switch
 	// is kept in the settings first, and one that cannot be kept is refused,
 	// switching nothing. A feature nothing registers for the workspace is refused.
-	SetWorkspaceFeature(feature string, enabled bool, parameters map[string]any) error
+	SetWorkspaceFeature(feature domain.Feature, enabled bool, parameters map[string]any) error
+	// PageSettings is what the page reads at boot of the settings and of the
+	// commands it may run.
+	PageSettings() PageSettings
 	// RunCommand runs the slash command inv under id, which the page mints and
 	// which is also the id of the command's job and of its block. It returns the
 	// command's PENDING step, the block that stands for its answer while it runs;
@@ -864,7 +867,7 @@ func (es *editorService) tell(c domain.Container, change domain.ContainerChange,
 	if events == nil {
 		return
 	}
-	events.ContainerUpdated(ContainerUpdated{Container: domain.NewContainerReport(c), Change: change,
+	events.ContainerUpdated(ContainerUpdated{ContainerReport: domain.NewContainerReport(c), Change: change,
 		Edited: es.OwesSave(c.UUID()), Created: created})
 }
 
@@ -1055,16 +1058,6 @@ func (es *editorService) change(uuid string, kind ChangeKind, blk domain.SieveBl
 		c.Markdown, _ = processor.Serialize(blk)
 	}
 	return c
-}
-
-// ContainerName is what the container open under uuid is called, "" for a node
-// that is no container; false when nothing is open there.
-func (es *editorService) ContainerName(uuid string) (string, bool) {
-	s := es.sessionFor(uuid)
-	if s == nil {
-		return "", false
-	}
-	return s.name(es), true
 }
 
 // dispatchedStuckThreshold is how old a DISPATCHED block must be before it is
@@ -1343,52 +1336,12 @@ func (es *editorService) shadowFor(uuid string) *block.ShadowDocument {
 	return shadow
 }
 
-// FrontendBlocks projects the OPEN session's blocks into the wire shape the
-// WYSIWYG load renders from — the load-through-shadow path, so the client sees
-// the shadow's minted handles (real data-id) and identity is shared. A
-// notebook's are its pages. Returns false when the uuid has no open session.
-func (es *editorService) FrontendBlocks(uuid string) ([]block.FrontendBlock, bool) {
-	s := es.sessionFor(uuid)
-	if s == nil {
-		return nil, false
-	}
-	blocks, err := block.BlockDocToFrontendBlocks(s.blocks())
-	if err != nil {
-		return nil, false
-	}
-	return blocks, true
-}
-
 func (es *editorService) ContainerKind(uuid string) (string, bool) {
 	s := es.sessionFor(uuid)
 	if s == nil {
 		return "", false
 	}
 	return s.containerKind(es), true
-}
-
-// ContainerMeta is the .meta of the container open under uuid
-// (domain.Container.Meta), the store's own keys included, as a copy: a
-// notebook's as its session last adopted it, a document's and a chat's as
-// stored now. It is nil when nothing is open there, when what is open is a node
-// and no container, and when the container no longer loads.
-func (es *editorService) ContainerMeta(uuid string) map[string]string {
-	s := es.sessionFor(uuid)
-	if s == nil {
-		return nil
-	}
-	return s.meta(es)
-}
-
-// ContainerVersion is the store's version of the container open under uuid, and
-// false when its session keeps none (a chat's, a node's) or nothing is open
-// there.
-func (es *editorService) ContainerVersion(uuid string) (int, bool) {
-	s := es.sessionFor(uuid)
-	if s == nil {
-		return 0, false
-	}
-	return s.version(es)
 }
 
 func (es *editorService) Traits(uuid string) (traits domain.ContainerTraits, ok bool) {
@@ -1661,17 +1614,6 @@ func (es *editorService) ApplyOp(uuid string, op block.BlockOp) (Changes, error)
 		}
 	}
 	return nil, nil
-}
-
-// UpdateBlock merges attrs into the named block, creating it if needed.
-// kind is only used when creating a new block entry.
-func (es *editorService) UpdateBlock(uuid string, blk domain.SieveBlock) error {
-	shadow, err := es.documentOf(uuid)
-	if err != nil {
-		return fmt.Errorf("block-update %s: %w", blk.ID, err)
-	}
-	shadow.MergeBlock(blk)
-	return nil
 }
 
 func (es *editorService) ReplaceText(uuid string, edit domain.TextEdit) (Change, error) {
@@ -1975,11 +1917,11 @@ func (es *editorService) SetTier(tier func() domain.Tier) {
 
 // aiAbilities are words, ability words, each true, while an AI is configured;
 // nil otherwise. es.mu is held.
-func (es *editorService) aiAbilities(words []string) map[string]bool {
+func (es *editorService) aiAbilities(words []domain.AbilityWord) map[domain.AbilityWord]bool {
 	if es.tier == nil || es.tier() == domain.TierDumb {
 		return nil
 	}
-	out := map[string]bool{}
+	out := map[domain.AbilityWord]bool{}
 	for _, word := range words {
 		out[word] = true
 	}
@@ -1990,7 +1932,7 @@ func (es *editorService) aiAbilities(words []string) map[string]bool {
 // uuid, fixed when it opened: its ability words (domain.Notebook.AIAbilities,
 // domain.Document.AIAbilities) while an AI was configured then; nil otherwise,
 // and for anything else open there.
-func (es *editorService) AIAbilities(uuid string) map[string]bool {
+func (es *editorService) AIAbilities(uuid string) map[domain.AbilityWord]bool {
 	switch s := es.sessionFor(uuid).(type) {
 	case notebookSession:
 		return s.abilities
@@ -2070,23 +2012,6 @@ func (es *editorService) alreadyFiled(id string) bool {
 		return false
 	}
 	return doc.Kind() == domain.KindNote
-}
-
-// CloseAllAndFile evaluates + files every closing document on the ai worker pool.
-// Replaces AIService.EvaluateOnClose/runCloseFiling for the "Close All Tabs" path:
-// the local semaphore folds into the engine's ai pool. Every UNFILED closing doc
-// is still evaluated on close (the close-files-nothing regression stays fixed);
-// already-filed notes are skipped — re-filing a Note on close is wasted AI work.
-func (es *editorService) CloseAllAndFile(ids []string) {
-	if !es.closeFilingAllowed() {
-		return
-	}
-	for _, id := range ids {
-		if es.alreadyFiled(id) {
-			continue
-		}
-		es.submitDocFiling(id, "file:", "Filing…", true, true, false)
-	}
 }
 
 // CloseDocument flushes the open shadow (so the latest content is on disk) then
@@ -2367,7 +2292,7 @@ func (es *editorService) NewDocumentFromTranscript(uuid, pageID string) (string,
 	return es.NewDocument(name, uuid, blocks)
 }
 
-func (es *editorService) SetFeature(uuid, feature string, enabled bool, parameters map[string]any) (Changes, error) {
+func (es *editorService) SetFeature(uuid string, feature domain.Feature, enabled bool, parameters map[string]any) (Changes, error) {
 	es.mu.RLock()
 	inspection := es.inspection
 	es.mu.RUnlock()
@@ -2377,7 +2302,7 @@ func (es *editorService) SetFeature(uuid, feature string, enabled bool, paramete
 	return inspection.SetDocumentFeature(uuid, feature, enabled, parameters)
 }
 
-func (es *editorService) SetWorkspaceFeature(feature string, enabled bool, parameters map[string]any) error {
+func (es *editorService) SetWorkspaceFeature(feature domain.Feature, enabled bool, parameters map[string]any) error {
 	es.mu.RLock()
 	inspection, state := es.inspection, es.state
 	es.mu.RUnlock()
@@ -2869,7 +2794,11 @@ func (es *editorService) AppendExchange(uuid string, question []domain.SieveBloc
 	}
 	elements := make(domain.Elements, len(question))
 	for i, b := range question {
-		elements[i] = domain.NewSieveBlock(b.Kind, b.ID, b.Clone().Attrs)
+		id := b.ID
+		if id == "" {
+			id = b.StringAttr("id")
+		}
+		elements[i] = domain.NewSieveBlock(b.Kind, id, b.Clone().Attrs)
 	}
 	id := ident.New()
 	exchange := domain.SieveBlock{ID: id, Kind: block.KindAIBlock,

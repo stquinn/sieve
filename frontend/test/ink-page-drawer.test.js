@@ -83,8 +83,8 @@ describe('InkPageDrawer', () => {
   const ask = (fields) => drawer.draw(/** @type {any} */ ({ request: 'c-1', ...fields }))
 
   it('hears the page draws the app asks for, and needs its events and the bound notebooks', async () => {
-    expect(events.onPageDrawRequested).toHaveBeenCalledTimes(1)
-    events.emit('draw-page', { request: 'c-1', bounds: 'fixed', page: PAGE })
+    expect(events.on.mock.calls.map((c) => c[0])).toEqual(['notebook:draw-page'])
+    events.emit('notebook:draw-page', { request: 'c-1', bounds: 'fixed', page: PAGE })
     await vi.waitFor(() => expect(answered()).toHaveLength(1))
     expect(() => new InkPageDrawer(/** @type {any} */ (null), /** @type {any} */ (notebooks))).toThrow(ContractViolation)
     expect(() => new InkPageDrawer(events, /** @type {any} */ ({}))).toThrow(ContractViolation)

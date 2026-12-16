@@ -39,7 +39,7 @@ import { ContractViolation } from '../contract/sieve-block.js'
  * What MentionService needs of the bound editor.
  * @typedef {object} MentionEditor
  * @property {(q: string) => Promise<MentionCandidate[]>} Mentions
- * @property {(uri: string) => Promise<{URI: string, UUID: string, BlockID: string, Kind: string, Title: string}>} Resolve
+ * @property {import('./service-context.js').EditorBindings['Resolve']} Resolve
  */
 
 export class MentionService {
@@ -82,15 +82,7 @@ export class MentionService {
     const address = (uri || '').trim()
     if (!address) return Promise.resolve(null)
     return this.#editor.Resolve(address).then(
-      (target) => ({
-        uri: (target && target.URI) || address,
-        found: true,
-        uuid: (target && target.UUID) || '',
-        blockId: (target && target.BlockID) || '',
-        kind: (target && target.Kind) || '',
-        title: (target && target.Title) || '',
-        error: '',
-      }),
+      (/** @type {import('../generated/bindings/sieve/sieve/domain/models.js').OpenTarget} */ target) => ({ ...target, found: true, error: '' }),
       (err) => ({ uri: address, found: false, uuid: '', blockId: '', kind: '', title: '', error: String((err && err.message) || err) })
     )
   }

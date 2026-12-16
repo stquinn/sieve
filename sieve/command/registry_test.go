@@ -12,14 +12,14 @@ import (
 )
 
 type fakeCommand struct {
-	name   string
-	family string
+	name   Word
+	family Family
 	build  func(text string, ctx Context) (Job, error)
 }
 
-func (f *fakeCommand) Name() string        { return f.name }
+func (f *fakeCommand) Name() Word          { return f.name }
 func (f *fakeCommand) Description() string { return "fake command" }
-func (f *fakeCommand) Family() string      { return f.family }
+func (f *fakeCommand) Family() Family      { return f.family }
 func (f *fakeCommand) ResultKind() string  { return "ai-block" }
 func (f *fakeCommand) Build(text string, ctx Context) (Job, error) {
 	if f.build != nil {

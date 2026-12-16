@@ -26,6 +26,7 @@ export class MountBinding {
 
   /** @type {string} */ #uuid
   /** @type {import('../container/document-service.js').DocumentService} */ #documents
+  /** @type {import('./service-context.js').ServiceContext} */ #services
   /** @type {ContainerModelFeed} */ #feed
   /** @type {import('../container/container-model.js').ContainerModel} */ #model
   /** @type {any} */ #provider
@@ -46,7 +47,7 @@ export class MountBinding {
    *   mounted with: the provider is built from it, and it says whether the mount
    *   shows a container, which is loaded through the editor and announces its
    *   membership, or a prompt
-   * @param {import('./service-context.js').ServiceContext} [services] the Go
+   * @param {import('./service-context.js').ServiceContext} services the Go
    *   services hosting the page, handed to the provider beside the DocumentService
    */
   constructor(uuid, documentService, feed, kind, mounting, services) {
@@ -56,6 +57,7 @@ export class MountBinding {
     if (!mounting || typeof mounting.provider !== 'function') throw new ContractViolation("MountBinding: construct with the kind's Mounting")
     this.#uuid = uuid
     this.#documents = documentService
+    this.#services = services
     this.#feed = feed
     this.#model = feed.open(uuid, kind)
     this.#provider = new mounting.provider(this.#model, documentService, services)
@@ -95,7 +97,7 @@ export class MountBinding {
    * @returns {Promise<import('../container/document-service.js').Loaded>}
    */
   load() {
-    const loading = this.#container ? this.#documents.load(this.#uuid) : this.#documents.loadPrompt(this.#uuid)
+    const loading = this.#container ? this.#documents.load(this.#uuid) : this.#provider.load()
     return loading.then((loaded) => {
       this.#traits = loaded.traits
       return loaded
@@ -116,7 +118,10 @@ export class MountBinding {
    * @returns {Promise<string>}
    */
   exportAs(format = 'markdown') {
-    return this.#container ? this.#documents.exportAs(this.#uuid, format) : this.#documents.promptText(this.#uuid)
+    const uuid = this.#uuid
+    return this.#container
+      ? this.#documents.call(uuid, () => this.#services.editor.ExportAs(uuid, format))
+      : this.#provider.getContents()
   }
 
   /**
@@ -128,7 +133,11 @@ export class MountBinding {
    * @param {string} feature @param {boolean} enabled
    * @param {Record<string, any>} [parameters]
    */
-  setFeature(feature, enabled, parameters) { this.#documents.setFeature(this.#uuid, feature, enabled, parameters) }
+  setFeature(feature, enabled, parameters) {
+    const uuid = this.#uuid
+    this.#documents.apply(uuid, () => this.#services.editor.SetFeature(uuid, /** @type {any} */ (feature), enabled, parameters || {}))
+      .catch((err) => console.warn('[mount-binding] feature ' + feature + ' failed', uuid, err))
+  }
 
   /**
    * Writes what belongs in a marked run's place, and RESOLVES WITH THE OUTCOME.

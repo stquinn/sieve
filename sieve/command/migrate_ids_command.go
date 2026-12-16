@@ -32,11 +32,11 @@ func NewMigrateIDsCommand(sweeper IdentitySweeper) *MigrateIDsCommand {
 	return &MigrateIDsCommand{sweeper: sweeper}
 }
 
-func (c *MigrateIDsCommand) Name() string { return "migrate-ids" }
+func (c *MigrateIDsCommand) Name() Word { return WordMigrateIDs }
 func (c *MigrateIDsCommand) Description() string {
 	return "Upgrade every document's block ids to UUIDs so blocks are addressable"
 }
-func (c *MigrateIDsCommand) Family() string     { return FamilyUtil }
+func (c *MigrateIDsCommand) Family() Family     { return FamilyUtil }
 func (c *MigrateIDsCommand) ResultKind() string { return "command-result" }
 
 func (c *MigrateIDsCommand) Build(_ string, _ Context) (Job, error) {

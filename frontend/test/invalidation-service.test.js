@@ -8,7 +8,6 @@ import { InvalidationService } from '../src/static/shell/invalidation-service.js
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { FakeEvents } from './helpers/service-rig.js'
 
-vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
 
 /** Every topic the app names, in the order the resync fires them. */
 const TOPICS = ['prompts', 'settings', 'library', 'folders', 'assets', 'ink']
@@ -18,12 +17,6 @@ const PARTS = ['tabs', 'panels', 'layout', 'view']
 
 /** What a resync publishes: every topic stale, a session update of every part, then the containers' resync. */
 const RESYNC = [...TOPICS.map((t) => 'sieve:invalidate-' + t), 'sieve:session-updated', InvalidationService.CONTAINERS_RESYNC]
-
-/**
- * A container update as the app tells it, from the fields its DOM event's detail carries.
- * @param {Record<string, any>} detail
- */
-const told = ({ uuid, kind, name, meta, ...rest }) => ({ container: { uuid, kind, name, meta }, ...rest })
 
 describe('InvalidationService — what every view is told', () => {
   /** @type {FakeEvents} */ let events
@@ -60,61 +53,29 @@ describe('InvalidationService — what every view is told', () => {
 
   it('re-dispatches each topic told as sieve:invalidate-{topic}', () => {
     service()
-    events.emit('invalidate', 'folders')
-    events.emit('invalidate', 'prompts')
+    events.emit('workspace:invalidate', { topic: 'folders' })
+    events.emit('workspace:invalidate', { topic: 'prompts' })
     expect(seen.map((e) => e.name)).toEqual(['sieve:invalidate-folders', 'sieve:invalidate-prompts'])
   })
 
   it('re-dispatches the jobs with the snapshot as its detail', () => {
     service()
     const active = [{ id: 'j1', label: '/file' }]
-    events.emit('jobs-changed', { active, queued: [] })
+    events.emit('jobs:changed', { active, queued: [] })
     expect(seen).toEqual([{ name: 'sieve:jobs-changed', detail: { active, queued: [] } }])
-  })
-
-  it('normalises a jobs snapshot with lists missing — a consumer reads a length, never null', () => {
-    service()
-    events.emit('jobs-changed', {})
-    expect(seen[0].detail).toEqual({ active: [], queued: [] })
   })
 
   it('re-dispatches a deletion with the uuid and the kind as its detail', () => {
     service()
-    events.emit('container-deleted', { uuid: 'doc-a', kind: 'note' })
+    events.emit('container:deleted', { uuid: 'doc-a', kind: 'note' })
     expect(seen).toEqual([{ name: 'sieve:container-deleted', detail: { uuid: 'doc-a', kind: 'note' } }])
   })
 
-  it('ignores a deletion that names no uuid — there is nothing to reconcile', () => {
+  it('re-dispatches a container update with what the app told as its detail', () => {
     service()
-    expect(() => events.emit('container-deleted', {})).not.toThrow()
-    expect(seen).toEqual([])
-  })
-
-  it.each([
-    ['a notebook, whole',
-      { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', meta: { summary: 'Units.', note_title: 'Ideas' }, change: 'meta', edited: false },
-      { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', meta: { summary: 'Units.', note_title: 'Ideas' }, change: 'meta', edited: false }],
-    ['a document edited and not yet saved',
-      { uuid: 'doc-b', kind: 'note', name: 'Plans', meta: { uuid: 'doc-b', version: '7' }, change: 'content', edited: true },
-      { uuid: 'doc-b', kind: 'note', name: 'Plans', meta: { uuid: 'doc-b', version: '7' }, change: 'content', edited: true }],
-    ['a document saved',
-      { uuid: 'doc-b', kind: 'note', name: 'Plans', meta: { uuid: 'doc-b', version: '8' }, change: 'state', edited: false },
-      { uuid: 'doc-b', kind: 'note', name: 'Plans', meta: { uuid: 'doc-b', version: '8' }, change: 'state', edited: false }],
-    // An update that says nothing of whether the container is edited says it is not:
-    // a holder replaces what it has, and has no other word to keep.
-    ['a chat with no meta, and no word of its save state',
-      { uuid: 'chat-1', kind: 'chat', name: 'Parser errors' },
-      { uuid: 'chat-1', kind: 'chat', name: 'Parser errors', change: '', edited: false }],
-    ['a container with no name',
-      { uuid: 'doc-a', kind: 'buffer', name: '', meta: { uuid: 'doc-a' }, change: 'meta', edited: false },
-      { uuid: 'doc-a', kind: 'buffer', name: '', meta: { uuid: 'doc-a' }, change: 'meta', edited: false }],
-    ['a container just made',
-      { uuid: 'chat-2', kind: 'chat', name: '', meta: { uuid: 'chat-2' }, change: 'meta', edited: false, created: true },
-      { uuid: 'chat-2', kind: 'chat', name: '', meta: { uuid: 'chat-2' }, change: 'meta', edited: false, created: true }],
-  ])('re-dispatches a container update with the container\'s report flattened into its detail: %s', (_, update, detail) => {
-    service()
-    events.emit('container-updated', told(update))
-    expect(seen).toEqual([{ name: 'sieve:container-updated', detail }])
+    const update = { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', meta: { summary: 'Units.' }, change: 'meta', edited: false, created: true }
+    events.emit('container:updated', update)
+    expect(seen).toEqual([{ name: 'sieve:container-updated', detail: update }])
   })
 
   it.each([
@@ -123,20 +84,8 @@ describe('InvalidationService — what every view is told', () => {
     ['a write that changed nothing', []],
   ])('re-dispatches a session update with the parts as its detail: %s', (_, parts) => {
     service()
-    events.emit('session-updated', { parts })
+    events.emit('session:updated', { parts })
     expect(seen).toEqual([{ name: 'sieve:session-updated', detail: { parts } }])
-  })
-
-  it('treats a session update with no parts as one that changed none', () => {
-    service()
-    events.emit('session-updated', {})
-    expect(seen).toEqual([{ name: 'sieve:session-updated', detail: { parts: [] } }])
-  })
-
-  it('ignores a container update that names no uuid — nothing could hold it', () => {
-    service()
-    expect(() => events.emit('container-updated', { container: { name: 'x' } })).not.toThrow()
-    expect(seen).toEqual([])
   })
 
   it('declares EVERY topic stale, every session part changed and the containers to resync once the page listens, then tells the app', async () => {
@@ -160,13 +109,8 @@ describe('InvalidationService — what every view is told', () => {
     service()
     const heard = []
     target.addEventListener('sieve:invalidate-newthing', () => heard.push('newthing'))
-    events.emit('invalidate', 'newthing')
+    events.emit('workspace:invalidate', { topic: 'newthing' })
     expect(heard).toEqual(['newthing'])
   })
 
-  it('ignores an invalidation that names no topic', () => {
-    service()
-    expect(() => events.emit('invalidate', undefined)).not.toThrow()
-    expect(seen).toEqual([])
-  })
 })

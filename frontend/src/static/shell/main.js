@@ -18,5 +18,6 @@ new MenuCommands(services, workspace, library).attach()
 
 // The views are told what they missed LAST: they hear it through the DOM
 // listeners the boots above install.
+workspace.bootSettings()
 workspace.startTabbar(); workspace.bootChrome(); workspace.bootEditorLifecycle()
 workspace.bootEvents()

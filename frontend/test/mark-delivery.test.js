@@ -7,7 +7,7 @@ import { MarkDelivery } from '../src/static/lens/mark-delivery.js'
 import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 import { FIND_FEATURE } from '../src/static/contract/container-update-listener.js'
-import { Feature } from '../src/static/generated/protocol.js'
+import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 
 const { mark } = FakeHighlights
 
@@ -122,6 +122,6 @@ describe('MarkDelivery', () => {
   })
 
   it('names the feature the find verbs walk by the wire word', () => {
-    expect(FIND_FEATURE).toBe(Feature.FIND)
+    expect(FIND_FEATURE).toBe(Feature.FeatureFind)
   })
 })

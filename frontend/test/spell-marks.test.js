@@ -22,7 +22,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { Schema } from '@tiptap/pm/model'
 import { QuoteAnchor, TextGrain } from '../src/static/renderers/quote-anchor.js'
 import { SpellDecorations, SPELL_MARK_CLASS, SPELL_FEATURE } from '../src/static/lens/document-editor/surfaces/spell-decoration.js'
-import { Feature } from '../src/static/generated/protocol.js'
+import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { AbstractEditor } from '../src/static/lens/abstract-editor.js'
 import { AbstractSurface } from '../src/static/lens/abstract-surface.js'
 import { EditorMode } from '../src/static/lens/document-editor/editor-mode.js'
@@ -48,7 +48,7 @@ vi.mock('../src/static/lens/document-editor/surfaces/prose-block.js', () => ({ B
 // what keeps the two halves of that word from drifting apart in silence.
 describe('the feature this lens draws', () => {
   it('is the word the wire pushes spelling marks under', () => {
-    expect(SPELL_FEATURE).toBe(Feature.SPELL_CHECK)
+    expect(SPELL_FEATURE).toBe(Feature.FeatureSpellCheck)
   })
 })
 

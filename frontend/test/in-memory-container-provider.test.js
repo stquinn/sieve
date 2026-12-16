@@ -18,7 +18,7 @@ import { BlockProviderAdapter } from '../src/static/container/block-provider-ada
 import { InMemoryContainerProvider } from '../src/static/container/in-memory-container-provider.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { Ident } from '../src/static/ident/ident.js'
-import { stubDocumentService, change } from './helpers/service-rig.js'
+import { stubDocumentService, fakeServices, change } from './helpers/service-rig.js'
 
 const SEED = Object.freeze([
   { id: 'p1', kind: 'prose', attrs: { content: 'one' } },
@@ -41,7 +41,7 @@ function wireArrangement() {
   const model = new ContainerModel('doc-1', 'note')
   model.applyLoad({ uuid: 'doc-1', blocks: SEED.map((b) => Object.assign({}, b)) })
   const documents = stubDocumentService()
-  return { provider: new BlockProviderAdapter(model, documents), documents, echo: (/** @type {any} */ c) => model.applyChange(c) }
+  return { provider: new BlockProviderAdapter(model, documents, /** @type {any} */ (fakeServices())), documents, echo: (/** @type {any} */ c) => model.applyChange(c) }
 }
 
 /** The DRAFT arrangement: the same seed, and no wire at all. */
@@ -294,11 +294,11 @@ function draftHoldingAnElement() {
 function wireHoldingAnElement() {
   const model = new ContainerModel('doc-1', 'note')
   model.applyLoad({ uuid: 'doc-1', blocks: ELEMENT_SEED.map((b) => Object.assign({}, b)) })
-  const documents = stubDocumentService()
-  const calls = documents.setBlockOrder.mock.calls
+  const services = fakeServices()
+  const calls = services.editor.ApplyOp.mock.calls
   return {
-    provider: new BlockProviderAdapter(model, documents),
-    stated: () => (calls.length ? calls[calls.length - 1][1] : null),
+    provider: new BlockProviderAdapter(model, stubDocumentService(), /** @type {any} */ (services)),
+    stated: () => (calls.length ? calls[calls.length - 1][1].order : null),
   }
 }
 

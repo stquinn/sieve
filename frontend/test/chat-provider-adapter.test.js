@@ -70,15 +70,15 @@ describe('ChatProviderAdapter', () => {
     expect(last?.attrs.answer).toEqual([prose('one')])
   })
 
-  it('requestAsk appends the question as an exchange, each block as Go\'s block, and writes nothing of its own', async () => {
+  it('requestAsk appends the question as an exchange, each block as asked, and writes nothing of its own', async () => {
     const { chat, model, editor } = rig()
     const before = model.getOrder()
     chat.requestAsk([prose('first'), { kind: 'code', attrs: { id: CODE, source: 'x := 1', language: 'go' } }])
     expect(model.getOrder()).toEqual(before)
     await settle()
     expect(editor.AppendExchange.mock.calls).toEqual([[CHAT, [
-      { ID: '', Kind: 'prose', Attrs: { content: 'first' }, Aliases: [] },
-      { ID: CODE, Kind: 'code', Attrs: { id: CODE, source: 'x := 1', language: 'go' }, Aliases: [] },
+      { kind: 'prose', attrs: { content: 'first' } },
+      { kind: 'code', attrs: { id: CODE, source: 'x := 1', language: 'go' } },
     ]]])
   })
 

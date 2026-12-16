@@ -8,6 +8,7 @@
 import { ContractViolation } from '../contract/sieve-block.js'
 import { InkRenderer, INK_RULES } from '../renderers/ink-renderer.js'
 import { ImageClipboard } from '../renderers/copy-image.js'
+import * as AppEvent from '../generated/bindings/events/index.js'
 
 /** @typedef {import('../renderers/ink-renderer.js').InkPage} InkPage */
 /** @typedef {import('../renderers/ink-renderer.js').InkWindow} InkWindow */
@@ -38,12 +39,12 @@ export class InkPageDrawer {
 
   /**
    * Draws each page the app asks for from now on.
-   * @param {Pick<import('./desktop-bridge.js').DesktopBridge, 'onPageDrawRequested'>} events what the desktop app tells the page
+   * @param {Pick<import('./desktop-bridge.js').DesktopBridge, 'on'>} events what the desktop app tells the page
    * @param {PageDrawnNotebooks} notebooks the bound notebooks it answers through
    * @param {InkPageDrawerOptions} [options]
    */
   constructor(events, notebooks, options = {}) {
-    if (!events || typeof events.onPageDrawRequested !== 'function') {
+    if (!events || typeof events.on !== 'function') {
       throw new ContractViolation('InkPageDrawer requires the desktop app\'s events')
     }
     if (!notebooks || typeof notebooks.PageDrawn !== 'function') {
@@ -52,13 +53,13 @@ export class InkPageDrawer {
     this.#notebooks = notebooks
     this.#renderer = options.renderer || new InkRenderer()
     this.#rasteriser = options.rasteriser || new ImageClipboard()
-    events.onPageDrawRequested((request) => { this.draw(request) })
+    events.on(AppEvent.NotebookDrawPage, (request) => { this.draw(request) })
   }
 
   /**
    * Draws the page `request` carries and answers it; a request with no id has
    * nowhere to be answered and is dropped.
-   * @param {import('./desktop-bridge.js').PageDrawRequest} request
+   * @param {import('../generated/bindings/sieve/sieve/notebook/models.js').PageDrawRequest} request
    * @returns {Promise<void>} settles once the answer is sent; never rejects
    */
   draw(request) {

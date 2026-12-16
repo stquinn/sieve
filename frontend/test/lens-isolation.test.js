@@ -3,7 +3,7 @@
 //
 // A lens may reach `contract/` (the wall), `renderers/` (PM-free block
 // look-and-feel), `ident/` and the two library leaves `vendor/`/`base/`, and
-// nothing else — no host data plane, no shell, no generated protocol. It is
+// nothing else — no host data plane, no shell, no generated bindings. It is
 // checked TRANSITIVELY: a renderer that itself imports the model would smuggle
 // the whole host in behind a legal-looking first hop.
 //
@@ -40,10 +40,10 @@ const ALLOWED_DIRS = Object.freeze(['lens', 'contract', 'renderers', 'ident', 'v
 //     popover itself rather than exposing its CaretTriggerPort and letting the
 //     host attach one. Three edges, but the closure is the whole trigger family:
 //     the provider module reaches its layout and emoji tables too.
-//   • renderers/asset-urls.js → generated/protocol.js — the one non-lens entry:
-//     a renderer resolves asset URLs through the generated wire module, so the
-//     whole renderer package (and therefore any lens that paints with it) drags
-//     the protocol in.
+//   • renderers/asset-urls.js → the generated domain models — the one non-lens
+//     entry: a renderer reads the asset route from the generated `AssetRoute`,
+//     so the whole renderer package (and therefore any lens that paints with
+//     it) drags the generated models in.
 const QUARANTINE = Object.freeze([
   'lens/document-editor/interaction-policy.js → ../../ui/media-lightbox.js',
   'lens/document-editor/surfaces/node-views/smart-card-node-view.js → ../../../../ui/link-edit-dialog.js',
@@ -52,13 +52,13 @@ const QUARANTINE = Object.freeze([
   'lens/document-editor/surfaces/wysiwyg-surface.js → ../../../shell/trigger-host.js',
   'lens/document-editor/surfaces/wysiwyg-surface.js → ../../../shell/trigger-popover.js',
   'lens/document-editor/surfaces/wysiwyg-surface.js → ../../../shell/trigger-providers.js',
-  'renderers/asset-urls.js → ../generated/protocol.js',
+  'renderers/asset-urls.js → ../generated/bindings/sieve/sieve/domain/models.js',
   'renderers/block-renderer.js → ../ui/media-lightbox.js',
 ])
 
 // The modules those edges drag in, transitively — the closure's forbidden half.
 const QUARANTINED_MODULES = Object.freeze([
-  'generated/protocol.js',
+  'generated/bindings/sieve/sieve/domain/models.js',
   'shell/emoji-catalog.js',
   'shell/trigger-host.js',
   'shell/trigger-layout.js',
@@ -262,13 +262,13 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
 
   it('walks transitively, not one hop deep', () => {
     // Proven against a chain that really is deep: BlockRenderer → its markdown
-    // engine → the asset-url helper → the generated protocol module. That
+    // engine → the asset-url helper → the generated domain models. That
     // asset-url chain is the quarantine's tenth entry, and the last thing keeping
     // a lens from extending BlockRenderer.
     const open = new ImportGraph([])
     const reached = open.walk([path.join(STATIC, 'renderers', 'block-renderer.js')]).reached
     expect(reached).toContain(path.join('contract', 'sieve-block.js'))
-    expect(reached).toContain(path.join('generated', 'protocol.js'))
+    expect(reached).toContain(path.join('generated', 'bindings', 'sieve', 'sieve', 'domain', 'models.js'))
   })
 })
 

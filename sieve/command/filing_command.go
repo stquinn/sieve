@@ -34,7 +34,7 @@ type DocumentFiler interface {
 // job in the status bar; a block saying "asked" would be noise in the document
 // the user is reading.
 type FilingCommand struct {
-	name        string
+	name        Word
 	description string
 	docs        *services.DocumentService
 	act         func(id string) error
@@ -43,7 +43,7 @@ type FilingCommand struct {
 // NewFileCommand builds /file: evaluate this document and file it.
 func NewFileCommand(filer DocumentFiler, docs *services.DocumentService) *FilingCommand {
 	return &FilingCommand{
-		name:        "file",
+		name:        WordFile,
 		description: "File this document where the AI's evaluation says it belongs",
 		docs:        docs,
 		act:         func(id string) error { filer.FileDocument(id); return nil },
@@ -61,7 +61,7 @@ func NewFileCommand(filer DocumentFiler, docs *services.DocumentService) *Filing
 // where the other two verbs only ask the AI and change nothing yet.
 func NewKeepAndFileCommand(filer DocumentFiler, docs *services.DocumentService) *FilingCommand {
 	return &FilingCommand{
-		name:        "keep-and-file",
+		name:        WordKeepAndFile,
 		description: "Mark this document as kept, then file it",
 		docs:        docs,
 		act: func(id string) error {
@@ -74,9 +74,9 @@ func NewKeepAndFileCommand(filer DocumentFiler, docs *services.DocumentService) 
 	}
 }
 
-func (c *FilingCommand) Name() string        { return c.name }
+func (c *FilingCommand) Name() Word          { return c.name }
 func (c *FilingCommand) Description() string { return c.description }
-func (c *FilingCommand) Family() string      { return FamilyAI }
+func (c *FilingCommand) Family() Family      { return FamilyAI }
 
 // ResultKind is empty: filing answers with a moved document, not a block.
 func (c *FilingCommand) ResultKind() string { return "" }
@@ -102,7 +102,7 @@ func (c *FilingCommand) Build(_ string, ctx Context) (Job, error) {
 	}
 
 	return Job{
-		Label:   "/" + c.name,
+		Label:   "/" + string(c.name),
 		Pending: nil,
 		Work: func() (Block, error) {
 			return Block{}, c.act(id)

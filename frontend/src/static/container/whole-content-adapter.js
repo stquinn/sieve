@@ -18,32 +18,47 @@ import { ContractViolation } from '../contract/sieve-block.js'
 
 export class WholeContentAdapter extends ProviderAdapter {
   /** @type {import('./document-service.js').DocumentService} */ #documents
+  /** @type {import('../shell/service-context.js').ServiceContext} */ #services
 
   /**
    * @param {import('./container-model.js').ContainerModel} model
    * @param {import('./document-service.js').DocumentService} documentService
+   * @param {import('../shell/service-context.js').ServiceContext} services
    */
-  constructor(model, documentService) {
+  constructor(model, documentService, services) {
     super(model)
-    if (!documentService || typeof documentService.getContents !== 'function' || typeof documentService.setContents !== 'function') {
+    if (!documentService || typeof documentService.call !== 'function') {
       throw new ContractViolation('WholeContentAdapter: construct over the DocumentService')
     }
+    if (!services || !services.editor) throw new ContractViolation('WholeContentAdapter: construct over the bound services')
     this.#documents = documentService
+    this.#services = services
   }
 
   /**
-   * The vocabulary this mount speaks, so BlockProviderAdapter adds its verbs over
-   * the SAME service rather than a second reference.
+   * The queue this mount's calls on its container go through, so
+   * BlockProviderAdapter adds its verbs over the SAME service.
    * @protected
    * @returns {import('./document-service.js').DocumentService}
    */
   get _documents() { return this.#documents }
 
-  /** @returns {Promise<string>} */
+  /**
+   * The bound services this mount's calls are made on.
+   * @protected
+   * @returns {import('../shell/service-context.js').ServiceContext}
+   */
+  get _services() { return this.#services }
+
+  /**
+   * Shows the document as markdown and answers its body, which is from then the
+   * truth until `setContents` hands it back. Rejects when Go refuses, which is
+   * what keeps a mode flip where it is.
+   * @returns {Promise<string>}
+   */
   getContents() {
-    return this.#documents.getContents(this.getUuid()).catch((e) => {
-      // A projection that did not arrive is not a buffer to mount: reject, so the
-      // mode flip stays where it is.
+    const uuid = this.getUuid()
+    return this.#documents.call(uuid, () => this.#services.editor.EnterMarkdown(uuid)).catch((e) => {
       console.warn('[whole-content] getContents did not answer', e)
       throw e
     })
@@ -56,6 +71,14 @@ export class WholeContentAdapter extends ProviderAdapter {
    */
   setContents(text) { return this.#documents.setContents(this.getUuid(), text || '') }
 
-  /** @param {string} text */
-  flushContents(text) { this.#documents.flushContents(this.getUuid(), text || '') }
+  /**
+   * The in-flight whole-document handoff: Go keeps this text and does NOT
+   * re-parse it.
+   * @param {string} text
+   */
+  flushContents(text) {
+    const uuid = this.getUuid()
+    this.#documents.call(uuid, () => this.#services.editor.UpdateMarkdown(uuid, text || ''))
+      .catch((err) => console.warn('[whole-content] flushContents failed', uuid, err))
+  }
 }

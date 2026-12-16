@@ -283,9 +283,9 @@ func TestOpen_ASecondPersonHoldIsRefused(t *testing.T) {
 	}
 }
 
-// Load-through-shadow: FrontendBlocks returns the OPEN shadow's blocks, so the
+// Load-through-shadow: the open session's blocks are the OPEN shadow's blocks, so the
 // minted prose handle reaches the client as a real data-id (sync cache seeded).
-func TestFrontendBlocks_ReturnsShadowMintedIDs(t *testing.T) {
+func TestOpenBlocks_AreTheShadowMintedIDs(t *testing.T) {
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
@@ -298,23 +298,14 @@ func TestFrontendBlocks_ReturnsShadowMintedIDs(t *testing.T) {
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	blocks, ok := es.FrontendBlocks(uuid)
-	if !ok || len(blocks) != 1 {
-		t.Fatalf("FrontendBlocks: ok=%v blocks=%+v", ok, blocks)
+	blocks := openBlocks(t, es, uuid)
+	if len(blocks) != 1 {
+		t.Fatalf("blocks: %+v", blocks)
 	}
 	if blocks[0].Kind != block.KindProse || !ident.Valid(blocks[0].ID) {
 		t.Fatalf("expected minted prose block, got %+v", blocks[0])
 	}
 	if blocks[0].Attrs["content"] != "Prose needing a handle." {
 		t.Fatalf("content not preserved: %v", blocks[0].Attrs["content"])
-	}
-}
-
-func TestFrontendBlocks_ClosedDocReturnsFalse(t *testing.T) {
-	reg := newTestRegistry()
-	ds, st := newTestDocumentService(t, reg)
-	es := newTestEditor(t, reg, ds, st, 0)
-	if _, ok := es.FrontendBlocks("not-open"); ok {
-		t.Fatal("expected ok=false for an unopened uuid")
 	}
 }

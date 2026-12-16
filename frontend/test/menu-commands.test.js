@@ -4,7 +4,6 @@ import { MenuCommands } from '../src/static/shell/menu-commands.js'
 import { MenuVerb } from '../src/static/generated/bindings/sieve/models.js'
 import { fakeServices } from './helpers/service-rig.js'
 
-vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
 
 /** The page's window, as the scripts that are not modules see it. */
 const win = /** @type {any} */ (window)
@@ -92,7 +91,7 @@ describe('MenuCommands — does what a menu item asks of the page', () => {
     const services = fakeServices()
     /** @type {(c: any) => void} */ let tell = () => {}
     const stop = vi.fn()
-    services.events.onMenuCommand.mockImplementation((h) => { tell = h; return stop })
+    services.events.on.mockImplementation((_name, h) => { tell = h; return stop })
     const f = fakes()
     const commands = new MenuCommands(services, f.workspace, f.library).attach()
     tell({ verb: MenuVerb.MenuNewNote, path: '' })

@@ -7,6 +7,65 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * AbilityWord is what a load answer's abilities may say can be done with a
+ * container's text; an absent word is false. The feature words are ability
+ * words too (AbilityFind, AbilitySpellCheck): an inspector's own run is governed
+ * by the ability named after its feature.
+ * @readonly
+ * @enum {string}
+ */
+export const AbilityWord = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * AbilityFind is the find feature's own run (FeatureFind).
+     */
+    AbilityFind: "find",
+
+    /**
+     * AbilitySpellCheck is the spelling feature's own run (FeatureSpellCheck).
+     */
+    AbilitySpellCheck: "spell-check",
+
+    /**
+     * AbilityReplace is the ability to rewrite matches of a search in a
+     * container's text.
+     */
+    AbilityReplace: "replace",
+
+    /**
+     * AbilityTranscribe and AbilityDescribe are what an AI can do with a
+     * container that offers them (Notebook.AIAbilities, Document.AIAbilities):
+     * transcribe its pages, and name and summarise it. They are offered only
+     * while an AI is configured.
+     */
+    AbilityTranscribe: "transcribe",
+    AbilityDescribe: "describe",
+};
+
+/**
+ * AssetRoute is a route prefix the app serves files under.
+ * @readonly
+ * @enum {string}
+ */
+export const AssetRoute = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * AssetURLPrefix is the route prefix the app serves a container's assets under:
+     * an asset is at AssetURLPrefix + {container} + "/" + {key}, routed by
+     * requesthandlers/asset_handler.go.
+     */
+    AssetURLPrefix: "/ui/assets/",
+};
+
+/**
  * Attachment is a live edge to another NodeDescriptor in the system: the address
  * of something Sieve already holds, offered as context for one AI turn.
  * 
@@ -63,19 +122,19 @@ export class BlockMarks {
      * @param {Partial<BlockMarks>} [$$source = {}] - The source object to create the BlockMarks.
      */
     constructor($$source = {}) {
-        if (!("BlockID" in $$source)) {
+        if (!("blockId" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["BlockID"] = "";
+            this["blockId"] = "";
         }
-        if (!("Marks" in $$source)) {
+        if (!("marks" in $$source)) {
             /**
              * @member
              * @type {TextMark[]}
              */
-            this["Marks"] = [];
+            this["marks"] = [];
         }
 
         Object.assign(this, $$source);
@@ -89,8 +148,8 @@ export class BlockMarks {
     static createFrom($$source = {}) {
         const $$createField1_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("Marks" in $$parsedSource) {
-            $$parsedSource["Marks"] = $$createField1_0($$parsedSource["Marks"]);
+        if ("marks" in $$parsedSource) {
+            $$parsedSource["marks"] = $$createField1_0($$parsedSource["marks"]);
         }
         return new BlockMarks(/** @type {Partial<BlockMarks>} */($$parsedSource));
     }
@@ -321,65 +380,6 @@ export const ContainerKind = {
 };
 
 /**
- * ContainerReport is a container as it is reported whole wherever one is: its
- * uuid, its kind, what it is called and its whole .meta, the store's own keys
- * included, as strings. It carries none of the container's content. Every
- * container marshals to JSON as its report.
- */
-export class ContainerReport {
-    /**
-     * Creates a new ContainerReport instance.
-     * @param {Partial<ContainerReport>} [$$source = {}] - The source object to create the ContainerReport.
-     */
-    constructor($$source = {}) {
-        if (!("uuid" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["uuid"] = "";
-        }
-        if (!("kind" in $$source)) {
-            /**
-             * @member
-             * @type {ContainerKind}
-             */
-            this["kind"] = ContainerKind.$zero;
-        }
-        if (!("name" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["name"] = "";
-        }
-        if (!("meta" in $$source)) {
-            /**
-             * @member
-             * @type {{ [_ in string]?: string }}
-             */
-            this["meta"] = {};
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new ContainerReport instance from a string or object.
-     * @param {any} [$$source = {}]
-     * @returns {ContainerReport}
-     */
-    static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType5;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("meta" in $$parsedSource) {
-            $$parsedSource["meta"] = $$createField3_0($$parsedSource["meta"]);
-        }
-        return new ContainerReport(/** @type {Partial<ContainerReport>} */($$parsedSource));
-    }
-}
-
-/**
  * ContainerTraits is what a container is, as far as a text service and the page
  * showing it need to know. A container's traits are declared by the type of
  * session holding it open and do not change while it is open.
@@ -436,6 +436,25 @@ export class ContainerTraits {
  * filed in the Library.
  * @typedef {any} Document
  */
+
+/**
+ * Feature names a producer that reads the substrate — one word per registered
+ * inspector. A feature word is DATA: it selects which producer a feature
+ * setting is about, and it rides the marks a producer pushed so a consumer can
+ * draw each producer's findings its own way. It never reaches the write lane,
+ * which resolves an anchor without learning who made it.
+ * @readonly
+ * @enum {string}
+ */
+export const Feature = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    FeatureSpellCheck: "spell-check",
+    FeatureFind: "find",
+};
 
 /**
  * JobInfo describes one background job the UI can see: what the tab spinner and
@@ -545,44 +564,44 @@ export class OpenTarget {
      * @param {Partial<OpenTarget>} [$$source = {}] - The source object to create the OpenTarget.
      */
     constructor($$source = {}) {
-        if (!("URI" in $$source)) {
+        if (!("uri" in $$source)) {
             /**
              * the address it was derived from
              * @member
              * @type {string}
              */
-            this["URI"] = "";
+            this["uri"] = "";
         }
-        if (!("UUID" in $$source)) {
+        if (!("uuid" in $$source)) {
             /**
              * the container to open
              * @member
              * @type {string}
              */
-            this["UUID"] = "";
+            this["uuid"] = "";
         }
-        if (!("BlockID" in $$source)) {
+        if (!("blockId" in $$source)) {
             /**
              * the block to reveal inside it; empty for a whole container
              * @member
              * @type {string}
              */
-            this["BlockID"] = "";
+            this["blockId"] = "";
         }
-        if (!("Kind" in $$source)) {
+        if (!("kind" in $$source)) {
             /**
              * the container's own noun: "note", "buffer", a block kind
              * @member
              * @type {string}
              */
-            this["Kind"] = "";
+            this["kind"] = "";
         }
-        if (!("Title" in $$source)) {
+        if (!("title" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["Title"] = "";
+            this["title"] = "";
         }
 
         Object.assign(this, $$source);
@@ -764,36 +783,36 @@ export class SieveBlock {
      * @param {Partial<SieveBlock>} [$$source = {}] - The source object to create the SieveBlock.
      */
     constructor($$source = {}) {
-        if (!("ID" in $$source)) {
+        if (!("id" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["ID"] = "";
+            this["id"] = "";
         }
-        if (!("Kind" in $$source)) {
+        if (!("kind" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["Kind"] = "";
+            this["kind"] = "";
         }
-        if (!("Attrs" in $$source)) {
+        if (!("attrs" in $$source)) {
             /**
              * @member
              * @type {{ [_ in string]?: any }}
              */
-            this["Attrs"] = {};
+            this["attrs"] = {};
         }
-        if (!("Aliases" in $$source)) {
+        if (/** @type {any} */(false)) {
             /**
              * Aliases are additional handles this block answers to, accumulated when other
              * blocks merge into it. ID is the primary handle; a ref resolves against ID or
              * any alias.
              * @member
-             * @type {string[]}
+             * @type {string[] | undefined}
              */
-            this["Aliases"] = [];
+            this["aliases"] = undefined;
         }
 
         Object.assign(this, $$source);
@@ -805,14 +824,14 @@ export class SieveBlock {
      * @returns {SieveBlock}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType6;
+        const $$createField2_0 = $$createType5;
         const $$createField3_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("Attrs" in $$parsedSource) {
-            $$parsedSource["Attrs"] = $$createField2_0($$parsedSource["Attrs"]);
+        if ("attrs" in $$parsedSource) {
+            $$parsedSource["attrs"] = $$createField2_0($$parsedSource["attrs"]);
         }
-        if ("Aliases" in $$parsedSource) {
-            $$parsedSource["Aliases"] = $$createField3_0($$parsedSource["Aliases"]);
+        if ("aliases" in $$parsedSource) {
+            $$parsedSource["aliases"] = $$createField3_0($$parsedSource["aliases"]);
         }
         return new SieveBlock(/** @type {Partial<SieveBlock>} */($$parsedSource));
     }
@@ -940,35 +959,35 @@ export class TextEdit {
      * @param {Partial<TextEdit>} [$$source = {}] - The source object to create the TextEdit.
      */
     constructor($$source = {}) {
-        if (!("BlockID" in $$source)) {
+        if (!("blockId" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["BlockID"] = "";
+            this["blockId"] = "";
         }
-        if (!("Locator" in $$source)) {
+        if (!("locator" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["Locator"] = "";
+            this["locator"] = "";
         }
-        if (!("Quote" in $$source)) {
+        if (!("quote" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["Quote"] = "";
+            this["quote"] = "";
         }
-        if (!("Occurrence" in $$source)) {
+        if (!("occurrence" in $$source)) {
             /**
              * @member
              * @type {number}
              */
-            this["Occurrence"] = 0;
+            this["occurrence"] = 0;
         }
-        if (!("Grain" in $$source)) {
+        if (!("grain" in $$source)) {
             /**
              * Grain declares how Occurrence is counted: GrainWord among identical word
              * runs, GrainLiteral among non-overlapping literal matches. It is declared by
@@ -978,28 +997,28 @@ export class TextEdit {
              * @member
              * @type {string}
              */
-            this["Grain"] = "";
+            this["grain"] = "";
         }
-        if (!("Start" in $$source)) {
+        if (!("start" in $$source)) {
             /**
              * @member
              * @type {number}
              */
-            this["Start"] = 0;
+            this["start"] = 0;
         }
-        if (!("End" in $$source)) {
+        if (!("end" in $$source)) {
             /**
              * @member
              * @type {number}
              */
-            this["End"] = 0;
+            this["end"] = 0;
         }
-        if (!("Replacement" in $$source)) {
+        if (!("replacement" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["Replacement"] = "";
+            this["replacement"] = "";
         }
 
         Object.assign(this, $$source);
@@ -1033,35 +1052,35 @@ export class TextMark {
      * @param {Partial<TextMark>} [$$source = {}] - The source object to create the TextMark.
      */
     constructor($$source = {}) {
-        if (!("BlockID" in $$source)) {
+        if (!("blockId" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["BlockID"] = "";
+            this["blockId"] = "";
         }
-        if (!("Locator" in $$source)) {
+        if (!("locator" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["Locator"] = "";
+            this["locator"] = "";
         }
-        if (!("Quote" in $$source)) {
+        if (!("quote" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["Quote"] = "";
+            this["quote"] = "";
         }
-        if (!("Occurrence" in $$source)) {
+        if (!("occurrence" in $$source)) {
             /**
              * @member
              * @type {number}
              */
-            this["Occurrence"] = 0;
+            this["occurrence"] = 0;
         }
-        if (!("Grain" in $$source)) {
+        if (!("grain" in $$source)) {
             /**
              * Grain declares how Occurrence is counted: GrainWord among identical word
              * runs, GrainLiteral among non-overlapping literal matches. Every consumer
@@ -1071,35 +1090,35 @@ export class TextMark {
              * @member
              * @type {string}
              */
-            this["Grain"] = "";
+            this["grain"] = "";
         }
-        if (!("Start" in $$source)) {
+        if (!("start" in $$source)) {
             /**
              * @member
              * @type {number}
              */
-            this["Start"] = 0;
+            this["start"] = 0;
         }
-        if (!("End" in $$source)) {
+        if (!("end" in $$source)) {
             /**
              * @member
              * @type {number}
              */
-            this["End"] = 0;
+            this["end"] = 0;
         }
-        if (!("Class" in $$source)) {
+        if (!("class" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["Class"] = "";
+            this["class"] = "";
         }
-        if (!("Suggestions" in $$source)) {
+        if (!("suggestions" in $$source)) {
             /**
              * @member
              * @type {string[]}
              */
-            this["Suggestions"] = [];
+            this["suggestions"] = [];
         }
 
         Object.assign(this, $$source);
@@ -1113,8 +1132,8 @@ export class TextMark {
     static createFrom($$source = {}) {
         const $$createField8_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("Suggestions" in $$parsedSource) {
-            $$parsedSource["Suggestions"] = $$createField8_0($$parsedSource["Suggestions"]);
+        if ("suggestions" in $$parsedSource) {
+            $$parsedSource["suggestions"] = $$createField8_0($$parsedSource["suggestions"]);
         }
         return new TextMark(/** @type {Partial<TextMark>} */($$parsedSource));
     }
@@ -1132,4 +1151,3 @@ var $$createType3 = /** @type {(...args: any[]) => any} */(function $$initCreate
 });
 const $$createType4 = $Create.Array($Create.Any);
 const $$createType5 = $Create.Map($Create.Any, $Create.Any);
-const $$createType6 = $Create.Map($Create.Any, $Create.Any);

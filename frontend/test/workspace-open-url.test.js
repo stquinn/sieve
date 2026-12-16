@@ -4,7 +4,6 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
 
 // Workspace pulls its children at module-eval; SieveTab and the lens table drag in the editor →
 // TipTap chain, which the bare test vendor bag can't build. open()/close() only
@@ -58,7 +57,7 @@ describe('SieveWorkspace.openAddress — Go decides what a coordinate opens', ()
     ['a block address, opening its container', 'sieve://' + UUID + '/b7', 'b7'],
   ])('asks Go what %s opens and opens the uuid it answers with', async (_name, address, blockId) => {
     const { ws, services } = workspace()
-    services.editor.Resolve.mockResolvedValueOnce({ URI: address, UUID, BlockID: blockId, Kind: 'note', Title: '' })
+    services.editor.Resolve.mockResolvedValueOnce({ uri: address, uuid: UUID, blockId: blockId, kind: 'note', title: '' })
     await ws.openAddress(address)
     expect(services.editor.Resolve).toHaveBeenCalledWith(address)
     expect(services.editor.OpenTab.mock.calls).toEqual([[UUID]])

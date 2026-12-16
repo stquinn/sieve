@@ -85,33 +85,3 @@ func TestCloseDocument_skipsAlreadyFiledNote(t *testing.T) {
 		}
 	})
 }
-
-// TestCloseAllAndFile_skipsAlreadyFiledNotes proves the batch close path applies
-// the same guard: filed notes are skipped, unfiled buffers are filed.
-func TestCloseAllAndFile_skipsAlreadyFiledNotes(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		es, ds, filer := newGuardEditorService(t)
-
-		buf := newBuffer(t, ds)
-		buf.SetBody([]byte("content"))
-		_, _ = ds.Save(buf)
-		filed, err := ds.File(buf.UUID())
-		if err != nil {
-			t.Fatalf("File: %v", err)
-		}
-		filedID := filed.UUID()
-
-		unfiled, _ := ds.New(domain.KindBuffer)
-		unfiledID := unfiled.UUID()
-
-		es.CloseAllAndFile([]string{filedID, unfiledID})
-		synctest.Wait()
-
-		if got := filer.count(filedID); got != 0 {
-			t.Fatalf("already-filed note re-evaluated in close-all %d time(s), want 0", got)
-		}
-		if got := filer.count(unfiledID); got != 1 {
-			t.Fatalf("unfiled buffer filed %d time(s) in close-all, want 1", got)
-		}
-	})
-}

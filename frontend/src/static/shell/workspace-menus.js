@@ -84,7 +84,7 @@ export class WorkspaceMenus {
     const { id, intent } = ctx
     const declare = (/** @type {string} */ to) => () => {
       this.#services.editor.SetUserIntent(id, to)
-        .catch((err) => this.#say('Could not mark the note: ' + err.message, true))
+        .catch((/** @type {Error} */ err) => this.#say('Could not mark the note: ' + err.message, true))
     }
     return [
       ...this.#header(ctx),
@@ -114,18 +114,18 @@ export class WorkspaceMenus {
       { icon: IC.externalLink, label: 'Open on device', action: () => {
         this.#say('Opening ' + called + ' on the tablet…')
         notebooks.OpenOnTablet(id, '')
-          .then((answer) => this.#say(answer.message, answer.outcome !== 'opened'))
-          .catch((err) => this.#say(err.message, true))
+          .then((/** @type {{outcome: string, message: string}} */ answer) => this.#say(answer.message, answer.outcome !== 'opened'))
+          .catch((/** @type {Error} */ err) => this.#say(err.message, true))
       } },
       { icon: IC.refresh, label: 'Resync', action: () => {
         notebooks.Resync(id)
           .then(() => this.#say('Resyncing ' + called + ' from the tablet…'))
-          .catch((err) => this.#say('Could not resync ' + called + ': ' + err.message, true))
+          .catch((/** @type {Error} */ err) => this.#say('Could not resync ' + called + ': ' + err.message, true))
       } },
       { icon: IC.refresh, label: 'Refresh name and summary', action: () => {
         this.#services.editor.NameNow(id)
           .then(() => this.#say('Naming ' + called + '…'))
-          .catch((err) => this.#say(err.message, true))
+          .catch((/** @type {Error} */ err) => this.#say(err.message, true))
       } },
       ...(facts.nameFixed ? [] : [this.#rename(ctx, 'notebook')]),
       { type: 'divider' },
@@ -141,8 +141,8 @@ export class WorkspaceMenus {
       ...this.#header(ctx),
       { icon: IC.eye, label: 'Open this note', action: () => {
         this.#services.notebooks.LiveNote()
-          .then((note) => note ? this.#workspace.open(note) : this.#say('The tablet is not writing in a notebook', true))
-          .catch((err) => this.#say('Could not find the live notebook: ' + err.message, true))
+          .then((/** @type {string} */ note) => note ? this.#workspace.open(note) : this.#say('The tablet is not writing in a notebook', true))
+          .catch((/** @type {Error} */ err) => this.#say('Could not find the live notebook: ' + err.message, true))
       } },
       ...(ctx.isTab ? this.#tabItems(ctx.id) : []),
     ]
@@ -170,7 +170,7 @@ export class WorkspaceMenus {
       ...(ctx.isVirtual ? [] : [{ icon: IC.refresh, label: 'Remove Addendum', cls: 'ctx-item--danger', action: () => {
         this.#services.prompts.RemoveAddendum(id)
           .then(() => this.#workspace.reloadShown(id))
-          .catch((err) => this.#say('Could not remove the addendum: ' + err.message, true))
+          .catch((/** @type {Error} */ err) => this.#say('Could not remove the addendum: ' + err.message, true))
       } }]),
       ...(ctx.isTab ? this.#tabItems(id) : []),
     ]
@@ -197,7 +197,7 @@ export class WorkspaceMenus {
   #libraryItems(ctx, type, noun, refused) {
     return [
       { icon: IC.folder, label: 'Show in Files', action: () => {
-        this.#services.desktop.ShowInFiles(ctx.id).catch((err) => console.error('[context-menu] ShowInFiles failed', err))
+        this.#services.desktop.ShowInFiles(ctx.id).catch((/** @type {Error} */ err) => console.error('[context-menu] ShowInFiles failed', err))
       } },
       { type: 'divider' },
       this.#delete(ctx, type, noun, refused),

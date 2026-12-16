@@ -11,6 +11,7 @@ export {
     ContainerUpdated,
     Content,
     Marks,
+    PageSettings,
     Pasted
 } from "./models.js";
 

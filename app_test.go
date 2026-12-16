@@ -507,7 +507,7 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	}
 	told.hears(t, "the new library's container", func(e *application.CustomEvent) bool {
 		u, ok := e.Data.(editor.ContainerUpdated)
-		return e.Name == containerUpdatedEvent && ok && u.Container.UUID == made.UUID()
+		return e.Name == containerUpdatedEvent && ok && u.UUID == made.UUID()
 	})
 
 	folder := filepath.Join(beta, "store", "a-folder")

@@ -178,7 +178,11 @@ func (*streamRig) line(item interface{}) string {
 		case InkLive:
 			records := make([]string, len(f.Records))
 			for i, r := range f.Records {
-				records[i] = fmt.Sprintf("%s %d %s %d (%g, %g) %g %d", r.Record, r.Stroke, r.Tool, r.WidthClass, r.X, r.Y, r.Pressure, r.TMillis)
+				tool := ""
+				if r.Tool != nil {
+					tool = *r.Tool
+				}
+				records[i] = fmt.Sprintf("%s %d %s %d (%g, %g) %g %d", r.Record, r.Stroke, tool, r.WidthClass, r.X, r.Y, r.Pressure, r.TMillis)
 			}
 			return "ink " + strings.Join(records, "; ")
 		case InkStrokeAdded:
@@ -685,4 +689,32 @@ func TestInkStream_AnswersWithTheDrawingKeptWhileTheNoteStands(t *testing.T) {
 			t.Errorf("after a page was added: %+v", a)
 		}
 	})
+}
+
+// TestInkLiveRecord_CarriesEveryFieldTheInkContractNames pins the record's JSON
+// to the page's InkLiveRecord: tool is null and widthClass 0 on every record but
+// a begin, never absent.
+func TestInkLiveRecord_CarriesEveryFieldTheInkContractNames(t *testing.T) {
+	pen := "pen"
+	for _, tc := range []struct {
+		name   string
+		record InkLiveRecord
+		want   []string
+	}{
+		{"a begin", InkLiveRecord{Record: "begin", Stroke: 1, Tool: &pen, WidthClass: 2}, []string{`"tool":"pen"`, `"widthClass":2`}},
+		{"a point", InkLiveRecord{Record: "point", Stroke: 1}, []string{`"tool":null`, `"widthClass":0`}},
+		{"a view", InkLiveRecord{Record: "view"}, []string{`"tool":null`, `"widthClass":0`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(tc.record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range tc.want {
+				if !strings.Contains(string(raw), field) {
+					t.Errorf("%s: %s lacks %s", tc.name, raw, field)
+				}
+			}
+		})
+	}
 }

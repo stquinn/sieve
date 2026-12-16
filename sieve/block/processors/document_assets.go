@@ -8,7 +8,6 @@ import (
 	"sieve/logger"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
-	"sieve/sieve/protocol"
 )
 
 // documentAssets writes a block's binary payload into the container that holds
@@ -97,5 +96,5 @@ func (a documentAssets) url(uuid, src string) string {
 	if err != nil {
 		return ""
 	}
-	return string(protocol.NewAssetURL(addr))
+	return domain.AssetRoutes{}.URL(addr)
 }

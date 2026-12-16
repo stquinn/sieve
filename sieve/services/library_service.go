@@ -70,12 +70,6 @@ type LibraryService interface {
 	DisplayName(id string) string
 }
 
-// LibraryNamer is the narrow store-layer contract required by LibraryService.
-// filestore.FileStore satisfies it by reading the .sieve marker.
-type LibraryNamer interface {
-	LibraryName() string
-}
-
 // LibraryRecorder persists the machine-level recents list.
 // The concrete implementation (config.Recorder) reads and writes
 // GlobalConfig on every call — no state is held in memory.

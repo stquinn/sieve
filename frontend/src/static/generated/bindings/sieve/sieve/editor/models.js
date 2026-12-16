@@ -230,9 +230,9 @@ export class CommandResult {
         if (!("cmd" in $$source)) {
             /**
              * @member
-             * @type {string}
+             * @type {command$0.Word}
              */
-            this["cmd"] = "";
+            this["cmd"] = command$0.Word.$zero;
         }
         if (!("status" in $$source)) {
             /**
@@ -327,12 +327,33 @@ export class ContainerUpdated {
      * @param {Partial<ContainerUpdated>} [$$source = {}] - The source object to create the ContainerUpdated.
      */
     constructor($$source = {}) {
-        if (!("container" in $$source)) {
+        if (!("uuid" in $$source)) {
             /**
              * @member
-             * @type {domain$0.ContainerReport}
+             * @type {string}
              */
-            this["container"] = (new domain$0.ContainerReport());
+            this["uuid"] = "";
+        }
+        if (!("kind" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.ContainerKind}
+             */
+            this["kind"] = domain$0.ContainerKind.$zero;
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("meta" in $$source)) {
+            /**
+             * @member
+             * @type {{ [_ in string]?: string }}
+             */
+            this["meta"] = {};
         }
         if (!("change" in $$source)) {
             /**
@@ -371,10 +392,10 @@ export class ContainerUpdated {
      * @returns {ContainerUpdated}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType5;
+        const $$createField3_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("container" in $$parsedSource) {
-            $$parsedSource["container"] = $$createField0_0($$parsedSource["container"]);
+        if ("meta" in $$parsedSource) {
+            $$parsedSource["meta"] = $$createField3_0($$parsedSource["meta"]);
         }
         return new ContainerUpdated(/** @type {Partial<ContainerUpdated>} */($$parsedSource));
     }
@@ -437,7 +458,7 @@ export class Content {
              * Abilities is what can be done with the container: inspection's and the
              * AI's, merged.
              * @member
-             * @type {{ [_ in string]?: boolean }}
+             * @type {{ [_ in domain$0.AbilityWord]?: boolean }}
              */
             this["abilities"] = {};
         }
@@ -502,9 +523,9 @@ export class Marks {
         if (!("feature" in $$source)) {
             /**
              * @member
-             * @type {string}
+             * @type {domain$0.Feature}
              */
-            this["feature"] = "";
+            this["feature"] = domain$0.Feature.$zero;
         }
         if (!("complete" in $$source)) {
             /**
@@ -536,6 +557,71 @@ export class Marks {
             $$parsedSource["blocks"] = $$createField3_0($$parsedSource["blocks"]);
         }
         return new Marks(/** @type {Partial<Marks>} */($$parsedSource));
+    }
+}
+
+/**
+ * PageSettings is what the page reads once, at boot, of the settings and of
+ * the commands it may run.
+ */
+export class PageSettings {
+    /**
+     * Creates a new PageSettings instance.
+     * @param {Partial<PageSettings>} [$$source = {}] - The source object to create the PageSettings.
+     */
+    constructor($$source = {}) {
+        if (!("spellcheckEnabled" in $$source)) {
+            /**
+             * SpellcheckEnabled is whether spelling is checked; the page's toggle starts
+             * from it and is the one that changes it.
+             * @member
+             * @type {boolean}
+             */
+            this["spellcheckEnabled"] = false;
+        }
+        if (!("maxAttachmentBytes" in $$source)) {
+            /**
+             * MaxAttachmentBytes is the largest file the page attaches, the default
+             * applied: it refuses a larger one before it reads it.
+             * @member
+             * @type {number}
+             */
+            this["maxAttachmentBytes"] = 0;
+        }
+        if (!("commands" in $$source)) {
+            /**
+             * Commands is every slash command registered, in registration order; empty
+             * when none is.
+             * @member
+             * @type {command$0.Info[]}
+             */
+            this["commands"] = [];
+        }
+        if (!("assetUrlPrefix" in $$source)) {
+            /**
+             * AssetURLPrefix is the route prefix the app serves a container's assets
+             * under (domain.AssetURLPrefix).
+             * @member
+             * @type {domain$0.AssetRoute}
+             */
+            this["assetUrlPrefix"] = domain$0.AssetRoute.$zero;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PageSettings instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PageSettings}
+     */
+    static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType13;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("commands" in $$parsedSource) {
+            $$parsedSource["commands"] = $$createField2_0($$parsedSource["commands"]);
+        }
+        return new PageSettings(/** @type {Partial<PageSettings>} */($$parsedSource));
     }
 }
 
@@ -573,8 +659,8 @@ export class Pasted {
      * @returns {Pasted}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType12;
-        const $$createField1_0 = $$createType13;
+        const $$createField0_0 = $$createType14;
+        const $$createField1_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("result" in $$parsedSource) {
             $$parsedSource["result"] = $$createField0_0($$parsedSource["result"]);
@@ -592,19 +678,21 @@ const $$createType1 = $Create.Nullable($$createType0);
 const $$createType2 = $Create.Array($Create.Any);
 const $$createType3 = command$0.Block.createFrom;
 const $$createType4 = $Create.Nullable($$createType3);
-const $$createType5 = domain$0.ContainerReport.createFrom;
+const $$createType5 = $Create.Map($Create.Any, $Create.Any);
 const $$createType6 = $Create.Array($$createType0);
 const $$createType7 = domain$0.Tab.createFrom;
 const $$createType8 = $Create.Map($Create.Any, $Create.Any);
 const $$createType9 = domain$0.ContainerTraits.createFrom;
 const $$createType10 = domain$0.BlockMarks.createFrom;
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = block$0.PasteResult.createFrom;
-var $$createType13 = /** @type {(...args: any[]) => any} */(function $$initCreateType13(...args) {
-    if ($$createType13 === $$initCreateType13) {
-        $$createType13 = $$createType15;
+const $$createType12 = command$0.Info.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = block$0.PasteResult.createFrom;
+var $$createType15 = /** @type {(...args: any[]) => any} */(function $$initCreateType15(...args) {
+    if ($$createType15 === $$initCreateType15) {
+        $$createType15 = $$createType17;
     }
-    return $$createType13(...args);
+    return $$createType15(...args);
 });
-const $$createType14 = Change.createFrom;
-const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = Change.createFrom;
+const $$createType17 = $Create.Array($$createType16);

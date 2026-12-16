@@ -26,7 +26,6 @@ vi.mock('../src/static/shell/insert-dialogs.js', () => ({ InsertDialogs: class {
 vi.mock('../src/static/shell/find-dialog.js', () => ({ FindDialog: class {} }))
 vi.mock('../src/static/shell/status-bar.js', () => ({ StatusBar: class {} }))
 // The page's entry builds the ServiceContext over the desktop app's runtime.
-vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
 
 describe('the page boots', () => {
   afterEach(() => {

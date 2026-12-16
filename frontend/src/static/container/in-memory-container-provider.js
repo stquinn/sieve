@@ -15,9 +15,10 @@
 
 import { ContainerModel } from './container-model.js'
 import { CONTENT_ATTR } from './block-provider-adapter.js'
-import { Ability } from '../generated/protocol.js'
+import { AbilityWord } from '../generated/bindings/sieve/sieve/domain/models.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { Ident } from '../ident/ident.js'
+import { ChangeKind } from '../generated/bindings/sieve/sieve/editor/models.js'
 
 // The container's kind as a DATA word, alongside 'note' and 'prompt': what is
 // being edited is a message under composition, not a document.
@@ -53,7 +54,7 @@ export class InMemoryContainerProvider {
   getAbilities() { return this.#model.getAbilities() }
 
   /** @returns {boolean} whether the container's abilities say `transcribe` */
-  canTranscribe() { return this.getAbilities()[Ability.TRANSCRIBE] === true }
+  canTranscribe() { return this.getAbilities()[AbilityWord.AbilityTranscribe] === true }
 
   /** @returns {Readonly<Record<string, string>>|null} */
   getMeta() { return this.#model.getMeta() }
@@ -93,7 +94,7 @@ export class InMemoryContainerProvider {
     if (!kind) throw new ContractViolation('requestAddBlock: kind is required')
     const bag = Object.assign({}, attrs)
     this.#model.applyChange({
-      kind: ContainerModel.ChangeKind.INSERTED,
+      kind: ChangeKind.ChangeInserted,
       block: { id: bag.id || Ident.mint(), kind: kind, attrs: bag },
       index: this.#slotAfter(afterBlockId),
     })
@@ -114,7 +115,7 @@ export class InMemoryContainerProvider {
   requestReplaceBlock(blockId, kind, attrs) {
     if (!this.#holds(blockId, 'requestReplaceBlock')) return
     this.#model.applyChange({
-      kind: ContainerModel.ChangeKind.INSERTED,
+      kind: ChangeKind.ChangeInserted,
       block: { id: blockId, kind: kind, attrs: Object.assign({}, attrs) },
       index: this.#model.getOrder().indexOf(blockId),
     })
@@ -123,7 +124,7 @@ export class InMemoryContainerProvider {
   /** @param {string} blockId */
   requestRemoveBlock(blockId) {
     if (!this.#holds(blockId, 'requestRemoveBlock')) return
-    this.#model.applyChange({ kind: ContainerModel.ChangeKind.REMOVED, id: blockId })
+    this.#model.applyChange({ kind: ChangeKind.ChangeRemoved, id: blockId })
   }
 
   /**
@@ -140,7 +141,7 @@ export class InMemoryContainerProvider {
       return this.#drop('requestSetOrder: not held by the draft', Array.from(order || []).join(','))
     }
     if (!statement.order) return
-    this.#model.applyChange({ kind: ContainerModel.ChangeKind.ORDER, order: statement.order })
+    this.#model.applyChange({ kind: ChangeKind.ChangeOrder, order: statement.order })
   }
 
   /**
@@ -163,7 +164,7 @@ export class InMemoryContainerProvider {
     const node = this.#model.getBlock(blockId)
     if (!node) return
     this.#model.applyChange({
-      kind: ContainerModel.ChangeKind.UPDATED,
+      kind: ChangeKind.ChangeUpdated,
       block: { id: blockId, kind: node.kind, attrs: Object.assign({}, node.attrs, patch) },
     })
   }

@@ -39,7 +39,7 @@ func NewBuffer(s store.MetaStorable, parse func(body string) ([]SieveBlock, erro
 func (b *Buffer) Slug() string { return b.slug }
 
 // AIAbilities are a document's (Document.AIAbilities).
-func (b *Buffer) AIAbilities() []string { return documentAIAbilities[:] }
+func (b *Buffer) AIAbilities() []AbilityWord { return documentAIAbilities[:] }
 
 // UUID returns the frontmatter uuid field, which is the stable identity of
 // this document across renames and history. Falls back to the Store key if the

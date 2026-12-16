@@ -42,12 +42,12 @@ func NewFindInspector(documents EditorService) *FindInspector {
 }
 
 // Feature implements Inspector.
-func (f *FindInspector) Feature() string { return domain.FeatureFind }
+func (f *FindInspector) Feature() domain.Feature { return domain.FeatureFind }
 
 // Abilities implements Inspector: find reads any text; replace writes it, so it
 // is offered only where the text can be written.
 func (f *FindInspector) Abilities() []domain.Ability {
-	return []domain.Ability{{Name: domain.FeatureFind}, {Name: domain.AbilityReplace, NeedsWritable: true}}
+	return []domain.Ability{{Name: domain.AbilityFind}, {Name: domain.AbilityReplace, NeedsWritable: true}}
 }
 
 // Delivery implements Inspector: find's count and order are the whole result's,
@@ -199,7 +199,7 @@ func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) Chang
 }
 
 // ability is find's ability called name.
-func (f *FindInspector) ability(name string) domain.Ability {
+func (f *FindInspector) ability(name domain.AbilityWord) domain.Ability {
 	for _, a := range f.Abilities() {
 		if a.Name == name {
 			return a

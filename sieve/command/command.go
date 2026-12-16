@@ -18,13 +18,36 @@ const (
 	StatusError    = "ERROR"
 )
 
-// Command families are the NAMESPACE/DISCOVERY axis of the command plane — which
-// verbs exist and how they are grouped — NEVER a policy axis. Per-command
-// preconditions live in Build; the dispatcher only integrity-checks that the
-// invoked verb's family matches what the caller thought it invoked.
+// Family is a command family: the NAMESPACE/DISCOVERY axis of the command
+// plane — which verbs exist and how they are grouped — NEVER a policy axis.
+// Per-command preconditions live in Build; the dispatcher only integrity-checks
+// that the invoked verb's family matches what the caller thought it invoked.
+type Family string
+
 const (
-	FamilyAI   = "ai"   // AI-CLI-backed commands producing ai-block results
-	FamilyUtil = "util" // deterministic local utilities producing command-result blocks
+	FamilyAI   Family = "ai"   // AI-CLI-backed commands producing ai-block results
+	FamilyUtil Family = "util" // deterministic local utilities producing command-result blocks
+)
+
+// Word is a registered command's verb, spelled as the page invokes it, without
+// its slash.
+type Word string
+
+const (
+	WordBtw         Word = "btw"           // a quick answer in a popup; nothing is added to the document
+	WordFile        Word = "file"          // file this document where the AI's evaluation says it belongs
+	WordKeepAndFile Word = "keep-and-file" // mark this document as kept, then file it
+	WordMetadata    Word = "metadata"      // re-evaluate the open note or chat's title, summary and tags
+	WordSummary     Word = "summary"       // a three-bullet summary of the open note, chat or selection
+	WordTodo        Word = "todo"          // the open action items, TODOs and decisions, as a checklist
+	WordBase64      Word = "base64"        // base64 encode or decode
+	WordEnv         Word = "env"           // the Go runtime's facts
+	WordHash        Word = "hash"          // the SHA-256 hash
+	WordJWT         Word = "jwt"           // a JWT's header and payload, decoded
+	WordMigrateIDs  Word = "migrate-ids"   // upgrade every document's block ids to UUIDs
+	WordNow         Word = "now"           // the current timestamp in every standard format
+	WordStats       Word = "stats"         // word count, character count and reading time
+	WordUUID        Word = "uuid"          // a new random UUID
 )
 
 // Context is everything a command knows about its invocation site. Commands read
@@ -93,9 +116,9 @@ func NewContext(raw json.RawMessage, attachments []domain.Attachment, body Block
 type Invocation struct {
 	// Family is the family the caller believes Cmd belongs to; "" skips the
 	// check (Registry.Dispatch).
-	Family string `json:"family,omitempty"`
+	Family Family `json:"family,omitempty"`
 	// Cmd is the verb, without its slash.
-	Cmd string `json:"cmd"`
+	Cmd Word `json:"cmd"`
 	// Text is the message after the verb as raw text.
 	Text string `json:"text"`
 	// Context is whatever the invoking surface knows about the selection,
@@ -217,9 +240,9 @@ type Outcome struct {
 }
 
 type Info struct {
-	Name        string `json:"name"`
+	Name        Word   `json:"name"`
 	Description string `json:"description"`
-	Family      string `json:"family"`
+	Family      Family `json:"family"`
 	ResultKind  string `json:"resultKind"`
 }
 
@@ -229,12 +252,12 @@ type Info struct {
 // validates the command's OWN preconditions and fails fast — a Build error
 // becomes an immediate ERROR result. The dispatcher enforces nothing per-command.
 type Command interface {
-	Name() string
+	Name() Word
 	Description() string
 	// Family is the command's namespace/discovery bucket (FamilyAI / FamilyUtil).
 	// It is descriptive metadata for grouping + an envelope integrity check —
 	// never a policy gate (policy lives in Build).
-	Family() string
+	Family() Family
 	// ResultKind advises the block kind the command expects to return (e.g.
 	// "ai-block", "command-result"). The result block's own Kind remains the
 	// runtime truth; this is a hint for discovery/UI, not a contract.
@@ -251,14 +274,14 @@ type Job struct {
 type Registry struct {
 	engine  *services.JobEngine
 	mu      sync.RWMutex
-	cmds    map[string]Command
-	order   []string
+	cmds    map[Word]Command
+	order   []Word
 	running map[string]*runningCommand // correlation id → the command whose Work has not ended
 }
 
 func NewRegistry() *Registry {
 	return &Registry{
-		cmds:    make(map[string]Command),
+		cmds:    make(map[Word]Command),
 		running: make(map[string]*runningCommand),
 	}
 }
@@ -405,7 +428,7 @@ func (r *Registry) List() []Info {
 	return out
 }
 
-func (r *Registry) lookup(name string) Command {
+func (r *Registry) lookup(name Word) Command {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.cmds[name]
@@ -432,10 +455,10 @@ func (r *Registry) lookup(name string) Command {
 // composer-authored `attachments` — and assembling them at the wire edge keeps
 // "where a Context comes from" in one place instead of splitting it across the
 // dispatcher's parameter list.
-func (r *Registry) Dispatch(cmd, expectedFamily, text string, ctx Context, correlationID string, emit func(Outcome)) {
+func (r *Registry) Dispatch(cmd Word, expectedFamily Family, text string, ctx Context, correlationID string, emit func(Outcome)) {
 	c := r.lookup(cmd)
 	if c == nil {
-		emit(Outcome{Status: StatusError, Err: "unknown command: /" + cmd})
+		emit(Outcome{Status: StatusError, Err: "unknown command: /" + string(cmd)})
 		return
 	}
 	if expectedFamily != "" && expectedFamily != c.Family() {

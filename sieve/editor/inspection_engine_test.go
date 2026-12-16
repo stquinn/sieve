@@ -29,7 +29,7 @@ const (
 // order, each with the call's complete flag.
 type recordedMarks struct {
 	uuid     string
-	feature  string
+	feature  domain.Feature
 	complete bool
 	blockID  string
 	marks    []domain.TextMark
@@ -38,7 +38,7 @@ type recordedMarks struct {
 // recordedFrame is one TextMarks call whole.
 type recordedFrame struct {
 	uuid     string
-	feature  string
+	feature  domain.Feature
 	complete bool
 	blocks   []domain.BlockMarks
 }
@@ -81,7 +81,7 @@ func (n *recordingNotifier) Marks(m Marks) {
 }
 
 // framesFor returns every call one feature made, whole, in call order.
-func (n *recordingNotifier) framesFor(feature string) []recordedFrame {
+func (n *recordingNotifier) framesFor(feature domain.Feature) []recordedFrame {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	var out []recordedFrame
@@ -129,7 +129,7 @@ func (n *recordingNotifier) forBlockAll(blockID string) [][]domain.TextMark {
 // forFeature returns every push one feature made, in call order. Two features
 // reading the same document are only told apart by which word their marks
 // arrived under.
-func (n *recordingNotifier) forFeature(feature string) []recordedMarks {
+func (n *recordingNotifier) forFeature(feature domain.Feature) []recordedMarks {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	var out []recordedMarks
@@ -336,10 +336,10 @@ func (anyText) Delivery() MarkDelivery { return DeliverPerBlock }
 // exactly as a processor is.
 type panickyInspector struct {
 	anyText
-	feature string
+	feature domain.Feature
 }
 
-func (p panickyInspector) Feature() string { return p.feature }
+func (p panickyInspector) Feature() domain.Feature { return p.feature }
 
 func (p panickyInspector) Inspect([]domain.TextSegment, map[string]any) []domain.TextMark {
 	panic("boom")
@@ -713,10 +713,10 @@ func TestInspectionEngine_TogglingClearsEverythingAndThenRestoresIt(t *testing.T
 // reads every class, which is also how it differs from spelling.
 type quoteInspector struct {
 	anyText
-	feature string
+	feature domain.Feature
 }
 
-func (q quoteInspector) Feature() string { return q.feature }
+func (q quoteInspector) Feature() domain.Feature { return q.feature }
 
 func (q quoteInspector) Inspect(segments []domain.TextSegment, parameters map[string]any) []domain.TextMark {
 	term, _ := parameters["term"].(string)
@@ -1371,14 +1371,14 @@ func TestInspectionEngine_AbilitiesOfDerivesFromTheSessionsTraits(t *testing.T) 
 	c.es.sessions[otherNode] = &heldSession{uuid: otherNode, s: &nodeSession{blk: domain.SieveBlock{ID: otherNode, Kind: "no-such-kind"}, registry: c.es.registry}, person: true}
 	c.es.mu.Unlock()
 
-	all := func(find, replace, spell bool) map[string]bool {
-		return map[string]bool{domain.FeatureFind: find, domain.AbilityReplace: replace, domain.FeatureSpellCheck: spell}
+	all := func(find, replace, spell bool) map[domain.AbilityWord]bool {
+		return map[domain.AbilityWord]bool{domain.AbilityFind: find, domain.AbilityReplace: replace, domain.AbilitySpellCheck: spell}
 	}
 	for _, tc := range []struct {
 		name   string
 		engine *InspectionEngine
 		uuid   string
-		want   map[string]bool
+		want   map[domain.AbilityWord]bool
 	}{
 		{"a document", doc.engine, doc.uuid, all(true, true, true)},
 		{"a chat", c.engine, c.uuid, all(true, false, false)},
@@ -1408,7 +1408,7 @@ func TestInspectionEngine_FindReadsANotebooksTranscripts(t *testing.T) {
 	engine.Register(NewSpellInspector(testSpell, engine), ScopeWorkspace)
 	engine.Register(NewFindInspector(es), ScopeDocument)
 	es.SetInspectionEngine(engine)
-	want := map[string]bool{domain.FeatureFind: true, domain.AbilityReplace: false, domain.FeatureSpellCheck: false}
+	want := map[domain.AbilityWord]bool{domain.AbilityFind: true, domain.AbilityReplace: false, domain.AbilitySpellCheck: false}
 	if got := engine.AbilitiesOf(uuid); !reflect.DeepEqual(got, want) {
 		t.Errorf("AbilitiesOf a notebook = %v, want %v", got, want)
 	}

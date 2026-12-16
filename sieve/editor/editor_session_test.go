@@ -112,9 +112,9 @@ func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 	if es.sessionFor(uuid) == nil || es.shadowFor(uuid) != nil {
 		t.Fatalf("want a session that is no document")
 	}
-	blocks, ok := es.FrontendBlocks(uuid)
-	if !ok || len(blocks) != 2 || blocks[0].ID != notebookPage1 || blocks[1].ID != notebookPage2 || blocks[1].Kind != notebook.KindInkPage {
-		t.Fatalf("FrontendBlocks = %+v, %v; want the two pages", blocks, ok)
+	blocks := openBlocks(t, es, uuid)
+	if len(blocks) != 2 || blocks[0].ID != notebookPage1 || blocks[1].ID != notebookPage2 || blocks[1].Kind != notebook.KindInkPage {
+		t.Fatalf("blocks = %+v; want the two pages", blocks)
 	}
 	for key, want := range map[string]string{"name": "", notebook.AttrPageOrigin: "", notebook.AttrPageStrokes: "", notebook.AttrPageDrawing: "", notebook.AttrTranscriptKey: "", "status": block.BlockStatusComplete, "error": ""} {
 		if v, has := blocks[1].Attrs[key]; !has || v != want {
@@ -128,12 +128,12 @@ func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version, open := es.ContainerVersion(uuid); !open || version != stored.Version() {
-		t.Errorf("ContainerVersion = %d, %v; want %d", version, open, stored.Version())
+	if version := openNotebook(es, uuid).Version(); version != stored.Version() {
+		t.Errorf("version = %d; want %d", version, stored.Version())
 	}
-	meta := domain.NotebookMeta(es.ContainerMeta(uuid))
+	meta := domain.NotebookMeta(openNotebook(es, uuid).Meta())
 	if meta.Title() != "Ideas" || meta["uuid"] != uuid || meta.PageAspect() != 0.75 || meta.PageCount() != 2 {
-		t.Errorf("ContainerMeta = %v; want the notebook's .meta", meta)
+		t.Errorf(".meta = %v; want the notebook's .meta", meta)
 	}
 	s := es.sessionFor(uuid)
 	if page, held := s.holder(transcribed); !held || page.ID != notebookPage1 {
@@ -162,8 +162,8 @@ func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 			}
 		}
 	}
-	if meta := es.ContainerMeta(uuid); meta != nil {
-		t.Errorf("ContainerMeta of a closed notebook = %v", meta)
+	if openNotebook(es, uuid) != nil {
+		t.Error("a closed notebook is held open")
 	}
 	if err := es.Open(testMissingUUID); err == nil {
 		t.Error("Open of a uuid naming nothing succeeded")
@@ -232,7 +232,7 @@ func TestNotebookSession_AWriteReachesTheOpenSession(t *testing.T) {
 	if _, err := notebooks.Update(uuid, func(nb *domain.Notebook) { nb.SetSyncedSeq(2) }); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if meta := domain.NotebookMeta(es.ContainerMeta(uuid)); meta.SyncedSeq() != 2 {
+	if meta := domain.NotebookMeta(openNotebook(es, uuid).Meta()); meta.SyncedSeq() != 2 {
 		t.Errorf("the session still holds %v", meta.SyncedSeq())
 	}
 }
@@ -495,11 +495,11 @@ func TestNotebookSession_OffersItsAIAbilitiesWhileAnAIIsConfigured(t *testing.T)
 	for _, tc := range []struct {
 		name    string
 		tier    domain.Tier
-		want    map[string]bool
-		wantDoc map[string]bool
+		want    map[domain.AbilityWord]bool
+		wantDoc map[domain.AbilityWord]bool
 	}{
-		{"with an AI", domain.TierSmart, map[string]bool{domain.AbilityTranscribe: true, domain.AbilityDescribe: true},
-			map[string]bool{domain.AbilityTranscribe: true}},
+		{"with an AI", domain.TierSmart, map[domain.AbilityWord]bool{domain.AbilityTranscribe: true, domain.AbilityDescribe: true},
+			map[domain.AbilityWord]bool{domain.AbilityTranscribe: true}},
 		{"without one", domain.TierDumb, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -666,11 +666,11 @@ func TestNodeSession_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *tes
 	if err := es.Open(nodes.uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	blocks, ok := es.FrontendBlocks(nodes.uuid)
-	if !ok || len(blocks) != 1 || blocks[0].ID != nodes.uuid || blocks[0].Kind != nodeKind || blocks[0].Attrs["page"] != "p1" {
-		t.Fatalf("FrontendBlocks = %+v, %v; want the node's one block", blocks, ok)
+	blocks := openBlocks(t, es, nodes.uuid)
+	if len(blocks) != 1 || blocks[0].ID != nodes.uuid || blocks[0].Kind != nodeKind || blocks[0].Attrs["page"] != "p1" {
+		t.Fatalf("blocks = %+v; want the node's one block", blocks)
 	}
-	if _, stored := es.ContainerVersion(nodes.uuid); es.shadowFor(nodes.uuid) != nil || stored {
+	if es.shadowFor(nodes.uuid) != nil || openNotebook(es, nodes.uuid) != nil {
 		t.Error("a node opened as a document or a stored container")
 	}
 
@@ -681,7 +681,7 @@ func TestNodeSession_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *tes
 	if got := heard.all(); len(got) != 1 || got[0].UUID != nodes.uuid || got[0].Block.ID != nodes.uuid || got[0].Block.Attrs["page"] != "p2" {
 		t.Fatalf("told %+v, want the node's block once, carrying its new attrs", got)
 	}
-	if blocks, _ := es.FrontendBlocks(nodes.uuid); blocks[0].Attrs["page"] != "p2" {
+	if blocks := openBlocks(t, es, nodes.uuid); blocks[0].Attrs["page"] != "p2" {
 		t.Errorf("the session still holds %v", blocks[0].Attrs["page"])
 	}
 
@@ -720,7 +720,7 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 			if err := es.Open(uuid); err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			before, _ := es.FrontendBlocks(uuid)
+			before := openBlocks(t, es, uuid)
 			entries := []block.ContentEntry{{MIMEType: "text/plain", Content: "SELECT 1"}}
 
 			for _, tc := range []struct {
@@ -737,9 +737,6 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 				{"delete-block", false, func() error { return errOf(es.ApplyOp(uuid, block.BlockOp{Type: "delete-block", BlockID: uuid})) }},
 				{"doc-update", false, func() error { return es.UpdateMarkdown(uuid, "# replaced") }},
 				{"retry-block-job", true, func() error { return es.RetryBlockJob(uuid, uuid) }},
-				{"update-block merge", false, func() error {
-					return es.UpdateBlock(uuid, domain.SieveBlock{ID: uuid, Attrs: map[string]interface{}{"status": "PENDING"}})
-				}},
 				{"text-replace", false, func() error {
 					return errOf(es.ReplaceText(uuid, domain.TextEdit{BlockID: uuid, Quote: "x", Grain: domain.GrainLiteral}))
 				}},
@@ -786,7 +783,7 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 			es.DispatchJobIfNeeded(uuid, uuid)
 			es.RunJob(context.Background(), uuid, uuid)
 			es.WaitForJobs()
-			if after, _ := es.FrontendBlocks(uuid); fmt.Sprint(after) != fmt.Sprint(before) {
+			if after := openBlocks(t, es, uuid); fmt.Sprint(after) != fmt.Sprint(before) {
 				t.Errorf("a refused verb changed the session: %+v → %+v", before, after)
 			}
 		})
@@ -850,7 +847,6 @@ func TestNotebookSession_CloseFilesNothingAndLetsGoOfItsInk(t *testing.T) {
 			t.Errorf("closing let go of the ink of %q, want %s", got, uuid)
 		}
 		es.CloseDocument(uuid)
-		es.CloseAllAndFile([]string{uuid})
 		es.FileDocument(uuid)
 		es.WaitForJobs()
 		synctest.Wait()
@@ -868,8 +864,8 @@ func TestNotebookSession_CloseFilesNothingAndLetsGoOfItsInk(t *testing.T) {
 // its facts or a rename, reaches the open session.
 func TestNotebookSession_ANewNameReachesTheOpenSession(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
-	if _, open := es.ContainerName(uuid); open {
-		t.Error("a notebook no session holds has a name")
+	if openNotebook(es, uuid) != nil {
+		t.Error("a notebook no session holds is open")
 	}
 	if err := es.Open(uuid); err != nil {
 		t.Fatal(err)
@@ -898,8 +894,8 @@ func TestNotebookSession_ANewNameReachesTheOpenSession(t *testing.T) {
 		}, "Kitchen"},
 	} {
 		step.write()
-		if name, open := es.ContainerName(uuid); !open || name != step.want {
-			t.Errorf("%s: ContainerName = %q, %v; want %q", step.name, name, open, step.want)
+		if name := openNotebook(es, uuid).Name(); name != step.want {
+			t.Errorf("%s: name = %q; want %q", step.name, name, step.want)
 		}
 	}
 }

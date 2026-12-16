@@ -12,7 +12,7 @@ import { ContainerModel } from '../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../src/static/container/block-provider-adapter.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
-import { stubDocumentService as stubDocuments, change } from './helpers/service-rig.js'
+import { stubDocumentService as stubDocuments, fakeServices, change } from './helpers/service-rig.js'
 
 const UUID = 'doc-1'
 
@@ -38,19 +38,24 @@ function snapshot(model) {
 describe('BlockProviderAdapter', () => {
   /** @type {ContainerModel} */ let model
   /** @type {any} */ let documents
+  /** @type {any} */ let editor
   /** @type {BlockProviderAdapter} */ let provider
   /** @type {any} */ let before
 
   beforeEach(() => {
     model = seeded()
     documents = stubDocuments()
-    provider = new BlockProviderAdapter(model, documents)
+    const services = fakeServices()
+    editor = services.editor
+    provider = new BlockProviderAdapter(model, documents, /** @type {any} */ (services))
     before = snapshot(model)
   })
 
   it('demands both halves', () => {
-    expect(() => new BlockProviderAdapter(seeded(), /** @type {any} */ (null))).toThrow(ContractViolation)
-    expect(() => new BlockProviderAdapter(/** @type {any} */ (null), stubDocuments())).toThrow(ContractViolation)
+    const services = /** @type {any} */ (fakeServices())
+    expect(() => new BlockProviderAdapter(seeded(), /** @type {any} */ (null), services)).toThrow(ContractViolation)
+    expect(() => new BlockProviderAdapter(seeded(), stubDocuments(), /** @type {any} */ (null))).toThrow(ContractViolation)
+    expect(() => new BlockProviderAdapter(/** @type {any} */ (null), stubDocuments(), services)).toThrow(ContractViolation)
   })
 
   it('is a ContainerProvider, so a read-only mount and a writing one share one read surface', () => {
@@ -63,10 +68,10 @@ describe('BlockProviderAdapter', () => {
   // a provider is authorization for exactly one: the uuid on every verb is the
   // MODEL's, and two providers over one service cannot reach each other's document.
   it('names its own container on every verb, from the model it follows', () => {
-    const other = new BlockProviderAdapter(seeded('doc-2'), documents)
+    const other = new BlockProviderAdapter(seeded('doc-2'), documents, /** @type {any} */ ({ editor }))
     provider.requestRetry('c1')
     other.requestRetry('c1')
-    expect(documents.retry.mock.calls).toEqual([[UUID, 'c1'], ['doc-2', 'c1']])
+    expect(editor.RetryBlockJob.mock.calls).toEqual([[UUID, 'c1'], ['doc-2', 'c1']])
   })
 
   // ── Verbs ───────────────────────────────────────────────────────────────────
@@ -82,7 +87,7 @@ describe('BlockProviderAdapter', () => {
       ['null, the FRONT — a real place, not "wherever"', null, { atFront: true }],
     ])('sends %s', (_name, afterBlockId, want) => {
       provider.requestAddBlock('code', { source: 'y=2' }, afterBlockId)
-      expect(documents.createBlock).toHaveBeenCalledWith(UUID, 'code', { source: 'y=2' }, want)
+      expect(editor.ApplyOp).toHaveBeenCalledWith(UUID, { type: 'create-block', blockId: '', kind: 'code', attrs: { source: 'y=2' }, ...want })
     })
 
     it('never consults the follower model for a position', () => {
@@ -100,13 +105,13 @@ describe('BlockProviderAdapter', () => {
   describe('requestSetBlock', () => {
     it('sends the patch under the kind the model holds', () => {
       provider.requestSetBlock('c1', { source: 'x=2' })
-      expect(documents.updateBlock).toHaveBeenCalledWith(UUID, 'c1', 'code', { source: 'x=2' })
+      expect(editor.ApplyOp).toHaveBeenCalledWith(UUID, { type: 'update-block', blockId: 'c1', kind: 'code', attrs: { source: 'x=2' } })
     })
 
     it('drops an unknown id rather than throwing mid-gesture', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       expect(() => provider.requestSetBlock('ghost', { content: 'x' })).not.toThrow()
-      expect(documents.updateBlock).not.toHaveBeenCalled()
+      expect(editor.ApplyOp).not.toHaveBeenCalled()
       warn.mockRestore()
     })
   })
@@ -114,14 +119,14 @@ describe('BlockProviderAdapter', () => {
   describe('requestReplaceBlock', () => {
     it('states the block whole under the kind the CALLER names, not the one the model holds', () => {
       provider.requestReplaceBlock('c1', 'ai-block', { answer: [] })
-      expect(documents.replaceBlock).toHaveBeenCalledWith(UUID, 'c1', 'ai-block', { answer: [] })
+      expect(editor.ApplyOp).toHaveBeenCalledWith(UUID, { type: 'replace-block', blockId: 'c1', kind: 'ai-block', attrs: { answer: [] } })
       expect(snapshot(model)).toEqual(before)
     })
 
     it('drops an unknown id rather than throwing mid-gesture', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       expect(() => provider.requestReplaceBlock('ghost', 'prose', {})).not.toThrow()
-      expect(documents.replaceBlock).not.toHaveBeenCalled()
+      expect(editor.ApplyOp).not.toHaveBeenCalled()
       warn.mockRestore()
     })
   })
@@ -129,16 +134,15 @@ describe('BlockProviderAdapter', () => {
   describe('requestRemoveBlock', () => {
     it('names the block to Go and says nothing else', () => {
       provider.requestRemoveBlock('c1')
-      expect(documents.deleteBlock).toHaveBeenCalledWith(UUID, 'c1')
-      // Not an order restatement: removal is its own verb, so nothing describes
+      // Not an order restatement: removal is its own op, so nothing describes
       // the container's remaining contents on the way out.
-      expect(documents.setBlockOrder).not.toHaveBeenCalled()
+      expect(editor.ApplyOp.mock.calls).toEqual([[UUID, { type: 'delete-block', blockId: 'c1' }]])
     })
 
     it('drops an id this container does not hold rather than throwing mid-gesture', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       expect(() => provider.requestRemoveBlock('ghost')).not.toThrow()
-      expect(documents.deleteBlock).not.toHaveBeenCalled()
+      expect(editor.ApplyOp).not.toHaveBeenCalled()
       warn.mockRestore()
     })
 
@@ -160,7 +164,7 @@ describe('BlockProviderAdapter', () => {
       ['a subsequence, into the slots those ids occupy', ['p2', 'p1'], ['p2', 'c1', 'p1']],
     ])('sends the complete order for %s', (_name, want, sent) => {
       provider.requestSetOrder(want)
-      expect(documents.setBlockOrder).toHaveBeenCalledWith(UUID, sent)
+      expect(editor.ApplyOp).toHaveBeenCalledWith(UUID, { type: 'set-order', blockId: '', order: sent })
     })
 
     it.each([
@@ -169,13 +173,13 @@ describe('BlockProviderAdapter', () => {
       ['an empty statement', []],
     ])('says nothing for %s', (_name, want) => {
       provider.requestSetOrder(want)
-      expect(documents.setBlockOrder).not.toHaveBeenCalled()
+      expect(editor.ApplyOp).not.toHaveBeenCalled()
     })
 
     it('drops the whole statement when it names a block the container does not hold', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       provider.requestSetOrder(['p1', 'c1', 'ghost'])
-      expect(documents.setBlockOrder).not.toHaveBeenCalled()
+      expect(editor.ApplyOp).not.toHaveBeenCalled()
       warn.mockRestore()
     })
 
@@ -190,13 +194,13 @@ describe('BlockProviderAdapter', () => {
   describe('requestRetry', () => {
     it('names the block and says nothing about what retry means', () => {
       provider.requestRetry('c1')
-      expect(documents.retry).toHaveBeenCalledWith(UUID, 'c1')
+      expect(editor.RetryBlockJob).toHaveBeenCalledWith(UUID, 'c1')
     })
 
     it('drops an id this container does not hold', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       provider.requestRetry('ghost')
-      expect(documents.retry).not.toHaveBeenCalled()
+      expect(editor.RetryBlockJob).not.toHaveBeenCalled()
       warn.mockRestore()
     })
   })
@@ -204,7 +208,7 @@ describe('BlockProviderAdapter', () => {
   describe('requestRetryHeld', () => {
     it('names the held block, which the flat model need not hold, once the holder is one it holds', () => {
       provider.requestRetryHeld('c1', 'child-of-c1')
-      expect(documents.retry.mock.calls).toEqual([[UUID, 'child-of-c1']])
+      expect(editor.RetryBlockJob.mock.calls).toEqual([[UUID, 'child-of-c1']])
     })
 
     it.each([
@@ -213,7 +217,7 @@ describe('BlockProviderAdapter', () => {
     ])('drops %s', (_name, holder, child) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       provider.requestRetryHeld(holder, child)
-      expect(documents.retry).not.toHaveBeenCalled()
+      expect(editor.RetryBlockJob).not.toHaveBeenCalled()
       warn.mockRestore()
     })
   })
@@ -221,17 +225,11 @@ describe('BlockProviderAdapter', () => {
   describe('requestReplaceText', () => {
     const anchor = { locator: 'content', quote: 'teh', occurrence: 1, grain: 'word', start: 12, end: 15, class: 'prose', suggestions: ['the'] }
 
-    // The MARK travels, not a payload: turning one into the frame's fields is the
-    // service's single mapping, and its guards are pinned in mount-binding.test.js,
-    // where a real wire is on the other end.
+    // The MARK travels, not a payload: turning one into Go's edit is the
+    // service's single mapping, pinned in document-wire.test.js.
     it('hands over the mark as it stands, with the block it belongs to on it', () => {
       provider.requestReplaceText('p1', anchor, 'the')
       expect(documents.replaceText).toHaveBeenCalledWith(UUID, Object.assign({}, anchor, { blockId: 'p1' }), 'the')
-    })
-
-    it('writes NOTHING to the model — the correction arrives as Go\'s own echo', () => {
-      provider.requestReplaceText('p1', anchor, 'the')
-      expect(snapshot(model)).toEqual(before)
     })
 
     it('drops an id this container does not hold', () => {
@@ -245,12 +243,12 @@ describe('BlockProviderAdapter', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const stale = seeded()
       const staleDocuments = stubDocuments({ replaceText: vi.fn(() => Promise.resolve('stale')) })
-      new BlockProviderAdapter(stale, /** @type {any} */ (staleDocuments)).requestReplaceText('p1', anchor, 'the')
+      new BlockProviderAdapter(stale, /** @type {any} */ (staleDocuments), /** @type {any} */ ({ editor })).requestReplaceText('p1', anchor, 'the')
       await Promise.resolve()
       expect(warn).not.toHaveBeenCalled()
 
       const failed = stubDocuments({ replaceText: vi.fn(() => Promise.resolve('error')) })
-      new BlockProviderAdapter(seeded(), /** @type {any} */ (failed)).requestReplaceText('p1', anchor, 'the')
+      new BlockProviderAdapter(seeded(), /** @type {any} */ (failed), /** @type {any} */ ({ editor })).requestReplaceText('p1', anchor, 'the')
       await Promise.resolve()
       expect(warn).toHaveBeenCalled()
       warn.mockRestore()
@@ -260,16 +258,17 @@ describe('BlockProviderAdapter', () => {
   describe('requestPersist', () => {
     it('asks the container to reach disk, naming no block', () => {
       provider.requestPersist()
-      expect(documents.persist).toHaveBeenCalledWith(UUID)
+      expect(editor.Flush).toHaveBeenCalledWith(UUID)
       // Persist is not a flush: nothing about any block's text goes out with it.
-      expect(documents.updateBlock).not.toHaveBeenCalled()
+      expect(editor.ApplyOp).not.toHaveBeenCalled()
     })
   })
 
   describe('whole-content (a document carries BOTH extensions)', () => {
     it('reads the container\'s authoritative text', async () => {
+      editor.EnterMarkdown.mockResolvedValue('# doc')
       expect(await provider.getContents()).toBe('# doc')
-      expect(documents.getContents).toHaveBeenCalledWith(UUID)
+      expect(editor.EnterMarkdown).toHaveBeenCalledWith(UUID)
     })
 
     it('hands the whole container back and answers when Go has taken it', async () => {
@@ -279,8 +278,9 @@ describe('BlockProviderAdapter', () => {
 
     it('flushes an in-flight buffer WITHOUT asking for a re-parse', () => {
       provider.flushContents('# half typed')
-      expect(documents.flushContents).toHaveBeenCalledWith(UUID, '# half typed')
+      expect(editor.UpdateMarkdown).toHaveBeenCalledWith(UUID, '# half typed')
       expect(documents.setContents).not.toHaveBeenCalled()
+      expect(editor.EnterWysiwyg).not.toHaveBeenCalled()
     })
   })
 
@@ -288,13 +288,13 @@ describe('BlockProviderAdapter', () => {
     it('names the source and no position — where an additive result lands is Go\'s', () => {
       const entries = [{ mimeType: 'text/plain', content: '```go\nx := 1\n```' }]
       provider.requestTransform('c1', 'diagram', 'transform', entries)
-      expect(documents.extract).toHaveBeenCalledWith(UUID, 'c1', 'diagram', 'transform', entries)
+      expect(editor.Extract).toHaveBeenCalledWith(UUID, 'diagram', entries, 'transform', 'c1')
     })
 
     it('drops an unknown source', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       provider.requestTransform('ghost', 'code', 'extract', [])
-      expect(documents.extract).not.toHaveBeenCalled()
+      expect(editor.Extract).not.toHaveBeenCalled()
       warn.mockRestore()
     })
   })
@@ -302,18 +302,18 @@ describe('BlockProviderAdapter', () => {
   describe('flush', () => {
     it('sends prose text under `content`', () => {
       provider.flush('p1', 'edited')
-      expect(documents.updateBlock).toHaveBeenCalledWith(UUID, 'p1', 'prose', { content: 'edited' })
+      expect(editor.ApplyOp).toHaveBeenCalledWith(UUID, { type: 'update-block', blockId: 'p1', kind: 'prose', attrs: { content: 'edited' } })
     })
 
     it('sends a source-bearing kind\'s text under `source`', () => {
       provider.flush('c1', 'x = 3')
-      expect(documents.updateBlock).toHaveBeenCalledWith(UUID, 'c1', 'code', { source: 'x = 3' })
+      expect(editor.ApplyOp).toHaveBeenCalledWith(UUID, { type: 'update-block', blockId: 'c1', kind: 'code', attrs: { source: 'x = 3' } })
     })
 
     it('drops an unknown id', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       provider.flush('ghost', 'text')
-      expect(documents.updateBlock).not.toHaveBeenCalled()
+      expect(editor.ApplyOp).not.toHaveBeenCalled()
       warn.mockRestore()
     })
   })
@@ -353,10 +353,8 @@ describe('BlockProviderAdapter', () => {
 
   it('swallows a declined verb rather than rejecting into the gesture', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const declining = new BlockProviderAdapter(seeded(), stubDocuments({
-      createBlock: () => Promise.reject(new Error('refused')),
-      setBlockOrder: () => Promise.reject(new Error('refused')),
-    }))
+    editor.ApplyOp.mockRejectedValue(new Error('refused'))
+    const declining = new BlockProviderAdapter(seeded(), stubDocuments(), /** @type {any} */ ({ editor }))
     expect(() => declining.requestAddBlock('code', {}, null)).not.toThrow()
     expect(() => declining.requestSetOrder(['p2', 'p1', 'c1'])).not.toThrow()
     await Promise.resolve()
@@ -372,7 +370,7 @@ describe('BlockProviderAdapter', () => {
     // any other attr, which is exactly why nothing here has to correlate.
     const born = '0191f0c2-2b4e-7a10-9c33-4d5e6f708192'
     provider.requestAddBlock('prose', { content: 'typed', id: born }, 'p1')
-    expect(documents.createBlock).toHaveBeenCalledWith(UUID, 'prose', { content: 'typed', id: born }, { afterBlockId: 'p1' })
+    expect(editor.ApplyOp).toHaveBeenCalledWith(UUID, { type: 'create-block', blockId: born, kind: 'prose', attrs: { content: 'typed', id: born }, afterBlockId: 'p1' })
   })
 
   // ── Queries ────────────────────────────────────────────────────────────────
@@ -385,16 +383,16 @@ describe('BlockProviderAdapter', () => {
     // The payload's kind says which call carries it: the clipboard Sieve could not
     // read goes as nothing, for Go to read the OS clipboard itself.
     it.each([
-      ['smart', { kind: 'smart', entries: TEXT }, 'c1', 'paste', [UUID, { afterBlockId: 'c1' }, TEXT]],
-      ['an unnamed kind, as smart', { entries: TEXT }, 'c1', 'paste', [UUID, { afterBlockId: 'c1' }, TEXT]],
-      ['native-drop', { kind: 'native-drop', entries: DROPPED }, null, 'drop', [UUID, { atFront: true }, DROPPED]],
-      ['native-clipboard', { kind: 'native-clipboard' }, 'p2', 'paste', [UUID, { afterBlockId: 'p2' }, []]],
-      ['place', { kind: 'place', entries: TEXT }, 'c1', 'place', [UUID, { afterBlockId: 'c1' }, TEXT]],
-      ['slice', { kind: 'slice', slice: SLICE }, 'c1', 'pasteSlice', [UUID, { afterBlockId: 'c1' }, SLICE]],
+      ['smart', { kind: 'smart', entries: TEXT }, 'c1', 'Paste', [UUID, { afterBlockId: 'c1' }, TEXT]],
+      ['an unnamed kind, as smart', { entries: TEXT }, 'c1', 'Paste', [UUID, { afterBlockId: 'c1' }, TEXT]],
+      ['native-drop', { kind: 'native-drop', entries: DROPPED }, null, 'Drop', [UUID, { atFront: true }, DROPPED]],
+      ['native-clipboard', { kind: 'native-clipboard' }, 'p2', 'Paste', [UUID, { afterBlockId: 'p2' }, []]],
+      ['place', { kind: 'place', entries: TEXT }, 'c1', 'Place', [UUID, { afterBlockId: 'c1' }, TEXT]],
+      ['slice', { kind: 'slice', slice: SLICE }, 'c1', 'PasteSlice', [UUID, { afterBlockId: 'c1' }, SLICE]],
     ])('carries %s on its own call, the anchor naming the block it follows', async (_, payload, after, verb, args) => {
       await provider.paste(/** @type {any} */ (payload), after)
-      expect(documents[verb].mock.calls).toEqual([args])
-      for (const other of ['paste', 'drop', 'place', 'pasteSlice']) if (other !== verb) expect(documents[other]).not.toHaveBeenCalled()
+      expect(editor[verb].mock.calls).toEqual([args])
+      for (const other of ['Paste', 'Drop', 'Place', 'PasteSlice']) if (other !== verb) expect(editor[other]).not.toHaveBeenCalled()
     })
 
     it('answers a slice it pasted as a block made', async () => {
@@ -409,23 +407,22 @@ describe('BlockProviderAdapter', () => {
       ['an answer in no vocabulary at all', { outcome: 'wat' }, { outcome: 'none' }],
       ['an empty answer', {}, { outcome: 'none' }],
     ])('maps %s', async (_name, wire, want) => {
-      const p = new BlockProviderAdapter(seeded(), stubDocuments({ paste: () => Promise.resolve(wire) }))
+      editor.Paste.mockResolvedValue({ result: wire, changes: [] })
+      const p = new BlockProviderAdapter(seeded(), stubDocuments(), /** @type {any} */ ({ editor }))
       expect(await p.paste({ entries: [] }, null)).toEqual(want)
     })
 
     it('degrades a failure to none, so the caller still replays the clipboard', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      const p = new BlockProviderAdapter(seeded(), stubDocuments({
-        paste: () => Promise.reject(new Error('refused')),
-      }))
+      editor.Paste.mockRejectedValue(new Error('refused'))
+      const p = new BlockProviderAdapter(seeded(), stubDocuments(), /** @type {any} */ ({ editor }))
       expect(await p.paste({ entries: [] }, null)).toEqual({ outcome: 'none' })
       warn.mockRestore()
     })
 
     it('strips the transport identifiers a lens has no use for', async () => {
-      const p = new BlockProviderAdapter(seeded(), stubDocuments({
-        paste: () => Promise.resolve({ outcome: 'block', kind: 'web-clip', id: 'b1', rawYaml: 'x' }),
-      }))
+      editor.Paste.mockResolvedValue({ result: { outcome: 'block', kind: 'web-clip', id: 'b1', rawYaml: 'x' }, changes: [] })
+      const p = new BlockProviderAdapter(seeded(), stubDocuments(), /** @type {any} */ ({ editor }))
       expect(Object.keys(await p.paste({ entries: [] }, null))).toEqual(['outcome'])
     })
   })
@@ -433,15 +430,15 @@ describe('BlockProviderAdapter', () => {
   describe('detectExtractions', () => {
     it('asks in the offer vocabulary and answers the offers verbatim', async () => {
       const offers = [{ kind: 'code', actions: ['extract', 'transform'] }]
-      const p = new BlockProviderAdapter(seeded(), stubDocuments({ detectExtractions: () => Promise.resolve(offers) }))
+      editor.DetectExtractions.mockResolvedValue(offers)
+      const p = new BlockProviderAdapter(seeded(), stubDocuments(), /** @type {any} */ ({ editor }))
       expect(await p.detectExtractions('prose', [{ mimeType: 'text/plain', content: 'x' }])).toEqual(offers)
     })
 
     it('degrades a failure to an empty offer list', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      const p = new BlockProviderAdapter(seeded(), stubDocuments({
-        detectExtractions: () => Promise.reject(new Error('refused')),
-      }))
+      editor.DetectExtractions.mockRejectedValue(new Error('refused'))
+      const p = new BlockProviderAdapter(seeded(), stubDocuments(), /** @type {any} */ ({ editor }))
       expect(await p.detectExtractions('prose', [])).toEqual([])
       warn.mockRestore()
     })

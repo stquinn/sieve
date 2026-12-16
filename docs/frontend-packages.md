@@ -53,13 +53,16 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
 
 ## 3. `container/` — the host data plane
 
-- `DocumentService` is THE document vocabulary: every verb the host speaks about an open
-  container, as calls on the bound `editor`, `notebooks` and `prompts` services (through
-  `ServiceContext`), uuid-addressed and stateless. Its calls run one at a time per container on a
-  `CallChain` (a rejected call holds up nothing behind it; closing tabs runs after every call on
-  them), and what a call changed is folded into the container's model before the call answers; a
-  load or an enter-WYSIWYG resets the model. A verb that answers rejects when its call fails;
-  `replaceText` resolves `ok`, `stale` or `error`.
+- `DocumentService` is the per-container call chain and what is folded from it. `call(uuid, fn)`
+  runs a bound call one at a time per container on a `CallChain` (a rejected call holds up nothing
+  behind it; closing tabs runs after every call on them); `apply` and `applyPasted` do the same
+  and fold the `BlockChange` the call answers into the container's model before it answers. It
+  owns `load`, `restore` and `setContents` (each resets the model from the `Content` Go answers),
+  `replaceText` (resolves `ok`, `stale` or `error`) and `closeTabs`. **The chain rule:** a call
+  goes through the chain when it reads or changes what the container holds (its blocks, its text,
+  its save, an export of it, a job's retry) or when its answer is folded into the model; every
+  other call (tab state, dwell, presenting, ink and the tablet, naming, prompts, a lookup over the
+  entries passed) is made by its caller directly on the bound service.
 - `ContainerModel` is the client's ONE follower of a container. `getAbilities()` is the load
   answer's `abilities` (the generated `Ability` words; absent is false), passed on by every
   provider adapter, each of which also answers `canTranscribe()` from it so a renderer, which may not
@@ -73,11 +76,12 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
   notebook's connection) to its `close`: a model's lifetime is its mount's.
 - `ProviderAdapter` / `BlockProviderAdapter` / `WholeContentAdapter` / `PromptAdapter` /
   `InkProviderAdapter` / `ChatProviderAdapter` are the wall: guards and settling over (model,
-  `DocumentService`), computing nothing. `BlockProviderAdapter` maps the contract's paste kinds onto
+  `DocumentService`, the bound services), computing nothing; each makes its own bound calls, through
+  the chain by the rule above. `BlockProviderAdapter` maps the contract's paste kinds onto
   the bound calls (`smart`, `native-clipboard` → `Paste`; `native-drop` → `Drop`; `place` → `Place`;
   `slice` → `PasteSlice`). `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
   which of its events (a notebook's `notebook:ink`) become feed events. A prompt is no container:
-  `PromptAdapter` reads and keeps its text through `prompts`. `InMemoryContainerProvider`'s `requestRetry` and
+  `PromptAdapter` reads and keeps its text through the bound `prompts` (`Addendum`, `SaveAddendum`). `InMemoryContainerProvider`'s `requestRetry` and
   `requestRetryHeld` do nothing: a draft runs no job.
 - `InkConnections` (`ink-connections.js`) is the host's `InkPagePort`: one connection per notebook
   in the window, shared by every page shown of it. A notebook mounted in a tab is `adopt`ed and its
@@ -589,10 +593,10 @@ lenses and the chat lens draw it in the toolbar.
 - `DraftPaste`: the bound editor's `DraftPaste`. A paste the draft's container cannot place (an image, or a clipboard the page cannot read) is built by Go into blocks, any bytes kept as assets of the container being asked; `AskPanel` places them in the draft at the caret through `ComposerMount.insert`.
 - `InvalidationService` hears, through `DesktopBridge`, what the app tells every view
   (`workspace:invalidate`, `jobs:changed`, `container:deleted`, `container:updated`,
-  `session:updated`) and re-dispatches each as a DOM event on `document`: a topic as
-  `sieve:invalidate-{topic}`, a container event as `sieve:container-{updated,deleted}` with its
-  fields as the detail (`uuid`, `kind`, and for an update the container's `name` and `meta` with
-  `change`, `edited` and `created`), which an `hx-trigger` filters on
+  `session:updated`) and re-dispatches each as a DOM event on `document`, passing the event's data
+  through as it came: a topic as `sieve:invalidate-{topic}`, a container event as
+  `sieve:container-{updated,deleted}` with the event's data as the detail (`uuid`, `kind`, and for
+  an update the container's `name` and `meta` with `change`, `edited` and `created`), which an `hx-trigger` filters on
   (`[detail.kind=='chat'&&detail.change!='content']`). `SaveStates` holds the
   `edited` each update last said, which the status bar, the Meta dot and the tab strip's
   edited marks paint from. Once the page's views listen (`Workspace.bootEvents`, called last at
@@ -641,8 +645,9 @@ lenses and the chat lens draw it in the toolbar.
   chat's rename and delete dialogs, its Meta-panel Name now and its context menu's Name now declare
   their action; other kinds' forms still post through htmx.
 - `DesktopBridge` (`shell/desktop-bridge.js`): `ServiceContext.events`, what the desktop app tells
-  the page, by the event names the bindings generate: `onClosing`, `onFilesDropped` and
-  `onMenuCommand` (a `MenuCommand`: a `MenuVerb` and, for a recent library, its path).
+  the page. `on(name, handler)` hears one event, named by the generated `events` module
+  (`AppClosing`, `AppFilesDropped`, `MenuCommand`, …), and hands the handler the event's data,
+  typed by that module's generated model; it returns the unsubscribe.
 - `MenuCommands` (`shell/menu-commands.js`): maps each `MenuVerb` to a `Workspace` verb, a
   `LibraryActions` action or a dialog shown. `shell/main.js` builds it.
 - `LibraryActions` (`shell/library-actions.js`): opens or makes a library, as a menu command asks
@@ -655,7 +660,7 @@ lenses and the chat lens draw it in the toolbar.
 - `RunningJobs` (`shell/running-jobs.js`): waits for a `JobsStatus`'s `running` to reach 0, showing
   `#pending-close-overlay` while it does; the library switch and the window's close wait on it.
 - `FocusDwell` (`shell/focus-dwell.js`): counts the user's dwell on the active tab's container through
-  `DocumentService.focus`, while the user is active. The `Workspace` arms it on every active-tab change.
+  the bound `editor.Focus`, while the user is active. The `Workspace` arms it on every active-tab change.
 - `WorkspaceMenus` (`shell/workspace-menus.js`): what a right-click on a tab or a sidebar item offers
   (note, folder, prompt, notebook, the Live view, Chats, a chat), each action a bound call or a
   `Workspace` verb; the rename and delete dialogs are fragments Go renders. It registers on the
@@ -674,10 +679,12 @@ A lens answers with `AbstractEditor.toolbarContents()` = its surface's groups, t
 
 ## 7. Generated code
 
-`frontend/src/static/generated/protocol.js` is generated from `sieve/protocol/`: the vocabularies
-no bound Go type carries (`Feature`, `Ability`, the command words) and the asset route. JS speaks
-them only through it; every other word the page and Go share (a `Topic`, a `ContainerChange`, a
-`SessionPart`, a `MenuVerb`) is a generated bindings enum, reached through `ServiceContext`.
+Every word the page and Go share is a generated bindings enum: a `Topic`, a `ContainerChange`, a
+`SessionPart`, a `MenuVerb`, a `ChangeKind`, a `Feature`, an `AbilityWord`, a command `Word` and
+the `AssetRoute` prefix. JS speaks them only through the generated models, never a string literal.
+What the page reads once at boot of the settings and the commands is the bound `PageSettings`;
+`Workspace.bootSettings` hands each value to its owner (`CommandService.setCommands`,
+`SpellControl.enabled`, `Workspace.maxAttachmentBytes`).
 
 `frontend/src/static/generated/bindings/` is generated by `wails3 generate bindings` from the Go
 services `main` binds, through `go generate .` (`docs/how-to-build-and-release.md` §2), one folder

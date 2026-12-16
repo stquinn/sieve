@@ -4,33 +4,12 @@
 // CancelCommand.
 
 import { ContractViolation } from '../contract/sieve-block.js'
-import { CommandFamily, CommandWords } from '../generated/protocol.js'
+import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
+import * as AppEvent from '../generated/bindings/events/index.js'
 
-/**
- * @typedef {object} CommandDescriptor
- * @property {string} name
- * @property {string} description
- * @property {string} [family] Namespace/discovery bucket ('ai' | 'util'). Optional:
- *   older enumerations without it resolve fine and dispatch on the tolerant floor.
- * @property {string} [resultKind] Advisory block kind the command expects to return
- *   ('ai-block' | 'command-result'). Carried through only; no UI behaviour yet.
- */
-
-/**
- * @typedef {object} CommandBlockResult
- * @property {string} kind
- * @property {Record<string, any>} attrs
- */
-
-/**
- * One step of a command, as Go's `editor.CommandResult` carries it.
- * @typedef {object} CommandResult
- * @property {string} id the id the page gave the command
- * @property {string} cmd
- * @property {'PENDING'|'COMPLETE'|'ERROR'} status
- * @property {CommandBlockResult} [block]
- * @property {string} [error]
- */
+/** @typedef {import('../generated/bindings/sieve/sieve/command/models.js').Info} CommandDescriptor */
+/** @typedef {import('../generated/bindings/sieve/sieve/command/models.js').Block} CommandBlockResult */
+/** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').CommandResult} CommandResult */
 
 /**
  * @typedef {object} CommandServiceOptions
@@ -54,7 +33,7 @@ import { CommandFamily, CommandWords } from '../generated/protocol.js'
  *   RunCommand: (id: string, inv: Record<string, any>) => Promise<CommandResult>,
  *   CancelCommand: (id: string) => Promise<void>,
  * }} editor
- * @property {{onCommandResult: (handler: (result: CommandResult) => void) => () => void}} events
+ * @property {Pick<import('./desktop-bridge.js').DesktopBridge, 'on'>} events
  */
 
 /**
@@ -62,9 +41,9 @@ import { CommandFamily, CommandWords } from '../generated/protocol.js'
  * produces only an ERROR result nobody is watching for.
  */
 const FILING_VERBS = Object.freeze([
-  CommandWords[CommandFamily.AI].FILE,
-  CommandWords[CommandFamily.AI].METADATA,
-  CommandWords[CommandFamily.AI].KEEP_AND_FILE,
+  Word.WordFile,
+  Word.WordMetadata,
+  Word.WordKeepAndFile,
 ])
 
 export class CommandService {
@@ -78,12 +57,12 @@ export class CommandService {
    */
   constructor(services, options = {}) {
     if (!services || !services.editor || typeof services.editor.RunCommand !== 'function' ||
-        !services.events || typeof services.events.onCommandResult !== 'function') {
+        !services.events || typeof services.events.on !== 'function') {
       throw new ContractViolation('CommandService requires the bound editor and its events')
     }
     this.#services = services
-    this.#commands = options.commands || (typeof window !== 'undefined' && /** @type {any} */ (window).__sieveCommands) || []
-    services.events.onCommandResult((res) => this.#settle(res))
+    this.#commands = options.commands || []
+    services.events.on(AppEvent.EditorCommandResult, (res) => this.#settle(res))
   }
 
   /**
@@ -96,6 +75,11 @@ export class CommandService {
     if (!tell) return
     if (res.status === 'COMPLETE' || res.status === 'ERROR') this.#running.delete(res.id)
     tell(res)
+  }
+
+  /** @param {CommandDescriptor[]} commands the commands the page may run, as it read them at boot */
+  setCommands(commands) {
+    this.#commands = commands
   }
 
   /** @returns {CommandDescriptor[]} descriptors available for autocomplete/hinting */

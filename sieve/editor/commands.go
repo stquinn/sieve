@@ -13,9 +13,9 @@ import (
 // answer grown), then COMPLETE or ERROR. An ERROR after any of the answer was
 // written carries the block, cut short, with what was written.
 type CommandResult struct {
-	ID     string `json:"id"`
-	Cmd    string `json:"cmd"`
-	Status string `json:"status"`
+	ID     string       `json:"id"`
+	Cmd    command.Word `json:"cmd"`
+	Status string       `json:"status"`
 	// Block is the block this step produced, replacing the one before; nil
 	// when the step produced none.
 	Block *command.Block `json:"block,omitempty"`
@@ -68,8 +68,9 @@ func (es *editorService) CancelCommand(id string) {
 // command.Registry.Dispatch takes before it returns, is kept for RunCommand to
 // return, and every later one is told to events.
 type commandRun struct {
-	id, cmd string
-	events  CommandEvents
+	id     string
+	cmd    command.Word
+	events CommandEvents
 
 	mu      sync.Mutex
 	pending *CommandResult

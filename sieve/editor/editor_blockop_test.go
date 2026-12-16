@@ -40,10 +40,7 @@ func (p *onChangeProbeProcessor) OnChange(blk *domain.SieveBlock) {
 
 func frontendBlockByID(t *testing.T, es *editorService, uuid, id string) block.FrontendBlock {
 	t.Helper()
-	blocks, ok := es.FrontendBlocks(uuid)
-	if !ok {
-		t.Fatalf("FrontendBlocks: no shadow for %q", uuid)
-	}
+	blocks := openBlocks(t, es, uuid)
 	for _, b := range blocks {
 		if b.ID == id {
 			return b
@@ -59,10 +56,7 @@ func frontendBlockByID(t *testing.T, es *editorService, uuid, id string) block.F
 // fixture block asks for its real id instead of naming one.
 func blockIDOfKind(t *testing.T, es *editorService, uuid, kind string) string {
 	t.Helper()
-	blocks, ok := es.FrontendBlocks(uuid)
-	if !ok {
-		t.Fatalf("FrontendBlocks: no shadow for %q", uuid)
-	}
+	blocks := openBlocks(t, es, uuid)
 	for _, b := range blocks {
 		if b.Kind == kind {
 			return b.ID
@@ -644,10 +638,7 @@ func TestHandleBlockOp_refusedStructuralOpsReturnNothing(t *testing.T) {
 // frontendIDs returns the open document's top-level block ids in order.
 func frontendIDs(t *testing.T, es *editorService, uuid string) []string {
 	t.Helper()
-	blocks, ok := es.FrontendBlocks(uuid)
-	if !ok {
-		t.Fatalf("FrontendBlocks: no shadow for %q", uuid)
-	}
+	blocks := openBlocks(t, es, uuid)
 	ids := make([]string, len(blocks))
 	for i, b := range blocks {
 		ids[i] = b.ID

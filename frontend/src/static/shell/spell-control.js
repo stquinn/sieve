@@ -10,35 +10,34 @@
 // of them is the marks that follow, which the lens already draws without
 // knowing why they changed.
 //
-// The toggle's state is a persisted GLOBAL. The page is told it at boot and the
+// The toggle's state is a persisted GLOBAL. The page reads it at boot and the
 // server owns it thereafter, so this holds the last value it sent rather than
 // asking: the button has to repaint the instant it is pressed.
 
-import { Feature } from '../generated/protocol.js'
+import { Feature } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /**
  * What SpellControl needs of the bound editor.
  * @typedef {object} SpellEditor
- * @property {(feature: string, enabled: boolean, parameters: Record<string, any>) => Promise<void>} SetWorkspaceFeature
+ * @property {import('./service-context.js').EditorBindings['SetWorkspaceFeature']} SetWorkspaceFeature
  * @property {(word: string) => Promise<void>} IgnoreWord
  * @property {(word: string) => Promise<void>} LearnWord
  */
 
 export class SpellControl {
   /** @type {SpellEditor} */ #editor
-  /** @type {boolean} */ #enabled
+  /** @type {boolean} */ #enabled = true
 
-  /**
-   * @param {SpellEditor} editor the bound editor
-   * @param {boolean} enabled the persisted setting as the page was served it
-   */
-  constructor(editor, enabled) {
+  /** @param {SpellEditor} editor the bound editor */
+  constructor(editor) {
     this.#editor = editor
-    this.#enabled = enabled !== false
   }
 
-  /** @returns {boolean} whether spell checking is on */
+  /** @returns {boolean} whether spell checking is on; on until the persisted setting is read */
   get enabled() { return this.#enabled }
+
+  /** @param {boolean} enabled the persisted setting, as the page read it at boot */
+  set enabled(enabled) { this.#enabled = enabled }
 
   /**
    * Flips the toggle and tells the server, which persists it and either clears
@@ -48,7 +47,7 @@ export class SpellControl {
    */
   toggle() {
     this.#enabled = !this.#enabled
-    this.#editor.SetWorkspaceFeature(Feature.SPELL_CHECK, this.#enabled, {})
+    this.#editor.SetWorkspaceFeature(Feature.FeatureSpellCheck, this.#enabled, {})
       .catch((err) => console.warn('[spell] toggle', err))
     return this.#enabled
   }

@@ -119,12 +119,13 @@ type EditorPort interface {
 	SetPresenting(uuid string, presenting bool)
 	// SetFeature switches feature for container uuid alone, with parameters,
 	// and returns the changes an imperative among them made.
-	SetFeature(uuid, feature string, enabled bool, parameters map[string]any) (editor.Changes, error)
+	SetFeature(uuid string, feature domain.Feature, enabled bool, parameters map[string]any) (editor.Changes, error)
 	// RetryBlockJob runs the job of block id in container uuid again; its
 	// progress arrives as editor:block-changed events.
 	RetryBlockJob(uuid, id string) error
 	// AppendExchange asks question in chat uuid and returns the exchange
-	// inserted.
+	// inserted. A block that names no id keeps the one its attrs carry, and one
+	// carrying none is given one.
 	AppendExchange(uuid string, question []domain.SieveBlock) (editor.Changes, error)
 	// NewDocumentFromTranscript makes a document of the transcript of page
 	// pageID of notebook uuid and returns its uuid.
@@ -148,7 +149,7 @@ type EditorPort interface {
 	// SetWorkspaceFeature switches feature for the whole app, with
 	// parameters; spelling's switch is kept in the settings. Their marks
 	// arrive as editor:marks events.
-	SetWorkspaceFeature(feature string, enabled bool, parameters map[string]any) error
+	SetWorkspaceFeature(feature domain.Feature, enabled bool, parameters map[string]any) error
 
 	// RunCommand runs the slash command inv under id, which the page mints,
 	// and returns its PENDING step. Every later step arrives as an
@@ -157,6 +158,10 @@ type EditorPort interface {
 	RunCommand(id string, inv command.Invocation) (editor.CommandResult, error)
 	// CancelCommand cancels the command running under id.
 	CancelCommand(id string)
+
+	// PageSettings is what the page reads once, at boot, of the settings and
+	// of the commands it may run.
+	PageSettings() editor.PageSettings
 }
 
 // Editor is the workspace's service side as the page calls it.

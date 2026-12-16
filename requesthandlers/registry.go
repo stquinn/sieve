@@ -16,11 +16,9 @@ import (
 // composition root. A write to a stored container is announced by the service
 // that writes it, never by a handler.
 //
-// Mount is the ONLY place the app's route table is assembled, which is what lets
-// tools/protocolgen walk the real surface: a route mounted anywhere else would
-// be missing from the generated inventory. The three handlers this package
-// cannot construct — they close over live *App state or a root-owned embed —
-// are injected instead, so their PATHS still live here.
+// Mount is the ONLY place the app's route table is assembled. The three handlers
+// this package cannot construct — they close over live *App state or a
+// root-owned embed — are injected instead, so their PATHS still live here.
 type Registry struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template

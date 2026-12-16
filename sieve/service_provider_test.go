@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,27 +28,22 @@ import (
 	"sieve/sieve/editor"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/notebook"
-	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
 )
 
-// The wire's published feature vocabulary and the producers the composition
-// root registers are two halves of one fact, written in two places: the client
-// names a feature with a generated constant, and the engine answers a control
-// frame only for a word something registered. Neither half can see the other, so
-// this is what makes drift between them loud.
-//
-// A word published and not registered is a switch that refuses every frame it is
-// given. A producer registered and not published leaves the client naming it
-// with a string literal, which is exactly how a wire stops matching its registry.
+// The feature words domain.Feature declares, which the page names a feature
+// with through the bindings, and the producers the composition root registers
+// are two halves of one fact: the engine answers a switch only for a word
+// something registered. A word declared and not registered is a switch that
+// refuses every call; a producer registered and not declared leaves the page
+// naming it with a string literal.
 func TestServiceProvider_PublishesEveryFeatureItRegisters(t *testing.T) {
 	s := registrationReady(t)
 	s.RegisterInspectors(services.NewSpellService(nil))
 
-	published := append([]string(nil), protocol.NewRegistry().Features()...)
-	sort.Strings(published)
+	published := []domain.Feature{domain.FeatureFind, domain.FeatureSpellCheck}
 	registered := s.Inspection.Features()
 
 	if !reflect.DeepEqual(registered, published) {
@@ -380,7 +374,7 @@ func (d diskListener) LibraryChanged(changes []store.Change) { d <- changes }
 // newest first, offers the notebook to a durable-only search and never a buffer, and opens the
 // notebook as a container of its own kind with its name.
 func TestServiceProvider_TheSearchFindsDocumentsAndNotebooksNewestFirst(t *testing.T) {
-	s, _, _, synced := syncedSieve(t)
+	s, _, _, synced := syncedSieve(t, tabletLog(tabletStroke))
 	buffer, err := s.Documents.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatal(err)
@@ -409,7 +403,7 @@ func TestServiceProvider_TheSearchFindsDocumentsAndNotebooksNewestFirst(t *testi
 // command's badge shows. The AI tier is a stub CLI, so nothing here execs one:
 // an AI command's Work is not run.
 func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *testing.T) {
-	s, _, _, digitalNote := syncedSieve(t)
+	s, _, _, digitalNote := syncedSieve(t, tabletLog(tabletStroke))
 
 	emptyChat, err := s.Chats.New(domain.ChatKind)
 	if err != nil {
@@ -448,12 +442,12 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 	cases := []struct {
 		name string
 		uuid string
-		want map[string]string
+		want map[command.Word]string
 	}{
 		{
 			name: "an empty chat",
 			uuid: emptyChat.UUID(),
-			want: map[string]string{
+			want: map[command.Word]string{
 				"btw":           works,
 				"now":           works,
 				"stats":         "/stats: this has nothing to read yet",
@@ -473,7 +467,7 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 		{
 			name: "an answered chat",
 			uuid: answeredChat.UUID(),
-			want: map[string]string{
+			want: map[command.Word]string{
 				"btw":           works,
 				"now":           works,
 				"stats":         works,
@@ -493,7 +487,7 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 		{
 			name: "a document",
 			uuid: doc.UUID(),
-			want: map[string]string{
+			want: map[command.Word]string{
 				"btw":           works,
 				"now":           works,
 				"stats":         works,
@@ -513,7 +507,7 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 		{
 			name: "a digital note",
 			uuid: digitalNote,
-			want: map[string]string{
+			want: map[command.Word]string{
 				"btw":           works,
 				"now":           works,
 				"stats":         "/stats: this has nothing to read yet",
@@ -533,7 +527,7 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 		{
 			name: "the Live view",
 			uuid: liveViewUUID,
-			want: map[string]string{
+			want: map[command.Word]string{
 				"btw":           works,
 				"now":           works,
 				"stats":         "/stats: this has nothing to read yet",
@@ -561,7 +555,7 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 			})
 
 			for _, c := range cmds {
-				t.Run(c.Name(), func(t *testing.T) {
+				t.Run(string(c.Name()), func(t *testing.T) {
 					refusal, ok := tc.want[c.Name()]
 					if !ok {
 						t.Fatalf("no row for /%s in %s", c.Name(), tc.name)
@@ -594,19 +588,30 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 	}
 }
 
-// The tablet in the end-to-end tests: a note, Ideas, of one page with one stroke on it.
+// The tablet in the end-to-end tests: a note, Ideas, of its first page and whatever ops a test adds.
 var (
-	tabletKey    = link.Key{'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'}
-	tabletNote   = tabletID(0xa0)
-	tabletPage   = tabletID(0x11)
-	tabletRecord = []link.Record{
-		{Seq: 1, Op: link.OpNoteHeader, Note: tabletNote, CreatedMillis: 1_700_000_000_000, Title: "Ideas", PageAspect: 0.75,
-			Device: link.Device{ID: "d", Name: "Note Air 2", Model: "ONYX"}},
-		{Seq: 2, Op: link.OpPageAdd, Page: tabletPage, Bounds: link.BoundsFixed},
-		{Seq: 3, Op: link.OpStrokeAdd, Page: tabletPage, Stroke: tabletID(0x41), Tool: link.ToolPen, WidthClass: 2, StartMillis: 5,
-			Points: []link.Point{{X: 0.25, Y: 0.5, Pressure: 0.75}}},
-	}
+	tabletKey   = link.Key{'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'}
+	tabletNote  = tabletID(0xa0)
+	tabletPage  = tabletID(0x11)
+	tabletPage2 = tabletID(0x12)
 )
+
+// tabletLog is the note's log: its header, its first page, and then ops, numbered from seq 1.
+func tabletLog(ops ...link.Record) []link.Record {
+	records := append([]link.Record{
+		{Op: link.OpNoteHeader, Note: tabletNote, CreatedMillis: 1_700_000_000_000, Title: "Ideas", PageAspect: 0.75,
+			Device: link.Device{ID: "d", Name: "Note Air 2", Model: "ONYX"}},
+		{Op: link.OpPageAdd, Page: tabletPage, Bounds: link.BoundsFixed},
+	}, ops...)
+	for i := range records {
+		records[i].Seq = uint32(i + 1)
+	}
+	return records
+}
+
+// tabletStroke is a stroke on the note's first page.
+var tabletStroke = link.Record{Op: link.OpStrokeAdd, Page: tabletPage, Stroke: tabletID(0x41), Tool: link.ToolPen, WidthClass: 2,
+	StartMillis: 5, Points: []link.Point{{X: 0.25, Y: 0.5, Pressure: 0.75}}}
 
 func tabletID(n byte) link.ID { return link.ID{0x01, 0x9a, 6: 0x70, 8: 0x80, 15: n} }
 
@@ -656,10 +661,10 @@ func (c *transcribingCLI) ran() []string {
 // syncedSieve is a Sieve built and started over a fresh library, its AI's CLI a transcribingCLI and
 // its pages drawn by a pngDrawer, with Ink enabled and its tablet a scripted companion listening on
 // a TCP socket, as a companion that listens instead of advertising does. Ink has synced the tablet's
-// note once and stopped. It answers the uuid of the notebook the note is stored as.
-func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, string) {
+// note, of records, once and stopped. It answers the uuid of the notebook the note is stored as.
+func syncedSieve(t *testing.T, records []link.Record) (*ServiceProvider, *transcribingCLI, *pngDrawer, string) {
 	t.Helper()
-	companion := link.NewScriptedCompanion(tabletKey, tabletNote, tabletPage, tabletRecord)
+	companion := link.NewScriptedCompanion(tabletKey, tabletNote, tabletPage, records)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -699,7 +704,7 @@ func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, 
 		t.Fatal(err)
 	}
 	for seq := range companion.Acks {
-		if seq == tabletRecord[len(tabletRecord)-1].Seq {
+		if seq == records[len(records)-1].Seq {
 			break
 		}
 	}
@@ -716,7 +721,7 @@ func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, 
 // title, and is opened by the editor as a notebook. The editor, as the bound port, renames it, taking its tab with
 // it, and deletes it, through the notebook service.
 func TestServiceProvider_ATabletsNoteIsStoredAsANotebook(t *testing.T) {
-	s, _, _, uuid := syncedSieve(t)
+	s, _, _, uuid := syncedSieve(t, tabletLog(tabletStroke))
 	nb, err := s.Notebooks.Load(uuid)
 	if err != nil {
 		t.Fatal(err)
@@ -754,7 +759,7 @@ func TestServiceProvider_ATabletsNoteIsStoredAsANotebook(t *testing.T) {
 // A synced page asked for its transcript is drawn, its image shown to the AI, and the transcript the
 // AI reads is kept in the page, at the key it was drawn at, COMPLETE.
 func TestServiceProvider_ASyncedPageAskedForIsTranscribed(t *testing.T) {
-	s, transcriber, drawer, uuid := syncedSieve(t)
+	s, transcriber, drawer, uuid := syncedSieve(t, tabletLog(tabletStroke))
 	if err := s.Editor.RetryBlockJob(uuid, tabletPage.String()); err != nil {
 		t.Fatal(err)
 	}
@@ -771,6 +776,91 @@ func TestServiceProvider_ASyncedPageAskedForIsTranscribed(t *testing.T) {
 	}
 	if !slices.Equal(drawer.pages(), []link.ID{tabletPage}) || !slices.Equal(transcriber.ran(), []string{"page-transcript"}) {
 		t.Errorf("drew %v, ran %v", drawer.pages(), transcriber.ran())
+	}
+}
+
+// A page's transcript is copied by NewDocumentFromTranscript into a document of its own, named for
+// the note and the page, holding the transcript's blocks, leaving the note's transcript as it was.
+// A container holding no note is refused.
+func TestServiceProvider_APagesTranscriptIsCopiedIntoADocumentOfItsOwn(t *testing.T) {
+	s, transcriber, _, note := syncedSieve(t, tabletLog(tabletStroke))
+	if err := s.Editor.RetryBlockJob(note, tabletPage.String()); err != nil {
+		t.Fatal(err)
+	}
+	s.Editor.WaitForJobs()
+
+	uuid, err := s.Editor.NewDocumentFromTranscript(note, tabletPage.String())
+	if err != nil || uuid == "" || uuid == note {
+		t.Fatalf("new document: %q, %v", uuid, err)
+	}
+	if _, err := s.Editor.OpenTab(uuid); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := s.Editor.Load(uuid)
+	if err != nil || loaded.Container.Name() != "Ideas — page 1" || len(loaded.Blocks) != 1 ||
+		loaded.Blocks[0].Attrs["content"] != "Order the oak worktop" {
+		t.Errorf("the new document loads as %+v, %v", loaded, err)
+	}
+	nb, err := s.Notebooks.Load(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pg, _ := nb.Page(tabletPage.String()); pg.Status() != block.BlockStatusComplete || len(transcriber.ran()) != 1 {
+		t.Errorf("the note's transcript after New document: %q, runs %v", pg.Status(), transcriber.ran())
+	}
+
+	if made, err := s.Editor.NewDocumentFromTranscript(uuid, tabletPage.String()); err == nil {
+		t.Errorf("a document's transcript made %q", made)
+	}
+}
+
+// A notebook loads as its pages in its order, any number of them, none included, under the
+// notebook's own kind; each page names its origin in the notebook and its own log, which the
+// session kept.
+func TestServiceProvider_ANotebookLoadsAsItsPages(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ops   []link.Record
+		pages []string
+	}{
+		{"of no pages", []link.Record{{Op: link.OpPageRemove, Page: tabletPage}}, nil},
+		{"of several pages", []link.Record{{Op: link.OpPageAdd, Page: tabletPage2, Index: 1, Bounds: link.BoundsFixed}},
+			[]string{tabletPage.String(), tabletPage2.String()}},
+		{"of a page placed before another", []link.Record{{Op: link.OpPageAdd, Page: tabletPage2, Index: 0, Bounds: link.BoundsFixed}},
+			[]string{tabletPage2.String(), tabletPage.String()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _, uuid := syncedSieve(t, tabletLog(tc.ops...))
+			if _, err := s.Editor.OpenTab(uuid); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := s.Editor.Load(uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nb, err := s.Notebooks.Load(uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pages []string
+			for _, blk := range loaded.Blocks {
+				if blk.Kind != notebook.KindInkPage {
+					t.Errorf("a block of kind %v", blk.Kind)
+				}
+				pages = append(pages, blk.ID)
+				log := "strokes-" + blk.ID + ".jsonl"
+				if blk.Attrs[notebook.AttrPageOrigin] != domain.NewLeafAddress(uuid, blk.ID).String() ||
+					blk.Attrs[notebook.AttrPageStrokes] != domain.NewLeafAddress(uuid, log).String() {
+					t.Errorf("page %v names origin %v and log %v", blk.ID, blk.Attrs[notebook.AttrPageOrigin], blk.Attrs[notebook.AttrPageStrokes])
+				}
+				if _, err := s.Store.LoadAsset(nb.Storable().Category(), uuid, log); err != nil {
+					t.Errorf("page %v has no log: %v", blk.ID, err)
+				}
+			}
+			if c := loaded.Container; c == nil || c.Kind() != notebook.KindDigitalNote || c.UUID() != uuid || !slices.Equal(pages, tc.pages) {
+				t.Errorf("loaded %+v, pages %v", c, pages)
+			}
+		})
 	}
 }
 

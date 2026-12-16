@@ -11,31 +11,22 @@ import { DocumentService } from '../../src/static/container/document-service.js'
 import { ContainerModelFeed } from '../../src/static/container/container-model-feed.js'
 import { ContainerModel } from '../../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../../src/static/container/block-provider-adapter.js'
+import { Editor, Desktop, Library, Notebooks, Prompts, Session } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
+import { ChangeKind } from '../../src/static/generated/bindings/sieve/sieve/editor/models.js'
 
 /**
- * A recording DocumentService: every verb is a spy, and every call that answers
- * resolves, for a test holding the provider over it rather than the calls
- * underneath.
+ * A DocumentService that makes each call it is handed at once, with no queue,
+ * and folds nothing: a provider over it makes its bound calls synchronously, for
+ * a test asserting those calls on `fakeServices` rather than the queue. Its own
+ * verbs are spies that resolve.
  * @param {Record<string, any>} [overrides]
  */
 export function stubDocumentService(overrides = {}) {
   return Object.assign({
-    createBlock: vi.fn(() => Promise.resolve()),
-    updateBlock: vi.fn(() => Promise.resolve()),
-    replaceBlock: vi.fn(() => Promise.resolve()),
-    deleteBlock: vi.fn(() => Promise.resolve()),
-    setBlockOrder: vi.fn(() => Promise.resolve()),
-    extract: vi.fn(() => Promise.resolve()),
-    retry: vi.fn(),
-    persist: vi.fn(),
-    paste: vi.fn(() => Promise.resolve({ outcome: 'none' })),
-    drop: vi.fn(() => Promise.resolve({ outcome: 'none' })),
-    place: vi.fn(() => Promise.resolve({ outcome: 'none' })),
-    pasteSlice: vi.fn(() => Promise.resolve()),
-    detectExtractions: vi.fn(() => Promise.resolve([])),
-    getContents: vi.fn(() => Promise.resolve('# doc')),
+    call: vi.fn((/** @type {string} */ _uuid, /** @type {() => any} */ call) => Promise.resolve(call())),
+    apply: vi.fn((/** @type {string} */ _uuid, /** @type {() => any} */ call) => Promise.resolve(call()).then(() => {})),
+    applyPasted: vi.fn((/** @type {string} */ _uuid, /** @type {() => any} */ call) => Promise.resolve(call()).then((pasted) => pasted.result)),
     setContents: vi.fn(() => Promise.resolve()),
-    flushContents: vi.fn(),
     replaceText: vi.fn(() => Promise.resolve('ok')),
   }, overrides)
 }
@@ -52,23 +43,23 @@ export const change = Object.freeze({
   /** @param {string} id @param {string} kind @param {Record<string, any>} [attrs] @param {number} [index] @param {string} [markdown] */
   inserted: (id, kind, attrs = {}, index = -1, markdown) => {
     /** @type {Record<string, any>} */
-    const c = { kind: ContainerModel.ChangeKind.INSERTED, block: { id, kind, attrs }, index }
+    const c = { kind: ChangeKind.ChangeInserted, block: { id, kind, attrs }, index }
     if (markdown !== undefined) c.markdown = markdown
     return c
   },
   /** @param {string} id @param {string} kind @param {Record<string, any>} [attrs] */
-  updated: (id, kind, attrs = {}) => ({ kind: ContainerModel.ChangeKind.UPDATED, block: { id, kind, attrs }, index: 0 }),
+  updated: (id, kind, attrs = {}) => ({ kind: ChangeKind.ChangeUpdated, block: { id, kind, attrs }, index: 0 }),
   /** @param {string} replaces @param {string} id @param {string} kind @param {Record<string, any>} [attrs] */
-  replaced: (replaces, id, kind, attrs = {}) => ({ kind: ContainerModel.ChangeKind.REPLACED, block: { id, kind, attrs }, replaces, index: 0 }),
+  replaced: (replaces, id, kind, attrs = {}) => ({ kind: ChangeKind.ChangeReplaced, block: { id, kind, attrs }, replaces, index: 0 }),
   /** @param {string} id */
-  removed: (id) => ({ kind: ContainerModel.ChangeKind.REMOVED, id, index: 0 }),
+  removed: (id) => ({ kind: ChangeKind.ChangeRemoved, id, index: 0 }),
   /** @param {string[]} order */
-  order: (order) => ({ kind: ContainerModel.ChangeKind.ORDER, order, index: 0 }),
+  order: (order) => ({ kind: ChangeKind.ChangeOrder, order, index: 0 }),
 })
 
 /**
- * One feature's marks as Go raises them (`editor.Marks`), each block's marks in
- * the shape a lens reads, spelled as Go spells them.
+ * One feature's marks as Go raises them (`editor.Marks`), each mark's absent
+ * fields their zero.
  * @param {string} uuid @param {string} feature @param {boolean} complete
  * @param {Array<[string, Array<Record<string, any>>]>} blocks block id and its marks
  */
@@ -76,51 +67,36 @@ export function marksFound(uuid, feature, complete, blocks) {
   return {
     uuid, feature, complete,
     blocks: blocks.map(([blockId, marks]) => ({
-      BlockID: blockId,
-      Marks: marks.map((m) => ({
-        BlockID: blockId, Locator: m.locator ?? '', Quote: m.quote ?? '', Occurrence: m.occurrence ?? 0,
-        Grain: m.grain ?? '', Start: m.start ?? 0, End: m.end ?? 0, Class: m.class ?? '', Suggestions: m.suggestions ?? [],
+      blockId,
+      marks: marks.map((m) => ({
+        locator: '', quote: '', occurrence: 0, grain: '', start: 0, end: 0, class: '', suggestions: [], ...m,
       })),
     })),
   }
 }
 
 /**
- * The desktop app's events as ServiceContext's `events` offers them, each
- * subscription a spy, and `emit` raising one as the app would.
+ * The desktop app's events as ServiceContext's `events` offers them: `on` a spy
+ * hearing an event by its generated name, and `emit` raising one with its data
+ * as the app would.
  */
 export class FakeEvents {
   /** @type {Map<string, Set<(data: any) => void>>} */ #heard = new Map()
 
-  onClosing = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('closing', h))
-  onFilesDropped = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('files-dropped', h))
-  onMenuCommand = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('menu-command', h))
-  onBlockChanged = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('block-changed', h))
-  onMarks = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('marks', h))
-  onInk = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('ink', h))
-  onCommandResult = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('command-result', h))
-  onContainerUpdated = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('container-updated', h))
-  onContainerDeleted = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('container-deleted', h))
-  onSessionUpdated = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('session-updated', h))
-  onJobsChanged = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('jobs-changed', h))
-  onInvalidate = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('invalidate', h))
-  onPageDrawRequested = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('draw-page', h))
-
-  /**
-   * Raises one event to everything hearing it.
-   * @param {'closing'|'files-dropped'|'menu-command'|'block-changed'|'marks'|'ink'|'command-result'|'container-updated'|'container-deleted'|'session-updated'|'jobs-changed'|'invalidate'|'draw-page'} name
-   * @param {any} [data]
-   */
-  emit(name, data) {
-    for (const handler of [...(this.#heard.get(name) || [])]) handler(data)
-  }
-
-  /** @param {string} name @param {(data: any) => void} handler @returns {() => void} */
-  #on(name, handler) {
+  on = vi.fn((/** @type {keyof import('../../src/static/shell/desktop-bridge.js').AppEventData} */ name, /** @type {(data: any) => void} */ handler) => {
     let set = this.#heard.get(name)
     if (!set) { set = new Set(); this.#heard.set(name, set) }
     set.add(handler)
     return () => { set.delete(handler) }
+  })
+
+  /**
+   * Raises one event to everything hearing it.
+   * @param {keyof import('../../src/static/shell/desktop-bridge.js').AppEventData} name
+   * @param {any} [data]
+   */
+  emit(name, data) {
+    for (const handler of [...(this.#heard.get(name) || [])]) handler(data)
   }
 }
 
@@ -143,127 +119,65 @@ export function content(uuid, opts = {}) {
 }
 
 /**
- * An object of ServiceContext's shape, each method a spy that resolves: the
- * bound editor's, session's, prompts', library's, notebooks' and desktop's, as
- * their generated bindings name them, and the desktop app's events (a
- * FakeEvents). The editor's tab verbs answer a tab of the id asked, in wysiwyg;
- * its Load, Restore and EnterWysiwyg an empty container; every call that changes blocks
- * no change.
+ * Every function a generated binding module exports, as a spy that resolves
+ * nothing, overridden by `answers` where a test needs the call to answer data.
+ * @param {Record<string, unknown>} binding @param {Record<string, (...args: any[]) => any>} answers
+ * @returns {Record<string, import('vitest').Mock>}
  */
-export function fakeServices() {
-  return {
-    editor: {
-      NewContainer: vi.fn((/** @type {string} */ kind) => Promise.resolve({ uuid: 'new-' + kind, kind, name: '', meta: {} })),
-      Rename: vi.fn((/** @type {string} */ uuid, /** @type {string} */ name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} })),
-      Delete: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
-      NameNow: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
-      SetActiveTab: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
-      OpenTab: vi.fn((/** @type {string} */ id) => Promise.resolve({ id, mode: 'wysiwyg' })),
-      CloseTabs: vi.fn((/** @type {string[]} */ _ids) => Promise.resolve({ id: 'after-close', mode: 'wysiwyg' })),
-      MoveTab: vi.fn((/** @type {number} */ _from, /** @type {number} */ _to) => Promise.resolve()),
-      SetUserIntent: vi.fn((/** @type {string} */ uuid, /** @type {string} */ _intent) => Promise.resolve({ uuid })),
-      Load: vi.fn((/** @type {string} */ uuid) => Promise.resolve(content(uuid))),
-      Restore: vi.fn((/** @type {string} */ uuid, /** @type {number} */ _version) => Promise.resolve(content(uuid))),
-      ApplyOp: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ _op) => Promise.resolve([])),
-      Extract: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _kind, /** @type {any[]} */ _entries, /** @type {string} */ _action, /** @type {string} */ _source) => Promise.resolve([])),
-      PasteSlice: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ _anchor, /** @type {any[][]} */ _slice) => Promise.resolve([])),
-      Paste: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ _anchor, /** @type {any[]} */ _views) => Promise.resolve({ result: { outcome: 'none' }, changes: [] })),
-      Place: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ _anchor, /** @type {any[]} */ _views) => Promise.resolve({ result: { outcome: 'none' }, changes: [] })),
-      Drop: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ _anchor, /** @type {any[]} */ _views) => Promise.resolve({ result: { outcome: 'none' }, changes: [] })),
-      DraftPaste: vi.fn((/** @type {string} */ _container, /** @type {any[]} */ _items, /** @type {boolean} */ _native) => Promise.resolve([])),
-      DetectExtractions: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _kind, /** @type {any[]} */ _entries) => Promise.resolve([])),
-      ReplaceText: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ edit) => Promise.resolve(change.replaced(edit.BlockID, edit.BlockID, 'prose'))),
-      ReplaceTextBatch: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ id, /** @type {any[]} */ _edits) => Promise.resolve(change.replaced(id, id, 'prose'))),
-      UpdateMarkdown: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _markdown) => Promise.resolve()),
-      Flush: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
-      EnterMarkdown: vi.fn((/** @type {string} */ _uuid) => Promise.resolve('')),
-      EnterWysiwyg: vi.fn((/** @type {string} */ uuid) => Promise.resolve(content(uuid))),
-      ExportAs: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _format) => Promise.resolve('')),
-      Focus: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
-      SetPresenting: vi.fn((/** @type {string} */ _uuid, /** @type {boolean} */ _presenting) => Promise.resolve()),
-      SetFeature: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _feature, /** @type {boolean} */ _enabled, /** @type {any} */ _parameters) => Promise.resolve([])),
-      RetryBlockJob: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _id) => Promise.resolve()),
-      AppendExchange: vi.fn((/** @type {string} */ _uuid, /** @type {any[]} */ _question) => Promise.resolve([])),
-      NewDocumentFromTranscript: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _pageID) => Promise.resolve('')),
-      SetScroll: vi.fn((/** @type {string} */ _uuid, /** @type {number} */ _offset) => Promise.resolve()),
-      Mentions: vi.fn((/** @type {string} */ _q) => Promise.resolve([])),
-      Resolve: vi.fn((/** @type {string} */ uri) => Promise.resolve({ URI: uri, UUID: '', BlockID: '', Kind: '', Title: '' })),
-      IgnoreWord: vi.fn((/** @type {string} */ _word) => Promise.resolve()),
-      LearnWord: vi.fn((/** @type {string} */ _word) => Promise.resolve()),
-      SetWorkspaceFeature: vi.fn((/** @type {string} */ _feature, /** @type {boolean} */ _enabled, /** @type {any} */ _parameters) => Promise.resolve()),
-      RunCommand: vi.fn((/** @type {string} */ id, /** @type {any} */ inv) => Promise.resolve({ id, cmd: inv.cmd, status: 'PENDING' })),
-      CancelCommand: vi.fn((/** @type {string} */ _id) => Promise.resolve()),
-    },
-    session: {
-      TogglePanel: vi.fn((/** @type {string} */ _panel) => Promise.resolve()),
-      Resize: vi.fn((/** @type {object} */ _sizes) => Promise.resolve()),
-      ShowSettingsPanel: vi.fn((/** @type {string} */ _tab) => Promise.resolve()),
-    },
-    prompts: {
-      Addendum: vi.fn((/** @type {string} */ _id) => Promise.resolve('')),
-      SaveAddendum: vi.fn((/** @type {string} */ _id, /** @type {string} */ _body) => Promise.resolve()),
-      RemoveAddendum: vi.fn((/** @type {string} */ _id) => Promise.resolve()),
-    },
-    notebooks: {
-      LiveNote: vi.fn(() => Promise.resolve('')),
-      OpenOnTablet: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _pageID) => Promise.resolve({ outcome: 'opened', reason: '', message: 'Opened on the tablet' })),
-      DiaryToday: vi.fn((/** @type {string} */ _device) => Promise.resolve('')),
-      Resync: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
-      InkPage: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ pageID, /** @type {string} */ _renderer) => Promise.resolve({ pageId: pageID, seq: 0, key: '', page: { strokes: [] }, after: [] })),
-      KeepDrawing: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _pageID, /** @type {string} */ _key, /** @type {string} */ _drawing) => Promise.resolve()),
-      PageViewed: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _pageID) => Promise.resolve()),
-      PageDrawn: vi.fn((/** @type {string} */ _request, /** @type {any} */ _drawing) => Promise.resolve()),
-    },
-    desktop: {
-      OpenURL: vi.fn((/** @type {string} */ _url) => Promise.resolve()),
-      CopyText: vi.fn((/** @type {string} */ _text) => Promise.resolve()),
-      ChooseDirectory: vi.fn((/** @type {string} */ _title) => Promise.resolve('')),
-      ShowInFiles: vi.fn((/** @type {string} */ _id) => Promise.resolve()),
-      OpenAsset: vi.fn((/** @type {string} */ _address) => Promise.resolve()),
-      RevealAsset: vi.fn((/** @type {string} */ _address) => Promise.resolve()),
-      ExportAsset: vi.fn((/** @type {string} */ _address) => Promise.resolve()),
-      ClosingAck: vi.fn(() => Promise.resolve()),
-      Quit: vi.fn(() => Promise.resolve()),
-      Listening: vi.fn(() => Promise.resolve()),
-    },
-    library: {
-      OpenLibrary: vi.fn((/** @type {string} */ _path) => Promise.resolve()),
-      CreateLibrary: vi.fn((/** @type {string} */ _path) => Promise.resolve()),
-      Move: vi.fn((/** @type {string} */ uuid, /** @type {string} */ _folder) => Promise.resolve({ uuid })),
-    },
-    events: new FakeEvents(),
+function fakeBinding(binding, answers) {
+  /** @type {Record<string, import('vitest').Mock>} */
+  const fake = {}
+  for (const [name, member] of Object.entries(binding)) {
+    if (typeof member === 'function') fake[name] = vi.fn(answers[name] || (() => Promise.resolve()))
   }
+  return fake
 }
 
 /**
- * A module of `@wailsio/runtime`'s shape, for `vi.mock('@wailsio/runtime', …)`:
- * what the generated bindings and ServiceContext import of it, each call a spy
- * that resolves and each event subscription hearing nothing.
+ * An object of ServiceContext's shape: every function each bound service's
+ * generated binding exports, as a spy that resolves, and the desktop app's
+ * events (a FakeEvents). The calls that answer data answer the least a caller
+ * reads: the editor's tab verbs a tab of the id asked, in wysiwyg; its Load,
+ * Restore and EnterWysiwyg an empty container; every call that changes blocks
+ * no change; a lookup nothing.
  */
-export function fakeWailsRuntime() {
-  /** @param {any} source */
-  const Any = (source) => source
+export function fakeServices() {
   return {
-    Call: { ByID: vi.fn(() => Promise.resolve()) },
-    CancellablePromise: Promise,
-    // The runtime's creation functions, as the generated models call them. A
-    // fresh event registry on each read: every evaluation of the generated
-    // bindings fills one and freezes it.
-    Create: {
-      Any,
-      /** @param {(source: any) => any} element */
-      Array: (element) => (/** @type {any} */ source) => (source === null ? [] : element === Any ? source : source.map(element)),
-      /** @param {(source: any) => any} _key @param {(source: any) => any} value */
-      Map: (_key, value) => (/** @type {any} */ source) => {
-        if (source === null) return {}
-        if (value !== Any) for (const k in source) source[k] = value(source[k])
-        return source
-      },
-      /** @param {(source: any) => any} element */
-      Nullable: (element) => (/** @type {any} */ source) => (source === null ? null : element(source)),
-      get Events() { return {} },
-    },
-    Events: { On: vi.fn(() => () => {}) },
+    editor: /** @type {any} */ (fakeBinding(Editor, {
+      NewContainer: (/** @type {string} */ kind) => Promise.resolve({ uuid: 'new-' + kind, kind, name: '', meta: {} }),
+      Rename: (/** @type {string} */ uuid, /** @type {string} */ name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} }),
+      OpenTab: (/** @type {string} */ id) => Promise.resolve({ id, mode: 'wysiwyg' }),
+      CloseTabs: () => Promise.resolve({ id: 'after-close', mode: 'wysiwyg' }),
+      SetUserIntent: (/** @type {string} */ uuid) => Promise.resolve({ uuid }),
+      Load: (/** @type {string} */ uuid) => Promise.resolve(content(uuid)),
+      Restore: (/** @type {string} */ uuid) => Promise.resolve(content(uuid)),
+      EnterWysiwyg: (/** @type {string} */ uuid) => Promise.resolve(content(uuid)),
+      EnterMarkdown: () => Promise.resolve(''),
+      ExportAs: () => Promise.resolve(''),
+      Paste: () => Promise.resolve({ result: { outcome: 'none' }, changes: [] }),
+      Place: () => Promise.resolve({ result: { outcome: 'none' }, changes: [] }),
+      Drop: () => Promise.resolve({ result: { outcome: 'none' }, changes: [] }),
+      DetectExtractions: () => Promise.resolve([]),
+      DraftPaste: () => Promise.resolve([]),
+      ReplaceText: (/** @type {string} */ _uuid, /** @type {any} */ edit) => Promise.resolve(change.replaced(edit.blockId, edit.blockId, 'prose')),
+      ReplaceTextBatch: (/** @type {string} */ _uuid, /** @type {string} */ id) => Promise.resolve(change.replaced(id, id, 'prose')),
+      NewDocumentFromTranscript: () => Promise.resolve(''),
+      Mentions: () => Promise.resolve([]),
+      Resolve: (/** @type {string} */ uri) => Promise.resolve({ uri, uuid: '', blockId: '', kind: '', title: '' }),
+      RunCommand: (/** @type {string} */ id, /** @type {any} */ inv) => Promise.resolve({ id, cmd: inv.cmd, status: 'PENDING' }),
+      PageSettings: () => Promise.resolve({ spellcheckEnabled: true, maxAttachmentBytes: 25 * 1024 * 1024, commands: [], assetUrlPrefix: '/ui/assets/' }),
+    })),
+    session: /** @type {any} */ (fakeBinding(Session, {})),
+    prompts: /** @type {any} */ (fakeBinding(Prompts, { Addendum: () => Promise.resolve('') })),
+    notebooks: /** @type {any} */ (fakeBinding(Notebooks, {
+      LiveNote: () => Promise.resolve(''),
+      DiaryToday: () => Promise.resolve(''),
+      OpenOnTablet: () => Promise.resolve({ outcome: 'opened', reason: '', message: 'Opened on the tablet' }),
+      InkPage: (/** @type {string} */ _uuid, /** @type {string} */ pageID) => Promise.resolve({ pageId: pageID, seq: 0, key: '', page: { strokes: [] }, after: [] }),
+    })),
+    desktop: /** @type {any} */ (fakeBinding(Desktop, { ChooseDirectory: () => Promise.resolve('') })),
+    library: /** @type {any} */ (fakeBinding(Library, { Move: (/** @type {string} */ uuid) => Promise.resolve({ uuid }) })),
+    events: new FakeEvents(),
   }
 }
 

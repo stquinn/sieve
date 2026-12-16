@@ -27,7 +27,7 @@ type Content struct {
 	Tab domain.Tab `json:"tab"`
 	// Abilities is what can be done with the container: inspection's and the
 	// AI's, merged.
-	Abilities map[string]bool `json:"abilities"`
+	Abilities map[domain.AbilityWord]bool `json:"abilities"`
 	// Traits is what the session holding the container open declares it is.
 	Traits domain.ContainerTraits `json:"traits"`
 }
@@ -90,17 +90,17 @@ func (es *editorService) Restore(uuid string, version int) (Content, error) {
 
 // abilities is what can be done with uuid while it is open: with its text, and
 // what an AI can do with it; nil when nothing is offered.
-func (es *editorService) abilities(uuid string) map[string]bool {
+func (es *editorService) abilities(uuid string) map[domain.AbilityWord]bool {
 	es.mu.RLock()
 	inspection := es.inspection
 	es.mu.RUnlock()
-	var abilities map[string]bool
+	var abilities map[domain.AbilityWord]bool
 	if inspection != nil {
 		abilities = maps.Clone(inspection.AbilitiesOf(uuid))
 	}
 	for word, on := range es.AIAbilities(uuid) {
 		if abilities == nil {
-			abilities = map[string]bool{}
+			abilities = map[domain.AbilityWord]bool{}
 		}
 		abilities[word] = on
 	}

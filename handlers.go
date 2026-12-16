@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"html/template"
 	"io/fs"
 	"net/http"
@@ -150,13 +149,6 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	commandsJSON := []byte("[]")
-	if current != nil {
-		if b, err := json.Marshal(current.Commands.List()); err == nil {
-			commandsJSON = b
-		}
-	}
-
 	data := struct {
 		StoreRoot string
 		// StartError is why no library is open, when one failed to open at startup.
@@ -171,31 +163,19 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		ActiveMode     string
 		ActiveKind     string
 		CLITimeoutLong int
-		// MaxAttachmentBytes is the user's attachment ceiling (#84). The client
-		// enforces it before it reads a file at all, so it has to know the number
-		// Go would enforce — not a constant of its own that can drift from it.
-		MaxAttachmentBytes int
-		// SpellcheckEnabled seeds the toolbar toggle's pressed state. It is a
-		// persisted global, so the page has to be told it at boot — the wire only
-		// carries a CHANGE.
-		SpellcheckEnabled bool
-		Commands          template.JS
 	}{
-		StoreRoot:          storeRoot,
-		StartError:         startError,
-		ThemeName:          settings.Theme,
-		SessionLayoutView:  requesthandlers.NewSessionLayoutView(session, tier),
-		SidebarWidth:       session.SidebarWidth,
-		MetaWidth:          session.MetaWidth,
-		PromptsHeight:      session.PromptsHeight,
-		AskPanelHeight:     session.AskPanelHeight,
-		ActiveUUID:         activeUUID,
-		ActiveMode:         activeMode,
-		ActiveKind:         activeKind,
-		CLITimeoutLong:     settings.CLITimeoutLong,
-		MaxAttachmentBytes: settings.MaxAttachmentBytes,
-		SpellcheckEnabled:  current != nil && settings.SpellcheckEnabled(),
-		Commands:           template.JS(commandsJSON),
+		StoreRoot:         storeRoot,
+		StartError:        startError,
+		ThemeName:         settings.Theme,
+		SessionLayoutView: requesthandlers.NewSessionLayoutView(session, tier),
+		SidebarWidth:      session.SidebarWidth,
+		MetaWidth:         session.MetaWidth,
+		PromptsHeight:     session.PromptsHeight,
+		AskPanelHeight:    session.AskPanelHeight,
+		ActiveUUID:        activeUUID,
+		ActiveMode:        activeMode,
+		ActiveKind:        activeKind,
+		CLITimeoutLong:    settings.CLITimeoutLong,
 	}
 
 	if data.ThemeName == "" {

@@ -3,7 +3,6 @@ package editor
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"sync"
 
 	"sieve/logger"
@@ -74,22 +73,9 @@ type session interface {
 	// (domain.Container.Kind), or a node's kind.
 	containerKind(es *editorService) string
 
-	// name is what the session's container is called (domain.Container.Name);
-	// "" for a node, which is no container.
-	name(es *editorService) string
-
-	// version is the store's version of the session's container's last save,
-	// and false when the session keeps none.
-	version(es *editorService) (int, bool)
-
 	// container is the session's container, uuid, as stored now; nil with no
 	// error for a node, which is no container.
 	container(es *editorService, uuid string) (domain.Container, error)
-
-	// meta is the session's container's .meta (domain.Container.Meta), as a
-	// copy; nil for a node, which is no container, and for a container that no
-	// longer loads.
-	meta(es *editorService) map[string]string
 
 	// close ends the session. reason names the flush in the log.
 	close(es *editorService, reason string)
@@ -115,7 +101,7 @@ type session interface {
 type documentSession struct {
 	shadow *block.ShadowDocument
 	// abilities are what an AI can do with the document, fixed when it opened (editorService.AIAbilities).
-	abilities map[string]bool
+	abilities map[domain.AbilityWord]bool
 }
 
 func (d documentSession) document() (*block.ShadowDocument, error) { return d.shadow, nil }
@@ -161,29 +147,8 @@ func (d documentSession) containerKind(es *editorService) string {
 	return ""
 }
 
-func (d documentSession) name(es *editorService) string {
-	if doc, ok := d.stored(es); ok {
-		return doc.Name()
-	}
-	return ""
-}
-
-func (d documentSession) version(es *editorService) (int, bool) {
-	if doc, ok := d.stored(es); ok {
-		return doc.Version(), true
-	}
-	return 0, false
-}
-
 func (d documentSession) container(es *editorService, uuid string) (domain.Container, error) {
 	return es.stored(uuid)
-}
-
-func (d documentSession) meta(es *editorService) map[string]string {
-	if doc, ok := d.stored(es); ok {
-		return maps.Clone(doc.Meta().All())
-	}
-	return nil
 }
 
 // stored is the document as stored now, and false when it does not load.
@@ -290,23 +255,8 @@ func (c chatSession) traits() domain.ContainerTraits {
 
 func (c chatSession) containerKind(*editorService) string { return string(domain.ChatKind) }
 
-// name is the chat's name as stored now; "" when it no longer loads.
-func (c chatSession) name(es *editorService) string {
-	if chat, ok := c.stored(es); ok {
-		return chat.Name()
-	}
-	return ""
-}
-
 func (c chatSession) container(es *editorService, uuid string) (domain.Container, error) {
 	return es.stored(uuid)
-}
-
-func (c chatSession) meta(es *editorService) map[string]string {
-	if chat, ok := c.stored(es); ok {
-		return chat.Meta().All()
-	}
-	return nil
 }
 
 // stored is the chat as stored now, and false when it does not load.
@@ -320,9 +270,6 @@ func (c chatSession) stored(es *editorService) (*domain.Chat, bool) {
 	chat, err := chats.Load(c.shadow.UUID)
 	return chat, err == nil
 }
-
-// version is false: the session holds the chat's exchanges, not its version.
-func (c chatSession) version(*editorService) (int, bool) { return 0, false }
 
 // close saves the chat, so an answer a running job has written so far is kept.
 func (c chatSession) close(es *editorService, reason string) {
@@ -347,7 +294,7 @@ func (c chatSession) adopt(*editorService) bool { return false }
 type notebookSession struct {
 	shadow *block.ShadowNotebook
 	// abilities are what an AI can do with the notebook, fixed when it opened.
-	abilities map[string]bool
+	abilities map[domain.AbilityWord]bool
 	// reloading is held across one reload, so that two writes told at once are
 	// adopted one after the other and the later load is never the older one.
 	reloading *sync.Mutex
@@ -420,15 +367,9 @@ func (n notebookSession) containerKind(*editorService) string {
 	return string(domain.NotebookKind)
 }
 
-func (n notebookSession) name(*editorService) string { return n.shadow.Name() }
-
-func (n notebookSession) version(*editorService) (int, bool) { return n.shadow.Version(), true }
-
 func (n notebookSession) container(es *editorService, uuid string) (domain.Container, error) {
 	return es.stored(uuid)
 }
-
-func (n notebookSession) meta(*editorService) map[string]string { return n.shadow.Meta() }
 
 // close stores what a job wrote to the pages and is not yet stored.
 func (n notebookSession) close(es *editorService, reason string) {
@@ -549,13 +490,7 @@ func (n *nodeSession) containerKind(*editorService) string {
 	return n.blk.Kind
 }
 
-func (n *nodeSession) name(*editorService) string { return "" }
-
-func (n *nodeSession) version(*editorService) (int, bool) { return 0, false }
-
 func (n *nodeSession) container(*editorService, string) (domain.Container, error) { return nil, nil }
-
-func (n *nodeSession) meta(*editorService) map[string]string { return nil }
 
 func (n *nodeSession) close(*editorService, string) {}
 

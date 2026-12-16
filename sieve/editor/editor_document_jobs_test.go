@@ -37,9 +37,9 @@ func (r *recordingFiler) EvaluateAndFileDoc(id string, fileAfter, allowDiscard b
 	return ai.FilingOutcome{}, nil
 }
 
-// CloseAllAndFile files every closing document exactly once, as many at once as the engine's ai
-// pool runs and no more.
-func TestEditorService_CloseAllAndFile_filesEveryDocOnceBoundedByPool(t *testing.T) {
+// Closing documents files each exactly once, as many at once as the engine's ai pool runs and no
+// more.
+func TestEditorService_CloseDocument_filesEveryDocOnceBoundedByPool(t *testing.T) {
 	reg := newTestRegistry()
 	synctest.Test(t, func(t *testing.T) {
 		const poolSize = 2
@@ -54,7 +54,9 @@ func TestEditorService_CloseAllAndFile_filesEveryDocOnceBoundedByPool(t *testing
 		// the docFiler seam, so a same-package test substitutes the fake directly.
 		es.ai = filer
 
-		es.CloseAllAndFile(ids)
+		for _, id := range ids {
+			es.CloseDocument(id)
+		}
 		synctest.Wait()
 		close(filer.release)
 		synctest.Wait()

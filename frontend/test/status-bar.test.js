@@ -6,7 +6,6 @@ import { SaveStates } from '../src/static/shell/save-states.js'
 import { InvalidationService } from '../src/static/shell/invalidation-service.js'
 import { ContainerChange } from '../src/static/shell/service-context.js'
 
-vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
 
 /** The Meta panel as the server renders it: its dot always clean. */
 const PANEL = '<span id="meta-dirty-dot" class="bg-tn-green"></span>'

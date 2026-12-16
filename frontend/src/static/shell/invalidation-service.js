@@ -14,39 +14,12 @@
 
 import { ContractViolation } from '../contract/sieve-block.js'
 import { Topic, SessionPart } from './service-context.js'
-
-/**
- * The jobs snapshot as the `sieve:jobs-changed` detail carries it. Both lists
- * are always present — an absent one is not "no jobs".
- * @typedef {object} JobsSnapshot
- * @property {object[]} active  jobs a worker is running now
- * @property {object[]} queued  jobs waiting for a worker
- */
+import * as AppEvent from '../generated/bindings/events/index.js'
 
 /**
  * @typedef {object} InvalidationServiceOptions
  * @property {EventTarget} [target]
  *   — where the events are published; defaults to `document`. Injected for tests.
- */
-
-/**
- * What a session update carries as the detail of its event.
- * @typedef {object} SessionUpdated
- * @property {string[]} parts  the parts of the session the write changed
- */
-
-/**
- * What a deletion carries as the detail of its event.
- * @typedef {object} ContainerDeleted
- * @property {string} uuid
- * @property {string} kind
- */
-
-/**
- * What the desktop app tells the page that this service re-publishes: the
- * DesktopBridge's subscriptions to it.
- * @typedef {Pick<import('./desktop-bridge.js').DesktopBridge,
- *   'onInvalidate' | 'onJobsChanged' | 'onContainerDeleted' | 'onContainerUpdated' | 'onSessionUpdated'>} ViewEvents
  */
 
 /**
@@ -68,12 +41,12 @@ export class InvalidationService {
 
   /**
    * Hears every event it re-publishes from now on.
-   * @param {ViewEvents} events what the desktop app tells the page
+   * @param {Pick<import('./desktop-bridge.js').DesktopBridge, 'on'>} events what the desktop app tells the page
    * @param {ListeningDesktop} desktop the bound desktop, told when the views listen
    * @param {InvalidationServiceOptions} [options]
    */
   constructor(events, desktop, options = {}) {
-    if (!events || typeof events.onInvalidate !== 'function') {
+    if (!events || typeof events.on !== 'function') {
       throw new ContractViolation('InvalidationService requires the desktop app\'s events')
     }
     if (!desktop || typeof desktop.Listening !== 'function') {
@@ -81,17 +54,11 @@ export class InvalidationService {
     }
     this.#desktop = desktop
     this.#target = options.target || document
-    events.onInvalidate((topic) => { if (topic) this.#publishInvalidation(String(topic)) })
-    events.onJobsChanged((snapshot) => this.#publishJobs(snapshot))
-    events.onContainerDeleted((deleted) => {
-      if (deleted?.uuid) this.#publishContainerDeleted({ uuid: String(deleted.uuid), kind: String(deleted.kind || '') })
-    })
-    events.onContainerUpdated((update) => {
-      if (update?.container?.uuid) this.#publishContainerUpdated(update)
-    })
-    events.onSessionUpdated((updated) => {
-      this.#publishSessionUpdated(Array.isArray(updated?.parts) ? updated.parts.map(String) : [])
-    })
+    events.on(AppEvent.WorkspaceInvalidate, (invalidation) => this.#publishInvalidation(invalidation.topic))
+    events.on(AppEvent.JobsChanged, (snapshot) => this.#publish('sieve:jobs-changed', snapshot))
+    events.on(AppEvent.ContainerDeleted, (deleted) => this.#publish('sieve:container-deleted', deleted))
+    events.on(AppEvent.ContainerUpdated, (update) => this.#publish('sieve:container-updated', update))
+    events.on(AppEvent.SessionUpdated, (updated) => this.#publish('sieve:session-updated', updated))
   }
 
   /**
@@ -104,7 +71,7 @@ export class InvalidationService {
    */
   resync() {
     for (const topic of InvalidationService.#words(Topic)) this.#publishInvalidation(topic)
-    this.#publishSessionUpdated(InvalidationService.#words(SessionPart))
+    this.#publish('sieve:session-updated', { parts: InvalidationService.#words(SessionPart) })
     this.#target.dispatchEvent(new CustomEvent(InvalidationService.CONTAINERS_RESYNC, { bubbles: true }))
     return this.#desktop.Listening().catch((err) => console.warn('[invalidation] the app was not told the page listens', err))
   }
@@ -128,54 +95,10 @@ export class InvalidationService {
   }
 
   /**
-   * Publishes a session write as `sieve:session-updated`, detail = the parts it changed.
-   * @param {string[]} parts
+   * Publishes `detail`, what the app told, as the DOM event `name`.
+   * @param {string} name @param {object} detail
    */
-  #publishSessionUpdated(parts) {
-    /** @type {SessionUpdated} */
-    const detail = { parts }
-    this.#target.dispatchEvent(new CustomEvent('sieve:session-updated', { detail: detail, bubbles: true }))
-  }
-
-  /**
-   * Publishes the job snapshot as `sieve:jobs-changed`, detail = the snapshot.
-   * @param {Record<string, any>} snapshot
-   */
-  #publishJobs(snapshot) {
-    /** @type {JobsSnapshot} */
-    const detail = {
-      active: Array.isArray(snapshot?.active) ? snapshot.active : [],
-      queued: Array.isArray(snapshot?.queued) ? snapshot.queued : [],
-    }
-    this.#target.dispatchEvent(new CustomEvent('sieve:jobs-changed', { detail: detail, bubbles: true }))
-  }
-
-  /**
-   * Publishes an accomplished deletion as `sieve:container-deleted`.
-   * @param {ContainerDeleted} detail
-   */
-  #publishContainerDeleted(detail) {
-    this.#target.dispatchEvent(new CustomEvent('sieve:container-deleted', { detail: detail, bubbles: true }))
-  }
-
-  /**
-   * Publishes what a container now is as `sieve:container-updated`, detail = the
-   * container's report with what changed, whether a save is owed it and
-   * whether the write made it.
-   * @param {import('./desktop-bridge.js').ContainerUpdated} update
-   */
-  #publishContainerUpdated(update) {
-    const container = update.container
-    /** @type {import('../container/container-model.js').ContainerUpdate} */
-    const detail = {
-      uuid: String(container.uuid),
-      kind: String(container.kind || ''),
-      name: String(container.name || ''),
-      change: String(update.change || ''),
-      edited: update.edited === true,
-    }
-    if (container.meta && typeof container.meta === 'object') detail.meta = container.meta
-    if (update.created === true) detail.created = true
-    this.#target.dispatchEvent(new CustomEvent('sieve:container-updated', { detail: detail, bubbles: true }))
+  #publish(name, detail) {
+    this.#target.dispatchEvent(new CustomEvent(name, { detail: detail, bubbles: true }))
   }
 }

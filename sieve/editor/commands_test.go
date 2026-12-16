@@ -1,23 +1,25 @@
 package editor
 
 import (
+	"reflect"
 	"testing"
 	"testing/synctest"
 
 	"sieve/sieve/command"
+	"sieve/sieve/domain"
 	"sieve/sieve/services"
 )
 
 // gatedCommand is a slash command whose work answers once its gate is closed.
 type gatedCommand struct {
-	family string
+	family command.Family
 	gate   chan struct{}
 }
 
-func (c *gatedCommand) Name() string        { return "gated" }
-func (c *gatedCommand) Description() string { return "a command that waits for its gate" }
-func (c *gatedCommand) Family() string      { return c.family }
-func (c *gatedCommand) ResultKind() string  { return "ai-block" }
+func (c *gatedCommand) Name() command.Word     { return "gated" }
+func (c *gatedCommand) Description() string    { return "a command that waits for its gate" }
+func (c *gatedCommand) Family() command.Family { return c.family }
+func (c *gatedCommand) ResultKind() string     { return "ai-block" }
 func (c *gatedCommand) Build(text string, _ command.Context) (command.Job, error) {
 	return command.Job{
 		Label:   "/gated " + text,
@@ -127,6 +129,50 @@ func TestEditorService_RunCommandRefusedAtOnceIsAnError(t *testing.T) {
 					t.Errorf("told %+v of a refused command", heard.steps)
 				}
 			})
+		})
+	}
+}
+
+// settingsHeld is a StateService answering settings; anything but LoadSettings panics.
+type settingsHeld struct {
+	services.StateService
+	settings domain.Settings
+}
+
+func (s settingsHeld) LoadSettings() domain.Settings { return s.settings }
+
+// The page's settings are the persisted ones, each absent one its default, and the commands
+// registered; an editor with neither state nor commands answers every default.
+func TestEditorService_PageSettingsAreThePersistedSettingsAndTheCommands(t *testing.T) {
+	off := false
+	for _, tc := range []struct {
+		name     string
+		state    services.StateService
+		commands bool
+		want     PageSettings
+	}{
+		{name: "no state and no commands",
+			want: PageSettings{SpellcheckEnabled: true, MaxAttachmentBytes: domain.DefaultMaxAttachmentBytes, Commands: []command.Info{}, AssetURLPrefix: domain.AssetURLPrefix}},
+		{name: "settings never said", state: settingsHeld{}, commands: true,
+			want: PageSettings{SpellcheckEnabled: true, MaxAttachmentBytes: domain.DefaultMaxAttachmentBytes,
+				Commands: []command.Info{{Name: "gated", Description: "a command that waits for its gate", Family: command.FamilyAI, ResultKind: "ai-block"}},
+				AssetURLPrefix: domain.AssetURLPrefix}},
+		{name: "settings said", state: settingsHeld{settings: domain.Settings{Spellcheck: &off, MaxAttachmentBytes: 1024}},
+			want: PageSettings{SpellcheckEnabled: false, MaxAttachmentBytes: 1024, Commands: []command.Info{}, AssetURLPrefix: domain.AssetURLPrefix}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := newTestRegistry()
+			ds, _ := newTestDocumentService(t, reg)
+			es := NewEditorService(ds, tc.state, reg, 0).(*editorService)
+			t.Cleanup(es.Stop)
+			if tc.commands {
+				commands := command.NewRegistry()
+				commands.Register(&gatedCommand{family: command.FamilyAI})
+				es.SetCommands(commands, &heardCommands{})
+			}
+			if got := es.PageSettings(); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("PageSettings = %+v, want %+v", got, tc.want)
+			}
 		})
 	}
 }

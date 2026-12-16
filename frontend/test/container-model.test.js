@@ -5,11 +5,10 @@
 import { describe, it, expect, vi } from 'vitest'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
-import { Feature } from '../src/static/generated/protocol.js'
+import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { change, marksFound } from './helpers/service-rig.js'
 import { ChangeKind } from '../src/static/generated/bindings/sieve/sieve/editor/models.js'
 
-vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
 
 /** A recording ContainerUpdateListener.
  *  @param {(change: any) => void} [onEach]  runs inside the cue, to read the model mid-emit
@@ -53,13 +52,6 @@ describe('ContainerModel construction', () => {
     const model = new ContainerModel('doc-1')
     expect(model.getOrder()).toEqual([])
     expect(model.getBlock('anything')).toBeNull()
-  })
-})
-
-describe('ContainerModel.ChangeKind', () => {
-  it('names every kind of change Go\'s editor.ChangeKind does, and no other', () => {
-    const { $zero, ...kinds } = ChangeKind
-    expect(Object.values(ContainerModel.ChangeKind).sort()).toEqual(Object.values(kinds).sort())
   })
 })
 
@@ -121,7 +113,7 @@ describe('ContainerModel fold — inserted', () => {
 
   it('defaults an unnamed kind to code (the WYSIWYG surface default)', () => {
     const model = new ContainerModel('doc-1')
-    model.applyChange({ kind: ContainerModel.ChangeKind.INSERTED, block: { id: 'i1', kind: '', attrs: {} }, index: 0 })
+    model.applyChange({ kind: ChangeKind.ChangeInserted, block: { id: 'i1', kind: '', attrs: {} }, index: 0 })
     expect(model.getBlock('i1').kind).toBe('code')
   })
 
@@ -239,7 +231,7 @@ describe('ContainerModel fold — removed', () => {
     const rec = recorder()
     model.subscribe(rec)
     model.applyChange(change.removed('ghost'))
-    model.applyChange({ kind: ContainerModel.ChangeKind.REMOVED })
+    model.applyChange({ kind: ChangeKind.ChangeRemoved })
     expect(model.getOrder()).toEqual(['p1', 'c1', 'a1'])
     expect(rec.seen).toHaveLength(1)
   })
@@ -279,7 +271,7 @@ describe('ContainerModel fold — order', () => {
     const model = seeded()
     model.applyChange(change.order([]))
     expect(model.getOrder()).toEqual([])
-    model.applyChange({ kind: ContainerModel.ChangeKind.ORDER })
+    model.applyChange({ kind: ChangeKind.ChangeOrder })
     expect(model.getOrder()).toEqual([])
   })
 
@@ -450,7 +442,7 @@ describe('ContainerModel fold — marks', () => {
     start: 0, end: quote.length, class: 'prose', suggestions: [],
   })
 
-  const SPELL = Feature.SPELL_CHECK
+  const SPELL = Feature.FeatureSpellCheck
   const OTHER = 'find'
 
   /** One feature's push for one block. @param {string} feature @param {string} blockId @param {any[]} marks */

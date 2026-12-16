@@ -82,7 +82,7 @@ func TestFilingCommands_EachVerbAsksItsOwnFilingCall(t *testing.T) {
 				r.Register(cmd)
 
 				emit, ch := collector()
-				r.Dispatch(cmd.Name(), FamilyAI, "", contextFor(doc.UUID()), "c-"+cmd.Name(), emit)
+				r.Dispatch(cmd.Name(), FamilyAI, "", contextFor(doc.UUID()), "c-"+string(cmd.Name()), emit)
 
 				if first := <-ch; first.Status != StatusPending {
 					t.Fatalf("first outcome = %v, want PENDING", first)

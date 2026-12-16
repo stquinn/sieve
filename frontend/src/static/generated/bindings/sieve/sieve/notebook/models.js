@@ -725,21 +725,21 @@ export class InkLiveRecord {
              */
             this["stroke"] = 0;
         }
-        if (/** @type {any} */(false)) {
+        if (!("tool" in $$source)) {
             /**
-             * Tool is pen or pencil, on a begin only.
+             * Tool is pen or pencil on a begin, and nil on every other record.
              * @member
-             * @type {string | undefined}
+             * @type {string | null}
              */
-            this["tool"] = undefined;
+            this["tool"] = null;
         }
-        if (/** @type {any} */(false)) {
+        if (!("widthClass" in $$source)) {
             /**
-             * WidthClass is 1, 2 or 3, on a begin only.
+             * WidthClass is 1, 2 or 3 on a begin, and 0 on every other record.
              * @member
-             * @type {number | undefined}
+             * @type {number}
              */
-            this["widthClass"] = undefined;
+            this["widthClass"] = 0;
         }
         if (!("x" in $$source)) {
             /**

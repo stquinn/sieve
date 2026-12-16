@@ -525,7 +525,7 @@ func TestFolderCRUD_LifecycleOverOnePath(t *testing.T) {
 	if _, err := sp.Documents.Move(note.UUID(), "Ideas"); err != nil {
 		t.Fatalf("Move: %v", err)
 	}
-	if told := heard.drain(); len(told) != 1 || told[0].(editor.ContainerUpdated).Container.UUID != note.UUID() ||
+	if told := heard.drain(); len(told) != 1 || told[0].(editor.ContainerUpdated).UUID != note.UUID() ||
 		told[0].(editor.ContainerUpdated).Change != domain.ChangeLocation {
 		t.Errorf("told %+v, want the note's location alone", told)
 	}
@@ -1130,7 +1130,7 @@ func TestChatTab_OpensAsAChatAndIsNeverABuffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := chat.UUID()
-	if made := heard.updated(t, id); made.Container.Kind != domain.ChatKind || !made.Created {
+	if made := heard.updated(t, id); made.Kind != domain.ChatKind || !made.Created {
 		t.Errorf("told %+v, want the chat made", made)
 	}
 	body := openedView(t, srv, sp, id)
@@ -1355,37 +1355,5 @@ func TestMetaPanel_OffersHistoryOnlyWhereThereIsSome(t *testing.T) {
 				t.Errorf("panel lacks %s", want)
 			}
 		})
-	}
-}
-
-// Closing the last tab mints a fresh buffer, which its service tells as made.
-func TestTabsClose_LastTabMintsABufferToldAsMade(t *testing.T) {
-	_, sp := newItemServer(t)
-
-	buffer, err := sp.Editor.NewContainer(domain.KindBuffer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	openTab(t, sp, buffer.UUID())
-
-	session := sp.State.LoadSession()
-	if len(session.Tabs) == 0 {
-		t.Fatal("expected session to have tabs")
-	}
-	tabID := session.Tabs[0].ID
-
-	heard := hearEvents(sp.Editor)
-
-	closeTabs(t, sp, tabID)
-
-	afterSession := sp.State.LoadSession()
-	if len(afterSession.Tabs) != 1 {
-		t.Fatalf("expected 1 minted buffer tab, got %d", len(afterSession.Tabs))
-	}
-	if afterSession.Tabs[0].ID == tabID {
-		t.Errorf("minted tab ID is same as closed tab ID %s", tabID)
-	}
-	if made := heard.updated(t, afterSession.Tabs[0].ID); made.Container.Kind != domain.KindBuffer || !made.Created {
-		t.Errorf("told %+v, want the minted buffer made", made)
 	}
 }

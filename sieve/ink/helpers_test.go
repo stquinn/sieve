@@ -1,7 +1,6 @@
 package ink
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"sync"
@@ -47,49 +46,6 @@ func strokesLog(n int) []link.Record {
 	return ops
 }
 
-// testRadio hands out in-memory links to a scripted companion and records when each Dial was made.
-type testRadio struct {
-	memory *radio.Memory
-	// hold makes every Dial wait for its context, as a scan that finds nothing does.
-	hold atomic.Bool
-	// fail, when set, is every Dial's error.
-	fail atomic.Pointer[error]
-
-	mu sync.Mutex
-	// at is when each Dial was made, in order.
-	at []time.Time
-}
-
-func newTestRadio(t *testing.T, companion *link.ScriptedCompanion) *testRadio {
-	r := &testRadio{memory: radio.NewMemory(companionID, companion.Serve)}
-	t.Cleanup(r.drop)
-	return r
-}
-
-func (r *testRadio) Dial(ctx context.Context) (radio.Link, error) {
-	r.mu.Lock()
-	r.at = append(r.at, time.Now())
-	r.mu.Unlock()
-	if err := r.fail.Load(); err != nil {
-		return nil, *err
-	}
-	if r.hold.Load() {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
-	return r.memory.Dial(ctx)
-}
-
-// dialled is when each Dial was made, in order.
-func (r *testRadio) dialled() []time.Time {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Clone(r.at)
-}
-
-// drop closes the companion's end of every link, as the companion going out of range does.
-func (r *testRadio) drop() { r.memory.Drop() }
-
 // recordingObserver keeps each call it is told as a line.
 type recordingObserver struct {
 	mu    sync.Mutex
@@ -127,13 +83,13 @@ func (o *recordingObserver) Parked(_ link.ID, seq uint32, _ link.Op) {
 	o.add("parked %d", seq)
 }
 
-// inkRig is a companion reached through a testRadio, the replicas a session keeps its notes in, an
+// inkRig is a companion reached through a radio.Memory, the replicas a session keeps its notes in, an
 // observer that records every session, and the service over them. It counts what its listener is
 // told. A rig whose service is started is built inside a synctest bubble.
 type inkRig struct {
 	t         *testing.T
 	companion *link.ScriptedCompanion
-	radio     *testRadio
+	radio     *radio.Memory
 	replicas  *link.MemoryReplicas
 	obs       *recordingObserver
 	changes   atomic.Int32
@@ -144,7 +100,8 @@ func newInkRig(t *testing.T, records []link.Record) *inkRig {
 	t.Helper()
 	rig := &inkRig{t: t, companion: link.NewScriptedCompanion(linkKey, noteID, pageID, records),
 		replicas: link.NewMemoryReplicas(), obs: &recordingObserver{}}
-	rig.radio = newTestRadio(t, rig.companion)
+	rig.radio = radio.NewMemory(companionID, rig.companion.Serve)
+	t.Cleanup(rig.radio.Drop)
 	rig.svc = NewInkService(rig.radio, rig).(*inkService)
 	t.Cleanup(rig.svc.Stop)
 	return rig

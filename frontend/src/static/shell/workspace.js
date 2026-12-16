@@ -50,6 +50,7 @@ import { WorkspaceMenus } from './workspace-menus.js'
 import { ContextMenu } from '../renderers/context-menu.js'
 import { EditorContextMenu } from '../lens/document-editor/context-menu.js'
 import { SieveIcons } from '../base/icons.js'
+import * as AppEvent from '../generated/bindings/events/index.js'
 
 /** A document: a block tree that also projects itself as text. */
 const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, container: true, document: true })
@@ -163,7 +164,7 @@ export class SieveWorkspace {
   #services
 
   /** @type {boolean} whether the desktop app tells this page of a file drop
-   *  (`onFilesDropped`), so an editor places one only when told */
+   *  (`AppFilesDropped`), so an editor places one only when told */
   #nativeFileDrops = false
 
   /** @type {MacroCatalog} what this host offers a `{` picker: the block kinds,
@@ -178,22 +179,21 @@ export class SieveWorkspace {
     this.#services = services
     this.#feed = new ContainerModelFeed()
     this.#documentService = new DocumentService(services, this.#feed)
-    this.#commandService = new CommandService(services, {
-      commands: typeof window !== 'undefined' ? /** @type {any} */ (window).__sieveCommands || [] : [],
-    })
+    this.#commandService = new CommandService(services)
     this.#mentionService = new MentionService(services.editor)
-    this.#inkConnections = new InkConnections(this.#documentService, this.#feed, this.#mentionService)
+    this.#inkConnections = new InkConnections(this.#documentService, this.#feed, this.#mentionService, services)
     this.#draftPaste = new DraftPaste(services.editor)
     this.#codeFormattingService = new CodeFormattingService([new PrettierFormatter()])
     this.#invalidationService = new InvalidationService(services.events, services.desktop)
     this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
-    this.#spell = new SpellControl(services.editor,
-      typeof window !== 'undefined' ? /** @type {any} */ (window).__sieveSpellcheckEnabled !== false : true)
+    this.#spell = new SpellControl(services.editor)
     this.#macroCatalog = new MacroCatalog(this)
     this.#toolbar = new WorkspaceToolbar(typeof document !== 'undefined' ? document.getElementById('editor-toolbar') : null)
     if (typeof document !== 'undefined') {
       this.#jobs = new JobsStatus(document).attach()
-      this.#dwell = new FocusDwell(document, (uuid) => this.#documentService.focus(uuid))
+      this.#dwell = new FocusDwell(document, (uuid) => {
+        this.#services.editor.Focus(uuid).catch((err) => console.warn('[workspace] focus failed', uuid, err))
+      })
       this.#contextMenu = new ContextMenu(document)
       new EditorContextMenu(this.#spell, SieveIcons).register(this.#contextMenu)
       new WorkspaceMenus(this.#services, this, document).register(this.#contextMenu)
@@ -838,7 +838,9 @@ export class SieveWorkspace {
     if (!ed || !ed.canEditBlocks) return false
     const before = ed.presenting
     const now = await ed.togglePresentation()
-    if (now !== before) this.#documentService.setPresenting(ed.uuid, now)
+    if (now !== before) {
+      this.#services.editor.SetPresenting(ed.uuid, now).catch((err) => console.warn('[workspace] set-presenting failed', ed.uuid, err))
+    }
     this.#mirrorPresenting()
     return now
   }
@@ -918,9 +920,22 @@ export class SieveWorkspace {
     })
   }
 
-  /** @returns {Promise<any>} */
+  /**
+   * Saves the active editor's edits, and for a container the editor holds
+   * resolves once Go has written it (the bound Flush, queued behind every call
+   * the editor made on it). Never rejects.
+   * @returns {Promise<void>}
+   */
   flushSave() {
-    return this.activeEditor ? this.activeEditor.flushSave() : Promise.resolve()
+    const ed = this.activeEditor
+    if (!ed) return Promise.resolve()
+    const uuid = ed.uuid
+    const tab = this.getTab(uuid)
+    return Promise.resolve(ed.flushSave()).then(() => {
+      if (!tab || !SieveWorkspace.#LENSES.lookup(tab.kind).container) return
+      return this.#documentService.call(uuid, () => this.#services.editor.Flush(uuid))
+        .catch((err) => console.warn('[workspace] the save did not land', uuid, err))
+    })
   }
 
   /** Saves and resolves once the save has LANDED — for a caller whose next step
@@ -985,8 +1000,8 @@ export class SieveWorkspace {
 
     // What a job changed of a block, and what inspection found, reach the model
     // of the container they name, when one is mounted; else they are dropped.
-    this.#services.events.onBlockChanged((changed) => { this.#feed.get(changed?.uuid)?.applyBlockChanged(changed) })
-    this.#services.events.onMarks((marks) => { this.#feed.get(marks?.uuid)?.applyMarks(marks) })
+    this.#services.events.on(AppEvent.EditorBlockChanged, (changed) => { this.#feed.get(changed?.uuid)?.applyBlockChanged(changed) })
+    this.#services.events.on(AppEvent.EditorMarks, (marks) => { this.#feed.get(marks?.uuid)?.applyMarks(marks) })
 
     // A tab is marked edited from the same two words the status bar reads: what
     // the wire last said of its container, and that its lens still holds an edit
@@ -999,10 +1014,10 @@ export class SieveWorkspace {
 
     // A file dropped on the page is told by the desktop app, not by the DOM:
     // the active editor places it where it landed.
-    this.#services.events.onFilesDropped((at) => { this.activeBlockEditor()?.placeFileDrop(at.x, at.y) })
+    this.#services.events.on(AppEvent.AppFilesDropped, (at) => { this.activeBlockEditor()?.placeFileDrop(at.x, at.y) })
     this.#nativeFileDrops = true
 
-    this.#services.events.onClosing(() => { this.#close() })
+    this.#services.events.on(AppEvent.AppClosing, () => { this.#close() })
 
     // Capture phase is load-bearing: it must win before link handlers.
     document.addEventListener('click', (e) => {
@@ -1287,6 +1302,9 @@ export class SieveWorkspace {
   /** @type {FocusDwell|null} counts the user's dwell on the active tab's container */
   #dwell = null
 
+  /** @type {number} see maxAttachmentBytes */
+  #maxAttachmentBytes = Number.POSITIVE_INFINITY
+
   /** Constructs the Workspace-owned chrome children, once at module load. Each
    *  null-guards its structural DOM, so a headless import leaves writes no-ops. */
   bootChrome() {
@@ -1329,6 +1347,28 @@ export class SieveWorkspace {
       this.#declareActiveTab()
     })
   }
+
+  /**
+   * Reads the page's settings once (the bound editor's PageSettings) and hands
+   * each to its owner: the commands to the CommandService, whether spelling is
+   * checked to the SpellControl, and the attachment ceiling to
+   * `maxAttachmentBytes`. With no library open there are none, and each owner
+   * keeps its own default.
+   * @returns {Promise<void>} never rejects
+   */
+  bootSettings() {
+    return Promise.resolve()
+      .then(() => this.#services.editor.PageSettings())
+      .then((settings) => {
+        this.#commandService.setCommands(settings.commands)
+        this.#spell.enabled = settings.spellcheckEnabled
+        this.#maxAttachmentBytes = settings.maxAttachmentBytes
+      })
+      .catch((err) => console.warn('[workspace] the page settings were not read', err))
+  }
+
+  /** @returns {number} the most bytes a file attached to the Ask panel may have; unbounded until the page settings are read */
+  get maxAttachmentBytes() { return this.#maxAttachmentBytes }
 
   /** @returns {CommandBadges|null} */
   get commandBadges() { return this.#commandBadges }

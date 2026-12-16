@@ -57,8 +57,8 @@ describe('CommandService', () => {
     expect(results.map((r) => r.status)).toEqual(['PENDING'])
 
     const done = { id, cmd: 'btw', status: 'COMPLETE', block: { kind: 'ai-block', attrs: { status: 'COMPLETE' } } }
-    services.events.emit('command-result', done)
-    services.events.emit('command-result', { ...done, block: { kind: 'ai-block', attrs: { stale: true } } })
+    services.events.emit('editor:command-result', done)
+    services.events.emit('editor:command-result', { ...done, block: { kind: 'ai-block', attrs: { stale: true } } })
     expect(results.map((r) => r.status)).toEqual(['PENDING', 'COMPLETE'])
     expect(results[1]).toEqual(done)
   })
@@ -70,7 +70,7 @@ describe('CommandService', () => {
     const results = []
     const handle = service.dispatch('btw', 'hello', {}, (res) => { results.push(res) })
 
-    services.events.emit('command-result', { id: handle.id, cmd: 'btw', status: 'PENDING', block: { kind: 'ai-block', attrs: { partial: true } } })
+    services.events.emit('editor:command-result', { id: handle.id, cmd: 'btw', status: 'PENDING', block: { kind: 'ai-block', attrs: { partial: true } } })
     answer({ id: handle.id, cmd: 'btw', status: 'PENDING', block: { kind: 'ai-block', attrs: {} } })
     await settle()
     expect(results).toHaveLength(1)
@@ -86,7 +86,7 @@ describe('CommandService', () => {
   })
 
   it('ignores a step of a command it never ran', () => {
-    expect(() => services.events.emit('command-result', { id: 'c-never-mine', cmd: 'btw', status: 'COMPLETE' })).not.toThrow()
+    expect(() => services.events.emit('editor:command-result', { id: 'c-never-mine', cmd: 'btw', status: 'COMPLETE' })).not.toThrow()
   })
 
   it('cancelling asks Go to cancel and hears nothing more of the command', async () => {
@@ -95,7 +95,7 @@ describe('CommandService', () => {
     handle.cancel()
     expect(services.editor.CancelCommand).toHaveBeenCalledWith(handle.id)
 
-    services.events.emit('command-result', { id: handle.id, cmd: 'btw', status: 'COMPLETE' })
+    services.events.emit('editor:command-result', { id: handle.id, cmd: 'btw', status: 'COMPLETE' })
     await settle()
     expect(results).toEqual([])
   })

@@ -37,7 +37,7 @@ describe('LibraryActions — opens another library as the page declares or the m
   })
 
   /** Runs the timers until the action the gesture started has settled. */
-  const settle = () => vi.advanceTimersByTimeAsync(RunningJobs.POLL_MS + LibraryActions.SAVE_SETTLE_MS * 2)
+  const settle = () => vi.advanceTimersByTimeAsync(RunningJobs.POLL_MS * 2)
 
   it.each([
     ['the open button, by a click inside it', () => document.querySelector('[data-action="open-library"] span'), 'open /lib'],

@@ -64,6 +64,80 @@ export class Block {
  */
 
 /**
+ * Family is a command family: the NAMESPACE/DISCOVERY axis of the command
+ * plane — which verbs exist and how they are grouped — NEVER a policy axis.
+ * Per-command preconditions live in Build; the dispatcher only integrity-checks
+ * that the invoked verb's family matches what the caller thought it invoked.
+ * @readonly
+ * @enum {string}
+ */
+export const Family = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * AI-CLI-backed commands producing ai-block results
+     */
+    FamilyAI: "ai",
+
+    /**
+     * deterministic local utilities producing command-result blocks
+     */
+    FamilyUtil: "util",
+};
+
+export class Info {
+    /**
+     * Creates a new Info instance.
+     * @param {Partial<Info>} [$$source = {}] - The source object to create the Info.
+     */
+    constructor($$source = {}) {
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {Word}
+             */
+            this["name"] = Word.$zero;
+        }
+        if (!("description" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["description"] = "";
+        }
+        if (!("family" in $$source)) {
+            /**
+             * @member
+             * @type {Family}
+             */
+            this["family"] = Family.$zero;
+        }
+        if (!("resultKind" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["resultKind"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Info instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Info}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Info(/** @type {Partial<Info>} */($$parsedSource));
+    }
+}
+
+/**
  * Invocation is one slash command as the page invokes it: the verb, the
  * message after it in its two projections (Text and Body, both authored by the
  * caller, neither derived from the other), and what the invoking surface and
@@ -80,7 +154,7 @@ export class Invocation {
              * Family is the family the caller believes Cmd belongs to; "" skips the
              * check (Registry.Dispatch).
              * @member
-             * @type {string | undefined}
+             * @type {Family | undefined}
              */
             this["family"] = undefined;
         }
@@ -88,9 +162,9 @@ export class Invocation {
             /**
              * Cmd is the verb, without its slash.
              * @member
-             * @type {string}
+             * @type {Word}
              */
-            this["cmd"] = "";
+            this["cmd"] = Word.$zero;
         }
         if (!("text" in $$source)) {
             /**
@@ -148,6 +222,89 @@ export class Invocation {
         return new Invocation(/** @type {Partial<Invocation>} */($$parsedSource));
     }
 }
+
+/**
+ * Word is a registered command's verb, spelled as the page invokes it, without
+ * its slash.
+ * @readonly
+ * @enum {string}
+ */
+export const Word = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * a quick answer in a popup; nothing is added to the document
+     */
+    WordBtw: "btw",
+
+    /**
+     * file this document where the AI's evaluation says it belongs
+     */
+    WordFile: "file",
+
+    /**
+     * mark this document as kept, then file it
+     */
+    WordKeepAndFile: "keep-and-file",
+
+    /**
+     * re-evaluate the open note or chat's title, summary and tags
+     */
+    WordMetadata: "metadata",
+
+    /**
+     * a three-bullet summary of the open note, chat or selection
+     */
+    WordSummary: "summary",
+
+    /**
+     * the open action items, TODOs and decisions, as a checklist
+     */
+    WordTodo: "todo",
+
+    /**
+     * base64 encode or decode
+     */
+    WordBase64: "base64",
+
+    /**
+     * the Go runtime's facts
+     */
+    WordEnv: "env",
+
+    /**
+     * the SHA-256 hash
+     */
+    WordHash: "hash",
+
+    /**
+     * a JWT's header and payload, decoded
+     */
+    WordJWT: "jwt",
+
+    /**
+     * upgrade every document's block ids to UUIDs
+     */
+    WordMigrateIDs: "migrate-ids",
+
+    /**
+     * the current timestamp in every standard format
+     */
+    WordNow: "now",
+
+    /**
+     * word count, character count and reading time
+     */
+    WordStats: "stats",
+
+    /**
+     * a new random UUID
+     */
+    WordUUID: "uuid",
+};
 
 // Private type creation functions
 const $$createType0 = $Create.Map($Create.Any, $Create.Any);

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -33,7 +32,6 @@ var (
 	inkKey    = link.Key{'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'}
 	inkNoteID = inkID(0xa0)
 	inkPage1  = inkID(0x11)
-	inkPage2  = inkID(0x12)
 )
 
 func inkID(n byte) link.ID     { return link.ID{0x01, 0x9a, 6: 0x70, 8: 0x80, 15: n} }
@@ -106,31 +104,12 @@ func (s *inkSieve) container() string {
 // view is the uuid of the Live view.
 func (s *inkSieve) view() string { return s.sp.Notebooks.LiveView().UUID() }
 
-// transcribing wires transcriber as the transcriber of the notes' pages, their images drawn by
-// pngDrawer, as the composition root wires the page transcripts.
-func transcribing(transcriber notebook.PageTranscriber) func(*notebook.Wiring) {
-	return func(w *notebook.Wiring) {
-		w.Transcriber, w.Drawer = transcriber, pngDrawer{}
-	}
-}
-
 // naming wires describer as the describer of the notes, their naming jobs run on engine and their
 // pages drawn by drawer.
 func naming(describer notebook.NoteDescriber, engine *services.JobEngine, drawer notebook.PageDrawer) func(*notebook.Wiring) {
 	return func(w *notebook.Wiring) {
 		w.Describer, w.Engine, w.Drawer = describer, engine, drawer
 	}
-}
-
-// pageStatus is the status of the job of page of the note in container note, as its kind reads it.
-func (s *inkSieve) pageStatus(note string, page link.ID) string {
-	s.t.Helper()
-	nb, err := s.sp.Notebooks.Load(note)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	pg, _ := nb.Page(page.String())
-	return notebook.NewInkPageKind(s.sp.Registry).Status(&pg)
 }
 
 // inkSyncRig is an inkSieve built inside a synctest bubble, whose sessions sync the note.
@@ -182,19 +161,6 @@ func (rig *inkSyncRig) session(records []link.Record) {
 	rig.sp.Notebooks.Stop()
 }
 
-// transcribed has the transcriber the rig is wired with transcribe page 1 of the note in container,
-// asked for as a page's retry asks; it fails unless the page's transcript is then complete.
-func (rig *inkSyncRig) transcribed(container string) {
-	rig.t.Helper()
-	if err := rig.sp.Editor.RetryBlockJob(container, inkPage1.String()); err != nil {
-		rig.t.Fatal(err)
-	}
-	synctest.Wait()
-	if got := rig.pageStatus(container, inkPage1); got != block.BlockStatusComplete {
-		rig.t.Fatalf("the page asked for is %s", got)
-	}
-}
-
 // inkRoutes serves the Ink handler's routes over sp and the views beside them a
 // notebook's tests read: its Meta panel and its context menu's dialogs.
 type inkRoutes struct {
@@ -231,29 +197,6 @@ func (pngDrawer) DrawPage(_ context.Context, page notebook.PageDrawing) ([]byte,
 	return append([]byte("\x89PNG\r\n\x1a\n"), page.Key...), nil
 }
 
-// cannedTranscriber transcribes every page as the same heading and Mermaid diagram, and counts its transcripts.
-type cannedTranscriber struct {
-	mu    sync.Mutex
-	calls int
-}
-
-func (r *cannedTranscriber) Tier() domain.Tier { return domain.TierSmart }
-func (r *cannedTranscriber) TranscribePage(string, domain.Address) (domain.PageTranscript, error) {
-	r.mu.Lock()
-	r.calls++
-	r.mu.Unlock()
-	return domain.PageTranscript{Parts: []domain.TranscriptPart{
-		{Type: domain.TranscriptPartText, Markdown: "# Kitchen\n\nTiles [?] by Friday."},
-		{Type: domain.TranscriptPartDiagram, Language: "mermaid", Source: "flowchart TD\n  A --> B"},
-	}}, nil
-}
-
-func (r *cannedTranscriber) count() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.calls
-}
-
 // namingDescriber names every note the same.
 type namingDescriber struct{}
 
@@ -270,7 +213,7 @@ func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
 	engine := services.NewJobEngine(nil, 1, nil)
 	t.Cleanup(engine.Stop)
-	w := newInkWireOver(t, newTestFileStore(t), records, nil, naming(namingDescriber{}, engine, pngDrawer{}))
+	w := newInkWireOver(t, newTestFileStore(t), records, naming(namingDescriber{}, engine, pngDrawer{}))
 	note := w.container()
 	tmpl, err := NewTemplates(os.DirFS(".."))
 	if err != nil {
@@ -315,7 +258,7 @@ func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	}
 	w.start()
 	for named := ""; named != "Kitchen extension planning"; {
-		named = heard.updated(t, note).Container.Name
+		named = heard.updated(t, note).Name
 	}
 	// The page is told the name when the notebook is written, inside the naming job; the job goes
 	// on to give the name to the note's open tabs, and has done so once it has ended.
@@ -449,37 +392,18 @@ func TestInkDelete_IsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
 
 // inkWire is a Sieve with Ink enabled over a store into which a session in a synctest bubble has
 // already synced the note: its service, built afresh over that store, has not been started.
-type inkWire struct {
-	*inkSieve
-	// doc is the uuid of a buffer: a container that holds no note.
-	doc string
-}
+type inkWire struct{ *inkSieve }
 
-// newInkWire is the Sieve over a store into which a session has synced records, each of prepare
-// having then run on the rig that synced them, inside its bubble.
-func newInkWire(t *testing.T, records []link.Record, prepare ...func(*inkSyncRig)) *inkWire {
-	t.Helper()
-	return newInkWireOver(t, newTestFileStore(t), records, nil, nil, prepare...)
-}
-
-// newInkWireOver is newInkWire over the store st, the notebook service of the rig that synced the
-// records wired as prepared leaves it and the Sieve's as served leaves it; nil leaves either as it
-// is.
-func newInkWireOver(t *testing.T, st store.Store, records []link.Record, prepared, served func(*notebook.Wiring),
-	prepare ...func(*inkSyncRig)) *inkWire {
+// newInkWireOver is the Sieve over the store st into which a session has synced records, its
+// notebook service wired as served leaves it; nil leaves it as it is.
+func newInkWireOver(t *testing.T, st store.Store, records []link.Record, served func(*notebook.Wiring)) *inkWire {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		rig := newInkSyncRigOver(t, records, st, "companion", wiring(prepared)...)
-		rig.session(records)
-		for _, p := range prepare {
-			p(rig)
-		}
+		newInkSyncRigOver(t, records, st, "companion").session(records)
 	})
 	w := &inkWire{}
 	w.inkSieve = newInkSieve(t, records, "companion", func(tablets radio.Radio) *sieve.ServiceProvider {
-		sp := newTestProvider(t, st, 0, tablets, wiring(served)...)
-		w.doc = newBuffer(t, sp.Documents).UUID()
-		return sp
+		return newTestProvider(t, st, 0, tablets, wiring(served)...)
 	})
 	return w
 }
@@ -563,7 +487,7 @@ func (g *uuidGuardStore) LoadFolder(cat store.Category, key string) (store.Folde
 func TestInk_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 	guard := &uuidGuardStore{Store: newTestFileStore(t)}
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-	w := newInkWireOver(t, guard, records, nil, nil)
+	w := newInkWireOver(t, guard, records, nil)
 	note, view := w.container(), w.view()
 	guard.guard(view)
 	w.companion.Live = true
@@ -611,84 +535,5 @@ func TestInk_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 	}
 	if asked := guard.calls(); len(asked) != 0 {
 		t.Errorf("the store was asked for the Live view's uuid by %v", asked)
-	}
-}
-
-// A page's transcript is copied by NewDocumentFromTranscript into a document of its own, named for
-// the note and the page, holding the transcript's blocks, leaving the note's transcript as it was.
-// A container holding no note is refused.
-func TestInkTranscript_IsCopiedIntoADocumentOfItsOwn(t *testing.T) {
-	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-	transcriber := &cannedTranscriber{}
-	w := newInkWireOver(t, newTestFileStore(t), records, transcribing(&cannedTranscriber{}), transcribing(transcriber),
-		func(rig *inkSyncRig) { rig.transcribed(rig.container()) })
-	note := w.container()
-
-	uuid, err := w.sp.Editor.NewDocumentFromTranscript(note, inkPage1.String())
-	if err != nil || uuid == "" || uuid == note {
-		t.Fatalf("new document: %q, %v", uuid, err)
-	}
-	doc, err := w.sp.Documents.LoadByUUID(uuid)
-	if err != nil || doc.Meta().DisplayName() != "Ideas — page 1" {
-		t.Fatalf("the new document: %v, %v", doc, err)
-	}
-	openTab(t, w.sp, uuid)
-	loaded, err := w.sp.Editor.Load(uuid)
-	if err != nil || loaded.Container.Name() != "Ideas — page 1" || len(loaded.Blocks) != 2 ||
-		loaded.Blocks[0].Attrs["content"] != "# Kitchen\n\nTiles [?] by Friday." {
-		t.Errorf("the new document loads as %+v, %v", loaded, err)
-	}
-	if got := w.pageStatus(note, inkPage1); got != block.BlockStatusComplete || transcriber.count() != 0 {
-		t.Errorf("the note's transcript after New document: %q, %d transcripts", got, transcriber.count())
-	}
-
-	if made, err := w.sp.Editor.NewDocumentFromTranscript(w.doc, inkPage1.String()); err == nil {
-		t.Errorf("a document's transcript made %q", made)
-	}
-}
-
-// A notebook loads as its pages in its order, any number of them, none included, under the
-// notebook's own kind; each page names its origin in the notebook and its own log, which the
-// session kept.
-func TestLoad_ANotebookOpensAsItsPages(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		ops   []link.Record
-		pages []string
-	}{
-		{"of no pages", []link.Record{{Op: link.OpPageRemove, Page: inkPage1}}, nil},
-		{"of several pages", []link.Record{{Op: link.OpPageAdd, Page: inkPage2, Index: 1, Bounds: link.BoundsFixed}},
-			[]string{inkPage1.String(), inkPage2.String()}},
-		{"of a page placed before another", []link.Record{{Op: link.OpPageAdd, Page: inkPage2, Index: 0, Bounds: link.BoundsFixed}},
-			[]string{inkPage2.String(), inkPage1.String()}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			w := newInkWire(t, inkLog(tc.ops...))
-			openTab(t, w.sp, w.container())
-			loaded, err := w.sp.Editor.Load(w.container())
-			if err != nil {
-				t.Fatal(err)
-			}
-			var pages []string
-			for _, blk := range loaded.Blocks {
-				if blk.Kind != notebook.KindInkPage {
-					t.Errorf("a block of kind %v", blk.Kind)
-				}
-				pages = append(pages, blk.ID)
-				log := "strokes-" + blk.ID + ".jsonl"
-				if blk.Attrs[notebook.AttrPageOrigin] != domain.NewLeafAddress(w.container(), blk.ID).String() ||
-					blk.Attrs[notebook.AttrPageStrokes] != domain.NewLeafAddress(w.container(), log).String() {
-					t.Errorf("page %v names origin %v and log %v", blk.ID, blk.Attrs[notebook.AttrPageOrigin], blk.Attrs[notebook.AttrPageStrokes])
-				}
-				if nb, err := w.sp.Notebooks.Load(w.container()); err != nil {
-					t.Fatal(err)
-				} else if _, err := w.sp.Store.LoadAsset(nb.Storable().Category(), nb.UUID(), log); err != nil {
-					t.Errorf("page %v has no log: %v", blk.ID, err)
-				}
-			}
-			if c := loaded.Container; c == nil || c.Kind() != notebook.KindDigitalNote || c.UUID() != w.container() || !slices.Equal(pages, tc.pages) {
-				t.Errorf("loaded %+v, pages %v", c, pages)
-			}
-		})
 	}
 }

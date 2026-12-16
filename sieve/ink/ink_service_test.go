@@ -47,9 +47,9 @@ func TestInkService_ADroppedLinkIsRedialledAndResumesFromTheCursor(t *testing.T)
 		rig.start(linkKey)
 		rig.settled("caught up to 2", func(st Status) bool { return connected(st) && st.Session.Records == 2 })
 		rig.companion.SetRecords(records)
-		rig.radio.drop()
+		rig.radio.Drop()
 		rig.settled("looking, undialled until the pause has passed", func(st Status) bool {
-			return st.Link.Phase == LinkLooking && len(rig.radio.dialled()) == 1
+			return st.Link.Phase == LinkLooking && len(rig.radio.Dialled()) == 1
 		})
 		time.Sleep(redialBase)
 		rig.settled("caught up the rest", func(st Status) bool { return connected(st) && st.Session.Records == len(records)-2 })
@@ -79,7 +79,7 @@ func TestInkService_StopIsPrompt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rig := newInkRig(t, strokesLog(3))
-				rig.radio.hold.Store(tc.hold)
+				rig.radio.Hold(tc.hold)
 				rig.start(linkKey)
 				rig.settled("ready", tc.ready)
 				rig.stop()
@@ -104,16 +104,16 @@ func TestInkService_ARadioThatCannotDialIsQuietOrUnsupported(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rig := newInkRig(t, nil)
-				rig.radio.fail.Store(&tc.err)
+				rig.radio.Fail(tc.err)
 				rig.start(linkKey)
-				st := rig.settled("dialled once", func(Status) bool { return len(rig.radio.dialled()) == 1 })
+				st := rig.settled("dialled once", func(Status) bool { return len(rig.radio.Dialled()) == 1 })
 				if st.Supported != tc.supported || st.Link.Problem != tc.wantProblem {
 					t.Errorf("status %+v", st)
 				}
 				time.Sleep(redialBase)
 				synctest.Wait()
 				want := map[bool]int{true: 2, false: 1}[tc.dialAgain]
-				if n := len(rig.radio.dialled()); n != want {
+				if n := len(rig.radio.Dialled()); n != want {
 					t.Errorf("dialled %d times by the end of the base pause, want %d", n, want)
 				}
 				rig.stop()
@@ -131,7 +131,7 @@ func TestInkService_AWrongKeyIsRejectedAndTriedAgain(t *testing.T) {
 			t.Errorf("status %+v", st)
 		}
 		time.Sleep(redialBase)
-		rig.settled("tried again after the base pause", func(Status) bool { return len(rig.radio.dialled()) == 2 })
+		rig.settled("tried again after the base pause", func(Status) bool { return len(rig.radio.Dialled()) == 2 })
 	})
 }
 
@@ -190,7 +190,7 @@ func TestInkService_ARefusingCompanionIsDialledLessOftenAndQuietly(t *testing.T)
 			}
 			return out
 		}
-		dialled := rig.radio.dialled()
+		dialled := rig.radio.Dialled()
 		if got, want := pauses(dialled[0], dialled[1:]), []time.Duration{1, 2, 4, 8, 16, 30, 30}; !slices.Equal(got, want) {
 			t.Errorf("pauses %v s, want %v s", got, want)
 		}
@@ -201,7 +201,7 @@ func TestInkService_ARefusingCompanionIsDialledLessOftenAndQuietly(t *testing.T)
 		rig.start(link.Key{8})
 		time.Sleep((1 + 2) * time.Second)
 		synctest.Wait()
-		if got, want := pauses(restarted, rig.radio.dialled()[len(dialled):]), []time.Duration{0, 1, 2}; !slices.Equal(got, want) {
+		if got, want := pauses(restarted, rig.radio.Dialled()[len(dialled):]), []time.Duration{0, 1, 2}; !slices.Equal(got, want) {
 			t.Errorf("pauses from the restart %v s, want %v s", got, want)
 		}
 		rig.stop()

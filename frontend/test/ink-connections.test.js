@@ -32,7 +32,7 @@ const settled = async (promise) => {
  *  @param {NotebookWire} wire */
 const mountIn = async (wire) => {
   const mount = new MountBinding(wire.uuid, wire.documents, wire.feed, InkConnections.NOTEBOOK_KIND,
-    { lens: /** @type {any} */ (null), provider: InkProviderAdapter, container: true, document: false })
+    { lens: /** @type {any} */ (null), provider: InkProviderAdapter, container: true, document: false }, /** @type {any} */ (wire.services))
   await mount.load()
   wire.port.adopt(mount.provider)
   return mount
@@ -50,9 +50,10 @@ const NOTEBOOKS = /** @type {const} */ ([
 describe('InkConnections', () => {
   it('demands the DocumentService, the follower models and an address resolver', () => {
     const wire = new NotebookWire(['p1'])
-    expect(() => new InkConnections(/** @type {any} */ ({}), wire.feed, wire.resolver)).toThrow(ContractViolation)
-    expect(() => new InkConnections(wire.documents, /** @type {any} */ ({}), wire.resolver)).toThrow(ContractViolation)
-    expect(() => new InkConnections(wire.documents, wire.feed, /** @type {any} */ ({}))).toThrow(ContractViolation)
+    const services = /** @type {any} */ (wire.services)
+    expect(() => new InkConnections(/** @type {any} */ ({}), wire.feed, wire.resolver, services)).toThrow(ContractViolation)
+    expect(() => new InkConnections(wire.documents, /** @type {any} */ ({}), wire.resolver, services)).toThrow(ContractViolation)
+    expect(() => new InkConnections(wire.documents, wire.feed, /** @type {any} */ ({}), services)).toThrow(ContractViolation)
   })
 
   it('answers two pages of one notebook over one connection, each holder hearing its feed, and closes it when the last lets go', async () => {
@@ -179,7 +180,7 @@ describe('InkConnections', () => {
     const link = wire.port.page(wire.origin('p1'), listener())
     await wire.connect()
     const mount = new MountBinding(wire.uuid, wire.documents, wire.feed, InkConnections.NOTEBOOK_KIND,
-      { lens: /** @type {any} */ (null), provider: InkProviderAdapter, container: true, document: false })
+      { lens: /** @type {any} */ (null), provider: InkProviderAdapter, container: true, document: false }, /** @type {any} */ (wire.services))
     wire.port.adopt(mount.provider)
     link.release()
     expect(wire.open).toBe(true)

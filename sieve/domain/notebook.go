@@ -397,7 +397,9 @@ func (n *Notebook) Name() string { return NotebookMeta(n.meta).Called() }
 
 // AIAbilities are the ability words of what an AI can do with a notebook:
 // transcribe its pages, and name and summarise it.
-func (n *Notebook) AIAbilities() []string { return []string{AbilityTranscribe, AbilityDescribe} }
+func (n *Notebook) AIAbilities() []AbilityWord {
+	return []AbilityWord{AbilityTranscribe, AbilityDescribe}
+}
 
 // Summary is its description's summary (NotebookMeta.Summary).
 func (n *Notebook) Summary() string { return NotebookMeta(n.meta).Summary() }

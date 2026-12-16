@@ -14,10 +14,10 @@ import { ContractViolation } from '../contract/sieve-block.js'
 /** @typedef {import('../contract/chat-container-provider.js').ChatQuestionBlock} ChatQuestionBlock */
 
 /**
- * The bound services a chat is named through, as the host's service context
- * offers them.
+ * The bound services a chat is asked, retried and named through, as the host's
+ * service context offers them.
  * @typedef {object} ChatServices
- * @property {Pick<import('../shell/service-context.js').EditorBindings, 'Rename' | 'NameNow'>} editor
+ * @property {Pick<import('../shell/service-context.js').EditorBindings, 'AppendExchange' | 'RetryBlockJob' | 'Rename' | 'NameNow'>} editor
  */
 
 export class ChatProviderAdapter extends ProviderAdapter {
@@ -27,14 +27,14 @@ export class ChatProviderAdapter extends ProviderAdapter {
   /**
    * @param {import('./container-model.js').ContainerModel} model
    * @param {import('./document-service.js').DocumentService} documentService
-   * @param {ChatServices} [services]
+   * @param {ChatServices} services
    */
   constructor(model, documentService, services) {
     super(model)
-    if (!documentService || typeof documentService.chatAppendExchange !== 'function' || typeof documentService.retry !== 'function') {
+    if (!documentService || typeof documentService.apply !== 'function') {
       throw new ContractViolation('ChatProviderAdapter: construct over the DocumentService')
     }
-    if (!services || typeof services.editor?.Rename !== 'function' || typeof services.editor?.NameNow !== 'function') {
+    if (!services || typeof services.editor?.AppendExchange !== 'function' || typeof services.editor?.NameNow !== 'function') {
       throw new ContractViolation('ChatProviderAdapter: construct over the bound editor')
     }
     this.#documents = documentService
@@ -57,7 +57,9 @@ export class ChatProviderAdapter extends ProviderAdapter {
       console.warn('[chat-provider] requestAsk: a question holds at least one block, dropped')
       return
     }
-    this.#documents.chatAppendExchange(this.getUuid(), question)
+    const uuid = this.getUuid()
+    this.#documents.apply(uuid, () => this.#services.editor.AppendExchange(uuid, /** @type {any[]} */ (question)))
+      .catch((err) => console.warn('[chat-provider] requestAsk failed', uuid, err))
   }
 
   /** @param {string} exchangeId */
@@ -66,7 +68,7 @@ export class ChatProviderAdapter extends ProviderAdapter {
       console.warn('[chat-provider] requestRetry: unknown exchange id, dropped', exchangeId)
       return
     }
-    this.#documents.retry(this.getUuid(), exchangeId)
+    this.#retry(exchangeId)
   }
 
   /** @param {string} exchangeId @param {string} blockId */
@@ -75,7 +77,15 @@ export class ChatProviderAdapter extends ProviderAdapter {
       console.warn('[chat-provider] requestRetryHeld: unknown exchange id or no block, dropped', exchangeId, blockId)
       return
     }
-    this.#documents.retry(this.getUuid(), blockId)
+    this.#retry(blockId)
+  }
+
+  /** Re-runs a block's job; its progress arrives as the block changing.
+   *  @param {string} blockId */
+  #retry(blockId) {
+    const uuid = this.getUuid()
+    this.#documents.call(uuid, () => this.#services.editor.RetryBlockJob(uuid, blockId))
+      .catch((err) => console.warn('[chat-provider] retry failed', uuid, blockId, err))
   }
 
   /** @returns {Promise<void>} */

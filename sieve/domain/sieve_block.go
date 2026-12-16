@@ -17,13 +17,13 @@ import (
 // as Elements its kind reads (block.BlockParent), and each child is a block in
 // its own right, addressed by its own id.
 type SieveBlock struct {
-	ID    string
-	Kind  string
-	Attrs map[string]interface{}
+	ID    string                 `json:"id"`
+	Kind  string                 `json:"kind"`
+	Attrs map[string]interface{} `json:"attrs"`
 	// Aliases are additional handles this block answers to, accumulated when other
 	// blocks merge into it. ID is the primary handle; a ref resolves against ID or
 	// any alias.
-	Aliases []string
+	Aliases []string `json:"aliases,omitempty"`
 }
 
 // NewSieveBlock is the sole sanctioned way to construct a block: a block is

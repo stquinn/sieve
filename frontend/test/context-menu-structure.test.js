@@ -929,18 +929,19 @@ describe('the notebook and Live menus', () => {
   })
 
   it.each([
-    ['row', false],
-    ['tab', true],
-  ])('Rename... on a notebook %s opens the rename dialog for a notebook, with its name', async (_, isTab) => {
-    const dialog = Object.assign(document.createElement('dialog'), { id: 'rename-dialog' })
+    ['Rename...', 'rename', 'row', false],
+    ['Rename...', 'rename', 'tab', true],
+    ['Delete Notebook...', 'delete', 'row', false],
+  ])('%s on a notebook opens the %s dialog for a notebook, with its name: %s', async (label, which, _, isTab) => {
+    const dialog = Object.assign(document.createElement('dialog'), { id: which + '-dialog' })
     dialog.showModal = vi.fn()
     document.body.appendChild(dialog)
     const ajax = vi.fn(() => Promise.resolve())
     ;/** @type {any} */ (window).htmx = { ajax }
-    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas & plans', isTab }), 'Rename...').click()
+    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas & plans', isTab }), label).click()
     await settle()
-    expect(ajax).toHaveBeenCalledWith('GET', '/ui/views/sidebar/dialog/rename?id=n1&name=Ideas%20%26%20plans&type=notebook',
-      { target: '#rename-dialog-content', swap: 'innerHTML' })
+    expect(ajax).toHaveBeenCalledWith('GET', '/ui/views/sidebar/dialog/' + which + '?id=n1&name=Ideas%20%26%20plans&type=notebook',
+      { target: '#' + which + '-dialog-content', swap: 'innerHTML' })
     expect(dialog.showModal).toHaveBeenCalled()
     dialog.remove()
     delete (/** @type {any} */ (window)).htmx

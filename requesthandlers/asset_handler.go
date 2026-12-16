@@ -11,7 +11,6 @@ import (
 	"sieve/logger"
 	"sieve/sieve"
 	"sieve/sieve/domain"
-	"sieve/sieve/protocol"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -47,7 +46,7 @@ func NewAssetHandler(sp *sieve.ServiceProvider, themes fs.FS) *AssetHandler {
 }
 
 func (h *AssetHandler) RegisterPaths(r chi.Router) {
-	r.Get(protocol.AssetURLPrefix+"{uuid}/{filename}", h.serveAsset)
+	r.Get(string(domain.AssetURLPrefix)+"{uuid}/{filename}", h.serveAsset)
 	r.Get("/ui/files/*", h.serveStoreFile)
 	r.Get("/ui/theme.css", h.serveThemeCSS)
 	r.Get("/ui/image-proxy", h.serveProxy)

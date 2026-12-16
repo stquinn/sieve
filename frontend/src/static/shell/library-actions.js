@@ -36,8 +36,6 @@ export class LibraryActions {
   static OPEN = 'open-library'
   static CREATE = 'create-library'
   static CREATE_AT = 'create-library-at'
-  /** How long a save is given to land after it is sent, before the library changes. */
-  static SAVE_SETTLE_MS = 300
 
   /** @type {Document} */ #root
   /** @type {ActionLibrary} */ #library
@@ -52,7 +50,7 @@ export class LibraryActions {
    * @param {Document} root the page the declaring elements are rendered in
    * @param {ActionLibrary} library
    * @param {ActionDesktop} desktop
-   * @param {() => Promise<unknown>} flush saves the active editor's edits
+   * @param {() => Promise<unknown>} flush saves the active editor's edits, resolving once they are written
    * @param {{readonly running: number}} jobs how many AI jobs run now
    * @param {() => void} [reload] loads the page again; `location.reload` by default
    */
@@ -128,7 +126,6 @@ export class LibraryActions {
     try {
       await this.#jobs.ended('Switching library…', 'Waiting for AI tasks to finish')
       await this.#flush()
-      await new Promise((resolve) => setTimeout(resolve, LibraryActions.SAVE_SETTLE_MS))
       await opening()
       this.#reload()
     } catch (err) {

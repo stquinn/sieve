@@ -452,6 +452,27 @@ func activate(es *editorService, uuid string) {
 	es.active = uuid
 }
 
+// openBlocks is the blocks of the session open under uuid, as the page is served them. Nothing
+// open there fails the test.
+func openBlocks(t testing.TB, es *editorService, uuid string) []block.FrontendBlock {
+	t.Helper()
+	s := es.sessionFor(uuid)
+	if s == nil {
+		t.Fatalf("nothing is open under %q", uuid)
+	}
+	blocks, err := block.BlockDocToFrontendBlocks(s.blocks())
+	if err != nil {
+		t.Fatalf("blocks of %q: %v", uuid, err)
+	}
+	return blocks
+}
+
+// openNotebook is the shadow of the notebook open under uuid; nil when no notebook is open there.
+func openNotebook(es *editorService, uuid string) *block.ShadowNotebook {
+	n, _ := es.sessionFor(uuid).(notebookSession)
+	return n.shadow
+}
+
 // idOf is the id of the first block changes holds, with err; "" when none holds a block.
 func idOf(changes Changes, err error) (string, error) {
 	for _, c := range changes {

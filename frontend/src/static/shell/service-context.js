@@ -1,7 +1,6 @@
 // @ts-check
 import { Events } from '@wailsio/runtime'
 import { Editor, Desktop, Library, Notebooks, Prompts, Session } from '../generated/bindings/sieve/sieve/bound/index.js'
-import * as AppEvents from '../generated/bindings/events/index.js'
 import { DesktopBridge } from './desktop-bridge.js'
 
 export { MenuVerb, Topic } from '../generated/bindings/sieve/models.js'
@@ -16,7 +15,7 @@ export { ContainerChange, SessionPart } from '../generated/bindings/sieve/sieve/
 
 /**
  * What a context is built over: the generated binding of each bound Go service,
- * and the parts of the desktop app's runtime its `events` hear through.
+ * and the desktop app's runtime events its `events` hear through.
  * @typedef {object} ServiceRuntime
  * @property {EditorBindings} editor
  * @property {DesktopBindings} desktop
@@ -49,7 +48,7 @@ export class ServiceContext {
     session: Session,
     prompts: Prompts,
     notebooks: Notebooks,
-    events: Object.freeze({ names: AppEvents, events: Events }),
+    events: Events,
   })
 
   /** @type {EditorBindings} */ #editor

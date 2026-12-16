@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -55,7 +56,7 @@ func realAfter(d time.Duration, f func()) stopFunc {
 // parameters is whatever the feature was enabled with, interpreted by the
 // inspector alone. The engine carries it and reads none of it.
 type Inspector interface {
-	Feature() string
+	Feature() domain.Feature
 	Abilities() []domain.Ability
 	Delivery() MarkDelivery
 	Inspect(segments []domain.TextSegment, parameters map[string]any) []domain.TextMark
@@ -115,11 +116,17 @@ var ErrFeatureScope = errors.New("that feature is not controlled from this chann
 // markKey names one feature's findings about one block — the grain suppression
 // is decided at. Two features flagging the same block are two independent
 // answers, and one of them going quiet must not silence the other.
-type markKey struct{ feature, blockID string }
+type markKey struct {
+	feature domain.Feature
+	blockID string
+}
 
 // featureKey names one enablement. A workspace-scoped feature is enabled once,
 // under the empty uuid; a document-scoped one is enabled per open document.
-type featureKey struct{ uuid, feature string }
+type featureKey struct {
+	uuid    string
+	feature domain.Feature
+}
 
 // inspectionQueue is one open container's liveness state. pending is the set of
 // top-level block ids due a recompute at the next drain. stop cancels the timer
@@ -136,8 +143,8 @@ type featureKey struct{ uuid, feature string }
 type inspectionQueue struct {
 	pending  map[string]struct{}
 	hadMarks map[markKey]string
-	held     map[string]map[string][]domain.TextMark
-	sent     map[string][]domain.BlockMarks
+	held     map[domain.Feature]map[string][]domain.TextMark
+	sent     map[domain.Feature][]domain.BlockMarks
 	stop     stopFunc
 }
 
@@ -146,8 +153,8 @@ func newInspectionQueue() *inspectionQueue {
 	return &inspectionQueue{
 		pending:  map[string]struct{}{},
 		hadMarks: map[markKey]string{},
-		held:     map[string]map[string][]domain.TextMark{},
-		sent:     map[string][]domain.BlockMarks{},
+		held:     map[domain.Feature]map[string][]domain.TextMark{},
+		sent:     map[domain.Feature][]domain.BlockMarks{},
 	}
 }
 
@@ -184,7 +191,7 @@ type InspectionEngine struct {
 	// another lock is taken, so it may be taken while holding queueMu.
 	mu         sync.RWMutex
 	notifier   MarksEvents
-	inspectors map[string]registration
+	inspectors map[domain.Feature]registration
 
 	after    afterFunc
 	debounce time.Duration
@@ -220,7 +227,7 @@ func NewInspectionEngine(documents EditorService) *InspectionEngine {
 	}
 	return &InspectionEngine{
 		documents:  es,
-		inspectors: make(map[string]registration),
+		inspectors: make(map[domain.Feature]registration),
 		after:      realAfter,
 		debounce:   inspectionDebounce,
 		queues:     make(map[string]*inspectionQueue),
@@ -240,14 +247,14 @@ func (e *InspectionEngine) Register(inspector Inspector, scope FeatureScope) {
 // Features returns the word of every registered producer, sorted. Registration
 // is participation, so this IS the set of features that exist: a word the wire
 // vocabulary publishes and this does not answer for is a switch nothing serves.
-func (e *InspectionEngine) Features() []string {
+func (e *InspectionEngine) Features() []domain.Feature {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	words := make([]string, 0, len(e.inspectors))
+	words := make([]domain.Feature, 0, len(e.inspectors))
 	for feature := range e.inspectors {
 		words = append(words, feature)
 	}
-	sort.Strings(words)
+	slices.Sort(words)
 	return words
 }
 
@@ -266,7 +273,7 @@ func (e *InspectionEngine) SetMarksEvents(n MarksEvents) {
 // second way to forget it. Turning one ON re-seeds each open document through
 // the same path an open takes. Re-stating what is already true, parameters
 // included, does nothing.
-func (e *InspectionEngine) SetWorkspaceFeature(feature string, enabled bool, parameters map[string]any) error {
+func (e *InspectionEngine) SetWorkspaceFeature(feature domain.Feature, enabled bool, parameters map[string]any) error {
 	_, err := e.setFeature(featureKey{feature: feature}, ScopeWorkspace, enabled, parameters)
 	return err
 }
@@ -275,7 +282,7 @@ func (e *InspectionEngine) SetWorkspaceFeature(feature string, enabled bool, par
 // container, and returns the changes an imperative its parameters carried made
 // to the container's blocks. A container whose session ends disables its
 // features implicitly.
-func (e *InspectionEngine) SetDocumentFeature(uuid, feature string, enabled bool, parameters map[string]any) (Changes, error) {
+func (e *InspectionEngine) SetDocumentFeature(uuid string, feature domain.Feature, enabled bool, parameters map[string]any) (Changes, error) {
 	if uuid == "" {
 		return nil, fmt.Errorf("feature %q: %w", feature, ErrFeatureScope)
 	}
@@ -343,7 +350,7 @@ func (e *InspectionEngine) control(uuid string, inspector Inspector, enabled boo
 }
 
 // registrationFor returns what is registered under feature, if anything.
-func (e *InspectionEngine) registrationFor(feature string) (registration, bool) {
+func (e *InspectionEngine) registrationFor(feature domain.Feature) (registration, bool) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	reg, known := e.inspectors[feature]
@@ -353,7 +360,7 @@ func (e *InspectionEngine) registrationFor(feature string) (registration, bool) 
 // AbilitiesOf is what can be done with uuid's text: every registered
 // inspector's abilities, offered or not by the traits of the session holding
 // uuid open. It is nil when no session is open.
-func (e *InspectionEngine) AbilitiesOf(uuid string) map[string]bool {
+func (e *InspectionEngine) AbilitiesOf(uuid string) map[domain.AbilityWord]bool {
 	s := e.documents.sessionFor(uuid)
 	if s == nil {
 		return nil
@@ -361,7 +368,7 @@ func (e *InspectionEngine) AbilitiesOf(uuid string) map[string]bool {
 	traits := s.traits()
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	abilities := map[string]bool{}
+	abilities := map[domain.AbilityWord]bool{}
 	for _, reg := range e.inspectors {
 		for _, a := range reg.inspector.Abilities() {
 			abilities[a.Name] = abilities[a.Name] || traits.Offers(a)
@@ -502,11 +509,11 @@ func (e *InspectionEngine) offered(active []activeFeature, traits domain.Contain
 // run; an inspector that declares none needs nothing of a container's text.
 func (e *InspectionEngine) ownAbility(inspector Inspector) domain.Ability {
 	for _, a := range inspector.Abilities() {
-		if a.Name == inspector.Feature() {
+		if a.Name == domain.AbilityWord(inspector.Feature()) {
 			return a
 		}
 	}
-	return domain.Ability{Name: inspector.Feature()}
+	return domain.Ability{Name: domain.AbilityWord(inspector.Feature())}
 }
 
 // closeDocument drops uuid's queue, cancels its timer and forgets every
@@ -539,7 +546,7 @@ func (e *InspectionEngine) closeDocument(uuid string) {
 // nothing to clear, so a workspace with one misspelling in it costs one frame to
 // disable. A whole feature that has sent a result sends one complete frame with
 // no blocks.
-func (e *InspectionEngine) clear(uuid, feature string) {
+func (e *InspectionEngine) clear(uuid string, feature domain.Feature) {
 	e.mu.RLock()
 	notifier := e.notifier
 	e.mu.RUnlock()
@@ -665,8 +672,8 @@ func (e *InspectionEngine) drain(uuid string) {
 	// A feature switched off mid-drain has already had its clears sent, so the
 	// rest of this batch's marks for it would arrive after the clear that was
 	// meant to be the client's last word. Every OTHER feature carries on.
-	abandoned := map[string]bool{}
-	found := map[string]map[string][]domain.TextMark{}
+	abandoned := map[domain.Feature]bool{}
+	found := map[domain.Feature]map[string][]domain.TextMark{}
 	for _, bearer := range bearers {
 		for _, feature := range active {
 			word := feature.inspector.Feature()
@@ -727,7 +734,7 @@ func (e *InspectionEngine) forget(q *inspectionQueue, rootID string) {
 // feature is still on; false means the marks it was called with are obsolete,
 // since a disable has already emptied hadMarks and sent the clears they would
 // undo.
-func (e *InspectionEngine) push(uuid, feature, blockID, root string, q *inspectionQueue, marks []domain.TextMark, notifier MarksEvents) bool {
+func (e *InspectionEngine) push(uuid string, feature domain.Feature, blockID, root string, q *inspectionQueue, marks []domain.TextMark, notifier MarksEvents) bool {
 	e.sendMu.Lock()
 	defer e.sendMu.Unlock()
 
@@ -761,7 +768,7 @@ func (e *InspectionEngine) push(uuid, feature, blockID, root string, q *inspecti
 // one sent. A block order no longer holds is dropped from what is held, so an
 // answer started over leaves nothing behind. All of it is under sendMu, for the
 // reason push is.
-func (e *InspectionEngine) pushWhole(uuid, feature string, q *inspectionQueue, found map[string][]domain.TextMark, order []block.TextPlace, notifier MarksEvents) {
+func (e *InspectionEngine) pushWhole(uuid string, feature domain.Feature, q *inspectionQueue, found map[string][]domain.TextMark, order []block.TextPlace, notifier MarksEvents) {
 	e.sendMu.Lock()
 	defer e.sendMu.Unlock()
 
@@ -805,7 +812,7 @@ func (e *InspectionEngine) pushWhole(uuid, feature string, q *inspectionQueue, f
 
 // enabledLocked reports whether feature is on for uuid, under either scope.
 // Callers hold queueMu.
-func (e *InspectionEngine) enabledLocked(uuid, feature string) bool {
+func (e *InspectionEngine) enabledLocked(uuid string, feature domain.Feature) bool {
 	if _, on := e.enabled[featureKey{feature: feature}]; on {
 		return true
 	}

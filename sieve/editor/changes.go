@@ -86,7 +86,7 @@ type BlockEvents interface {
 // is held for that feature and block alone, and an empty list clears them.
 type Marks struct {
 	UUID     string              `json:"uuid"`
-	Feature  string              `json:"feature"`
+	Feature  domain.Feature      `json:"feature"`
 	Complete bool                `json:"complete"`
 	Blocks   []domain.BlockMarks `json:"blocks"`
 }
@@ -101,7 +101,7 @@ type MarksEvents interface {
 // save is owed it. A holder replaces what it has with it, so a .meta key it
 // leaves out is one the container no longer holds.
 type ContainerUpdated struct {
-	Container domain.ContainerReport `json:"container"`
+	domain.ContainerReport
 	// Change is what changed about the container, and is how a listener
 	// decides whether the update concerns it; it is never where the container's
 	// state is read from.

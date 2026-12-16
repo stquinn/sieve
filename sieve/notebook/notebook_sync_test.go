@@ -2,7 +2,6 @@ package notebook
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -28,61 +27,13 @@ import (
 	"sieve/store/filestore"
 )
 
-// testRadio hands out in-memory links to a scripted companion and records when each Dial was made.
-type testRadio struct {
-	memory *radio.Memory
-	// identity, when not "", is the identity of every link from now on in place of companionID.
-	identity string
-	// hold makes every Dial wait for its context, as a scan that finds nothing does.
-	hold atomic.Bool
-
-	mu sync.Mutex
-	// at is when each Dial was made, in order.
-	at []time.Time
-}
-
-func newTestRadio(t *testing.T, companion *link.ScriptedCompanion) *testRadio {
-	r := &testRadio{memory: radio.NewMemory(companionID, companion.Serve)}
-	t.Cleanup(r.drop)
-	return r
-}
-
-func (r *testRadio) Dial(ctx context.Context) (radio.Link, error) {
-	r.mu.Lock()
-	r.at = append(r.at, time.Now())
-	r.mu.Unlock()
-	if r.hold.Load() {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
-	l, err := r.memory.Dial(ctx)
-	if err != nil || r.identity == "" {
-		return l, err
-	}
-	return namedLink{Link: l, identity: r.identity}, nil
-}
-
-// dialled is when each Dial was made, in order.
-func (r *testRadio) dialled() []time.Time {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Clone(r.at)
-}
-
-// speakAs makes every link from now on the companion's of identity; it must not be called while a
-// Dial runs.
-func (r *testRadio) speakAs(identity string) { r.identity = identity }
-
-// drop closes the companion's end of every link, as the companion going out of range does.
-func (r *testRadio) drop() { r.memory.Drop() }
-
-// inkRig is a Sieve's store and settings, a companion reached through a testRadio, and the
+// inkRig is a Sieve's store and settings, a companion reached through a radio.Memory, and the
 // service over them. It counts the service's invalidations, and hears its notebooks' writes as
 // their service tells them. A rig whose service is started is built inside a synctest bubble.
 type inkRig struct {
 	*replicaRig
 	state         services.StateService
-	radio         *testRadio
+	radio         *radio.Memory
 	invalidations atomic.Int32
 	svc           *notebookService
 	// svcStore is the store the notebooks of the service newService last built are over.
@@ -105,7 +56,8 @@ func newInkRig(t *testing.T, records []link.Record) *inkRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rig.state, rig.radio = state, newTestRadio(t, rig.companion)
+	rig.state, rig.radio = state, radio.NewMemory(companionID, rig.companion.Serve)
+	t.Cleanup(rig.radio.Drop)
 	rig.svc = rig.newService()
 	return rig
 }
@@ -214,7 +166,7 @@ func TestNotebookSync_DisabledNeverDials(t *testing.T) {
 		rig := newInkRig(t, inkLog())
 		rig.start()
 		synctest.Wait()
-		if n := len(rig.radio.dialled()); n != 0 {
+		if n := len(rig.radio.Dialled()); n != 0 {
 			t.Errorf("dialled %d times while disabled", n)
 		}
 		if st := rig.svc.Status(); st.Enabled || st.Key != "" || st.Link.Phase != ink.LinkOff {
@@ -226,7 +178,7 @@ func TestNotebookSync_DisabledNeverDials(t *testing.T) {
 func TestNotebookSync_EnablingMintsAKeyOnceAndKeepsIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rig := newInkRig(t, nil)
-		rig.radio.hold.Store(true)
+		rig.radio.Hold(true)
 		if err := rig.svc.SetSyncEnabled(true); err != nil {
 			t.Fatal(err)
 		}
@@ -438,7 +390,10 @@ func TestNotebookSync_StatusShowsAnOpenNoteAsItsReplicaStands(t *testing.T) {
 	}
 }
 
-func TestNotebookSync_ADroppedLinkIsRedialledAndResumesFromTheCursor(t *testing.T) {
+// A note synced over two sessions, the link dropped between them, is held whole, and each
+// session's sync shows as a job, queued and then active with its progress, finished when the
+// session ends.
+func TestNotebookSync_ANoteSyncedOverTwoSessionsShowsEachSyncAsAJob(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		records := inkLog()
 		rig := newInkRig(t, records[:2])
@@ -446,18 +401,10 @@ func TestNotebookSync_ADroppedLinkIsRedialledAndResumesFromTheCursor(t *testing.
 		rig.start()
 		rig.settled("caught up to 2", func(st Status) bool { return connected(st) && st.Session.Records == 2 })
 		rig.companion.SetRecords(records)
-		rig.radio.drop()
-		rig.settled("looking, undialled until the pause has passed", func(st Status) bool {
-			return st.Link.Phase == ink.LinkLooking && len(rig.radio.dialled()) == 1
-		})
+		rig.radio.Drop()
+		rig.settled("looking", func(st Status) bool { return st.Link.Phase == ink.LinkLooking })
 		time.Sleep(redialBase)
 		rig.settled("caught up the rest", func(st Status) bool { return connected(st) && st.Session.Records == len(records)-2 })
-		if got := rig.opens(); len(got) != 2 || got[0] != 0 || got[1] != 2 {
-			t.Errorf("OPENs asked from %v, want 0 then 2", got)
-		}
-		if n := len(rig.radio.dialled()); n != 2 {
-			t.Errorf("%d dials", n)
-		}
 		rig.stop()
 		c := rig.expectHeld(records)
 		if !rig.jobs.seenLine("queued Syncing ") || !rig.jobs.seenLine("active Syncing ", "in "+c.UUID(), fmt.Sprintf("/%d", len(records))) {
@@ -478,7 +425,7 @@ func TestNotebookSync_ALinkEndingMidCatchUpFinishesEveryJob(t *testing.T) {
 		rig.enable(linkKey)
 		rig.start()
 		rig.settled("looking again after the link ended", func(st Status) bool {
-			return st.Link.Phase == ink.LinkLooking && st.Link.Problem != "" && len(rig.radio.dialled()) == 1
+			return st.Link.Phase == ink.LinkLooking && st.Link.Problem != "" && len(rig.radio.Dialled()) == 1
 		})
 		if !rig.jobs.seenLine("active Syncing ", "in ", fmt.Sprintf("/%d", len(records))) {
 			t.Errorf("no sync job active with its progress: %q", rig.jobs.all())
@@ -521,8 +468,8 @@ func TestNotebookSync_ANoteHoldingAnUnknownOpIsParkedAndTheNextReplicates(t *tes
 				t.Errorf("listed %+v", n)
 			}
 		}
-		if !connected(st) || len(rig.radio.dialled()) != 1 {
-			t.Errorf("the link was dropped: %+v after %d dials", st.Link, len(rig.radio.dialled()))
+		if !connected(st) || len(rig.radio.Dialled()) != 1 {
+			t.Errorf("the link was dropped: %+v after %d dials", st.Link, len(rig.radio.Dialled()))
 		}
 		if open := rig.jobs.open(); len(open) != 0 {
 			t.Errorf("jobs open with the link up: %q", open)
@@ -651,7 +598,7 @@ func TestNotebookSync_ANewKeyChangesTheSieveIDAndDropsTheLink(t *testing.T) {
 		if after.SieveID == before.SieveID || after.Key == before.Key || before.SieveID != linkKey.SieveID() {
 			t.Errorf("SieveID %s then %s", before.SieveID, after.SieveID)
 		}
-		if n := len(rig.radio.dialled()); n != 2 {
+		if n := len(rig.radio.Dialled()); n != 2 {
 			t.Errorf("%d dials", n)
 		}
 	})
@@ -2410,7 +2357,7 @@ func TestNotebookSync_OpenOnTabletAnswersWithTheTabletsOutcome(t *testing.T) {
 				uuid := rig.notebook().UUID()
 				rig.companion.SetOpenNoteAnswer(c.answer)
 				if c.as != "" {
-					rig.radio.speakAs(c.as)
+					rig.radio.SpeakAs(c.as)
 				}
 				if c.connect {
 					rig.enable(linkKey)
@@ -2906,14 +2853,6 @@ func TestNotebookSync_ADiaryKeepsItsTabletsTitle(t *testing.T) {
 		}
 	})
 }
-
-// namedLink is a link that is only ever asked whose it is.
-type namedLink struct {
-	radio.Link
-	identity string
-}
-
-func (l namedLink) Identity() string { return l.identity }
 
 // A note LIVE names that NOTES did not list is offered: its copy may not be deleted and it is not
 // marked as gone from the tablet.

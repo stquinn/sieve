@@ -53,8 +53,8 @@ func TestEditorService_EnterWysiwygOverEmptyBufferKeepsTheFileIntact(t *testing.
 	}
 
 	es.EnterWysiwyg(uuid) // no markdown was ever handed over: the buffer is empty
-	if blocks, ok := es.FrontendBlocks(uuid); !ok || len(blocks) != 0 {
-		t.Fatalf("expected the empty buffer to re-parse into no blocks, got %d (ok=%v)", len(blocks), ok)
+	if blocks := openBlocks(t, es, uuid); len(blocks) != 0 {
+		t.Fatalf("expected the empty buffer to re-parse into no blocks, got %d", len(blocks))
 	}
 	_ = es.Flush(uuid)
 

@@ -3,16 +3,8 @@
 // them and each tab whose document a job works on shows them, from the jobs
 // snapshot the page hears as `sieve:jobs-changed`.
 
-/**
- * One job of a snapshot, as the app reports it.
- * @typedef {object} ReportedJob
- * @property {string} [jobId]
- * @property {string} [label]
- * @property {string} [docId] the document it works on
- * @property {boolean} [spinTab] whether that document's tab spins while it runs
- * @property {number} [done]
- * @property {number} [total] 0 when the job does not say how far it has got
- */
+/** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').JobInfo} ReportedJob */
+/** @typedef {import('../generated/bindings/sieve/sieve/services/models.js').JobsSnapshot} JobsSnapshot */
 
 /** @typedef {{label: string, docId: string, spinTab: boolean, done: number, total: number}} RunningJob */
 
@@ -32,8 +24,8 @@ export class JobsStatus {
   /** Starts hearing the snapshots. @returns {this} */
   attach() {
     this.#doc.addEventListener('sieve:jobs-changed', (e) => {
-      const snapshot = /** @type {CustomEvent<{active?: ReportedJob[], queued?: ReportedJob[]}>} */ (e).detail || {}
-      this.#apply(snapshot.active || [], snapshot.queued || [])
+      const snapshot = /** @type {CustomEvent<JobsSnapshot>} */ (e).detail
+      this.#apply(snapshot.active, snapshot.queued)
     })
     return this
   }

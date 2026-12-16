@@ -54,10 +54,10 @@ type InkLiveRecord struct {
 	// Stroke numbers the stroke within one connection to the tablet, not its
 	// id; 0 on a view.
 	Stroke uint32 `json:"stroke"`
-	// Tool is pen or pencil, on a begin only.
-	Tool string `json:"tool,omitempty"`
-	// WidthClass is 1, 2 or 3, on a begin only.
-	WidthClass uint8 `json:"widthClass,omitempty"`
+	// Tool is pen or pencil on a begin, and nil on every other record.
+	Tool *string `json:"tool"`
+	// WidthClass is 1, 2 or 3 on a begin, and 0 on every other record.
+	WidthClass uint8 `json:"widthClass"`
 	// X and Y are a begin's origin, a point's place or a view's top-left.
 	X float64 `json:"x"`
 	Y float64 `json:"y"`
@@ -344,7 +344,8 @@ func (s *inkStream) LiveInk(records []link.LiveRecord) {
 		wire[i] = InkLiveRecord{Record: s.recordWord(m.Type), Stroke: m.Stroke, X: m.X, Y: m.Y,
 			Pressure: m.Pressure, TMillis: m.TMillis, TiltX: m.TiltX, TiltY: m.TiltY}
 		if m.Type == link.LiveBegin {
-			wire[i].Tool, wire[i].WidthClass = m.Tool.String(), m.WidthClass
+			tool := m.Tool.String()
+			wire[i].Tool, wire[i].WidthClass = &tool, m.WidthClass
 		}
 	}
 	s.window.hear(marks, func() {

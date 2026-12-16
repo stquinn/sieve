@@ -10,7 +10,6 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
 
 // P4.E: NoteEditor → WysiwygSurface now statically imports the three side-effect
 // extension modules (Search/BlockChrome/AiTargetDecoration build Extension.create
@@ -99,8 +98,8 @@ function newWorkspace(services = fakeServices()) {
  * @param {string} uuid @param {string} [kind]
  */
 function hostMount(uuid = 'u', kind = 'note') {
-  const { documentService, feed } = documentRig({ uuid: '' })
-  return new MountBinding(uuid, documentService, feed, kind, SieveWorkspace.lensTable.lookup(kind))
+  const { documentService, feed, services } = documentRig({ uuid: '' })
+  return new MountBinding(uuid, documentService, feed, kind, SieveWorkspace.lensTable.lookup(kind), /** @type {any} */ (services))
 }
 
 /**
@@ -456,9 +455,31 @@ describe('SieveWorkspace', () => {
   it('hears the page draws and what every view is told from construction', () => {
     const services = fakeServices()
     newWorkspace(services)
-    for (const on of ['onPageDrawRequested', 'onInvalidate', 'onJobsChanged', 'onContainerUpdated', 'onContainerDeleted', 'onSessionUpdated']) {
-      expect(services.events[on]).toHaveBeenCalledTimes(1)
+    const heard = services.events.on.mock.calls.map((c) => c[0])
+    for (const name of ['notebook:draw-page', 'workspace:invalidate', 'jobs:changed', 'container:updated', 'container:deleted', 'session:updated']) {
+      expect(heard.filter((n) => n === name)).toHaveLength(1)
     }
+  })
+
+  it('reads the page settings at boot and hands each to its owner', async () => {
+    const services = fakeServices()
+    const commands = [{ name: 'now', description: 'the time', family: 'util', resultKind: 'command-result' }]
+    services.editor.PageSettings.mockResolvedValueOnce({ spellcheckEnabled: false, maxAttachmentBytes: 1024, commands, assetUrlPrefix: '/ui/assets/' })
+    const w = newWorkspace(services)
+    expect([w.spell.enabled, w.maxAttachmentBytes, w.commandService.list()]).toEqual([true, Number.POSITIVE_INFINITY, []])
+    await w.bootSettings()
+    expect([w.spell.enabled, w.maxAttachmentBytes, w.commandService.list()]).toEqual([false, 1024, commands])
+    expect(services.editor.PageSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps each owner\'s own setting when no library is open to read them from', async () => {
+    const services = fakeServices()
+    services.editor.PageSettings.mockRejectedValueOnce(new Error('no library'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const w = newWorkspace(services)
+    await expect(w.bootSettings()).resolves.toBeUndefined()
+    expect([w.spell.enabled, w.maxAttachmentBytes, w.commandService.list()]).toEqual([true, Number.POSITIVE_INFINITY, []])
+    warn.mockRestore()
   })
 
   it('tells the app the page listens only when its events boot, after the views listen', async () => {
@@ -1784,7 +1805,8 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
    *  and a mounted fake-surface note editor, so initEditor runs its whole load path.
    *  @param {object} answer the load answer's typed shape */
   function loadRig(answer, kind = 'note') {
-    const w = newWorkspace()
+    const services = fakeServices()
+    const w = newWorkspace(services)
     const tab = w.openTab('doc-a', kind)
     const mount = hostMount('doc-a', kind)
     vi.spyOn(mount, 'load').mockResolvedValue(Object.assign({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, version: 0, presenting: false }, answer))
@@ -1794,7 +1816,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     vi.spyOn(ed, 'applyPosition')
     vi.spyOn(ed, 'activated')
     tab.attachEditor(ed)
-    return { w, tab, ed, el: document.createElement('div') }
+    return { w, tab, ed, services, el: document.createElement('div') }
   }
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)) }
 
@@ -2096,10 +2118,10 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it('togglePresentation toggles the active editor, records it on the wire and mirrors it', async () => {
-    const { w, ed, el } = loadRig({})
+    const { w, ed, el, services } = loadRig({})
     w.initEditor(el, 'doc-a')
     await settle()
-    const sent = vi.spyOn(w.documentService, 'setPresenting').mockImplementation(() => {})
+    const sent = services.editor.SetPresenting
     expect(await w.togglePresentation()).toBe(true)
     expect(ed.presenting).toBe(true)
     expect(document.body.classList.contains('presenting')).toBe(true)
@@ -2112,11 +2134,11 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     ['a document with no slide markers', (ed) => { ed.surface.slideMarkers = false }],
     ['a lens that cannot edit blocks (a prompt)', (ed) => { Object.defineProperty(ed, 'canEditBlocks', { get: () => false }) }],
   ])('togglePresentation on %s returns false and sends nothing', async (_name, cripple) => {
-    const { w, ed, el } = loadRig({})
+    const { w, ed, el, services } = loadRig({})
     w.initEditor(el, 'doc-a')
     await settle()
     cripple(ed)
-    const sent = vi.spyOn(w.documentService, 'setPresenting').mockImplementation(() => {})
+    const sent = services.editor.SetPresenting
     expect(await w.togglePresentation()).toBe(false)
     expect(sent).not.toHaveBeenCalled()
     expect(document.body.classList.contains('presenting')).toBe(false)
@@ -2161,14 +2183,20 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     expect(w.activeEditor).toBe(ed)
   })
 
-  it('flushSave resolves quietly with no active editor, else delegates', async () => {
-    const w = newWorkspace()
+  it.each([
+    ['a container the editor holds, once Go has written it', 'note', [['doc-a']]],
+    ['a prompt, once its editor has saved it', 'prompt', []],
+  ])('flushSave resolves quietly with no active editor, else saves %s', async (_name, kind, flushed) => {
+    const services = fakeServices()
+    const w = newWorkspace(services)
     await expect(w.flushSave()).resolves.toBeUndefined()
-    const tab = w.openTab('doc-a')
+    const tab = w.openTab('doc-a', kind)
     const ed = new SieveEditor('doc-a', { provider: fakeProvider() })
-    ed.flushSave = vi.fn(() => Promise.resolve('flushed'))
+    ed.flushSave = vi.fn(() => Promise.resolve())
     tab.attachEditor(ed)
-    await expect(w.flushSave()).resolves.toBe('flushed')
+    await expect(w.flushSave()).resolves.toBeUndefined()
+    expect(ed.flushSave).toHaveBeenCalledTimes(1)
+    expect(services.editor.Flush.mock.calls).toEqual(flushed)
   })
 
   it('onEditorModeEvent: mode-changed toggles body class + reloads tabs', () => {
@@ -2348,7 +2376,7 @@ describe('SieveWorkspace — what a job changed and what inspection found reach 
     return { services, w, provider: tab.mount.provider, cues, marks }
   }
 
-  const MARK = { BlockID: 'p1', Locator: 'content', Quote: 'teh', Occurrence: 0, Grain: 'word', Start: 0, End: 3, Class: 'prose', Suggestions: ['the'] }
+  const MARK = { locator: 'content', quote: 'teh', occurrence: 0, grain: 'word', start: 0, end: 3, class: 'prose', suggestions: ['the'] }
 
   it.each([
     ['a block of the mounted container is updated in its model',
@@ -2359,7 +2387,7 @@ describe('SieveWorkspace — what a job changed and what inspection found reach 
       { uuid: 'doc-z', block: { id: 'p1', kind: 'prose', attrs: { content: 'x' } } }, 'teh cat', 0],
   ])('editor:block-changed — %s', async (_name, changed, content, heard) => {
     const { services, provider, cues } = await mounted()
-    services.events.emit('block-changed', changed)
+    services.events.emit('editor:block-changed', changed)
     expect(provider.getBlock('p1').attrs.content).toBe(content)
     expect(provider.getBlock('ghost')).toBeNull()
     expect(cues).toHaveLength(heard)
@@ -2370,14 +2398,14 @@ describe('SieveWorkspace — what a job changed and what inspection found reach 
     ['marks of a container nothing mounts are dropped', 'doc-z', []],
   ])('editor:marks — %s', async (_name, uuid, want) => {
     const { services, marks } = await mounted()
-    services.events.emit('marks', { uuid, feature: 'spell-check', complete: false, blocks: [{ BlockID: 'p1', Marks: [MARK] }] })
+    services.events.emit('editor:marks', { uuid, feature: 'spell-check', complete: false, blocks: [{ blockId: 'p1', marks: [MARK] }] })
     expect(marks).toEqual(want)
   })
 
   it('a container closed hears no more', async () => {
     const { services, w, provider, cues } = await mounted()
     w.activateDocument('', {})
-    services.events.emit('block-changed', { uuid: 'doc-a', block: { id: 'p1', kind: 'prose', attrs: { content: 'late' } } })
+    services.events.emit('editor:block-changed', { uuid: 'doc-a', block: { id: 'p1', kind: 'prose', attrs: { content: 'late' } } })
     expect(cues).toEqual([])
     expect(provider.getBlock('p1').attrs.content).toBe('teh cat')
   })
@@ -3720,13 +3748,11 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
     ['a note', () => makeNote('n'), [[40, 50]]],
     ['a prompt', () => new PromptEditor('prompt:p', { provider: wholeContentProvider() }), []],
   ])('a file drop the desktop app tells of is placed by the active block editor, at its point: %s', (_label, make, placed) => {
-    /** @type {(at: {x: number, y: number}) => void} */ let tell = () => {}
     const services = fakeServices()
-    services.events.onFilesDropped.mockImplementation((h) => { tell = h; return () => {} })
     const ed = make()
     const place = vi.spyOn(ed, 'placeFileDrop').mockReturnValue(true)
     activeWith(ed, services).w.bootEditorLifecycle()
-    tell({ x: 40, y: 50 })
+    services.events.emit('app:files-dropped', { x: 40, y: 50 })
     expect(place.mock.calls).toEqual(placed)
     ed.destroy()
   })
@@ -3884,8 +3910,7 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
 
   it('when the window is asked to close, it acknowledges, saves, waits for the running jobs, then quits', async () => {
     vi.useFakeTimers()
-    /** @type {() => void} */ let close = () => {}
-    services.events.onClosing.mockImplementation((h) => { close = h; return () => {} })
+    const close = () => services.events.emit('app:closing')
     const order = /** @type {string[]} */ ([])
     services.desktop.ClosingAck.mockImplementation(() => { order.push('ack'); return Promise.resolve() })
     services.desktop.Quit.mockImplementation(() => { order.push('quit'); return Promise.resolve() })

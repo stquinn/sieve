@@ -46,12 +46,10 @@ export class BlockProviderAdapter extends WholeContentAdapter {
   /**
    * @param {import('./container-model.js').ContainerModel} model
    * @param {import('./document-service.js').DocumentService} documentService
+   * @param {import('../shell/service-context.js').ServiceContext} services
    */
-  constructor(model, documentService) {
-    super(model, documentService)
-    if (typeof documentService.createBlock !== 'function' || typeof documentService.setBlockOrder !== 'function') {
-      throw new ContractViolation('BlockProviderAdapter: construct over the DocumentService')
-    }
+  constructor(model, documentService, services) {
+    super(model, documentService, services)
     // The base keeps its own #private copy for the reads; this one is what the
     // verbs check a named block against before speaking.
     this.#model = model
@@ -66,7 +64,8 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   requestAddBlock(kind, attrs, afterBlockId) {
     if (!kind) throw new ContractViolation('requestAddBlock: kind is required')
-    this.#settle(this._documents.createBlock(this.getUuid(), kind, attrs || {}, this.#anchorOf(afterBlockId)), 'requestAddBlock')
+    const named = attrs && typeof attrs.id === 'string' ? attrs.id : ''
+    this.#settle(this.#applyOp(Object.assign({ type: 'create-block', blockId: named, kind: kind, attrs: attrs || {} }, this.#anchorOf(afterBlockId))), 'requestAddBlock')
   }
 
   /**
@@ -75,7 +74,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
   requestSetBlock(blockId, patch) {
     const node = this.#model.getBlock(blockId)
     if (!node) return this.#drop('requestSetBlock', blockId)
-    this.#settle(this._documents.updateBlock(this.getUuid(), blockId, node.kind, patch || {}), 'requestSetBlock')
+    this.#settle(this.#applyOp({ type: 'update-block', blockId: blockId, kind: node.kind, attrs: patch || {} }), 'requestSetBlock')
   }
 
   /**
@@ -85,7 +84,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   requestReplaceBlock(blockId, kind, attrs) {
     if (!this.#model.getBlock(blockId)) return this.#drop('requestReplaceBlock', blockId)
-    this.#settle(this._documents.replaceBlock(this.getUuid(), blockId, kind, attrs || {}), 'requestReplaceBlock')
+    this.#settle(this.#applyOp({ type: 'replace-block', blockId: blockId, kind: kind, attrs: attrs || {} }), 'requestReplaceBlock')
   }
 
   /**
@@ -96,7 +95,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   requestRemoveBlock(blockId) {
     if (!this.#model.getBlock(blockId)) return this.#drop('requestRemoveBlock', blockId)
-    this.#settle(this._documents.deleteBlock(this.getUuid(), blockId), 'requestRemoveBlock')
+    this.#settle(this.#applyOp({ type: 'delete-block', blockId: blockId }), 'requestRemoveBlock')
   }
 
   /**
@@ -120,7 +119,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
       return this.#drop('requestSetOrder: names a block the container does not hold', Array.from(order || []).join(','))
     }
     if (!statement.order) return  // nothing to say — an empty statement, or already so
-    this.#settle(this._documents.setBlockOrder(this.getUuid(), statement.order), 'requestSetOrder')
+    this.#settle(this.#applyOp({ type: 'set-order', blockId: '', order: statement.order }), 'requestSetOrder')
   }
 
   /**
@@ -133,7 +132,8 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   requestTransform(blockId, targetKind, operation, entries) {
     if (!this.#model.getBlock(blockId)) return this.#drop('requestTransform', blockId)
-    this.#settle(this._documents.extract(this.getUuid(), blockId, targetKind, operation, entries || []), 'requestTransform')
+    const uuid = this.getUuid()
+    this.#settle(this._documents.apply(uuid, () => this._services.editor.Extract(uuid, targetKind, entries || [], /** @type {any} */ (operation), blockId)), 'requestTransform')
   }
 
   /**
@@ -144,7 +144,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   requestRetry(blockId) {
     if (!this.#model.getBlock(blockId)) return this.#drop('requestRetry', blockId)
-    this._documents.retry(this.getUuid(), blockId)
+    this.#retry(blockId)
   }
 
   /**
@@ -156,7 +156,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
   requestRetryHeld(holderId, blockId) {
     if (!this.#model.getBlock(holderId)) return this.#drop('requestRetryHeld', holderId)
     if (!blockId) return this.#drop('requestRetryHeld: no held block', holderId)
-    this._documents.retry(this.getUuid(), blockId)
+    this.#retry(blockId)
   }
 
   /**
@@ -185,7 +185,10 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    * container already holds. Void and unanswered — a save announces itself to the
    * whole workspace as a `container-updated`.
    */
-  requestPersist() { this._documents.persist(this.getUuid()) }
+  requestPersist() {
+    const uuid = this.getUuid()
+    this.#settle(this._documents.call(uuid, () => this._services.editor.Flush(uuid)), 'requestPersist')
+  }
 
   /**
    * Asks Go what to make of a clipboard, a drop, or a gesture the page could not
@@ -229,17 +232,18 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   #pasted(p, anchor) {
     const uuid = this.getUuid()
+    const editor = this._services.editor
     switch (p.kind || PASTE_SMART) {
       case PASTE_SLICE:
-        return this._documents.pasteSlice(uuid, anchor, p.slice || []).then(() => ({ outcome: OUTCOME_BLOCK }))
+        return this._documents.apply(uuid, () => editor.PasteSlice(uuid, anchor, p.slice || [])).then(() => ({ outcome: OUTCOME_BLOCK }))
       case PASTE_PLACE:
-        return this._documents.place(uuid, anchor, p.entries || [])
+        return this._documents.applyPasted(uuid, () => editor.Place(uuid, anchor, p.entries || []))
       case PASTE_NATIVE_CLIPBOARD:
-        return this._documents.paste(uuid, anchor, [])
+        return this._documents.applyPasted(uuid, () => editor.Paste(uuid, anchor, []))
       case PASTE_NATIVE_DROP:
-        return this._documents.drop(uuid, anchor, p.entries || [])
+        return this._documents.applyPasted(uuid, () => editor.Drop(uuid, anchor, p.entries || []))
       default:
-        return this._documents.paste(uuid, anchor, p.entries || [])
+        return this._documents.applyPasted(uuid, () => editor.Paste(uuid, anchor, p.entries || []))
     }
   }
 
@@ -251,9 +255,8 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    * @returns {Promise<Array<import('../contract/container-provider.js').ExtractionOffer>>}
    */
   detectExtractions(sourceKind, entries) {
-    return this._documents
-      .detectExtractions(this.getUuid(), sourceKind, entries || [])
-      .catch((e) => {
+    return this._services.editor.DetectExtractions(this.getUuid(), sourceKind, entries || [])
+      .then((offers) => offers || [], (e) => {
         console.warn('[block-provider] detectExtractions did not answer', e)
         return []
       })
@@ -270,7 +273,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
     if (!node) return this.#drop('flush', blockId)
     const patch = /** @type {Record<string, any>} */ ({})
     patch[CONTENT_ATTR[node.kind] || 'content'] = text
-    this.#settle(this._documents.updateBlock(this.getUuid(), blockId, node.kind, patch), 'flush')
+    this.#settle(this.#applyOp({ type: 'update-block', blockId: blockId, kind: node.kind, attrs: patch }), 'flush')
   }
 
   /**
@@ -307,6 +310,23 @@ export class BlockProviderAdapter extends WholeContentAdapter {
   }
 
   /**
+   * Has Go apply one block op to the container, its changes folded in. Every
+   * kind's payload rides in `attrs`.
+   * @param {Record<string, any>} op @returns {Promise<void>}
+   */
+  #applyOp(op) {
+    const uuid = this.getUuid()
+    return this._documents.apply(uuid, () => this._services.editor.ApplyOp(uuid, /** @type {any} */ (op)))
+  }
+
+  /** Re-runs a block's job; its progress arrives as the block changing.
+   *  @param {string} blockId */
+  #retry(blockId) {
+    const uuid = this.getUuid()
+    this.#settle(this._documents.call(uuid, () => this._services.editor.RetryBlockJob(uuid, blockId)), 'requestRetry')
+  }
+
+  /**
    * A verb naming something this container does not hold is DROPPED with a
    * warning, never thrown: these are void, they are called mid-gesture, and a
    * throw would take the gesture down with it.
@@ -320,7 +340,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    * Consumes a verb's call. The facade has no onAck — effects ARE the ack — so a
    * failure is logged and discarded rather than escaping as an unhandled
    * rejection.
-   * @param {Promise<void>} call @param {string} verb
+   * @param {Promise<unknown>} call @param {string} verb
    */
   #settle(call, verb) {
     Promise.resolve(call).catch((e) => console.warn('[block-provider] ' + verb + ' failed', e))

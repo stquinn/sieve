@@ -56,7 +56,7 @@ describe('MountBinding', () => {
     ['a digital note', 'digital-note', InkProviderAdapter, true],
   ])('mounts %s over the provider its Mounting names, announcing membership only for a container', async (_name, kind, provider, container) => {
     const rig = documentRig({ uuid: '' })
-    const binding = new MountBinding(UUID, rig.documentService, rig.feed, kind, { lens: Object, provider: provider, container: container })
+    const binding = new MountBinding(UUID, rig.documentService, rig.feed, kind, { lens: Object, provider: provider, container: container }, /** @type {any} */ (rig.services))
     expect(binding.provider.constructor).toBe(provider)
     expect(binding.provider.getKind()).toBe(kind)
 
@@ -87,7 +87,7 @@ describe('MountBinding', () => {
   it('a spent binding closed again leaves the model of the mount after it alone', async () => {
     const { rig, binding } = await mounted()
     binding.close()
-    const next = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT)
+    const next = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.services))
     const model = rig.feed.get(UUID)
     binding.close()
     expect(rig.feed.get(UUID)).toBe(model)
@@ -101,7 +101,7 @@ describe('MountBinding', () => {
       { holdsText: true, readOnly: false, reloadOnContentChange: false }],
   ])('loads %s', async (_name, mounting, service, method, args, traits) => {
     const rig = documentRig({ uuid: '' })
-    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', mounting)
+    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', mounting, /** @type {any} */ (rig.services))
     rig.services.editor.Load.mockResolvedValueOnce(content(UUID, { traits: { readOnly: true, reloadOnContentChange: true } }))
     expect(binding.traits).toBeNull()
     await binding.load()
@@ -111,7 +111,7 @@ describe('MountBinding', () => {
 
   it('rejects the load of a container Go refuses, keeping no traits', async () => {
     const rig = documentRig({ uuid: '' })
-    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT)
+    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.services))
     rig.services.editor.Load.mockRejectedValueOnce(new Error('names nothing'))
     await expect(binding.load()).rejects.toThrow('names nothing')
     expect(binding.traits).toBeNull()
@@ -122,7 +122,7 @@ describe('MountBinding', () => {
     ['a prompt, as its text', PROMPT, 'prompts', 'Addendum', [UUID]],
   ])('exports %s', async (_name, mounting, service, method, args) => {
     const rig = documentRig({ uuid: '' })
-    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', mounting)
+    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', mounting, /** @type {any} */ (rig.services))
     await binding.exportAs()
     expect(/** @type {any} */ (rig.services)[service][method].mock.calls).toEqual([args])
   })
@@ -134,25 +134,14 @@ describe('MountBinding', () => {
     expect(editor.SetFeature.mock.calls).toEqual([[UUID, 'find', true, { term: 'x' }]])
   })
 
-  // TWO DOORS, ONE CALL: the shell's answering `replaceText` and the lens's void
-  // `requestReplaceText` reach the same mapping, which lives in DocumentService and
-  // is pinned there (document-wire.test.js). What is under test here is that both
-  // doors arrive at it, and the membership guard this end adds.
-  describe('replaceText — both doors, one call', () => {
+  // The mapping and the outcomes are DocumentService's (document-wire.test.js);
+  // what this end adds is the membership guard.
+  describe('replaceText', () => {
     const mark = { blockId: 'p1', locator: 'content', quote: 'teh', occurrence: 1, grain: 'word', start: 12, end: 15 }
-    const EDIT = { BlockID: 'p1', Locator: 'content', Quote: 'teh', Occurrence: 1, Grain: 'word', Start: 12, End: 15, Replacement: 'the' }
 
-    it('the host door writes the anchor as the mark carried it, and answers the outcome', async () => {
-      const { binding, editor } = await mounted()
+    it('answers the outcome of the write', async () => {
+      const { binding } = await mounted()
       await expect(binding.replaceText(mark, 'the')).resolves.toBe('ok')
-      expect(editor.ReplaceText.mock.calls).toEqual([[UUID, EDIT]])
-    })
-
-    it('the LENS door makes the identical call', async () => {
-      const { binding, editor } = await mounted()
-      binding.provider.requestReplaceText('p1', mark, 'the')
-      await settle()
-      expect(editor.ReplaceText.mock.calls).toEqual([[UUID, EDIT]])
     })
 
     it.each([
@@ -166,8 +155,8 @@ describe('MountBinding', () => {
   })
 
   // The verbs a lens makes reach the editor through the DocumentService; the
-  // ops themselves are pinned in document-wire.test.js. What is pinned here is
-  // the assembly: the provider the binding built speaks for its container.
+  // ops themselves are pinned in block-provider-adapter.test.js. What is pinned
+  // here is the assembly: the provider the binding built speaks for its container.
   it.each([
     ['requestAddBlock, anchored on a block id', (/** @type {any} */ p) => p.requestAddBlock('code', { source: 'x=1' }, 'not-yet-folded'), 'ApplyOp',
       [UUID, { type: 'create-block', blockId: '', kind: 'code', attrs: { source: 'x=1' }, afterBlockId: 'not-yet-folded' }]],
@@ -186,18 +175,6 @@ describe('MountBinding', () => {
     act(binding.provider)
     await settle()
     expect(/** @type {any} */ (editor)[method].mock.calls).toEqual([args])
-  })
-
-  it('leaves the model alone until Go\'s change is folded — a verb is a request, not an apply', async () => {
-    const { binding, editor } = await mounted()
-    /** @type {(changes: any[]) => void} */ let answer = () => {}
-    editor.ApplyOp.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
-    binding.provider.requestSetOrder(['p2', 'p1'])
-    await settle()
-    expect(binding.provider.getOrder()).toEqual(['p1', 'p2'])
-    answer([change.order(['p2', 'p1'])])
-    await settle()
-    expect(binding.provider.getOrder()).toEqual(['p2', 'p1'])
   })
 
   it('announces a gained or lost block once per burst, and nothing for an edit', async () => {

@@ -26,7 +26,8 @@ import * as editor$0 from "../editor/models.js";
 
 /**
  * AppendExchange asks question in chat uuid and returns the exchange
- * inserted.
+ * inserted. A block that names no id keeps the one its attrs carry, and one
+ * carrying none is given one.
  * @param {string} uuid
  * @param {domain$0.SieveBlock[]} question
  * @returns {$CancellablePromise<editor$0.Changes>}
@@ -293,6 +294,17 @@ export function OpenTab(id) {
 }
 
 /**
+ * PageSettings is what the page reads once, at boot, of the settings and
+ * of the commands it may run.
+ * @returns {$CancellablePromise<editor$0.PageSettings>}
+ */
+export function PageSettings() {
+    return $Call.ByID(2655629554).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType12($result);
+    }));
+}
+
+/**
  * Paste pastes where anchor names: the OS clipboard when views is empty,
  * else views. It returns what the paste did and the blocks it made.
  * @param {string} uuid
@@ -381,7 +393,7 @@ export function ReplaceTextBatch(uuid, blockID, edits) {
  */
 export function Resolve(uri) {
     return $Call.ByID(2888738736, uri).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType12($result);
+        return $$createType13($result);
     }));
 }
 
@@ -421,7 +433,7 @@ export function RetryBlockJob(uuid, id) {
  */
 export function RunCommand(id, inv) {
     return $Call.ByID(3715082574, id, inv).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType13($result);
+        return $$createType14($result);
     }));
 }
 
@@ -440,7 +452,7 @@ export function SetActiveTab(uuid) {
  * SetFeature switches feature for container uuid alone, with parameters,
  * and returns the changes an imperative among them made.
  * @param {string} uuid
- * @param {string} feature
+ * @param {domain$0.Feature} feature
  * @param {boolean} enabled
  * @param {{ [_ in string]?: any }} parameters
  * @returns {$CancellablePromise<editor$0.Changes>}
@@ -488,7 +500,7 @@ export function SetUserIntent(uuid, intent) {
  * SetWorkspaceFeature switches feature for the whole app, with
  * parameters; spelling's switch is kept in the settings. Their marks
  * arrive as editor:marks events.
- * @param {string} feature
+ * @param {domain$0.Feature} feature
  * @param {boolean} enabled
  * @param {{ [_ in string]?: any }} parameters
  * @returns {$CancellablePromise<void>}
@@ -526,5 +538,6 @@ const $$createType8 = editor$0.Pasted.createFrom;
 const $$createType9 = editor$0.Content.createFrom;
 const $$createType10 = domain$0.Candidate.createFrom;
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = domain$0.OpenTarget.createFrom;
-const $$createType13 = editor$0.CommandResult.createFrom;
+const $$createType12 = editor$0.PageSettings.createFrom;
+const $$createType13 = domain$0.OpenTarget.createFrom;
+const $$createType14 = editor$0.CommandResult.createFrom;

@@ -111,9 +111,9 @@ func TestHandleBlockOp_createResolvesTheAnchor(t *testing.T) {
 				t.Fatalf("HandleBlockOp create: %+v, %v", changes, err)
 			}
 
-			blocks, ok := es.FrontendBlocks(uuid)
-			if !ok || len(blocks) != 3 {
-				t.Fatalf("expected 3 blocks, got %d (ok=%v)", len(blocks), ok)
+			blocks := openBlocks(t, es, uuid)
+			if len(blocks) != 3 {
+				t.Fatalf("expected 3 blocks, got %d", len(blocks))
 			}
 			var order []string
 			for _, b := range blocks {
@@ -159,7 +159,7 @@ func TestEditorService_FlushWritesToDisk(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	es.UpdateMarkdown(uuid, "# Hello\n\n```ai-block\nid: ab-1234\nresponse: original\nstatus: COMPLETE\n```")
-	es.UpdateBlock(uuid, domain.SieveBlock{
+	es.shadowFor(uuid).MergeBlock(domain.SieveBlock{
 		Kind: "ai-block",
 		ID:   "ab-1234",
 		Attrs: map[string]interface{}{
@@ -194,7 +194,7 @@ func TestEditorService_EnterMarkdownEmbedsBlocks(t *testing.T) {
 
 	_ = es.Open(uuid)
 	es.UpdateMarkdown(uuid, "# Doc\n\n```code\nid: cb-0001\nsource: old\nstatus: COMPLETE\n```")
-	es.UpdateBlock(uuid, domain.SieveBlock{
+	es.shadowFor(uuid).MergeBlock(domain.SieveBlock{
 		Kind: "code",
 		ID:   "cb-0001",
 		Attrs: map[string]interface{}{
@@ -447,7 +447,7 @@ func (u *toldUpdates) ContainerUpdated(update ContainerUpdated) {
 		line += " created"
 	}
 	if u.peek != nil {
-		line += " " + u.peek(update.Container.UUID)
+		line += " " + u.peek(update.UUID)
 	}
 	u.add(line)
 }
@@ -544,7 +544,7 @@ func TestEditorService_TellsEachLifecycleCallOnceTheSessionHasTheWrite(t *testin
 			}
 		}, func(r rig) func(uuid string) string {
 			return func(uuid string) string {
-				return fmt.Sprint("seq=", domain.NotebookMeta(r.es.ContainerMeta(uuid)).SyncedSeq())
+				return fmt.Sprint("seq=", domain.NotebookMeta(openNotebook(r.es, uuid).Meta()).SyncedSeq())
 			}
 		}, []string{"meta seq=2"}},
 	} {
@@ -716,13 +716,6 @@ func TestEditorService_UpdateMarkdown_NoShadowIsNoop(t *testing.T) {
 	es.UpdateMarkdown("nonexistent-uuid", "some content")
 }
 
-func TestEditorService_UpdateBlock_NoShadowIsNoop(t *testing.T) {
-	reg := newTestRegistry()
-	ds, st := newTestDocumentService(t, reg)
-	es := newTestEditor(t, reg, ds, st, time.Second)
-	es.UpdateBlock("nonexistent-uuid", domain.SieveBlock{Kind: "ai-block", ID: "ab-0001", Attrs: map[string]interface{}{"id": "ab-0001"}})
-}
-
 func TestEditorService_EnterMarkdown_NoShadowReturnsEmpty(t *testing.T) {
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)
@@ -780,7 +773,7 @@ func (r *recordingSaves) withNames() *recordingSaves {
 // ContainerUpdated hands on a save, records whether an edit said a save was
 // owed, and records any other change as "uuid", or "uuid name" when naming.
 func (r *recordingSaves) ContainerUpdated(u ContainerUpdated) {
-	uuid := u.Container.UUID
+	uuid := u.UUID
 	switch u.Change {
 	case domain.ChangeState:
 		select {
@@ -796,7 +789,7 @@ func (r *recordingSaves) ContainerUpdated(u ContainerUpdated) {
 	}
 	line := uuid
 	if r.naming {
-		line += " " + u.Container.Name
+		line += " " + u.Name
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1119,7 +1112,7 @@ func TestEditorService_EnterWysiwygReparsesBlocks(t *testing.T) {
 
 	es.EnterWysiwyg(uuid)
 
-	es.UpdateBlock(uuid, domain.SieveBlock{
+	es.shadowFor(uuid).MergeBlock(domain.SieveBlock{
 		Kind: "code",
 		ID:   "cb-0001",
 		Attrs: map[string]interface{}{
@@ -1136,7 +1129,7 @@ func TestEditorService_EnterWysiwygReparsesBlocks(t *testing.T) {
 		t.Errorf("expected hand-edited source to be preserved, got:\n%s", body)
 	}
 	if !strings.Contains(body, "language: go") {
-		t.Errorf("expected UpdateBlock to have applied language, got:\n%s", body)
+		t.Errorf("expected the merge to have applied language, got:\n%s", body)
 	}
 }
 
@@ -2980,7 +2973,7 @@ func TestEditorService_OpenTabNamesTheTabFromWhatItShows(t *testing.T) {
 
 // Closing tabs keeps the reader on the tab they were reading when it survives, and otherwise
 // makes the tab after the closed one active; a session left with no tab is given a new buffer,
-// active, which is the tab answered.
+// active and told as made, which is the tab answered.
 func TestEditorService_CloseTabsKeepsTheActiveTabOrFillsAnEmptySession(t *testing.T) {
 	es, held := newTabEditor(t)
 	held.session = domain.Session{Tabs: []domain.Tab{{ID: "prompt:a"}, {ID: "prompt:b"}, {ID: "prompt:c"}}, ActiveIdx: 1}
@@ -2991,6 +2984,8 @@ func TestEditorService_CloseTabsKeepsTheActiveTabOrFillsAnEmptySession(t *testin
 	if active, err := es.CloseTabs([]string{"prompt:b"}); err != nil || active.ID != "prompt:c" || active.LastViewed == 0 {
 		t.Errorf("closing the active tab: %+v, %v; want the next tab, stamped viewed", active, err)
 	}
+	told := &toldUpdates{peek: func(uuid string) string { return uuid }}
+	es.SetContainerEvents(told)
 	active, err := es.CloseTabs([]string{"prompt:c"})
 	if err != nil {
 		t.Fatal(err)
@@ -3001,6 +2996,9 @@ func TestEditorService_CloseTabsKeepsTheActiveTabOrFillsAnEmptySession(t *testin
 	}
 	if session := held.LoadSession(); len(session.Tabs) != 1 || session.ActiveID() != active.ID {
 		t.Errorf("the emptied session is %+v", session)
+	}
+	if !slices.ContainsFunc(told.lines, func(line string) bool { return strings.HasSuffix(line, " created "+active.ID) }) {
+		t.Errorf("told %q, want the new buffer told as made", told.lines)
 	}
 }
 

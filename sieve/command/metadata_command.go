@@ -20,11 +20,11 @@ func NewMetadataCommand(namer domain.ContainerNamer, resolver domain.NodeResolve
 	return &MetadataCommand{namer: namer, resolver: resolver}
 }
 
-func (c *MetadataCommand) Name() string { return "metadata" }
+func (c *MetadataCommand) Name() Word { return WordMetadata }
 func (c *MetadataCommand) Description() string {
 	return "Re-evaluate the open note or chat's title, summary and tags"
 }
-func (c *MetadataCommand) Family() string     { return FamilyAI }
+func (c *MetadataCommand) Family() Family     { return FamilyAI }
 func (c *MetadataCommand) ResultKind() string { return "" }
 
 func (c *MetadataCommand) Build(_ string, ctx Context) (Job, error) {

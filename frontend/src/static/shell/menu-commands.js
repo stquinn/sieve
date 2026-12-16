@@ -1,5 +1,6 @@
 // @ts-check
 import { MenuVerb } from './service-context.js'
+import * as AppEvent from '../generated/bindings/events/index.js'
 
 /**
  * What a menu command asks of the workspace.
@@ -36,7 +37,7 @@ import { MenuVerb } from './service-context.js'
 
 /**
  * MenuCommands — does what each click of a menu item the page acts on asks
- * (ServiceContext's `events`, `onMenuCommand`): a workspace verb, a library
+ * (ServiceContext's `events`, `AppEvent.MenuCommand`): a workspace verb, a library
  * action, or a dialog shown. A verb it does not know does nothing.
  */
 export class MenuCommands {
@@ -66,7 +67,7 @@ export class MenuCommands {
 
   /** Starts hearing the menu. @returns {this} */
   attach() {
-    if (!this.#stop) this.#stop = this.#services.events.onMenuCommand((command) => { this.run(command) })
+    if (!this.#stop) this.#stop = this.#services.events.on(AppEvent.MenuCommand, (command) => { this.run(command) })
     return this
   }
 
@@ -78,7 +79,7 @@ export class MenuCommands {
 
   /**
    * Does what `command` asks.
-   * @param {import('./desktop-bridge.js').MenuCommand} command
+   * @param {import('../generated/bindings/sieve/models.js').MenuCommand} command
    * @returns {unknown} what the verb answers, a promise for one that runs on
    */
   run(command) {

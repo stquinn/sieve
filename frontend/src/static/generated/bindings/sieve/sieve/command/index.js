@@ -4,7 +4,10 @@
 
 export {
     Block,
-    Invocation
+    Family,
+    Info,
+    Invocation,
+    Word
 } from "./models.js";
 
 import * as $models from "./models.js";

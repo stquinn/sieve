@@ -36,16 +36,23 @@ class MenuMacroHost {
 
   /** @param {string} kind @param {Record<string, any>} attrs */
   createBlock(kind, attrs) { if (this.lens) this.lens.createBlock(kind, attrs) }
+
+  /** A menu host over `lens`, as the trigger host a macro is run with: a macro
+   *  run from a menu reaches only replaceRange and createBlock.
+   *  @param {any} lens @returns {import('../../shell/trigger-host.js').TriggerHost} */
+  static over(lens) { return /** @type {any} */ (new MenuMacroHost(lens)) }
 }
 
 export class EditorContextMenu {
-  /** A menu pick reached by no token is handed an empty one: clearing it writes nothing. */
-  static #NO_TOKEN = Object.freeze({ start: 0, end: 0, prefix: '' })
+  /** A menu pick reached by no token is handed an empty one: clearing it writes nothing.
+   *  @type {import('../../shell/trigger-providers.js').TriggerToken} */
+  static #NO_TOKEN = /** @type {any} */ (Object.freeze({ start: 0, end: 0, prefix: '' }))
 
   /** How many of a mark's corrections stand in the menu; the rest hang in a flyout. */
   static #SPELLING_OFFERS = 3
 
-  /** The node types a right-click may name as the thing it is about. */
+  /** The node types a right-click may name as the thing it is about.
+   *  @type {Readonly<Record<string, boolean>>} */
   static #TARGETS = Object.freeze({ 'sieve-smart-image': true, 'sieve-ink-page': true, codeBlock: true, image: true, table: true })
 
   /** @type {SpellingVerbs|null} */ #spelling
@@ -163,7 +170,7 @@ export class EditorContextMenu {
     if (inserts.length) {
       items.push({ type: 'divider' })
       for (const macro of inserts) {
-        items.push({ icon: macro.icon, label: 'Insert ' + macro.label, action: () => macro.run(new MenuMacroHost(pane.sieveHost), EditorContextMenu.#NO_TOKEN) })
+        items.push({ icon: macro.icon, label: 'Insert ' + macro.label, action: () => macro.run(MenuMacroHost.over(pane.sieveHost), EditorContextMenu.#NO_TOKEN) })
       }
     }
 

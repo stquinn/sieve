@@ -7,15 +7,25 @@
 import { WholeContentAdapter } from './whole-content-adapter.js'
 
 export class PromptAdapter extends WholeContentAdapter {
-  /** @returns {Promise<string>} */
-  getContents() { return this._documents.promptText(this.getUuid()) }
+  /** A prompt's traits: its text is the person's to edit, and nothing reloads it. */
+  static #TRAITS = Object.freeze({ holdsText: true, readOnly: false, reloadOnContentChange: false })
+
+  /**
+   * Loads the prompt: its addendum is its body, shown as markdown.
+   * @returns {Promise<import('./document-service.js').Loaded>}
+   */
+  load() {
+    return this.getContents().then((body) => ({ body: body, meta: { mode: 'markdown' }, scroll: 0, version: 0, presenting: false, traits: PromptAdapter.#TRAITS }))
+  }
+
+  /** @returns {Promise<string>} the prompt's addendum */
+  getContents() { return this._services.prompts.Addendum(this.getUuid()) }
 
   /** @param {string} text @returns {Promise<void>} */
-  setContents(text) { return this._documents.savePrompt(this.getUuid(), text || '') }
+  setContents(text) { return this._services.prompts.SaveAddendum(this.getUuid(), text || '') }
 
   /** @param {string} text */
   flushContents(text) {
-    this._documents.savePrompt(this.getUuid(), text || '')
-      .catch((err) => console.warn('[prompt] the prompt was not kept', this.getUuid(), err))
+    this.setContents(text).catch((err) => console.warn('[prompt] the prompt was not kept', this.getUuid(), err))
   }
 }

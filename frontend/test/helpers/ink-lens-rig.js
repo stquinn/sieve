@@ -16,8 +16,8 @@ import { ImageClipboard } from '../../src/static/renderers/copy-image.js'
 import { WorkspaceToolbar } from '../../src/static/shell/workspace-toolbar.js'
 import { InkConnections } from '../../src/static/container/ink-connections.js'
 import { ContainerModelFeed } from '../../src/static/container/container-model-feed.js'
-import { ContainerModel } from '../../src/static/container/container-model.js'
 import { documentRig, content, fakeServices } from './service-rig.js'
+import { ChangeKind } from '../../src/static/generated/bindings/sieve/sieve/editor/models.js'
 
 export const UUID = '019a0000-0000-7000-8000-0000000000aa'
 export const RULED = Object.freeze({ id: 'ruled', params: { spacing: 0.05, margin: 0.12 } })
@@ -361,7 +361,7 @@ export const originOf = (notebook, pageId) => `sieve://${notebook}/${pageId}`
 export const inkPagesOver = (provider) => {
   const documents = { load: vi.fn(() => Promise.reject(new Error('nothing is opened in a mounted notebook'))) }
   const feed = { open: vi.fn(), close: vi.fn() }
-  const port = new InkConnections(/** @type {any} */ (documents), /** @type {any} */ (feed), { resolve: vi.fn(() => Promise.resolve(null)) })
+  const port = new InkConnections(/** @type {any} */ (documents), /** @type {any} */ (feed), { resolve: vi.fn(() => Promise.resolve(null)) }, /** @type {any} */ (fakeServices()))
   port.adopt(provider)
   return port
 }
@@ -407,7 +407,7 @@ export class NotebookWire {
         : Promise.reject(Object.assign(new Error('no page ' + pageId), { cause: { reason: '', pageId } }))
     })
     this.resolver = { resolve: vi.fn((/** @type {string} */ uri) => Promise.resolve().then(() => this.targets.get(uri) ?? { found: false, uuid: '', blockId: '' })) }
-    this.port = new InkConnections(this.documents, this.feed, this.resolver)
+    this.port = new InkConnections(this.documents, this.feed, this.resolver, /** @type {any} */ (this.services))
   }
 
   /** @param {string} pageId @returns {string} */
@@ -432,7 +432,7 @@ export class NotebookWire {
   static async #drain() { for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0)) }
 
   /** Raises one ink event of the notebook. @param {Record<string, any>} event */
-  ink(event) { this.services.events.emit('ink', { uuid: this.uuid, ...event }) }
+  ink(event) { this.services.events.emit('notebook:ink', { uuid: this.uuid, ...event }) }
 
   /** A job changed the page `id`'s attrs by `patch`, told to the notebook's model.
    *  @param {string} id @param {Record<string, any>} patch */
@@ -445,7 +445,7 @@ export class NotebookWire {
 
   /** The page `id` left the notebook, as a call's change. @param {string} id */
   pageRemoved(id) {
-    this.feed.get(this.uuid)?.applyChange({ kind: ContainerModel.ChangeKind.REMOVED, id })
+    this.feed.get(this.uuid)?.applyChange({ kind: ChangeKind.ChangeRemoved, id })
   }
 }
 

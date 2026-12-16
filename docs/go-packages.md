@@ -10,14 +10,12 @@ removal of `AIPort`).
 ```
 domain ← services ← ai ← block ← block/processors
                     ↑       ↑
-        command, mcp        protocol, notebook ← editor
+        command, mcp        notebook ← editor
                                        ↑
                                       ink
 ```
 
 `ink` is a leaf: `notebook` imports it and it imports no package above `ink/link` and `ink/radio`.
-
-`block/processors` also imports `protocol`, for the route an asset is served at.
 
 The root package `sieve` (`service_provider.go`) is the composition root and imports all of them.
 
@@ -29,13 +27,12 @@ The root package `sieve` (`service_provider.go`) is the composition root and imp
 | `mcp` | `domain`, `services` |
 | `ai` | `command`, `domain`, `lang`, `services` |
 | `block` | `ai`, `domain`, `fencedblock` |
-| `block/processors` | `ai`, `block`, `domain`, `lang`, `protocol` |
+| `block/processors` | `ai`, `block`, `domain`, `lang` |
 | `editor` | `ai`, `block`, `command`, `domain`, `fencedblock`, `notebook`, `services` |
 | `notebook` | `block`, `domain`, `services`, `ink`, `ink/link` |
 | `ink` | `ink/link`, `ink/radio` |
 | `ink/link`, `ink/radio`, `lang`, `fencedblock` | nothing |
-| `protocol` | `block`, `domain` |
-| `bound` | `domain` (and Wails' `application`) |
+| `bound` | `block`, `command`, `domain`, `editor`, `notebook` (and Wails' `application`) |
 
 Regenerate this table with
 `go list -f '{{.ImportPath}}: {{join .Imports " "}}' ./sieve/...`.
@@ -297,21 +294,6 @@ registered or used outside the package through one accessor each (`Source`, `Liv
 for a test outside the package, since only a tablet's sync makes one. `sieve/ink/` holds
 `InkService`, the link to companions, and imports nothing of Sieve's but `ink/link/` and
 `ink/radio/`. `docs/how-ink-works.md`.
-
-### `sieve/protocol/` — the wire contract
-
-The single source of truth for every typed JSON endpoint still served over HTTP, and for the
-vocabularies the page and Go share that no Go type of the bindings carries (`Feature`, `Ability`,
-the command words): the endpoint structs and the `Registry` (method/path, payload, response kind).
-What the app tells the page is typed Wails events (`app.go`), and what the page asks is the bound
-services; their types come to the page as the generated bindings, not through this package.
-
-`AssetURLPrefix` and `NewAssetURL` are the route the app serves an asset at
-(`/ui/assets/{container}/{key}`); the store knows no route, and an asset's `ExternalRef` is its
-file's store-root relative path. `block/processors` renders asset routes through it.
-
-The generator is `sieve/protocol/gen/` + `tools/protocolgen/`. `go generate ./sieve/protocol`
-rebuilds `docs/API.md`, `docs/openapi.yaml` and `frontend/src/static/generated/protocol.js`.
 
 ### `sieve/bound/` — what the page may call
 

@@ -202,7 +202,7 @@ func (h *heardEvents) updated(t *testing.T, uuid string) editor.ContainerUpdated
 	t.Helper()
 	return h.next(t, "an update of "+uuid, func(e any) bool {
 		u, ok := e.(editor.ContainerUpdated)
-		return ok && u.Container.UUID == uuid
+		return ok && u.UUID == uuid
 	}).(editor.ContainerUpdated)
 }
 

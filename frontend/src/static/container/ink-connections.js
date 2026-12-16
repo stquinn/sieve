@@ -316,6 +316,7 @@ export class InkConnections {
   static NOTEBOOK_KIND = 'digital-note'
 
   /** @type {import('./document-service.js').DocumentService} */ #documents
+  /** @type {import('./ink-provider-adapter.js').InkServices} */ #services
   /** @type {import('./container-model-feed.js').ContainerModelFeed} */ #feed
   /** @type {AddressResolver} */ #addresses
   /** @type {Map<string, NotebookConnection>} the connections links are on, by notebook */ #connections = new Map()
@@ -326,8 +327,9 @@ export class InkConnections {
    * @param {import('./container-model-feed.js').ContainerModelFeed} feed the workspace's
    *   follower models, one per open container
    * @param {AddressResolver} addresses
+   * @param {import('./ink-provider-adapter.js').InkServices} services the bound services a notebook opened here is reached through
    */
-  constructor(documents, feed, addresses) {
+  constructor(documents, feed, addresses, services) {
     if (!documents || typeof documents.load !== 'function') {
       throw new ContractViolation('InkConnections: construct over the DocumentService')
     }
@@ -336,6 +338,7 @@ export class InkConnections {
     }
     if (!addresses || typeof addresses.resolve !== 'function') throw new ContractViolation('InkConnections: construct with an address resolver')
     this.#documents = documents
+    this.#services = services
     this.#feed = feed
     this.#addresses = addresses
   }
@@ -449,7 +452,7 @@ export class InkConnections {
    */
   #open(uuid) {
     const model = this.#feed.open(uuid, InkConnections.NOTEBOOK_KIND)
-    const provider = /** @type {InkContainerProvider} */ (/** @type {unknown} */ (new InkProviderAdapter(model, this.#documents)))
+    const provider = /** @type {InkContainerProvider} */ (/** @type {unknown} */ (new InkProviderAdapter(model, this.#documents, this.#services)))
     const connection = new NotebookConnection(uuid, provider, true, this.#documents.load(uuid).then(() => {}))
     connection.ready.catch((err) => {
       console.warn('[ink] the notebook of a page could not be reached', uuid, err)

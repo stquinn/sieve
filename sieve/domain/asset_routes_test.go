@@ -99,3 +99,22 @@ func TestAssetRoutes_ToAddresses(t *testing.T) {
 		t.Errorf("ToAddresses\n got %q\nwant %q", got, want)
 	}
 }
+
+func TestAssetRoutes_URL_BuildsTheServedRoute(t *testing.T) {
+	got := (AssetRoutes{}).URL(NewLeafAddress(testAssetUUID, "im-1.png"))
+	if want := "/ui/assets/" + testAssetUUID + "/im-1.png"; got != want {
+		t.Errorf("URL = %q, want %q", got, want)
+	}
+}
+
+// A served route that reaches persisted content (a prose embed, a pasted
+// render) is read back by Parse, with or without the origin the browser puts
+// in front.
+func TestAssetRoutes_URL_IsReadBackAsItsAddress(t *testing.T) {
+	addr := NewLeafAddress(testAssetUUID, "im-1.png")
+	for _, route := range []string{(AssetRoutes{}).URL(addr), "wails://wails" + (AssetRoutes{}).URL(addr)} {
+		if got, ok := (AssetRoutes{}).Parse(route); !ok || !got.Equal(addr) {
+			t.Errorf("Parse(%q) = %v, %v; want %v", route, got, ok, addr)
+		}
+	}
+}

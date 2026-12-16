@@ -40,7 +40,7 @@ describe('MentionService', () => {
 
   describe('resolve', () => {
     it('hands the address over opaque and answers where it opens', async () => {
-      editor.Resolve.mockResolvedValueOnce({ URI: 'sieve://9f2b/b1', UUID: '9f2b', BlockID: 'b1', Kind: 'note', Title: 'Auth Design' })
+      editor.Resolve.mockResolvedValueOnce({ uri: 'sieve://9f2b/b1', uuid: '9f2b', blockId: 'b1', kind: 'note', title: 'Auth Design' })
       expect(await mentions.resolve('  sieve://9f2b/b1 ')).toEqual({
         uri: 'sieve://9f2b/b1', found: true, uuid: '9f2b', blockId: 'b1', kind: 'note', title: 'Auth Design', error: '',
       })

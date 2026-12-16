@@ -12,7 +12,6 @@ import (
 	"sieve/sieve"
 	"sieve/sieve/domain"
 	"sieve/sieve/notebook"
-	"sieve/sieve/protocol"
 	"sieve/store"
 
 	"github.com/go-chi/chi/v5"
@@ -601,7 +600,7 @@ func toAssetViews(uuid string, storables []store.Storable, idx assetIndex) []ass
 			}
 			_, held := idx.holders[name]
 			view := assetViewData{
-				SrcURL:   string(protocol.NewAssetURL(addr)),
+				SrcURL:   domain.AssetRoutes{}.URL(addr),
 				Name:     shown,
 				Detail:   detail,
 				FileName: name,
