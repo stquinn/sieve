@@ -158,7 +158,7 @@ regenerates `frontend/src/static/generated/bindings/`: the bound methods (`sieve
 Go is the controller. A lens is handed two things for its container, and nothing of where they came from:
 
 - **A provider** (`frontend/src/static/container/`), which is the model: what the container holds
-  (`ContainerModel`) and a notice when it changes. It has reads and `onChanged`, and no verb that edits. A kind
+  (`ContainerModel`) and a notice when it changes. It has reads and `subscribe` (the listener's `onChanged` is the notice), and no verb that edits. A kind
   with reads of its own is one adapter extending `ProviderAdapter` and its contract typedef in
   `frontend/src/static/contract/`.
 - **`host.editor`** (`contract/lens-host.js`): the bound `Editor`, whole, behind `OrderedEditor`
