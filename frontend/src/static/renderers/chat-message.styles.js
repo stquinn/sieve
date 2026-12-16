@@ -308,6 +308,12 @@ export const chatMessageStyles = /* css */ `
     margin-top: 0;
   }
 
+  .chat-message__answering {
+    display: flex;
+    align-items: center;
+    gap: 0.75em;
+  }
+
   .chat-message__failure {
     display: flex;
     align-items: center;
@@ -317,7 +323,8 @@ export const chatMessageStyles = /* css */ `
     font-size: calc(var(--doc-size) * 0.85);
   }
 
-  .chat-message__retry {
+  .chat-message__retry,
+  .chat-message__stop {
     min-height: 28px;
     padding: 2px 10px;
     border: 1px solid var(--record-border-color);
@@ -331,7 +338,9 @@ export const chatMessageStyles = /* css */ `
   }
 
   .chat-message__retry:hover,
-  .chat-message__retry:focus-visible {
+  .chat-message__retry:focus-visible,
+  .chat-message__stop:hover,
+  .chat-message__stop:focus-visible {
     border-color: var(--record-accent);
     outline: none;
   }

@@ -9,13 +9,14 @@
 
 import { isJobStale } from './job-status.js'
 
-/** @typedef {'pending'|'stale'|'complete'|'timeout'|'error'} StatusBadgeState */
+/** @typedef {'pending'|'stale'|'complete'|'stopped'|'timeout'|'error'} StatusBadgeState */
 
 export class StatusBadge {
   /**
-   * Classifies a block's job-lifecycle status into one of five buckets. 'stale'
+   * Classifies a block's job-lifecycle status into one of six buckets. 'stale'
    * means "DISPATCHED, but the server has no record of its job and the deadline
-   * it stamped has passed" — see isJobStale in ./job-status.js.
+   * it stamped has passed" — see isJobStale in ./job-status.js. 'stopped' is a
+   * job a person stopped, which is no failure: it keeps what the job wrote.
    * @param {import('./job-status.js').JobAttrs} attrs
    * @returns {StatusBadgeState}
    */
@@ -25,6 +26,7 @@ export class StatusBadge {
       return isJobStale(attrs) ? 'stale' : 'pending'
     }
     if (s === 'COMPLETE') return 'complete'
+    if (s === 'STOPPED') return 'stopped'
     if (s === 'TIMEOUT') return 'timeout'
     return 'error'
   }

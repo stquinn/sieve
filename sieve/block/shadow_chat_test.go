@@ -1,6 +1,7 @@
 package block
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -203,8 +204,9 @@ func TestShadowChat_NextQueued(t *testing.T) {
 	}
 }
 
-// An exchange is run again when its job failed, timed out, was stopped or never ran; one answered,
-// being answered or answered with a later question is refused.
+// The last exchange of a chat is run again when its job failed, timed out, was stopped or never ran;
+// answered, being answered or answered with a later question it is refused. An exchange with a later
+// question after it is refused whatever its status, as not the last.
 func TestShadowChat_AdmitRetry(t *testing.T) {
 	for _, tc := range []struct {
 		status   string
@@ -220,9 +222,14 @@ func TestShadowChat_AdmitRetry(t *testing.T) {
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			exchange := queuedExchange("Which is longest?", tc.status)
-			chat := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c6", []domain.SieveBlock{exchange}, NewRegistry())
-			if err := chat.AdmitRetry(exchange.ID); (err == nil) != tc.admitted {
-				t.Errorf("AdmitRetry = %v, want admitted %v", err, tc.admitted)
+			last := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c6", []domain.SieveBlock{exchange}, NewRegistry())
+			if err := last.AdmitRetry(exchange.ID); (err == nil) != tc.admitted {
+				t.Errorf("as the last exchange: AdmitRetry = %v, want admitted %v", err, tc.admitted)
+			}
+			later := chatExchange("And which is shortest?", "The Liffey.")
+			earlier := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c7", []domain.SieveBlock{exchange, later}, NewRegistry())
+			if err := earlier.AdmitRetry(exchange.ID); tc.admitted && !errors.Is(err, ErrNotLastExchange) || err == nil {
+				t.Errorf("with a later question: AdmitRetry = %v, want refused", err)
 			}
 		})
 	}

@@ -25,7 +25,7 @@ import { registerBlockRenderer } from './block-kinds.js'
 
 /** @typedef {{ spinner: boolean, glyph: string, modifierClass: string, retry: boolean, label: (domain: string, modeLabel: string, attrs: WebClipAttrs) => string }} WebClipStateChrome */
 
-/** @type {Record<'pending'|'stale'|'timeout'|'error', WebClipStateChrome>} */
+/** @type {Record<'pending'|'stale'|'stopped'|'timeout'|'error', WebClipStateChrome>} */
 const STATE_CHROME = {
   pending: {
     spinner: true, glyph: '', modifierClass: '', retry: false,
@@ -34,6 +34,10 @@ const STATE_CHROME = {
   stale: {
     spinner: false, glyph: '⚠', modifierClass: 'web-clip-block__icon--warn', retry: true,
     label: (domain, modeLabel) => modeLabel.replace('ing', '') + ' interrupted — ' + domain,
+  },
+  stopped: {
+    spinner: false, glyph: '', modifierClass: '', retry: true,
+    label: (domain) => 'Stopped — ' + domain,
   },
   timeout: {
     spinner: false, glyph: '⚠', modifierClass: 'web-clip-block__icon--warn', retry: true,
@@ -211,7 +215,7 @@ export class WebClipRenderer extends BlockRenderer {
     statusEl.hidden = true
     linkEl.hidden = true
 
-    const chrome = STATE_CHROME[/** @type {'pending'|'stale'|'timeout'|'error'} */ (state)]
+    const chrome = STATE_CHROME[/** @type {'pending'|'stale'|'stopped'|'timeout'|'error'} */ (state)]
     spinnerEl.hidden = !chrome.spinner
     iconEl.hidden = chrome.spinner
     iconEl.className = 'web-clip-block__icon' + (chrome.modifierClass ? ' ' + chrome.modifierClass : '')

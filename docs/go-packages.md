@@ -229,7 +229,9 @@ and when the run settles (`EditorService.applyJobUpdate`, or a reopen) every exc
 one batch (`TryDispatch`): all but the last settle `FOLDED` with `answeredBy` holding the last's
 absolute address, and the last runs, stamped `dispatchedAt`. `ChatView.Batch` reads a batch back from
 those pointers; the ai-block prompt puts the batch's questions in QUESTION and a settled batch in
-THREAD as one turn, and retrying the last re-runs the batch. A batch that folds an exchange other
+THREAD as one turn, and retrying the last re-runs the batch. Only the chat's last exchange can be
+run again (`ShadowChat.AdmitRetry` refuses any other with `ErrNotLastExchange`): every later run was
+given it as it stands. A batch that folds an exchange other
 exchanges were folded into takes those too. Because one stranded DISPATCHED exchange would hold the
 whole queue, a chat takes every DISPATCHED block this process is not running as stuck when its jobs
 are brought up to date (`EditorService` keeps the runs it claimed and has not seen settle), whatever

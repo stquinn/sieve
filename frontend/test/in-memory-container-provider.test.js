@@ -124,6 +124,7 @@ describe.each(ARRANGEMENTS)('$name provider — the verbs a lens may call', ({ m
     expect(provider.requestSetOrder(['p2', 'p1', 'c1'])).toBeUndefined()
     expect(provider.requestRetry('c1')).toBeUndefined()
     expect(provider.requestRetryHeld('c1', 'child')).toBeUndefined()
+    expect(provider.requestStop('c1')).toBeUndefined()
     expect(provider.requestPersist()).toBeUndefined()
     expect(provider.flush('p1', 'x')).toBeUndefined()
   })

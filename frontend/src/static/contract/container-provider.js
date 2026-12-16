@@ -109,6 +109,10 @@
  * run again is the host's to judge, and the outcome arrives as the holder
  * changing.
  *
+ * `requestStop` stops the running job of `blockId`, a block the container
+ * holds. The outcome arrives as the block changing to STOPPED, keeping what the
+ * job wrote; a block with no job running is declined by the host.
+ *
  * `requestReplaceText` writes one anchored run of a block's text — the write the
  * host's marks made possible, where a lens points at text it was shown and says
  * what belongs there instead. The anchor is the MARK, not a range: the host
@@ -130,6 +134,7 @@
  *   requestTransform: (blockId: string, targetKind: string, operation: string, entries: ContentEntry[]) => void,
  *   requestRetry: (blockId: string) => void,
  *   requestRetryHeld: (holderId: string, blockId: string) => void,
+ *   requestStop: (blockId: string) => void,
  *   requestReplaceText: (blockId: string, anchor: Readonly<import('./container-update-listener.js').SieveTextMark>, replacement: string) => void,
  *   requestPersist: () => void,
  *   isSpellChecked: () => boolean,

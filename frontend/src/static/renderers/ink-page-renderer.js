@@ -263,8 +263,8 @@ export class InkPageRenderer extends BlockRenderer {
    * The state of a page's transcription; '' for a page never transcribed and
    * not being transcribed. It is read from the page's job status and whether it
    * has a transcript (`transcript_key`): DISPATCHED is RUNNING, ERROR and
-   * TIMEOUT FAILED, PENDING with a transcript STALE, and COMPLETE, which a page
-   * with no status is, READY with a transcript.
+   * TIMEOUT FAILED, PENDING or STOPPED with a transcript STALE, and COMPLETE,
+   * which a page with no status is, READY with a transcript.
    */
   static Status = Object.freeze({ READY: 'ready', STALE: 'stale', RUNNING: 'running', FAILED: 'failed' })
 
@@ -594,7 +594,8 @@ export class InkPageRenderer extends BlockRenderer {
       case 'DISPATCHED': return S.RUNNING
       case 'ERROR':
       case 'TIMEOUT': return S.FAILED
-      case 'PENDING': return transcribed ? S.STALE : ''
+      case 'PENDING':
+      case 'STOPPED': return transcribed ? S.STALE : ''
       default: return transcribed ? S.READY : ''
     }
   }

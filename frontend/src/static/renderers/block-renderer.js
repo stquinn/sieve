@@ -48,8 +48,8 @@
 //   record has no block of its own to write to.
 //
 //   The base does the general half: every outbound verb (_pushAttrs,
-//   _pushContent, retry) is inert, except that retry reaches a `blockRetry` port
-//   when one was handed. A kind does the visible half by consulting
+//   _pushContent, retry, stop) is inert, except that retry reaches a `blockRetry`
+//   port when one was handed. A kind does the visible half by consulting
 //   `this.readOnly` where it builds an affordance that edits or mutates, and
 //   `this.canRetry` where it builds a Retry of its own.
 //
@@ -61,7 +61,7 @@
 //   update(block) — THE inbound truth channel. A kind-authored override MUST call
 //               super.update(block) first, then patch via recorded slot refs.
 //
-//   Core semantic API (setMode · setContent · retry · expand) — consumers NEVER
+//   Core semantic API (setMode · setContent · retry · stop · expand) — consumers NEVER
 //   see an attribute name or wire value. Kind-specific verbs live on the
 //   subclass, self-invoked by its own chrome or called by a consumer that
 //   constructed the concrete type. Never instanceof-sniffed.
@@ -180,6 +180,13 @@ export class BlockRenderer {
    * @returns {boolean}
    */
   get canRetry() { return (!!this.#provider && !this.#readOnly) || !!this.#blockRetry }
+
+  /**
+   * Can stop() reach anything: a writable provider? A block drawn through a
+   * BlockRetryPort cannot be stopped.
+   * @returns {boolean}
+   */
+  get canStop() { return !!this.#provider && !this.#readOnly }
 
   /** Whether this renderer's kind draws its own Retry (`drawsOwnRetry`). @returns {boolean} */
   get drawsOwnRetry() { return /** @type {typeof BlockRenderer} */ (this.constructor).drawsOwnRetry }
@@ -347,6 +354,12 @@ export class BlockRenderer {
   retry() {
     if (this.#provider && !this.#readOnly) this.#provider.requestRetry(this.id)
     else if (this.#blockRetry) this.#blockRetry.retry(this.id)
+  }
+
+  /** Stop the block's running backend job. Kind-blind; through a writable
+   *  provider only, else inert. */
+  stop() {
+    if (this.canStop) /** @type {import('../contract/container-provider.js').BlockContainerProvider} */ (this.#provider).requestStop(this.id)
   }
 
   /**

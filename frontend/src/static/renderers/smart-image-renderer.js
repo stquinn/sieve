@@ -211,6 +211,9 @@ export class SmartImageRenderer extends BlockRenderer {
       badge.textContent = errText || (state === 'timeout' ? 'Timed out' : 'Failed')
       // The badge is the sole home for failure text.
       badge.className = 'smart-image-status smart-image-status--error'
+    } else if (state === 'stopped') {
+      badge.textContent = 'Stopped'
+      badge.className = 'smart-image-status smart-image-status--stopped'
     } else {
       badge.textContent = ''
       badge.className = 'smart-image-status'

@@ -125,6 +125,13 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
     expect(badge.textContent).toBe('Failed')
   })
 
+  it('badge state: STOPPED says so, with no error look', () => {
+    const { dom } = mount({ id: 'im-c3d5', src: '/x.png', status: 'STOPPED' })
+    const badge = /** @type {HTMLElement} */ (dom.querySelector('.smart-image-status'));
+    expect(badge.textContent).toBe('Stopped')
+    expect(badge.className).toBe('smart-image-status smart-image-status--stopped')
+  })
+
   it('badge state: ERROR shows the framework error text; COMPLETE hides the badge', () => {
     const { renderer, dom } = mount({ id: 'im-d4e5', src: '/x.png', status: 'ERROR', error: 'decode failed' })
     document.body.appendChild(dom)

@@ -619,14 +619,17 @@ type heldJobs struct {
 	ctxs map[string]context.Context
 }
 
-// heldJobKinds are the kinds of container whose blocks have jobs, each built as a heldJobs.
+// heldJobKinds are the kinds of container whose blocks have jobs, each built as a heldJobs. In a
+// kind that runs each job alone both blocks' jobs may be run again, each by itself; a chat runs again
+// only its last exchange, ids[0], and never queues a second run behind it.
 var heldJobKinds = []struct {
-	name  string
-	build func(t *testing.T) *heldJobs
+	name        string
+	build       func(t *testing.T) *heldJobs
+	runsEachJob bool
 }{
-	{"a document", heldDocumentJobs},
-	{"a chat", heldChatJobs},
-	{"a notebook", heldNotebookJobs},
+	{"a document", heldDocumentJobs, true},
+	{"a chat", heldChatJobs, false},
+	{"a notebook", heldNotebookJobs, true},
 }
 
 // newHeldJobs is an editor wired as the composition root wires it over a gatedSaves store, and the
@@ -772,7 +775,7 @@ func heldDocumentJobs(t *testing.T) *heldJobs {
 }
 
 // heldChatJobs is a chat of two exchanges, each unanswered and failed, whose model answers
-// "landed".
+// "landed". ids[0] is the later exchange, the one the chat runs again.
 func heldChatJobs(t *testing.T) *heldJobs {
 	t.Helper()
 	hj, ds, chats, _ := newHeldJobs(t)
@@ -792,7 +795,7 @@ func heldChatJobs(t *testing.T) *heldJobs {
 	if _, err := chats.Save(c); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	hj.gated(c.UUID(), [2]string{exchanges[0].ID, exchanges[1].ID})
+	hj.gated(c.UUID(), [2]string{exchanges[1].ID, exchanges[0].ID})
 	hj.landed = func(b domain.SieveBlock) bool {
 		return b.Status() == block.BlockStatusComplete && fmt.Sprint(answerTexts(b)) == "[landed]"
 	}

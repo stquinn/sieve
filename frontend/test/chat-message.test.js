@@ -43,7 +43,7 @@ const ASKED = '2026-11-27T13:58:09Z'
 const COMPLETED = '2026-11-27T13:58:40Z'
 
 function intents() {
-  return { copy: vi.fn(), quote: vi.fn(), retry: vi.fn() }
+  return { copy: vi.fn(), quote: vi.fn(), retry: vi.fn(), stop: vi.fn() }
 }
 
 /** Draws one side of one exchange, placed in the page, under a FakeLensHost
@@ -87,6 +87,8 @@ describe('ChatMessage — the two sides', () => {
     ['a question without quote', Q, { quote: undefined }, true],
     ['a question without retry', Q, { retry: undefined }, false],
     ['an answer without retry', A, { retry: undefined }, true],
+    ['a question without stop', Q, { stop: undefined }, false],
+    ['an answer without stop', A, { stop: undefined }, true],
     ['a side that is neither', 'both', {}, true],
   ])('constructed as %s, it throws: %s', (_name, side, change, throws) => {
     const make = () => new ChatMessage(/** @type {any} */ (side), CHAT, /** @type {any} */ (Object.assign(intents(), change)))
@@ -381,9 +383,36 @@ describe('ChatMessage — while the answer is written, and once it ended unfinis
     ['COMPLETE', false],
     ['ERROR', true],
     ['TIMEOUT', true],
+    ['STOPPED', true],
   ])('a %s answer offers Retry: %s', (status, offered) => {
     const { el } = drawn(A, { status, answer: status === 'COMPLETE' ? ANSWER : [] })
     expect(!!control(el, 'retry')).toBe(offered)
+  })
+
+  // Stop sits beside the pending slot while the exchange's job runs: DISPATCHED,
+  // and not given up on. A queued exchange has no job yet.
+  it.each([
+    ['running', { status: 'DISPATCHED', jobDeadline: new Date(Date.now() + 60 * 1000).toISOString() }, true],
+    ['given up on', { status: 'DISPATCHED', jobDeadline: new Date(Date.now() - 60 * 1000).toISOString() }, false],
+    ['queued', { status: 'PENDING' }, false],
+    ['stopped', { status: 'STOPPED' }, false],
+    ['complete', { status: 'COMPLETE', answer: ANSWER }, false],
+  ])('a %s answer offers Stop: %s', (_name, attrs, offered) => {
+    const { el, spies } = drawn(A, attrs)
+    const stop = control(el, 'stop')
+    expect(!!stop).toBe(offered)
+    if (!offered) return
+    expect(stop.closest('.chat-message__answering')?.querySelector('.pending-slot')).not.toBeNull()
+    stop.click()
+    expect(spies.stop.mock.calls).toEqual([[EXCHANGE]])
+    for (const [name, spy] of Object.entries(spies)) if (name !== 'stop') expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('a stopped answer keeps what was written, says it was stopped, and is no failure', () => {
+    const { el } = drawn(A, { status: 'STOPPED', answer: ANSWER.slice(0, 1), error: 'context canceled' })
+    expect(kindsIn(el)).toEqual(['prose'])
+    expect(el.querySelector('.chat-message__failure-text')?.textContent).toBe('Stopped.')
+    expect(el.querySelector('.pending-slot')).toBeNull()
   })
 
   it('a question offers no Retry and shows no pending slot, whatever its answer is doing', () => {

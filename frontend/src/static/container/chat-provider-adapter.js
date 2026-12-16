@@ -1,7 +1,8 @@
 // @ts-check
 // The host's ChatContainerProvider over (model, DocumentService, ChatServices): a
 // chat's exchanges read as the model holds them, a question asked, and an
-// unanswered exchange or a block of an answer retried, and the chat named now or
+// unanswered exchange or a block of an answer retried, the exchange being answered
+// stopped, and the chat named now or
 // by hand by the bound workspace. Semantics are contract/chat-container-provider.js's.
 // Like every adapter it writes nothing to the model: an exchange reaches the lens
 // as the change Go returned, folded by the host, and its answer as its block
@@ -17,7 +18,7 @@ import { ContractViolation } from '../contract/sieve-block.js'
  * The bound services a chat is asked, retried and named through, as the host's
  * service context offers them.
  * @typedef {object} ChatServices
- * @property {Pick<typeof import('../generated/bindings/sieve/sieve/bound/editor.js'), 'AppendExchange' | 'RetryBlockJob'>} editor
+ * @property {Pick<typeof import('../generated/bindings/sieve/sieve/bound/editor.js'), 'AppendExchange' | 'RetryBlockJob' | 'StopBlockJob'>} editor
  * @property {Pick<typeof import('../generated/bindings/sieve/sieve/bound/workspace.js'), 'Rename' | 'NameNow'>} workspace
  */
 
@@ -79,6 +80,17 @@ export class ChatProviderAdapter extends ProviderAdapter {
       return
     }
     this.#retry(blockId)
+  }
+
+  /** @param {string} exchangeId */
+  requestStop(exchangeId) {
+    if (!this.getBlock(exchangeId)) {
+      console.warn('[chat-provider] requestStop: unknown exchange id, dropped', exchangeId)
+      return
+    }
+    const uuid = this.getUuid()
+    this.#documents.call(uuid, () => this.#services.editor.StopBlockJob(uuid, exchangeId))
+      .catch((err) => console.warn('[chat-provider] stop failed', uuid, exchangeId, err))
   }
 
   /** Re-runs a block's job; its progress arrives as the block changing.

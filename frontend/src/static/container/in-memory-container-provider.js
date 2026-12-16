@@ -180,6 +180,10 @@ export class InMemoryContainerProvider {
    *  @param {string} _holderId @param {string} _blockId */
   requestRetryHeld(_holderId, _blockId) {}
 
+  /** Nothing here runs a job, so there is nothing to stop.
+   *  @param {string} _blockId */
+  requestStop(_blockId) {}
+
   /**
    * The container position a child anchored after `afterBlockId` takes. Omitted
    * and an id the draft does not hold both APPEND; `null` is the front, which is

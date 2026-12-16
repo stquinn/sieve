@@ -604,6 +604,7 @@ describe('element mode: what the seam takes away, and from whom', () => {
       const BY_STATUS = /** @type {[string, string, () => Record<string, any>][]} */ ([
         ['failed', 'Retry', () => ({ status: 'ERROR' })],
         ['timed out', 'Retry', () => ({ status: 'TIMEOUT' })],
+        ['stopped', 'Retry', () => ({ status: 'STOPPED' })],
         ['stale dispatched', 'Retry', () => ({ status: 'DISPATCHED', jobDeadline: OLD })],
         ['complete', 'Replay', () => ({ status: 'COMPLETE' })],
         ['running', '', () => ({ status: 'DISPATCHED', jobDeadline: DUE() })],
@@ -878,6 +879,7 @@ describe('element mode: a failed element of an answer shows one Retry', () => {
   it.each([
     ['ERROR', 1, 'This block failed.'],
     ['TIMEOUT', 1, 'This block timed out.'],
+    ['STOPPED', 1, 'This block was stopped.'],
     ['COMPLETE', 0, undefined],
     ['PENDING', 0, undefined],
   ])('a %s element shows %i, whatever its kind', (status, count, said) => {

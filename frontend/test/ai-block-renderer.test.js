@@ -167,6 +167,11 @@ describe('AiBlockRenderer (Phase 3 — bare-page DoD)', () => {
     expect(badge?.className).toBe('ai-block__badge')
   })
 
+  it('badge state machine: STOPPED, which is no failure, carries no state modifier class', () => {
+    const { dom } = mount({ id: 'ai-d4e6', ref: 'doc', type: 'ASK', status: 'STOPPED' })
+    expect(dom.querySelector('.ai-block__badge')?.className).toBe('ai-block__badge')
+  })
+
   it('badge state machine: a non-COMPLETE, non-PENDING/DISPATCHED status (ERROR) reports the error state', () => {
     const { dom } = mount({ id: 'ai-d4e5', ref: 'doc', type: 'ASK', status: 'ERROR' })
     const badge = dom.querySelector('.ai-block__badge')
@@ -318,6 +323,8 @@ describe('AiBlockRenderer — the answer the body shows', () => {
       ['given up on, blocks written', { status: 'DISPATCHED', jobDeadline: stale, answer }, 'an answer arriving', AiBlockRenderer.CUT_SHORT],
       ['failed, blocks written', { status: 'ERROR', error: 'the CLI failed', answer }, 'an answer arriving', AiBlockRenderer.CUT_SHORT],
       ['timed out, blocks written', { status: 'TIMEOUT', error: 'cli timeout', answer }, 'an answer arriving', AiBlockRenderer.CUT_SHORT],
+      ['stopped, nothing written', { status: 'STOPPED' }, AiBlockRenderer.STOPPED_BODY, ''],
+      ['stopped, blocks written', { status: 'STOPPED', answer }, 'an answer arriving', AiBlockRenderer.STOPPED],
     ])) {
       const { renderer, dom } = mount({ id: 'ai-a1b2', ...attrs })
       expect(renderer.bodyMarkdown(), name).toBe(wantBody)
@@ -328,6 +335,36 @@ describe('AiBlockRenderer — the answer the body shows', () => {
       expect(dom.querySelector('.sieve-block__content')?.textContent, name).not.toContain('thinking')
       expect(dom.classList.contains('ai-block--awaiting'), name).toBe(wantStatus === 'thinking')
     }
+  })
+
+  // Stop shows under the status while the job runs, and only to a renderer that
+  // can stop the block: one with a writable provider.
+  it.each([
+    ['running', { status: 'DISPATCHED' }, 'writable', true],
+    ['running, read-only', { status: 'DISPATCHED' }, 'read-only', false],
+    ['running, with no provider', { status: 'DISPATCHED' }, 'none', false],
+    ['waiting to run', { status: 'PENDING' }, 'writable', false],
+    ['given up on', { status: 'DISPATCHED', jobDeadline: new Date(Date.now() - 10 * 60 * 1000).toISOString() }, 'writable', false],
+    ['stopped', { status: 'STOPPED' }, 'writable', false],
+    ['complete', { status: 'COMPLETE' }, 'writable', false],
+  ])('Stop, %s: offered %s', (_name, attrs, provided, offered) => {
+    const provider = provided === 'none' ? undefined : /** @type {any} */ ({ getUuid: () => DOC, requestStop: vi.fn() })
+    const renderer = new AiBlockRenderer(blk({ id: 'ai-s1', jobDeadline: new Date(Date.now() + 60 * 1000).toISOString(), ...attrs }), provider, null, { readOnly: provided === 'read-only' })
+    const dom = renderer.render()
+    const stop = /** @type {HTMLElement} */ (dom.querySelector('.sieve-block__footer .ai-block__stop'))
+    expect(stop.hidden).toBe(!offered)
+    if (!offered) return
+    /** @type {HTMLButtonElement} */ (stop.querySelector('button')).click()
+    expect(provider.requestStop.mock.calls).toEqual([['ai-s1']])
+  })
+
+  it('Stop goes once the job stops', () => {
+    const provider = /** @type {any} */ ({ getUuid: () => DOC, requestStop: vi.fn() })
+    const due = new Date(Date.now() + 60 * 1000).toISOString()
+    const renderer = new AiBlockRenderer(blk({ id: 'ai-s2', status: 'DISPATCHED', jobDeadline: due }), provider)
+    const dom = renderer.render()
+    renderer.update(blk({ id: 'ai-s2', status: 'STOPPED', jobDeadline: due }))
+    expect(/** @type {HTMLElement} */ (dom.querySelector('.ai-block__stop')).hidden).toBe(true)
   })
 
   it('the status line goes when the answer settles', () => {

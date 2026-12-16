@@ -6,7 +6,8 @@
 // it is framework-owned chrome, shared by any kind that declares one.
 //
 // `.ai-block__badge--error` intentionally carries no rule. The class is applied
-// for non-COMPLETE statuses, but no distinct visual has ever been designed.
+// for an unsettled status other than STOPPED, but no distinct visual has ever
+// been designed.
 
 export const aiBlockStyles = /* css */ `
   .hide-ai-blocks .ai-block {
@@ -269,6 +270,10 @@ export const aiBlockStyles = /* css */ `
       animation: none;
       clip-path: none;
     }
+  }
+
+  .ai-block__stop {
+    margin-top: 6px;
   }
 
   .ai-block--awaiting > .sieve-block__content {

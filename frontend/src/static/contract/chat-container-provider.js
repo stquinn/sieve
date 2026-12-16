@@ -2,7 +2,8 @@
 // What a host hands the lens of a chat: a list of exchanges that only grows.
 // Each exchange is an ai-block, read as any block is; its attrs carry the
 // `question` and the `answer` (each an ordered list of blocks), the `status` of
-// the job answering it, `createdAt`, and `error` once it failed. Nothing edits,
+// the job answering it, `createdAt`, and `error` once it failed. An exchange
+// whose job a person stopped is STOPPED, keeping what was written. Nothing edits,
 // reorders or removes an exchange.
 //
 // A question asked arrives as a new exchange at the end, PENDING, and its answer
@@ -23,9 +24,15 @@
  * - `requestAsk` asks `question` as a new exchange after the last. Void: the
  *   exchange arrives as an `onChanged` naming it, and an empty question asks
  *   nothing.
- * - `requestRetry` runs the job of an exchange that has no answer again. Void:
- *   the exchange arrives again PENDING. The host declines, silently, an exchange
- *   that has an answer, one being answered, and an id the chat does not hold.
+ * - `requestRetry` runs the job of the chat's last exchange again while it has
+ *   no answer: failed, timed out, stopped or never run. Void: the exchange
+ *   arrives again PENDING, and the last of a batch runs the batch. The host
+ *   declines, silently, an exchange with a later question after it, one that
+ *   has an answer, one being answered, and an id the chat does not hold.
+ * - `requestStop` stops the job answering `exchangeId`, the DISPATCHED exchange
+ *   (the last of its batch). Void: the exchange arrives STOPPED, keeping what
+ *   its answer holds. The host declines, silently, an exchange no job is
+ *   answering, and drops an id the chat does not hold.
  * - `requestRetryHeld` runs again the job of `blockId`, a block of the answer of
  *   the exchange `exchangeId`. Void: the block arrives again PENDING inside the
  *   exchange. An exchange the chat does not hold is dropped, and the host
@@ -47,6 +54,7 @@
  *   requestAsk: (question: ReadonlyArray<ChatQuestionBlock>) => void,
  *   requestRetry: (exchangeId: string) => void,
  *   requestRetryHeld: (exchangeId: string, blockId: string) => void,
+ *   requestStop: (exchangeId: string) => void,
  *   nameNow: () => Promise<void>,
  *   rename: (name: string) => Promise<void>,
  * }} ChatContainerProvider

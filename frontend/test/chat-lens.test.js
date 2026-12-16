@@ -183,6 +183,35 @@ describe('ChatLens', () => {
     expect(retry.mock.calls).toEqual([[X2]])
   })
 
+  // A chat runs again only its last exchange. Each answer draws Retry from its
+  // own state, and one rule of the stylesheet hides it on every answer but the
+  // column's last child, whatever day separators lie between: nothing is
+  // redrawn when a later exchange arrives.
+  it('offers Retry on the last exchange alone, by the stylesheet, across a day and as the chat grows', async () => {
+    const day = (/** @type {number} */ d) => ({ createdAt: '2026-11-' + d + 'T13:58:09Z' })
+    const { root, go } = await presented([exchange(X1, 'ERROR', 'first?', [], day(25)), exchange(X2, 'STOPPED', 'second?', [prose('so far')], day(26))])
+    const hidden = () => Array.from(root.querySelectorAll(ChatThreadSurface.EARLIER_RETRY))
+    expect(column(root).filter((entry) => entry.startsWith('day:')).length).toBe(2)
+    expect([control(message(root, X1, 'answer'), 'retry'), control(message(root, X2, 'answer'), 'retry')].every(Boolean)).toBe(true)
+    expect(hidden()).toEqual([control(message(root, X1, 'answer'), 'retry')])
+    expect(ChatThreadSurface.styles.replace(/\s+/g, ' ')).toContain(ChatThreadSurface.EARLIER_RETRY + ' { display: none; }')
+
+    const draw = vi.spyOn(ChatMessage.prototype, 'draw')
+    go.arrives(X3, exchange(X3, 'PENDING', 'third?', [], day(27)).attrs)
+    expect(draw.mock.calls.map(([x]) => x.id)).toEqual([X3, X3])
+    expect(hidden()).toEqual([control(message(root, X1, 'answer'), 'retry'), control(message(root, X2, 'answer'), 'retry')])
+  })
+
+  it('Stop on the answer being written asks the chat to stop its job', async () => {
+    const running = exchange(X1, 'DISPATCHED', 'first?', [], { createdAt: '2026-11-27T13:58:09Z', jobDeadline: new Date(Date.now() + 60 * 1000).toISOString() })
+    const { root, chat, services } = await presented([running])
+    const stop = vi.spyOn(chat, 'requestStop')
+    control(message(root, X1, 'answer'), 'stop').click()
+    expect(stop.mock.calls).toEqual([[X1]])
+    await settle()
+    expect(services.editor.StopBlockJob.mock.calls).toEqual([[CHAT, X1]])
+  })
+
   it('Retry on a failed block of an answer asks the chat to run that block again, through its exchange', async () => {
     const CHILD = '0198c1a0-0000-7000-8000-0000000000d1'
     const failed = { kind: 'code', attrs: { id: CHILD, language: 'go', source: 'x := 1', status: 'ERROR' } }

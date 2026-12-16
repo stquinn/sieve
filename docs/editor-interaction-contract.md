@@ -572,7 +572,7 @@ transcript is current and it can be asked (none while it is being transcribed or
 a page whose notebook answers for it asks the notebook. A replay transcribes the page again whatever
 it holds. A kind supplies that item through its
 adapter's `retryItem(node, dom)` (`{label, act}`, or `null` for none); a kind without one gets the
-framework's `Retry` while its job failed (`ERROR`, `TIMEOUT`) or is stale (`DISPATCHED`, its job
+framework's `Retry` while its job ended unfinished (`ERROR`, `TIMEOUT`, `STOPPED`) or is stale (`DISPATCHED`, its job
 no longer reported by Go, and the `jobDeadline` Go stamped at the claim passed) and `Replay` once it
 is `COMPLETE`. One rule
 (`NodeViewRegistry`'s run-again item) offers it to a block and to an element in its host's menu
@@ -581,6 +581,13 @@ Transcribe, and so gets no item there. It is moved by the gutter handle as
 any block is. Find reaches its transcript and opens it for a match as below. A page naming no
 `origin` that is in no notebook is transcribed from its `image`; with no image it fails, the page
 saying `This page has no image, so there is nothing to transcribe it from.`
+
+**Stop on an ai-block in a note.** While an ai-block's job runs (`DISPATCHED`, not given up on) and
+the block is drawn writable, its footer shows **Stop** under its status ("thinking"), drawn as the
+Retry control's button (`StopControl`, `renderers/stop-control.js`); it claims no key. Pressing it
+stops the job (`requestStop`): the block settles `STOPPED`, keeping what its answer holds, with a
+neutral badge and "Stopped. Right-click to Retry." (or, holding no answer, a body saying so), and its
+block menu offers `Retry`. A block drawn read-only or as an element offers no Stop.
 
 A page block copied out of a note carries every attr a page has on its node (`name`, `origin`,
 `strokes`, `image`, `drawing`, `bounds`, `template`, `transcript`, `transcript_key`, `status`, `error`,
@@ -668,9 +675,20 @@ Nothing in it edits, removes, reorders, extracts or files an exchange, and nothi
   into a note makes the same blocks with everything they hold (a diagram's title and engine
   included), and pasting it anywhere else gives their markdown; a copy of prose alone is its
   markdown. Retry is offered on the answer of an exchange whose job
-  failed or timed out, and asks it again. A block of an answer whose own job
-  failed or timed out shows its own Retry, which runs that block's job again
-  (*An ELEMENT raises no menu of its own*, below); a block of a question shows none.
+  failed, timed out or was stopped, and asks it again. Only the chat's last exchange can be asked
+  again (Go refuses any other): each answer draws its Retry from its own state, and one rule of the
+  thread's stylesheet (`ChatThreadSurface.EARLIER_RETRY`) hides it on every answer but the last
+  child of the column, which is always the last exchange's answer, since a day separator only ever
+  precedes a message. Nothing is stored or redrawn when a later exchange arrives. A block of an
+  answer whose own job failed, timed out or was stopped shows its own Retry, which runs that
+  block's job again (*An ELEMENT raises no menu of its own*, below), on every exchange; a block of
+  a question shows none.
+- **Stop.** While an exchange's job runs (`DISPATCHED`, not given up on) its answer shows **Stop**
+  beside the pending slot, worded and drawn as the answer's Retry is. A batch of questions runs
+  under its last exchange, the only one `DISPATCHED`, so Stop is there. Pressing it stops the job
+  (`requestStop`); the exchange settles `STOPPED`, keeping what its answer holds, and says
+  "Stopped." with Retry in the neutral look of the row, not an error's. A queued exchange
+  (`PENDING`) offers no Stop.
 - **Quote.** Quote on a message is an action, and every press is a quote: it quotes the text
   selected inside that message when the selection lies within it, otherwise its opening (about
   200 characters, cut on a word boundary). The lens raises the `quote` surface intent carrying the
@@ -1530,9 +1548,9 @@ framework decision taken once, at the NodeView factory, from the node's position
 no kind opts in or out of it.
 
 **A failed element of an answer shows one Retry.** While an element's own job has
-failed or timed out (`ERROR`, `TIMEOUT`), the view composing it places one small
-Retry control with it ("This block failed." / "This block timed out.", then
-**Retry**), and takes it away once the element is no longer failed. Pressing it
+failed, timed out or been stopped (`ERROR`, `TIMEOUT`, `STOPPED`), the view composing it places one small
+Retry control with it ("This block failed." / "This block timed out." / "This block was stopped.",
+then **Retry**), and takes it away once the element is no longer unfinished. Pressing it
 runs that element's job again, through the block holding it. It is placed
 kind-blind, by the composer (the NodeView factory here, `BlockRecordView` in the
 chat), except that a kind drawing a Retry of its own (a web clip) keeps its own

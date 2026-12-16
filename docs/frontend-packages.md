@@ -45,7 +45,7 @@ the fragments Go renders.
   page's attrs change, says whether the notebook can transcribe (`canTranscribe`) and asks it to
   transcribe the page (`transcribe`))
   / `ChatContainerProvider` (`chat-container-provider.js`: `getExchanges`, `requestAsk`,
-  `requestRetry`, `requestRetryHeld`).
+  `requestRetry`, `requestRetryHeld`, `requestStop`).
 - `BlockRetryPort` (`container-provider.js`): what a host hands the view drawing a block's child
   blocks, bound to the block holding them; its one verb, `retry(blockId)`, runs a child's job again.
   A host builds it over the provider's `requestRetryHeld(holderId, blockId)`, which every block and
@@ -116,8 +116,8 @@ It imports nothing but the generated models. What each package may import is one
   the bound calls (`smart`, `native-clipboard` → `Paste`; `native-drop` → `Drop`; `place` → `Place`;
   `slice` → `PasteSlice`) and answers spelling from `DocumentService.spelling`. `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
   which of its events (a notebook's `notebook:ink`) become feed events. `BlockProviderAdapter` is a
-  document's provider, the block verbs and the container-as-text trio both. `InMemoryContainerProvider`'s `requestRetry` and
-  `requestRetryHeld` do nothing: a draft runs no job.
+  document's provider, the block verbs and the container-as-text trio both. `InMemoryContainerProvider`'s `requestRetry`,
+  `requestRetryHeld` and `requestStop` do nothing: a draft runs no job.
 - `SpellControl` (`container/spell-control.js`, owned by `DocumentService` as `spelling`): spelling
   is checked in every document or in none, so its one switch (`enabled`, `check(enabled)`, the
   bound `SetWorkspaceFeature`) is shared by every document's provider, whose `isSpellChecked` /
@@ -308,7 +308,9 @@ unmount) rewrites them without redrawing a message. While any answer is being wr
 (`ChatMessage.answering`) a second timer, `PENDING_TICK_MS` (one second), tells each such answer
 the time (`showElapsed(now)`) so its pending slot counts; it runs only while one is (`ticking`), is
 started and stopped as a repaint finds one or none, and stops on unmount. It tells the last exchange's answer it is the
-latest. A message's Retry reaches `requestRetry`; the answer of each exchange is handed a
+latest. A message's Retry reaches `requestRetry`, and its Stop `requestStop` through the lens's
+`stop`; the thread's stylesheet hides the Retry of every answer but the column's last child
+(`ChatThreadSurface.EARLIER_RETRY`), since a chat runs again only its last exchange. The answer of each exchange is handed a
 `BlockRetryPort` bound to that exchange, so a failed block's Retry reaches `requestRetryHeld`
 through the lens's `retryHeld`; its Copy is written to the clipboard by the lens,
 blocks through `BlockClipboard` (`renderers/copy-block.js`), which a note's copy writes through too
@@ -365,7 +367,7 @@ It takes part in the Ask panel as every lens does, and knows no panel:
   chat made is opened in a tab, which is the workspace's (`Workspace.newChat`), and no provider
   verb reaches the workspace. What acts on one message (Copy, Quote, Retry) stays on the message.
 - **Provider verbs.** `ChatContainerProvider` (`contract/chat-container-provider.js`) is
-  `getExchanges`, `requestAsk`, `requestRetry`, `requestRetryHeld`, `nameNow` and `rename`. `ChatProviderAdapter`
+  `getExchanges`, `requestAsk`, `requestRetry`, `requestRetryHeld`, `requestStop`, `nameNow` and `rename`. `ChatProviderAdapter`
   implements the last two over the bound services it is constructed with beside the
   DocumentService (`MountBinding` hands it the workspace's `ServiceContext`):
   `editor.NameNow` and `editor.Rename`; a chat's new name reaches the model as the workspace's
@@ -386,7 +388,8 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   renders and removes itself in `destroy()`. Its `inkPages` option is the host's `InkPagePort`; a
   renderer drawing child blocks (`QuestionListView`, `BlockRecordView`, `ChatMessage`) hands it on.
   Its `blockRetry` option is a `BlockRetryPort`: a renderer with no writable provider retries
-  through it, and one with neither is inert (`canRetry` says which). Its `lensHost` option is the
+  through it, and one with neither is inert (`canRetry` says which). `stop()` stops the block's
+  running job through a writable provider (`requestStop`) and is otherwise inert (`canStop`). Its `lensHost` option is the
   `LensHost` (`_lensHost`, the inert one when none was handed), handed on like `inkPages`;
   `DiagramRenderer` redraws a rendered diagram on its redraw signal and keys what it remembers by
   its look version. A kind that draws its own Retry
@@ -398,7 +401,11 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
 - `drawn-blocks.js`: `DrawnBlocks`, the renderers of the blocks one mounted lens has drawn, by
   block id: `add` records a drawer, `redrawn(id)` tells watchers the held one drew again. A child
   block (a question or answer element) is in it under its own id. It holds no blocks and no marks.
-- `RendererStyleRegistry`, `StatusBadge`, `LineGutter`.
+- `RendererStyleRegistry`, `StatusBadge` (its buckets include `stopped`, no failure), `LineGutter`.
+- `StopControl` (`stop-control.js`): the Stop button, with `RetryControl`'s button face
+  (`RetryControl.button`); `StopControl.offered(attrs)` is the one rule for when a job can be
+  stopped (`DISPATCHED`, not stale). The ai-block draws it in its footer; a chat's answer draws its
+  own Stop beside the pending slot by the same rule.
 - `QuestionListView`: lens-agnostic drawing of a question's body slot — every element a whole
   block, read-only. A host hands it `QuestionList.drawn(question, container)`: the body slot and
   every reference that declares `displayAs` (a quote), in authored order. It draws an answer's
@@ -407,8 +414,9 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   question), a transcript's and a popup answer's are handed none, so their blocks show no Retry.
 - `BlockRecordView`: one whole block drawn read-only by its kind's renderer, handed the
   `drawnBlocks`, `inkPages` and `blockRetry` it was given. Given a port, it places one
-  `RetryControl` (`retry-control.js`: "This block failed." / "This block timed out." and Retry,
-  `block-retry`) under a block whose status is `ERROR` or `TIMEOUT` and whose kind does not
+  `RetryControl` (`retry-control.js`: "This block failed." / "This block timed out." / "This block
+  was stopped." and Retry, `block-retry`) under a block whose status is `ERROR`, `TIMEOUT` or
+  `STOPPED` (`RetryControl.unfinished`) and whose kind does not
   `drawsOwnRetry`; it is drawn again from attrs on each change, so the control goes with the
   failure. The document lens places the same control on a failed element of an answer, kind-blind,
   at the NodeView factory, over a port bound to the top-level block holding it.
@@ -420,12 +428,13 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
 - `ChatMessage` (`chat-message.js`): one message of a chat's thread, either side of an exchange
   (`new ChatMessage(side, container, intents)`, `side` `question` or `answer`). A question is drawn
   in the speaker surface with its attachments as chips; an answer open, its blocks read-only, each
-  with its own Copy, and the pending slot or the failure and Retry under them. Under the message,
+  with its own Copy, and the pending slot (with Stop while its job runs) or what ended it and Retry
+  under them. Under the message,
   in one row, its time (`showTime`, shown only while `at` is set: a question's `createdAt`, a
   completed answer's `completedAt`) and its actions, Copy and Quote, shown on hover or focus and
   kept shown by `setLatest`. A question draws its quotes in place among its blocks. Every intent is reported through a callback it is
   handed: `copy`, `quote` (`{exchangeId, side, text}`, the selection inside it or its opening),
-  `retry`, and `open(uri, seek?)` for an attachment chip and any block whose renderer offers an open
+  `retry`, `stop`, and `open(uri, seek?)` for an attachment chip and any block whose renderer offers an open
   intent: `BlockRecordView` and `QuestionListView` take an optional `open` and forward a renderer's
   `onOpen` target to it as the address and, when the target carries one, its `seek`, naming no
   kind (`ReferenceRenderer`'s target carries a quote's text as `seek`). `holds(quoted)` says whether

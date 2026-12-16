@@ -71,7 +71,7 @@ function chatProvider() {
   return {
     getUuid: () => 'chat-1', getKind: () => 'chat', getOrder: () => [], getBlock: () => null,
     subscribe: vi.fn(), unsubscribe: vi.fn(),
-    getExchanges: () => [], requestAsk: vi.fn(), requestRetry: vi.fn(), requestRetryHeld: vi.fn(), nameNow: vi.fn(), rename: vi.fn(),
+    getExchanges: () => [], requestAsk: vi.fn(), requestRetry: vi.fn(), requestRetryHeld: vi.fn(), requestStop: vi.fn(), nameNow: vi.fn(), rename: vi.fn(),
   }
 }
 

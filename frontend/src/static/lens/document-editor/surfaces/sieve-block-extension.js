@@ -494,7 +494,8 @@ class NodeViewRegistry {
   // The block menu's item that runs the job of `node` again, by one rule for
   // every kind and wherever the block sits: the kind's own, when its adapter
   // has retryItem (asked with the node and `dom`, the view drawing it); else
-  // Retry while the job failed (ERROR, TIMEOUT) or is stale (isJobStale), and
+  // Retry while the job is unfinished (RetryControl.unfinished: ERROR, TIMEOUT,
+  // STOPPED) or is stale (isJobStale), and
   // Replay once it is COMPLETE, either
   // of which calls `rerun`. Null when none is offered.
   /** @param {any} node @param {SieveBlockAdapter|null|undefined} adapter @param {HTMLElement} dom
@@ -507,9 +508,9 @@ class NodeViewRegistry {
     }
     var status = node.attrs.status || 'PENDING'
     var isStale = isJobStale(node.attrs)
-    var isError = status === 'ERROR' || status === 'TIMEOUT'
-    if (!isStale && !isError && status !== 'COMPLETE') return null
-    return { icon: IC.refresh, label: (isStale || isError) ? 'Retry' : 'Replay', action: rerun }
+    var unfinished = RetryControl.unfinished(status)
+    if (!isStale && !unfinished && status !== 'COMPLETE') return null
+    return { icon: IC.refresh, label: (isStale || unfinished) ? 'Retry' : 'Replay', action: rerun }
   }
 
   // What a right-click on `target` names when it lands on an ELEMENT of the
@@ -685,7 +686,7 @@ class NodeViewRegistry {
   }
 
   // Keeps one RetryControl at the end of an element's view while its node is
-  // failed and its kind draws no Retry of its own, through every update the
+  // unfinished and its kind draws no Retry of its own, through every update the
   // view takes; a view without update is rebuilt by ProseMirror on a change.
   // The control's own DOM changes are no mutation of the document.
   /** @param {any} view @param {any} node
@@ -696,7 +697,7 @@ class NodeViewRegistry {
     var control = null
     var shown = ''
     var sync = function (/** @type {any} */ n) {
-      var status = RetryControl.failed(n.attrs.status) ? String(n.attrs.status) : ''
+      var status = RetryControl.unfinished(n.attrs.status) ? String(n.attrs.status) : ''
       if (status === shown) return
       shown = status
       if (control) { control.remove(); control = null }

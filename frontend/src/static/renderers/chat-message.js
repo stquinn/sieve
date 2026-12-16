@@ -10,10 +10,12 @@
 // PendingSlot in its place, then under its last block: "waiting…" while the
 // question is queued behind another being answered (PENDING), then counting
 // from when its run began (dispatchedAt, else when it was asked) as its host
-// tells it the time (`showElapsed`); once its job failed or timed out it says
-// so there and offers Retry. A block of the answer whose own job failed offers
-// Retry under it when the message was handed a BlockRetryPort for the answer;
-// a block of a question never does. The answer of a FOLDED exchange, one answered
+// tells it the time (`showElapsed`), with Stop beside it while its job runs
+// (StopControl.offered); once its job failed, timed out or was stopped it says
+// so there and offers Retry, a stopped answer keeping the blocks written before
+// the stop. A block of the answer whose own job failed offers Retry under it
+// when the message was handed a BlockRetryPort for the answer; a block of a
+// question never does. The answer of a FOLDED exchange, one answered
 // together with a later question under that question's answer, draws nothing:
 // the question's bubble is all of that exchange on screen.
 //
@@ -44,6 +46,7 @@ import { ReferenceRenderer } from './reference-renderer.js'
 import { AiBlockRenderer } from './ai-block-renderer.js'
 import { PendingSlot } from './pending-slot.js'
 import { ThreadTime } from './thread-time.js'
+import { StopControl } from './stop-control.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { INERT_LENS_HOST } from '../contract/lens-host.js'
 
@@ -64,8 +67,10 @@ import { INERT_LENS_HOST } from '../contract/lens-host.js'
  *   of: the whole message from the message's Copy, one block from that block's
  * @property {(quote: MessageQuote) => void} quote   quote this message
  * @property {(exchangeId: string) => void} [retry]   run this exchange's job
- *   again; required of an answer, which offers it only once its status is ERROR
- *   or TIMEOUT
+ *   again; required of an answer, which offers it only once its status is ERROR,
+ *   TIMEOUT or STOPPED
+ * @property {(exchangeId: string) => void} [stop]   stop the job answering this
+ *   exchange; required of an answer, which offers it only while that job runs
  */
 
 /**
@@ -108,7 +113,7 @@ export class ChatMessage {
   static #ANSWERING = Object.freeze(['PENDING', 'DISPATCHED'])
 
   /** The statuses of an exchange whose job ended without finishing the answer. */
-  static #FAILED = Object.freeze(['ERROR', 'TIMEOUT'])
+  static #UNFINISHED = Object.freeze(['ERROR', 'TIMEOUT', 'STOPPED'])
 
   static #COMPLETE = 'COMPLETE'
 
@@ -170,7 +175,7 @@ export class ChatMessage {
     if (side !== ChatMessage.Side.QUESTION && side !== ChatMessage.Side.ANSWER) {
       throw new ContractViolation('ChatMessage: side must be question or answer')
     }
-    const required = side === ChatMessage.Side.ANSWER ? ['copy', 'quote', 'retry'] : ['copy', 'quote']
+    const required = side === ChatMessage.Side.ANSWER ? ['copy', 'quote', 'retry', 'stop'] : ['copy', 'quote']
     for (const name of required) {
       if (!intents || typeof (/** @type {any} */ (intents))[name] !== 'function') {
         throw new ContractViolation('ChatMessage: intents.' + name + ' must be a function')
@@ -260,7 +265,7 @@ export class ChatMessage {
     } else {
       this.#setAt(status === ChatMessage.#COMPLETE ? ThreadTime.parse(attrs.completedAt) : null)
       this.#drawAnswer(attrs.answer)
-      this.#drawStatus(status, String(attrs.error || '').trim())
+      this.#drawStatus(status, String(attrs.error || '').trim(), StopControl.offered(attrs))
     }
     this.#syncMeta()
   }
@@ -363,11 +368,12 @@ export class ChatMessage {
     })
   }
 
-  /** The row under the answer: the pending slot while it is being written, the
-   *  failure and Retry once its job ended unfinished, nothing once answered. A
-   *  folded exchange's answer is not drawn at all.
-   *  @param {string} status @param {string} error */
-  #drawStatus(status, error) {
+  /** The row under the answer: the pending slot while it is being written, and
+   *  Stop beside it while `running`; what ended it and Retry once its job ended
+   *  unfinished; nothing once answered. A folded exchange's answer is not drawn
+   *  at all.
+   *  @param {string} status @param {string} error @param {boolean} running */
+  #drawStatus(status, error, running) {
     const row = /** @type {HTMLElement} */ (this.#status)
     row.innerHTML = ''
     this.#root.hidden = status === ChatMessage.#FOLDED
@@ -377,17 +383,32 @@ export class ChatMessage {
     if (answering) {
       if (!this.#pending) this.#pending = new PendingSlot()
       this.#pending.wait(status === ChatMessage.#QUEUED)
-      row.appendChild(this.#pending.element)
-    } else if (ChatMessage.#FAILED.includes(status)) {
+      const answering = ChatMessage.#part('div', 'answering')
+      answering.appendChild(this.#pending.element)
+      if (running) {
+        const stop = this.#button('stop', 'Stop this answer', () => { if (this.#intents.stop) this.#intents.stop(this.#exchangeId) })
+        stop.textContent = 'Stop'
+        answering.appendChild(stop)
+      }
+      row.appendChild(answering)
+    } else if (ChatMessage.#UNFINISHED.includes(status)) {
       const failure = ChatMessage.#part('div', 'failure')
       const text = ChatMessage.#part('span', 'failure-text')
-      text.textContent = status === 'TIMEOUT' ? 'The answer timed out.' : (error || 'The answer failed.')
+      text.textContent = ChatMessage.#endOf(status, error)
       const retry = this.#button('retry', 'Ask again', () => { if (this.#intents.retry) this.#intents.retry(this.#exchangeId) })
       retry.textContent = 'Retry'
       failure.append(text, retry)
       row.appendChild(failure)
     }
     row.hidden = row.childElementCount === 0
+  }
+
+  /** What the row under an unfinished answer says of how it ended.
+   *  @param {string} status @param {string} error @returns {string} */
+  static #endOf(status, error) {
+    if (status === 'STOPPED') return 'Stopped.'
+    if (status === 'TIMEOUT') return 'The answer timed out.'
+    return error || 'The answer failed.'
   }
 
   /** Shows the actions only while there is something to copy or quote, and the

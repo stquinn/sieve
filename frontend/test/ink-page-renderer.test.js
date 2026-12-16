@@ -153,6 +153,8 @@ describe('InkPageRenderer', () => {
     ['failed', { status: 'ERROR', error: 'The model failed.' }, 'failed', 'The model failed.', 'Try again', false],
     ['timed out', { status: 'TIMEOUT', error: 'cli timeout after 60 seconds' }, 'failed', 'cli timeout after 60 seconds', 'Try again', false],
     ['changed since', { ...TRANSCRIBED, status: 'PENDING' }, 'stale', W.STALE, 'Transcribe again', false],
+    ['stopped, never transcribed', { status: 'STOPPED' }, '', W.INVITE, 'Transcribe this page', false],
+    ['stopped, transcribed before', { ...TRANSCRIBED, status: 'STOPPED' }, 'stale', W.STALE, 'Transcribe again', false],
     ['ready', TRANSCRIBED, 'ready', '', '', true],
   ])('says what a page %s says', (_name, attrs, status, notice, transcribe, offered) => {
     const m = mount(page(attrs))

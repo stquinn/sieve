@@ -103,6 +103,7 @@ describe('BlockRecordView — Retry on a failed block, given a port', () => {
   it.each([
     ['ERROR', 1, 'This block failed.'],
     ['TIMEOUT', 1, 'This block timed out.'],
+    ['STOPPED', 1, 'This block was stopped.'],
     ['COMPLETE', 0, undefined],
     ['PENDING', 0, undefined],
   ])('a %s block shows %i Retry', (status, count, said) => {

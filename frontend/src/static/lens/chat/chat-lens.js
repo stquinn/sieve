@@ -6,7 +6,7 @@
 // and what was asked of it is its exchanges' questions, in order.
 // Its selection is the chat and one exchange of it (ChatThreadSurface). Of what
 // a message offers it answers Retry, which asks the chat to run an unanswered
-// exchange again, and Copy, which puts what the message hands over on the
+// exchange again, Stop, which asks the chat to stop the job answering one, and Copy, which puts what the message hands over on the
 // clipboard; Quote and an open are the surface's to report.
 //
 // What acts on the whole chat is in the workspace toolbar, at the end of the
@@ -67,7 +67,7 @@ export class ChatLens extends AbstractEditor {
   constructor(uuid, options = {}) {
     super(uuid, options)
     if (typeof this.provider.getExchanges !== 'function' || typeof this.provider.requestRetry !== 'function' ||
-      typeof this.provider.requestRetryHeld !== 'function' ||
+      typeof this.provider.requestRetryHeld !== 'function' || typeof this.provider.requestStop !== 'function' ||
       typeof this.provider.nameNow !== 'function' || typeof this.provider.rename !== 'function') {
       throw new ContractViolation('ChatLens: construct with a ChatContainerProvider')
     }
@@ -256,10 +256,18 @@ export class ChatLens extends AbstractEditor {
 
   /**
    * Asks the chat to run this exchange's job again. The chat declines, silently,
-   * an exchange that has an answer or is being answered.
+   * an exchange with a later question after it, one that has an answer and one
+   * being answered.
    * @param {string} exchangeId
    */
   retry(exchangeId) { this.provider.requestRetry(exchangeId) }
+
+  /**
+   * Asks the chat to stop the job answering this exchange. The chat declines,
+   * silently, an exchange no job is answering.
+   * @param {string} exchangeId
+   */
+  stop(exchangeId) { this.provider.requestStop(exchangeId) }
 
   /**
    * Asks the chat to run again the job of `blockId`, a block of the answer of

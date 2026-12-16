@@ -52,6 +52,7 @@ import { Feature } from '../../generated/bindings/sieve/sieve/domain/models.js'
  * @property {import('../../contract/lens-host.js').LensHost} lensHost the host's
  *   LensHost, handed to every message's blocks
  * @property {(exchangeId: string) => void} retry
+ * @property {(exchangeId: string) => void} stop stops the job answering the exchange
  * @property {(exchangeId: string, blockId: string) => void} retryHeld runs again
  *   the job of a block of the exchange's answer
  * @property {(text: string, blocks: ReadonlyArray<import('../../renderers/question-list.js').QuestionElement>) => unknown} copy
@@ -95,7 +96,19 @@ export class ChatThreadSurface extends AbstractSurface {
   static JUMP_LABEL = 'Jump to latest'
   static ARRIVED_LABEL = 'Jump to latest: new messages'
 
+  /**
+   * The Retry of every answer but the thread's last, which the stylesheet hides:
+   * a chat runs again only its last exchange. The column holds day separators
+   * and messages alone, and a separator only ever precedes a message, so its
+   * last child is the last exchange's answer.
+   */
+  static EARLIER_RETRY = '.chat-thread__column > .chat-message--answer:not(:last-child) .chat-message__retry'
+
   static styles = /* css */ `
+  ${ChatThreadSurface.EARLIER_RETRY} {
+    display: none;
+  }
+
   .chat-thread {
     flex: 1 1 auto;
     min-height: 0;
@@ -642,6 +655,7 @@ export class ChatThreadSurface extends AbstractSurface {
       copy: (/** @type {string} */ text, /** @type {ReadonlyArray<import('../../renderers/question-list.js').QuestionElement>} */ blocks) => { this.#host.copy(text, blocks) },
       quote: (/** @type {MessageQuote} */ quote) => this.#host.onSurfaceEvent({ type: SurfaceIntent.QUOTE, blockId: quote.exchangeId, text: quote.text }),
       retry: (/** @type {string} */ exchangeId) => this.#host.retry(exchangeId),
+      stop: (/** @type {string} */ exchangeId) => this.#host.stop(exchangeId),
     }
     return {
       question: new ChatMessage(ChatMessage.Side.QUESTION, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages, lensHost: this.#host.lensHost }),

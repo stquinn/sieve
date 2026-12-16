@@ -5,7 +5,7 @@
 // verb but retry is inert twice over.
 //
 // Handed a BlockRetryPort, the view hands it to the renderer, and, while the
-// block it drew is failed (ERROR or TIMEOUT) and its kind draws no Retry of its
+// block it drew is unfinished (ERROR, TIMEOUT or STOPPED) and its kind draws no Retry of its
 // own, places one RetryControl under the block. The view is drawn again from
 // attrs when the block changes, so the control goes once the block is no longer
 // failed.
@@ -81,13 +81,13 @@ export class BlockRecordView {
   }
 
   /**
-   * Places a RetryControl under a failed block, when this view was handed a
+   * Places a RetryControl under an unfinished block, when this view was handed a
    * port and the block's kind draws no Retry of its own.
    * @param {import('./block-renderer.js').BlockRenderer} renderer @param {HTMLElement} dom
    * @param {Record<string, any>} attrs
    */
   #offerRetry(renderer, dom, attrs) {
-    if (!this.#blockRetry || renderer.drawsOwnRetry || !RetryControl.failed(attrs.status)) return
+    if (!this.#blockRetry || renderer.drawsOwnRetry || !RetryControl.unfinished(attrs.status)) return
     dom.appendChild(new RetryControl(attrs.status, () => renderer.retry()).element)
   }
 

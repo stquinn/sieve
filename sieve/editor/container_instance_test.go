@@ -1393,6 +1393,9 @@ func TestContainerInstance_APersonJoinsTheInstanceAJobHolds(t *testing.T) {
 			if held == nil {
 				t.Fatal("the job's end closed the instance the person opened")
 			}
+			if !kind.runsEachJob {
+				return
+			}
 
 			hj.open(second)
 			if err := es.RetryBlockJob(uuid, second); err != nil {
@@ -1413,6 +1416,9 @@ func TestContainerInstance_APersonJoinsTheInstanceAJobHolds(t *testing.T) {
 // container closes once both have settled.
 func TestContainerInstance_TwoJobsInAClosedContainerBothLand(t *testing.T) {
 	for _, kind := range heldJobKinds {
+		if !kind.runsEachJob {
+			continue
+		}
 		t.Run(kind.name, func(t *testing.T) {
 			hj := kind.build(t)
 			for _, id := range hj.ids {
@@ -1492,10 +1498,10 @@ func TestContainerInstance_ARunningJobIsStopped(t *testing.T) {
 }
 
 // A job stopped while it waits for a worker never runs: its block is STOPPED, and the job ahead of it
-// lands. A chat's second exchange never waits for a worker, since a chat runs one exchange at a time.
+// lands. A chat never queues a second run behind its first.
 func TestContainerInstance_AQueuedJobStoppedNeverRuns(t *testing.T) {
 	for _, kind := range heldJobKinds {
-		if kind.name == "a chat" {
+		if !kind.runsEachJob {
 			continue
 		}
 		t.Run(kind.name, func(t *testing.T) {
@@ -1520,6 +1526,78 @@ func TestContainerInstance_AQueuedJobStoppedNeverRuns(t *testing.T) {
 				if blk := hj.stored(t, first); !hj.landed(blk) {
 					t.Errorf("the job ahead of it is stored %v, want landed", blk.Attrs)
 				}
+			})
+		})
+	}
+}
+
+// A chat runs again only its last exchange: a failed or stopped exchange with a later question after
+// it is refused (block.ErrNotLastExchange), changing nothing, and the same exchange as the last runs
+// again. An ai-block of the same shape in a document, with a block after it, runs again.
+func TestContainerInstance_OnlyAChatsLastExchangeRunsAgain(t *testing.T) {
+	for _, status := range []string{block.BlockStatusError, block.BlockStatusStopped} {
+		t.Run(status, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reg := newTestRegistry()
+				chats, notebooks, ds, fs := newTestChats(t, reg)
+				es := newTestEditorOver(fs, reg, ds, chats, notebooks, 0)
+				t.Cleanup(es.Stop)
+				answeredBy(t, reg, fs, ds, func(context.Context, domain.Exchange, string) (string, error) { return "Again.", nil })
+				unanswered := func() domain.SieveBlock {
+					ex := answeredExchange("Which is longest?", "The Shan")
+					ex.Attrs["status"] = status
+					return ex
+				}
+
+				for _, tc := range []struct {
+					name     string
+					later    bool
+					admitted bool
+				}{
+					{"with a later question after it", true, false},
+					{"as the last exchange", false, true},
+				} {
+					ex := unanswered()
+					exchanges := []domain.SieveBlock{answeredExchange("Name three rivers.", "Shannon, Liffey, Boyne."), ex}
+					if tc.later {
+						exchanges = []domain.SieveBlock{ex, answeredExchange("And which is shortest?", "The Liffey.")}
+					}
+					c := newChat(t, chats)
+					c.SetExchanges(exchanges)
+					if _, err := chats.Save(c); err != nil {
+						t.Fatalf("Save: %v", err)
+					}
+					err := es.RetryBlockJob(c.UUID(), ex.ID)
+					es.WaitForJobs()
+					if admitted := err == nil; admitted != tc.admitted || !tc.admitted && !errors.Is(err, block.ErrNotLastExchange) {
+						t.Errorf("%s: RetryBlockJob = %v, want admitted %v", tc.name, err, tc.admitted)
+					}
+					stored, err := chats.Load(c.UUID())
+					if err != nil {
+						t.Fatalf("Load: %v", err)
+					}
+					got := stored.Exchanges()[slices.IndexFunc(stored.Exchanges(), func(b domain.SieveBlock) bool { return b.ID == ex.ID })]
+					if want := map[bool]string{true: block.BlockStatusComplete, false: status}[tc.admitted]; got.Status() != want {
+						t.Errorf("%s: the exchange is %s, want %s", tc.name, got.Status(), want)
+					}
+				}
+
+				doc := newBuffer(t, ds)
+				if err := es.Open(doc.UUID()); err != nil {
+					t.Fatalf("Open: %v", err)
+				}
+				ask := unanswered()
+				id, _, err := created(es, doc.UUID(), block.KindAIBlock, ask.Attrs)
+				if err != nil {
+					t.Fatalf("creating the ai-block: %v", err)
+				}
+				if _, _, err := created(es, doc.UUID(), block.KindProse, map[string]interface{}{"content": "After it."}); err != nil {
+					t.Fatalf("creating the block after it: %v", err)
+				}
+				if err := es.RetryBlockJob(doc.UUID(), id); err != nil {
+					t.Errorf("in a document: RetryBlockJob = %v, want admitted", err)
+				}
+				es.WaitForJobs()
 			})
 		})
 	}

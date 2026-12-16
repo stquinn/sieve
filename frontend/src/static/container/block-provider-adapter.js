@@ -186,6 +186,18 @@ export class BlockProviderAdapter extends ProviderAdapter {
   }
 
   /**
+   * Stops the block's running job. Void: the outcome is the block arriving
+   * STOPPED as `onChanged`; a block with no job running is declined by Go and
+   * logged.
+   * @param {string} blockId
+   */
+  requestStop(blockId) {
+    if (!this.#model.getBlock(blockId)) return this.#drop('requestStop', blockId)
+    const uuid = this.getUuid()
+    this.#settle(this.#documents.call(uuid, () => this.#services.editor.StopBlockJob(uuid, blockId)), 'requestStop')
+  }
+
+  /**
    * Re-runs the job of a block held inside `holderId`. Only the holder is checked
    * here: a child is not in the follower's flat model, and Go resolves it at any
    * depth.

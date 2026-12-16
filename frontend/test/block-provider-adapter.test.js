@@ -205,6 +205,20 @@ describe('BlockProviderAdapter', () => {
     })
   })
 
+  describe('requestStop', () => {
+    it('names the block whose job is to stop', () => {
+      provider.requestStop('c1')
+      expect(editor.StopBlockJob).toHaveBeenCalledWith(UUID, 'c1')
+    })
+
+    it('drops an id this container does not hold', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      provider.requestStop('ghost')
+      expect(editor.StopBlockJob).not.toHaveBeenCalled()
+      warn.mockRestore()
+    })
+  })
+
   describe('requestRetryHeld', () => {
     it('names the held block, which the flat model need not hold, once the holder is one it holds', () => {
       provider.requestRetryHeld('c1', 'child-of-c1')
@@ -313,6 +327,7 @@ describe('BlockProviderAdapter', () => {
     provider.requestTransform('c1', 'diagram', 'transform', [])
     provider.requestRetry('c1')
     provider.requestRetryHeld('c1', 'child')
+    provider.requestStop('c1')
     provider.requestPersist()
     provider.flush('p1', 'typed')
     provider.flushContents('# raw')
@@ -331,6 +346,7 @@ describe('BlockProviderAdapter', () => {
     expect(provider.requestTransform('c1', 'code', 'extract', [])).toBeUndefined()
     expect(provider.requestRetry('c1')).toBeUndefined()
     expect(provider.requestRetryHeld('c1', 'child')).toBeUndefined()
+    expect(provider.requestStop('c1')).toBeUndefined()
     expect(provider.requestPersist()).toBeUndefined()
     expect(provider.flush('p1', 'x')).toBeUndefined()
     expect(provider.flushContents('x')).toBeUndefined()

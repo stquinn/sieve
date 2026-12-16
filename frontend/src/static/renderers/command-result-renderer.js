@@ -57,7 +57,8 @@ export class CommandResultRenderer extends BlockRenderer {
   }
 
   /**
-   * The markdown the BODY shows — response when complete, else the error line.
+   * The markdown the BODY shows — response when complete, what was written of it
+   * or that it was stopped when stopped, else the error line.
    * @returns {string}
    */
   bodyMarkdown() {
@@ -65,6 +66,7 @@ export class CommandResultRenderer extends BlockRenderer {
     const status = attrs.status || 'COMPLETE'
     if (status === 'COMPLETE') return (attrs.response || '').trim()
     if (status === 'PENDING' || status === 'DISPATCHED') return '*(working…)*'
+    if (status === 'STOPPED') return (attrs.response || '').trim() || 'Stopped.'
     return (attrs.error || 'Command failed.').trim()
   }
 
@@ -99,11 +101,12 @@ export class CommandResultRenderer extends BlockRenderer {
     badge.textContent = CommandResultRenderer.#BADGE_TEXT[state] || state.toUpperCase()
   }
 
-  /** State → badge label (StatusBadge's five buckets). @type {Readonly<Record<string, string>>} */
+  /** State → badge label (StatusBadge's six buckets). @type {Readonly<Record<string, string>>} */
   static #BADGE_TEXT = Object.freeze({
     pending: 'RUNNING',
     stale: 'TIMEOUT',
     complete: 'DONE',
+    stopped: 'STOPPED',
     timeout: 'TIMEOUT',
     error: 'ERROR',
   })

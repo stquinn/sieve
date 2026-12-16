@@ -126,6 +126,14 @@ describe('WebClipRenderer (Phase 4 — bare-page DoD)', () => {
     expect(isVisible(dom.querySelector('.web-clip-block__retry'))).toBe(true)
   })
 
+  it('status chrome: STOPPED says so, with no warning or error icon, + a VISIBLE retry button', () => {
+    const { dom } = mount({ id: 'wc-e5f7', source: 'example.com', mode: 'fetch', status: 'STOPPED' }, WRITABLE)
+    document.body.appendChild(dom)
+    expect(dom.querySelector('.web-clip-block__label')?.textContent).toBe('Stopped — example.com')
+    expect(dom.querySelector('.web-clip-block__icon')?.className).toBe('web-clip-block__icon')
+    expect(isVisible(dom.querySelector('.web-clip-block__retry'))).toBe(true)
+  })
+
   it('status chrome: ERROR shows the error message + a VISIBLE retry button', () => {
     const { dom } = mount({ id: 'wc-f6a7', source: 'example.com', mode: 'fetch', status: 'ERROR', error: 'DNS lookup failed' }, WRITABLE)
     document.body.appendChild(dom)
