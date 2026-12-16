@@ -439,39 +439,11 @@ func answeredBy(t *testing.T, reg *block.Registry, st store.Store, ds *services.
 	return endpoint
 }
 
-// heardBlocks records each BlockChanged an editor publishes, and calls on with it when on is set.
-type heardBlocks struct {
-	mu    sync.Mutex
-	heard []BlockChanged
-	on    func(BlockChanged)
-}
-
-func (h *heardBlocks) Hear(event domain.Event) {
-	e, ok := event.(BlockChanged)
-	if !ok {
-		return
-	}
-	h.mu.Lock()
-	h.heard = append(h.heard, e)
-	on := h.on
-	h.mu.Unlock()
-	if on != nil {
-		on(e)
-	}
-}
-
-// all is every BlockChanged heard so far, in order.
-func (h *heardBlocks) all() []BlockChanged {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return slices.Clone(h.heard)
-}
-
-// hearJobs has h hear the blocks es publishes, and makes uuid the active container. It returns h.
-func hearJobs(es *editorService, uuid string, h *heardBlocks) *heardBlocks {
+// hearJobs has hearer hear what es publishes, and makes uuid the active container, so its blocks'
+// changes are told (BlockChanged).
+func hearJobs(es *editorService, uuid string, hearer domain.EventSubscriber) {
 	activate(es, uuid)
-	es.events.Subscribe(h)
-	return h
+	es.events.Subscribe(hearer)
 }
 
 // activate makes uuid the active container, the one the inspection engine checks and whose job
@@ -776,8 +748,8 @@ func heldDocumentJobs(t *testing.T) *heldJobs {
 	}
 	var ids [2]string
 	for i := range ids {
-		if ids[i], _, err = hj.es.CreateBlock(doc.UUID(), "gated", map[string]interface{}{"status": block.BlockStatusError}, block.AppendIndex); err != nil {
-			t.Fatalf("CreateBlock: %v", err)
+		if ids[i], _, err = created(hj.es, doc.UUID(), "gated", map[string]interface{}{"status": block.BlockStatusError}); err != nil {
+			t.Fatalf("creating a block: %v", err)
 		}
 	}
 	hj.es.Close(doc.UUID())
@@ -966,4 +938,23 @@ func (h *heardContainers) await(t *testing.T, within time.Duration) savedFact {
 		t.Fatalf("no save announced within %s", within)
 		return savedFact{}
 	}
+}
+
+// created creates a block of kind from attrs at the end of open document uuid, as the page creates
+// one (ApplyOp), and answers its id and its serialized attrs.
+func created(es EditorService, uuid, kind string, attrs map[string]interface{}) (string, string, error) {
+	changes, err := es.ApplyOp(uuid, block.BlockOp{Type: block.OpCreateBlock, Kind: kind, Attrs: attrs})
+	if err != nil {
+		return "", "", err
+	}
+	raw, err := changes[0].rawYaml()
+	return changes[0].Block.ID, raw, err
+}
+
+// held reports whether the person holds container uuid open.
+func (es *editorService) held(uuid string) bool {
+	es.mu.RLock()
+	defer es.mu.RUnlock()
+	inst := es.instances[uuid]
+	return inst != nil && inst.heldByPerson()
 }

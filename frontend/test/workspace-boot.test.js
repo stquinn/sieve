@@ -76,6 +76,7 @@ describe('the page boots', () => {
     /** @type {boolean[]} */ const subscribedAtListening = []
     /** @type {string[]} */ const calls = []
     const session = (/** @type {string[]} */ ids) => ({
+      revision: 1,
       tabs: ids.map((id) => ({ id, kind: 'note', name: '', status: '', intent: '', mode: 'wysiwyg', presenting: false, scroll: 0, lastViewed: 0 })),
       active: ids[0] || '', panels: {}, sizes: {},
     })

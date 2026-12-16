@@ -123,14 +123,14 @@ type PageEditor interface {
 	// Flush writes the shadow's ContentForSave to disk via DocumentService. Nothing
 	// open is a no-op; any container but a document is refused.
 	Flush(uuid string) error
-	// EnterMarkdown switches the open document uuid to markdown mode and records
-	// the mode on its tab. It derives whole-doc markdown from the tree, seeds the
+	// EnterMarkdown switches the open document uuid to markdown mode and publishes
+	// it (ModeChanged). It derives whole-doc markdown from the tree, seeds the
 	// markdown-mode raw buffer with it, then flips mode so subsequent Flush calls
 	// save the raw buffer verbatim. It returns the seed, the body the markdown
 	// surface shows. A uuid no document is open under is refused.
 	EnterMarkdown(uuid string) (string, error)
-	// EnterWysiwyg switches the open document uuid back to WYSIWYG mode, records
-	// the mode on its tab and returns the document as Load serves it. It re-parses
+	// EnterWysiwyg switches the open document uuid back to WYSIWYG mode, publishes
+	// it (ModeChanged) and returns the document as Load serves it. It re-parses
 	// the authoritative Doc from the markdown-mode raw buffer so any block YAML the
 	// user edited directly in markdown mode is picked up for save. A uuid no
 	// document is open under is refused.
@@ -192,13 +192,12 @@ type PageEditor interface {
 // claimed run from its claim until its settle has landed), each by name. Every
 // holder of a uuid shares the one instance; the last to let go ends it.
 //
-// As a domain.Lifecycle: Start takes a person's hold (Open) on the container of
-// every tab the session restores; a tab whose container will not open is
-// logged and left unheld. Stop ends every instance, whoever holds it (a
-// document's autosave timer is stopped and its shadow flushed) and then waits
-// for every job goroutine to finish. A hold let go
-// after it ends nothing, and once Stop returns nothing the service began writes
-// the store.
+// As a domain.Lifecycle: Start does nothing. Stop refuses every hold from then
+// on (ErrStopped), waits for every call that took one before to finish, ends
+// every instance, whoever holds it (a document's autosave timer is stopped and
+// its shadow flushed), and then waits for every job goroutine to finish. A hold
+// let go after it ends nothing, a job settling after it lands nowhere, and once
+// Stop returns nothing the service began writes the store.
 //
 // It is the one author of what the page hears of a stored container. It hears
 // each write its containers' services tell Go (services.ContainerWritten,
@@ -237,6 +236,7 @@ type PageEditor interface {
 type EditorService interface {
 	PageEditor
 	domain.Lifecycle
+	openContainers
 	notebook.NodeListener
 	notebook.PageJobs
 	command.DocumentFiler
@@ -281,10 +281,12 @@ type EditorService interface {
 	CloseDocument(id string)
 	// Remove runs remove, the deletion of container uuid by the service that owns
 	// it, while no instance of uuid opens or ends and no save of the instance
-	// holding it open runs (ContainerFunctions.remove). When remove succeeds that
-	// instance ends, whoever holds it, writing nothing, and the client's view of
-	// uuid is forgotten as Close forgets it; when it fails, the instance is left as
-	// it was and its error returned.
+	// holding it open runs (ContainerFunctions.remove). While remove runs the
+	// instance is not open to any call (ErrNotOpen), so a hearer of the removal
+	// may Close uuid. When remove succeeds that instance ends, whoever holds it,
+	// writing nothing, and the client's view of uuid is forgotten as Close forgets
+	// it; when it fails, the instance is open again as it was and its error
+	// returned.
 	Remove(uuid string, remove func() error) error
 	// NewDocument creates an untitled note, as a new note is created, called name
 	// when name is not empty, holding a copy of blocks in their order, and answers
@@ -322,10 +324,6 @@ type EditorService interface {
 	// question ("what should open"). A tab activated in place of the focused one,
 	// and the focused one's tab closing, clear it.
 	SetFocusedDocument(uuid string)
-	// ContainerKind is the kind of the container open under uuid
-	// (domain.Container.ContainerKind), or of the node open there; false when
-	// nothing is open there.
-	ContainerKind(uuid string) (string, bool)
 	// Traits returns what container uuid, held open, is
 	// (ContainerFunctions.traits); ok is false when nothing holds it open.
 	Traits(uuid string) (traits domain.ContainerTraits, ok bool)
@@ -336,13 +334,10 @@ type EditorService interface {
 	// editor holds now rather than by its last save.
 	AssetHolder(uuid, key string) (string, bool, error)
 	// OwnHeldAssets are the keys of the assets container uuid holds itself rather
-	// than through one of its blocks: a notebook's own (domain.Notebook.HeldAssets),
-	// as the open instance holds them when it is open and else as stored; none for
-	// any other container.
+	// than through one of its blocks, as its kind says (ContainerFunctions): a
+	// notebook's own (domain.Notebook.HeldAssets), as the open instance holds them
+	// when it is open and else as stored; none for any other container.
 	OwnHeldAssets(uuid string) []string
-	// CreateBlock is the canonical block creation path for UI-triggered creation
-	// (keyboard shortcut, toolbar button). Generates a fresh block ID.
-	CreateBlock(uuid, kind string, overrides map[string]interface{}, index int) (id string, rawYaml string, err error)
 	// ReplaceTextBatch applies several anchored edits to ONE block as a single
 	// write: the processor resolves every anchor against one reading before any of
 	// them is written, and the result reaches the document as one merge, one echo
@@ -381,6 +376,24 @@ type EditorService interface {
 	// concern.
 	WaitForJobs()
 }
+
+// openContainers is what the inspection engine and find read of the editor:
+// the instance open on a uuid, the container the page shows, the text bearers
+// of blocks as the editor's registry reads them, and the batch text edit.
+type openContainers interface {
+	// instanceFor is uuid's open instance, or nil.
+	instanceFor(uuid string) *ContainerInstance
+	// ActiveContainer is EditorService.ActiveContainer.
+	ActiveContainer() string
+	// textBearers is every block of blocks that bears text, at any depth
+	// (block.Registry.TextBearers).
+	textBearers(blocks []domain.SieveBlock) []block.TextBearing
+	// ReplaceTextBatch is EditorService.ReplaceTextBatch.
+	ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (TextReplaced, error)
+}
+
+// ErrStopped is a hold asked of an EditorService once it has stopped.
+var ErrStopped = errors.New("the editor has stopped")
 
 var _ EditorService = (*editorService)(nil)
 
@@ -434,6 +447,11 @@ type editorService struct {
 	outstanding sync.WaitGroup
 	// runs is the blocks whose runs this process claimed and has not seen settle.
 	runs runningJobs
+	// stopped is set by Stop, guarded by mu: no hold is taken after it.
+	stopped bool
+	// working counts the calls that may take a hold and write, from their start
+	// (enter) to their end: what Stop waits for before it ends the instances.
+	working sync.WaitGroup
 }
 
 // uuidLocks is one mutex per uuid, made when first asked for and dropped once
@@ -531,8 +549,8 @@ func (r *runningJobs) has(id string) bool {
 type EditorWiring struct {
 	// Documents owns buffers and notes.
 	Documents *services.DocumentService
-	// State keeps the session whose tabs the editor reads and records a mode on;
-	// nil keeps none.
+	// State keeps the session whose tabs the editor reads (Content.Tab); nil keeps
+	// none.
 	State services.StateService
 	// Registry is every block kind's processor, through which every block is read;
 	// a document is parsed and written by a block.DocumentCodec over it.
@@ -795,6 +813,11 @@ func (es *editorService) change(uuid string, kind ChangeKind, blk domain.SieveBl
 var ErrHeld = errors.New("already held open")
 
 func (es *editorService) Open(uuid string) error {
+	done, err := es.enter()
+	if err != nil {
+		return err
+	}
+	defer done()
 	inst, took, err := es.hold(uuid, personHolder)
 	if err != nil {
 		return err
@@ -806,12 +829,17 @@ func (es *editorService) Open(uuid string) error {
 	return nil
 }
 
-// held reports whether the person holds container uuid open.
-func (es *editorService) held(uuid string) bool {
-	es.mu.RLock()
-	defer es.mu.RUnlock()
-	inst := es.instances[uuid]
-	return inst != nil && inst.heldByPerson()
+// enter counts a call that may take a hold and write as working until the done
+// it returns is called; once the service has stopped it is ErrStopped, and the
+// call takes no hold.
+func (es *editorService) enter() (done func(), err error) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	if es.stopped {
+		return nil, ErrStopped
+	}
+	es.working.Add(1)
+	return es.working.Done, nil
 }
 
 // work is the holder name of one piece of work of what kind: what, numbered so
@@ -989,14 +1017,6 @@ func (es *editorService) shadowFor(uuid string) *block.ShadowDocument {
 	return shadow
 }
 
-func (es *editorService) ContainerKind(uuid string) (string, bool) {
-	inst := es.instanceFor(uuid)
-	if inst == nil {
-		return "", false
-	}
-	return inst.functions.kind(inst), true
-}
-
 func (es *editorService) Traits(uuid string) (traits domain.ContainerTraits, ok bool) {
 	if inst := es.instanceFor(uuid); inst != nil {
 		return inst.functions.traits(inst), true
@@ -1020,18 +1040,36 @@ func (es *editorService) Blocks(uuid string) ([]domain.SieveBlock, error) {
 
 func (es *editorService) OwnHeldAssets(uuid string) []string {
 	if inst := es.instanceFor(uuid); inst != nil {
-		if nb, ok := inst.shadow.(*block.ShadowNotebook); ok {
-			return nb.HeldAssets()
-		}
+		return inst.functions.heldAssets(inst)
 	}
 	c, err := es.stored(uuid)
 	if err != nil {
 		return nil
 	}
-	if nb, ok := c.(*domain.Notebook); ok {
-		return nb.HeldAssets()
+	if functions := es.functionsOf(c.Kind()); functions != nil {
+		return functions.storedHeldAssets(c)
 	}
 	return nil
+}
+
+// functionsOf is the functions of container kind (ContainerFunctions); nil for
+// a kind no service the editor holds owns.
+func (es *editorService) functionsOf(kind domain.ContainerKind) ContainerFunctions {
+	switch {
+	case kind.IsDocument():
+		return es.forDocument
+	case kind == domain.ChatKind && es.forChat != nil:
+		return es.forChat
+	case kind == domain.NotebookKind && es.forNotebook != nil:
+		return es.forNotebook
+	}
+	return nil
+}
+
+// textBearers is every block of blocks that bears text, read through the
+// editor's registry.
+func (es *editorService) textBearers(blocks []domain.SieveBlock) []block.TextBearing {
+	return es.registry.TextBearers(blocks)
 }
 
 func (es *editorService) AssetHolder(uuid, key string) (string, bool, error) {
@@ -1087,6 +1125,11 @@ func (es *editorService) RecoverJobs(uuid string) {
 }
 
 func (es *editorService) UpdateOpenJobs() {
+	done, err := es.enter()
+	if err != nil {
+		return
+	}
+	defer done()
 	es.mu.RLock()
 	uuids := slices.Collect(maps.Keys(es.instances))
 	es.mu.RUnlock()
@@ -1106,6 +1149,11 @@ func (es *editorService) UpdateOpenJobs() {
 // instance, or one opened for it. A container that will not open, or whose
 // blocks have no jobs, is the error, and fn does not run.
 func (es *editorService) holding(uuid, what string, fn func(inst *ContainerInstance, jobs block.JobHolder)) error {
+	done, err := es.enter()
+	if err != nil {
+		return err
+	}
+	defer done()
 	name := es.work(what)
 	inst, _, err := es.hold(uuid, name)
 	if err != nil {
@@ -1147,16 +1195,18 @@ func (es *editorService) forget(uuid string) {
 
 func (es *editorService) Remove(uuid string, remove func() error) error {
 	unlock := es.lifecycles.lock(uuid)
-	inst := es.instanceFor(uuid)
+	es.mu.Lock()
+	inst := es.instances[uuid]
+	delete(es.instances, uuid)
+	es.mu.Unlock()
 	var err error
 	if inst == nil {
 		err = remove()
-	} else if err = inst.functions.remove(inst, remove); err == nil {
+	} else if err = inst.functions.remove(inst, remove); err != nil {
 		es.mu.Lock()
-		if es.instances[uuid] == inst {
-			delete(es.instances, uuid)
-		}
+		es.instances[uuid] = inst
 		es.mu.Unlock()
+	} else {
 		logger.Info("editor: close", "uuid", uuid, "source", "delete")
 	}
 	unlock()
@@ -1322,7 +1372,7 @@ func (es *editorService) EnterMarkdown(uuid string) (string, error) {
 	merged := shadow.ContentForSave() // derives from the tree before the mode switch
 	shadow.EnterMarkdownMode(merged)
 	logger.Info("editor: enter-markdown", "uuid", uuid, "bytes", len(merged))
-	es.updateTab(uuid, func(t *domain.Tab) { t.Mode = domain.ModeMarkdown })
+	es.publish(ModeChanged{UUID: uuid, Mode: domain.ModeMarkdown})
 	return merged, nil
 }
 
@@ -1342,20 +1392,8 @@ func (es *editorService) EnterWysiwyg(uuid string) (Content, error) {
 			"uuid", uuid, "prior_blocks", prior)
 	}
 	logger.Info("editor: enter-wysiwyg", "uuid", uuid, "blocks_reparsed", n)
-	es.updateTab(uuid, func(t *domain.Tab) { t.Mode = domain.ModeWysiwyg })
+	es.publish(ModeChanged{UUID: uuid, Mode: domain.ModeWysiwyg})
 	return es.Load(uuid)
-}
-
-// updateTab applies change to uuid's session tab (StateService.UpdateTab). A
-// session that cannot be saved, or none kept, is logged.
-func (es *editorService) updateTab(uuid string, change func(*domain.Tab)) {
-	err := errNoSession
-	if es.state != nil {
-		err = es.state.UpdateTab(uuid, change)
-	}
-	if err != nil {
-		logger.Error("editor: could not update the session tab", "uuid", uuid, "err", err)
-	}
 }
 
 func (es *editorService) Flush(uuid string) error {
@@ -1383,27 +1421,15 @@ func (es *editorService) Refresh(uuid string) error {
 	return nil
 }
 
-func (es *editorService) Start() error {
-	if es.state == nil {
-		return nil
-	}
-	for _, tab := range es.state.LoadSession().Tabs {
-		if es.held(tab.ID) {
-			continue
-		}
-		if err := es.Open(tab.ID); err != nil {
-			logger.Warn("editor: a restored tab's container did not open", "uuid", tab.ID, "err", err)
-		}
-	}
-	return nil
-}
+func (es *editorService) Start() error { return nil }
 
 func (es *editorService) Stop() {
+	es.mu.Lock()
+	es.stopped = true
+	es.mu.Unlock()
+	es.working.Wait()
 	es.mu.RLock()
-	uuids := make([]string, 0, len(es.instances))
-	for uuid := range es.instances {
-		uuids = append(uuids, uuid)
-	}
+	uuids := slices.Collect(maps.Keys(es.instances))
 	es.mu.RUnlock()
 	logger.Info("editor: stop", "count", len(uuids))
 	for _, uuid := range uuids {
@@ -1411,7 +1437,8 @@ func (es *editorService) Stop() {
 		es.forget(uuid)
 	}
 	// An instance ended above has its shadow closed, so a job finishing now cannot
-	// re-arm a timer; its flush is waited for here.
+	// re-arm a timer, and a hold it asks for is refused; its goroutine is waited
+	// for here.
 	es.jobsWG.Wait()
 }
 
@@ -1428,17 +1455,14 @@ func (es *editorService) AIAbilities(uuid string) map[domain.AbilityWord]bool {
 
 // ── Document-lifecycle jobs ─────────────────────────────────────────────────
 //
-// These submit document (not block) filing work to the communal engine's ai
-// pool. They are the new home of what AIService.EvaluateOnClose used to do: the
-// pool's worker count now bounds close-time filing concurrency (the retired
-// local semaphore). Every JobDescriptor sets a non-empty Meta.Label — the status
-// bar keys off it. Document jobs go through es.engine.Submit directly (not
-// submitBlockJob, which is block-shaped).
+// These submit document (not block) filing work to the engine's AI pool, whose
+// worker count bounds how many filings run at once. Every JobDescriptor sets a
+// non-empty Meta.Label, which the status bar keys off. Document jobs go through
+// es.engine.Submit directly, not submitBlockJob, which is block-shaped.
 
-// closeFilingAllowed gates automatic close-time filing to the Smart tier,
-// exactly as AIService.EvaluateOnClose did (dumb mode = no CLI, so a close must
-// not auto-file/discard). State is nil only in tests that bypass wiring; there we
-// proceed so the fan-out is exercised.
+// closeFilingAllowed reports whether close-time filing may run: only at the
+// Smart tier, since a close must not file or discard without an AI. With no
+// StateService it is allowed.
 func (es *editorService) closeFilingAllowed() bool {
 	if es.services.State == nil {
 		return true
@@ -1552,21 +1576,12 @@ func (es *editorService) submitBlockJob(job block.ProcessorJob, meta domain.JobI
 	})
 }
 
-func (es *editorService) CreateBlock(uuid, kind string, overrides map[string]interface{}, index int) (id string, rawYaml string, err error) {
-	c, err := es.createBlock(uuid, kind, ident.New(), overrides, nil, index)
-	if err != nil {
-		return "", "", err
-	}
-	rawYaml, err = c.rawYaml()
-	return c.Block.ID, rawYaml, err
-}
-
 // validateClientID is the server's whole job on the identity of a block it did
-// not name (issue #96). A UUIDv7 is unique without coordination, so a block born
-// in a lens can carry the durable id it will keep — Go stops being the sole MINTER
-// and becomes the sole VALIDATOR. There are exactly two ways a given name is not
-// acceptable, and both are refusals rather than corrections: a silently-substituted
-// id would leave the client addressing a block that no longer answers to it.
+// not name. A UUIDv7 is unique without coordination, so a block born in a lens
+// can carry the durable id it will keep: Go validates it rather than minting
+// one. There are exactly two ways a given name is not acceptable, and both are
+// refusals rather than corrections: a silently-substituted id would leave the
+// client addressing a block that no longer answers to it.
 //
 //	MALFORMED  — anything that is not the canonical UUID form. ident.Valid is the
 //	             one predicate, shared with the client, so both ends agree about
@@ -1677,6 +1692,11 @@ func (es *editorService) NewDocument(name, source string, blocks []domain.SieveB
 		}
 	}
 	uuid := doc.UUID()
+	done, err := es.enter()
+	if err != nil {
+		return "", fmt.Errorf("new document %s: %w", uuid, err)
+	}
+	defer done()
 	holder := es.work("new-document")
 	inst, _, err := es.hold(uuid, holder)
 	if err != nil {
@@ -1742,7 +1762,7 @@ func (es *editorService) paste(uuid string, entries []block.ContentEntry, index 
 	matchKind, processor, fromDetection, ok := es.registry.FirstPasteMatch(entries, action)
 	if !ok {
 		// No kind claims it. Views that are nothing but a hyperlink still get the one
-		// smart a link keeps — its title — as ordinary content (#67); everything else
+		// smart a link keeps — its title — as ordinary content; everything else
 		// is not a Sieve concern.
 		return Pasted{Result: block.NewLinkPaste(es.services.LinkPreview).Result(entries)}
 	}
@@ -1991,6 +2011,11 @@ func (es *editorService) dispatchHeld(uuid, id string) {
 // (block.Registry.AdmitJob), which leaves it PENDING, or a chat refuses it
 // while another exchange is being answered.
 func (es *editorService) claimJob(uuid, blockID string) (string, bool) {
+	done, err := es.enter()
+	if err != nil {
+		return "", false
+	}
+	defer done()
 	holder := es.work("run " + blockID)
 	inst, _, err := es.hold(uuid, holder)
 	if err != nil {
@@ -2087,14 +2112,15 @@ func (es *editorService) applyJobUpdate(uuid, blockID, kind string, updates map[
 		if settles {
 			reason = "job-complete"
 		}
-		stored = inst.functions.save(inst, reason) == nil && landed
+		saved := inst.functions.save(inst, reason) == nil
+		stored = saved && landed
 
 		// An element's change is told as the top-level block holding it.
 		if holder, ok := jobs.SnapshotHolder(blockID); ok {
 			es.tellJob(uuid, holder)
 		}
 		if settles {
-			for _, next := range inst.functions.settled(inst) {
+			for _, next := range inst.functions.settled(inst, saved) {
 				es.DispatchJobIfNeeded(uuid, next)
 			}
 		}

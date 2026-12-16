@@ -172,7 +172,7 @@ func (h *InkHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl}.reconcile(w, uuid)
+	deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl}.reconcile(w)
 }
 
 // handleRename gives a synced note the form's name by hand through the editor, a blank one handing

@@ -72,10 +72,13 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   its own account, such as a notebook synced from its tablet; `meta` for a `.meta` write and a
   rename; `location` for a filing and a move) and a `services.ContainerRemoved`; a write that
   changes nothing tells nothing. Both are events with no name, so only Go hears them: a business
-  service never authors what the page hears. `Containers.Changed` hands what the file watcher saw,
+  service never authors what the page hears of a container, the session or the settings. The job
+  tracker (`jobs:changed`) and ink sync (`workspace:invalidate` of `ink`) publish their own. `Containers.Changed` hands what the file watcher saw,
   read by the store (`FileStore.Changes`, a list of `store.Change`), to the owning service's
   `StoreChanged`, which tells it the same way. A hearer is called on the writing goroutine, inside
   the write: it returns promptly and writes nothing to the container it is told of.
+  A container service tells a write inside it, under its write lock, so its hearers hear writes in
+  the order they were made.
   `EditorService` hears both and is the one author of what the page hears of a stored container:
   the instance holding the container open adopts a `content` or `meta` write
   (`ContainerFunctions.adopt`), and then the page is told `editor.ContainerUpdated` or
@@ -146,7 +149,10 @@ processors.
 `StateService` holds the session and the settings, each a file in the State category read through a
 `stateFile` (`state_file.go`). Each is changed only by its verb, `UpdateSession` or `UpdateSettings`,
 which runs the caller's pure edit on the value as stored under that file's lock, writes the file, and
-only then holds what it wrote; there is no whole-value save. A load hands out a copy sharing nothing
+holds what it wrote and tells it (`services.SessionWritten`, `services.SettingsWritten`, both heard by
+Go alone), all under that lock, so each Before is the After told before it; a write that changes
+nothing tells nothing; there is no whole-value save. The `WorkspaceService` hears both and authors
+what the page is told: `session:updated` and `workspace:invalidate` of `settings`. A load hands out a copy sharing nothing
 with what is held (`Session.Clone`, `Settings.Clone`). `ServiceProvider.UpdateSettings` is the settings
 verb that also puts the result in force (retention, open containers' jobs).
 
@@ -295,12 +301,13 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   (`documentFunctions` over `DocumentService`, `chatFunctions` over `ChatService`,
   `notebookFunctions` over `NotebookService`, `nodeFunctions` over the node resolver, which in the
   library is the Live view). It opens the kind, saves, closes, reloads, adopts a write its service
-  told, removes, reads the stored container, states its traits, and holds the job rules that differ
+  told, removes, reads the stored container, answers the assets its blocks hold (`heldAssets`, a
+  stored one's `storedHeldAssets`, for `OwnHeldAssets`), states its traits, and holds the job rules that differ
   (`admitRetry`, what a claim changed, what follows a settle, the stuck rule). None of it reaches back
   into `EditorService`: what an instance must be told or ended for comes back as a fact (`reloaded`:
   blocks to inspect, a block to tell, the container gone) and `EditorService` acts on it
   (`takeUp`); a settle returns the jobs to dispatch next. The document's functions publish
-  `DocumentSaveState`, the chat's `ChatAnswered`. `notebook.NodeListener.Refresh` is the editor's, and
+  `DocumentSaveState`, the chat's `ChatAnswered` for a settle that was saved, and no kind's ends an instance. `notebook.NodeListener.Refresh` is the editor's, and
   is a reload of the instance open on the node.
 - A person's `Open` brings the container's jobs up to date whether it opened the instance or joined
   one work holds, and so does every save of settings for each container open then
@@ -309,18 +316,27 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   kind reports out of date (`OutOfDate`) unless it is PENDING or DISPATCHED, and dispatches every
   block then PENDING, each run told as the top-level block that holds it. A notebook resets only its
   stuck pages: only a page's job runs there, and a page's transcription is asked for by
-  `PageTranscripts`. `Stop` (its `domain.Lifecycle`) ends every instance whoever holds it; a hold let
-  go after ends nothing.
+  `PageTranscripts`. `Start` (its `domain.Lifecycle`) does nothing; `Stop` refuses every hold after it
+  (`ErrStopped`), waits for the calls already in, ends every instance whoever holds it, and waits for
+  the jobs it started; a hold let go after ends nothing, and a job settling after finds its hold
+  refused and writes nothing.
 - `WorkspaceService` (`workspace_service.go`, `workspace_tabs.go`), `NewWorkspaceService(WorkspaceWiring{…})`
   over the `EditorService`: everything the page asks that is not one open container's content: the
   session's tabs and panels, making, renaming, deleting and naming a container by kind, commands,
   mentions and addresses, the spelling dictionary, the workspace-wide feature switches and the page's
   settings. `PageWorkspace` is the part of it the page may call; it also answers
-  `domain.ContainerNamer` and `FillEmptySession`. The page paints the session it is given:
+  `domain.ContainerNamer` and is a `domain.Lifecycle`, whose `Start` takes the person's hold on what
+  each restored tab shows. The page paints the session it is given:
   `Session` answers it as a `PageSession` (`page_session.go`: each tab's id, kind, name, filed
   status, intent, mode, presenting, scroll and last viewed; the active tab; the panels and their
   sizes), every `PageWorkspace` method that changes the session answers the session after, and
-  `App` sends it whole on `session:updated`. `Activate` is the page stating the tab it shows: it
+  `App` sends it whole on `session:updated`. Every session handed out, answered or published, carries
+  a `Revision` greater than every one before it, and the page drops one not newer than its own. The
+  workspace is the session's one writer of tabs from the editor: it hears a document's mode switched
+  (`editor.ModeChanged`) and records it on the tab; it hears a write of a container a tab shows
+  (`services.ContainerWritten`) and publishes the session only when what the page paints differs
+  from the last it handed out; and it hears a container removed (`services.ContainerRemoved`) and
+  closes its tabs as `CloseTabs` does, filing nothing, a session left with no tab given a new buffer. `Activate` is the page stating the tab it shows: it
   makes the tab active (stamping it viewed when it was not) and has the editor `Show` it, which is
   what releases that container's block marks to the page. It holds the editor and calls down to it for what is
   open (`Open`, `Close`, `Remove`, `NewDocument`, `UpdateMetadata`); the editor holds no workspace.
@@ -384,13 +400,13 @@ for is `ErrNoService`.
 
 - `NewContainer` makes the kind through its service (`ContainerService.New`) and opens nothing.
 - `Rename` reads the kind through `Containers`, renames through its service, gives every session tab
-  of the container its new name (the `StateService` it is built with), and on a chat's blank name
-  tells the `ChatNamer` (in the same package) the naming is handed back.
+  of the container its new name (the `StateService` it is built with). A chat's blank name is the
+  `ChatNamer`'s to hear, as the `.meta` write it is.
 - `Delete` asks the editor to `Remove` the uuid: the editor holds the uuid's lifecycle (no instance of
   it opens or ends meanwhile) and deletes through the kind's service inside the open instance's save
   lock (`ContainerFunctions.remove`), so no save runs beside the removal and none after it finds the
   container. A delete that succeeds then drops the instance, whoever holds it, writing nothing; one
-  the service refuses leaves it open. Closing the container's tabs is the page's, before it asks.
+  the service refuses leaves it open. Its tabs close when the workspace hears the removal.
 - `NameNow` names a document with its own metadata job (the editor's `UpdateMetadata`) and any other
   kind through the `domain.ContainerNamer` it is built with for the kind (`WorkspaceWiring.Namers`: the
   `ChatNamer`, `notebook.NoteNamer`; a namer is not the kind's service, since the chat's namer is the

@@ -412,11 +412,12 @@ export class Content {
         }
         if (!("mode" in $$source)) {
             /**
-             * Mode is wysiwyg or markdown: the container's .meta's, else its tab's.
+             * Mode is the shape the container is shown in: the container's .meta's, else
+             * its tab's, else domain.ModeWysiwyg.
              * @member
-             * @type {string}
+             * @type {domain$0.EditorMode}
              */
-            this["mode"] = "";
+            this["mode"] = domain$0.EditorMode.$zero;
         }
         if (!("body" in $$source)) {
             /**
@@ -664,6 +665,16 @@ export class PageSession {
      * @param {Partial<PageSession>} [$$source = {}] - The source object to create the PageSession.
      */
     constructor($$source = {}) {
+        if (!("revision" in $$source)) {
+            /**
+             * Revision numbers the session among every one the workspace has handed
+             * out, answered or published: one read later is greater. A page holding a
+             * session drops one whose Revision is not greater than its own.
+             * @member
+             * @type {number}
+             */
+            this["revision"] = 0;
+        }
         if (!("tabs" in $$source)) {
             /**
              * Tabs is every open tab in order; empty, never nil, when none is.
@@ -706,18 +717,18 @@ export class PageSession {
      * @returns {PageSession}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType13;
-        const $$createField2_0 = $$createType14;
-        const $$createField3_0 = $$createType15;
+        const $$createField1_0 = $$createType13;
+        const $$createField3_0 = $$createType14;
+        const $$createField4_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tabs" in $$parsedSource) {
-            $$parsedSource["tabs"] = $$createField0_0($$parsedSource["tabs"]);
+            $$parsedSource["tabs"] = $$createField1_0($$parsedSource["tabs"]);
         }
         if ("panels" in $$parsedSource) {
-            $$parsedSource["panels"] = $$createField2_0($$parsedSource["panels"]);
+            $$parsedSource["panels"] = $$createField3_0($$parsedSource["panels"]);
         }
         if ("sizes" in $$parsedSource) {
-            $$parsedSource["sizes"] = $$createField3_0($$parsedSource["sizes"]);
+            $$parsedSource["sizes"] = $$createField4_0($$parsedSource["sizes"]);
         }
         return new PageSession(/** @type {Partial<PageSession>} */($$parsedSource));
     }

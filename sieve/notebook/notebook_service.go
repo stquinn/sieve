@@ -166,7 +166,8 @@ type NotebookService interface {
 	// changes neither writes nothing, moves no version and tells nobody. Otherwise the content file is
 	// written, with the .meta, bumping the version, when the pages it encodes differ from the file
 	// stored, as they do for a notebook still stored with its facts beside its pages; and the .meta
-	// alone is written, moving no version, when they do not.
+	// alone is written, moving no version, when they do not. A write is told inside it, so the writes
+	// of one notebook are told in the order they were made.
 	//
 	// edit must be pure: it reads and writes the notebook it is given, calls no service and takes no
 	// lock. Whatever it needs, a page's key included, is worked out before the call.
@@ -410,19 +411,9 @@ func (s *notebookService) Load(uuid string) (*domain.Notebook, error) {
 // was loaded is kept, and nb's own .meta gives only the version it was loaded at. It returns the
 // new notebook; nb is stale. store.ErrStaleStorable is surfaced.
 func (s *notebookService) save(nb *domain.Notebook) (*domain.Notebook, error) {
-	saved, wrote, err := s.saveUntold(nb)
-	if err != nil {
-		return nil, err
-	}
-	s.told(saved, wrote)
-	return saved, nil
-}
-
-// saveUntold is save without telling anyone, and what it wrote.
-func (s *notebookService) saveUntold(nb *domain.Notebook) (*domain.Notebook, notebookWrite, error) {
 	body, err := s.format.Encode(nb.Entries())
 	if err != nil {
-		return nil, notebookWrite{}, fmt.Errorf("notebook %s: save: %w", nb.UUID(), err)
+		return nil, fmt.Errorf("notebook %s: save: %w", nb.UUID(), err)
 	}
 	s.writes.Lock()
 	defer s.writes.Unlock()
@@ -441,7 +432,12 @@ func (s *notebookService) saveUntold(nb *domain.Notebook) (*domain.Notebook, not
 	maps.Copy(meta, nb.PageCounts())
 	ms.SetMeta(meta)
 	ms.SetBody(body)
-	return s.written(ms, nb.UUID(), storedMeta)
+	saved, wrote, err := s.written(ms, nb.UUID(), storedMeta)
+	if err != nil {
+		return nil, err
+	}
+	s.told(saved, wrote)
+	return saved, nil
 }
 
 // notebookWrite is what a write of a notebook wrote: its content file (with its
@@ -450,7 +446,8 @@ type notebookWrite struct {
 	content, meta bool
 }
 
-// told publishes what was written of nb.
+// told publishes what was written of nb. The caller holds writes, so the writes
+// of one notebook are told in the order they were made.
 func (s *notebookService) told(nb *domain.Notebook, wrote notebookWrite) {
 	if wrote.content {
 		s.events.ContentWritten(nb)
@@ -491,6 +488,8 @@ func (s *notebookService) metaChanged(before, after map[string]string) bool {
 }
 
 func (s *notebookService) Update(uuid string, edit func(*domain.Notebook)) (*domain.Notebook, error) {
+	s.writes.Lock()
+	defer s.writes.Unlock()
 	updated, wrote, err := s.update(uuid, edit)
 	if err != nil {
 		return nil, err
@@ -499,11 +498,9 @@ func (s *notebookService) Update(uuid string, edit func(*domain.Notebook)) (*dom
 	return updated, nil
 }
 
-// update is Update without telling anyone, and what it wrote: nothing when edit
-// changed nothing.
+// update is Update's write, and what it wrote: nothing when edit changed
+// nothing. The caller holds writes.
 func (s *notebookService) update(uuid string, edit func(*domain.Notebook)) (*domain.Notebook, notebookWrite, error) {
-	s.writes.Lock()
-	defer s.writes.Unlock()
 	ms, err := s.stored(uuid)
 	if err != nil {
 		return nil, notebookWrite{}, err

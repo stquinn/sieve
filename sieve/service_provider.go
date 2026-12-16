@@ -398,7 +398,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 		s.Containers.Changed(changes)
 		s.LibraryChanged(changes)
 	})
-	s.lifecycles = []domain.Lifecycle{s.Engine, s.Editor, s.Notebooks, s.ChatNamer, s.Watcher}
+	s.lifecycles = []domain.Lifecycle{s.Engine, s.Editor, s.Workspace, s.Notebooks, s.ChatNamer, s.Watcher}
 	return s, nil
 }
 

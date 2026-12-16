@@ -64,7 +64,7 @@ func (h *NoteHandler) handleNoteDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.deletionReconciler().reconcile(w, id)
+	h.deletionReconciler().reconcile(w)
 }
 
 // deletionReconciler builds the shared second half of a deletion from this

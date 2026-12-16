@@ -15,8 +15,9 @@ type Content struct {
 	// Container is the container itself: uuid, kind, name and its .meta, the
 	// version included. It is nil for a node that is no container.
 	Container domain.Container `json:"container"`
-	// Mode is wysiwyg or markdown: the container's .meta's, else its tab's.
-	Mode string `json:"mode"`
+	// Mode is the shape the container is shown in: the container's .meta's, else
+	// its tab's, else domain.ModeWysiwyg.
+	Mode domain.EditorMode `json:"mode"`
 	// Body is a document's serialized form as the editor holds it now, the
 	// markdown surface's seed; "" for any other container.
 	Body string `json:"body"`
@@ -33,6 +34,11 @@ type Content struct {
 }
 
 func (es *editorService) Load(uuid string) (Content, error) {
+	done, err := es.enter()
+	if err != nil {
+		return Content{}, fmt.Errorf("load %s: %w", uuid, err)
+	}
+	defer done()
 	holder := es.work("load")
 	inst, _, err := es.hold(uuid, holder)
 	if err != nil {
@@ -43,7 +49,7 @@ func (es *editorService) Load(uuid string) (Content, error) {
 	if err != nil {
 		return Content{}, fmt.Errorf("load %s: %w", uuid, err)
 	}
-	content := Content{Mode: "wysiwyg", Container: container, Traits: inst.functions.traits(inst)}
+	content := Content{Mode: domain.ModeWysiwyg, Container: container, Traits: inst.functions.traits(inst)}
 	if es.state != nil {
 		content.Tab, _ = es.state.LoadSession().Tab(uuid)
 	}
@@ -51,12 +57,12 @@ func (es *editorService) Load(uuid string) (Content, error) {
 	case container != nil && container.Meta().Mode() != "":
 		content.Mode = container.Meta().Mode()
 	case content.Tab.Mode != "":
-		content.Mode = string(content.Tab.Mode)
+		content.Mode = content.Tab.Mode
 	}
 	if shadow, err := inst.document(); err == nil {
 		content.Body = shadow.ContentForSave()
 	}
-	if content.Mode != "markdown" {
+	if content.Mode != domain.ModeMarkdown {
 		content.Blocks, _ = block.BlockDocToFrontendBlocks(inst.shadow.SnapshotBlocks())
 	}
 	content.Abilities = es.abilities(uuid)
@@ -64,6 +70,11 @@ func (es *editorService) Load(uuid string) (Content, error) {
 }
 
 func (es *editorService) Restore(uuid string, version int) (Content, error) {
+	done, err := es.enter()
+	if err != nil {
+		return Content{}, fmt.Errorf("restore %s: %w", uuid, err)
+	}
+	defer done()
 	holder := es.work("restore")
 	inst, _, err := es.hold(uuid, holder)
 	if err != nil {

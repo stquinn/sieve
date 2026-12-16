@@ -283,11 +283,12 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 	}
 	var sharing []string
 	for range 2 {
-		id, _, err := es.CreateBlock(uuid, "smart-image", map[string]interface{}{"src": "sieve://" + uuid + "/placed.png", "summary": "s"}, block.AppendIndex)
+		placed, err := es.ApplyOp(uuid, block.BlockOp{Type: block.OpCreateBlock, Kind: "smart-image",
+			Attrs: map[string]interface{}{"src": "sieve://" + uuid + "/placed.png", "summary": "s"}})
 		if err != nil {
 			t.Fatalf("place: %v", err)
 		}
-		sharing = append(sharing, id)
+		sharing = append(sharing, placed[0].Block.ID)
 	}
 	removeBlock := func(id string) func(t *testing.T) {
 		return func(t *testing.T) {

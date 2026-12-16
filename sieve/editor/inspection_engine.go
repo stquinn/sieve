@@ -184,7 +184,7 @@ type registration struct {
 // remembered. One reading of the queued blocks per drain feeds every enabled inspector, which is
 // why a second feature costs a document nothing but its own inspect.
 type InspectionEngine struct {
-	documents *editorService
+	documents openContainers
 
 	// events is where the marks the drains find are published; nil publishes
 	// none. It is set when the engine is made and never written again.
@@ -221,20 +221,15 @@ type InspectionEngine struct {
 // NewInspectionEngine binds an engine to the service that owns the open
 // documents. Every feature starts OFF: enablement arrives only through
 // SetWorkspaceFeature/SetDocumentFeature, so the composition root's persisted
-// settings and the page's own setting of a feature take the same path. documents must be an
-// EditorService NewEditorService returned, or nil; any other EditorService panics.
+// settings and the page's own setting of a feature take the same path.
 //
 // The marks the drains find are published to events, and the document a reader
 // focuses (FocusChanged) is checked again, so a feature switched on while it sat
 // in the background catches up the moment it is read again. A nil events
 // publishes and hears nothing.
-func NewInspectionEngine(documents EditorService, events domain.EventBus) *InspectionEngine {
-	es, ok := documents.(*editorService)
-	if documents != nil && !ok {
-		panic("editor: NewInspectionEngine needs the EditorService NewEditorService returned")
-	}
+func NewInspectionEngine(documents openContainers, events domain.EventBus) *InspectionEngine {
 	e := &InspectionEngine{
-		documents:  es,
+		documents:  documents,
 		inspectors: make(map[domain.Feature]registration),
 		after:      realAfter,
 		debounce:   inspectionDebounce,
@@ -666,7 +661,7 @@ func (e *InspectionEngine) drain(uuid string) {
 			queued = append(queued, blk)
 		}
 	}
-	bearers := e.documents.registry.TextBearers(queued)
+	bearers := e.documents.textBearers(queued)
 
 	// A feature switched off mid-drain has already had its clears sent, so the
 	// rest of this batch's marks for it would arrive after the clear that was

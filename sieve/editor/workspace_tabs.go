@@ -21,20 +21,19 @@ func (ws *workspaceService) OpenTab(id string) (PageSession, error) {
 	case !errors.Is(err, ErrHeld):
 		return PageSession{}, err
 	}
-	session, err := ws.updateSession(func(session *domain.Session) { session.OpenTab(tab, time.Now()) })
-	if err != nil {
+	if _, err := ws.updateSession(func(session *domain.Session) { session.OpenTab(tab, time.Now()) }); err != nil {
 		if holds {
 			ws.editor.Close(id)
 		}
 		return PageSession{}, err
 	}
-	return ws.PageSessionOf(session), nil
+	return ws.Session(), nil
 }
 
 func (ws *workspaceService) Activate(uuid string) (PageSession, error) {
 	now := time.Now()
 	shown := false
-	session, err := ws.updateSession(func(session *domain.Session) {
+	_, err := ws.updateSession(func(session *domain.Session) {
 		for i, t := range session.Tabs {
 			if t.ID == uuid {
 				shown = true
@@ -52,10 +51,20 @@ func (ws *workspaceService) Activate(uuid string) (PageSession, error) {
 		return PageSession{}, fmt.Errorf("activate %q: %w", uuid, ErrNoTab)
 	}
 	ws.editor.Show(uuid)
-	return ws.PageSessionOf(session), nil
+	return ws.Session(), nil
 }
 
 func (ws *workspaceService) CloseTabs(ids []string) (PageSession, error) {
+	if _, err := ws.closeTabs(ids, true); err != nil {
+		return PageSession{}, err
+	}
+	return ws.Session(), nil
+}
+
+// closeTabs closes every session tab whose id is in ids, as CloseTabs says,
+// and answers the session afterwards; with file unset, no closed document is
+// filed.
+func (ws *workspaceService) closeTabs(ids []string, file bool) (domain.Session, error) {
 	var closed []domain.Tab
 	now := time.Now()
 	session, err := ws.updateSession(func(session *domain.Session) {
@@ -66,10 +75,10 @@ func (ws *workspaceService) CloseTabs(ids []string) (PageSession, error) {
 		}
 	})
 	if err != nil {
-		return PageSession{}, err
+		return domain.Session{}, err
 	}
 	for _, tab := range closed {
-		if tab.IsDocument() {
+		if file && tab.IsDocument() {
 			ws.editor.CloseDocument(tab.ID)
 		}
 		ws.editor.Close(tab.ID)
@@ -80,26 +89,29 @@ func (ws *workspaceService) CloseTabs(ids []string) (PageSession, error) {
 		}
 	}
 	if len(session.Tabs) == 0 {
-		if session, err = ws.FillEmptySession(); err != nil {
-			return PageSession{}, err
-		}
+		return ws.fillEmptySession()
 	}
-	return ws.PageSessionOf(session), nil
+	return session, nil
 }
 
 func (ws *workspaceService) MoveTab(from, to int) (PageSession, error) {
 	moved := false
-	session, err := ws.updateSession(func(session *domain.Session) { moved = session.MoveTab(from, to) })
-	if err != nil {
+	if _, err := ws.updateSession(func(session *domain.Session) { moved = session.MoveTab(from, to) }); err != nil {
 		return PageSession{}, err
 	}
 	if !moved {
 		return PageSession{}, fmt.Errorf("editor: no tab moves from %d to %d", from, to)
 	}
-	return ws.PageSessionOf(session), nil
+	return ws.Session(), nil
 }
 
-func (ws *workspaceService) FillEmptySession() (domain.Session, error) {
+// fillEmptySession gives a session with no tab a new buffer as its one tab,
+// active and held (EditorService.Open), and answers the session; a session that
+// has a tab is left as it is, and no buffer is left behind for it.
+func (ws *workspaceService) fillEmptySession() (domain.Session, error) {
+	if session := ws.loadSession(); len(session.Tabs) > 0 {
+		return session, nil
+	}
 	buffer, err := ws.documents.New(domain.KindBuffer)
 	if err != nil {
 		return domain.Session{}, err
@@ -119,6 +131,9 @@ func (ws *workspaceService) FillEmptySession() (domain.Session, error) {
 		}
 	})
 	if err != nil || !filled {
+		if err := ws.documents.Delete(tab.ID); err != nil {
+			logger.Warn("editor: the buffer made for an empty session was not removed", "uuid", tab.ID, "err", err)
+		}
 		return session, err
 	}
 	if err := ws.editor.Open(tab.ID); err != nil {
@@ -192,8 +207,8 @@ func (ws *workspaceService) tabFor(id string) (domain.Tab, error) {
 	}
 	tab := domain.Tab{ID: id, Mode: domain.ModeWysiwyg}
 	tab.Follow(doc)
-	if mode := doc.Meta().All()["mode"]; mode != "" {
-		tab.Mode = domain.EditorMode(mode)
+	if mode := doc.Meta().Mode(); mode != "" {
+		tab.Mode = mode
 	}
 	return tab, nil
 }

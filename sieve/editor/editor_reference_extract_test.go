@@ -65,14 +65,14 @@ func newEditorHoldingFile(t *testing.T, filename string, data []byte) (*editorSe
 	}
 	t.Cleanup(func() { waitJobs(t, es, uuid) })
 
-	id, _, err := es.CreateBlock(uuid, "reference", map[string]interface{}{
+	id, _, err := created(es, uuid, "reference", map[string]interface{}{
 		"uri":   domain.NewLeafAddress(uuid, filename).String(),
 		"title": filename,
 		"mime":  "text/plain",
 		"bytes": strconv.Itoa(len(data)),
-	}, -1)
+	})
 	if err != nil {
-		t.Fatalf("CreateBlock(reference): %v", err)
+		t.Fatalf("creating a block(reference): %v", err)
 	}
 	return es, uuid, id
 }
@@ -170,7 +170,7 @@ func TestCreateBlockFromEntries_extractCodeFromReference_keepsTheReference(t *te
 
 	codeID, err := idOf(es.Extract(uuid, "code", entries, block.ActionExtract, referenceID))
 	if err != nil {
-		t.Fatalf("CreateBlockFromEntries: %v", err)
+		t.Fatalf("creating a blockFromEntries: %v", err)
 	}
 
 	blocks := es.shadowFor(uuid).SnapshotBlocks()
@@ -215,7 +215,7 @@ func TestDetectExtractions_referenceHoldingSQL_offersCodeExtract(t *testing.T) {
 
 	codeID, err := idOf(es.Extract(uuid, "code", entries, block.ActionExtract, blockID))
 	if err != nil {
-		t.Fatalf("CreateBlockFromEntries: %v", err)
+		t.Fatalf("creating a blockFromEntries: %v", err)
 	}
 	extracted, _ := es.shadowFor(uuid).SnapshotBlock(codeID)
 	if lang, _ := extracted.Attrs["language"].(string); lang != "sql" {

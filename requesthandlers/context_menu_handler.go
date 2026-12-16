@@ -71,14 +71,13 @@ func (h *ContextMenuHandler) handleFolderPatch(w http.ResponseWriter, r *http.Re
 }
 
 func (h *ContextMenuHandler) handleFolderDelete(w http.ResponseWriter, r *http.Request) {
-	deleted, err := h.ServiceProvider.Documents.DeleteFolder(chi.URLParam(r, "id"))
-	if err != nil {
+	if _, err := h.ServiceProvider.Documents.DeleteFolder(chi.URLParam(r, "id")); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	h.ServiceProvider.Events.Publish(domain.Invalidation{Topic: domain.TopicFolders})
 
-	h.deletionReconciler().reconcile(w, deleted...)
+	h.deletionReconciler().reconcile(w)
 }
 
 // deletionReconciler builds the shared second half of a deletion from this

@@ -137,9 +137,9 @@ func TestHandleBlockOp_childUpdateIsToldAsItsHolder(t *testing.T) {
 	child := domain.NewSieveBlock("probe", "", map[string]interface{}{"status": block.BlockStatusComplete, "keep": "original"})
 	host := domain.NewSieveBlock("mock-ask", "", map[string]interface{}{"status": block.BlockStatusComplete})
 	host.SetElements(block.AnswerAttr, domain.Elements{child})
-	hostID, _, err := es.CreateBlock(uuid, host.Kind, host.Attrs, block.AppendIndex)
+	hostID, _, err := created(es, uuid, host.Kind, host.Attrs)
 	if err != nil {
-		t.Fatalf("CreateBlock: %v", err)
+		t.Fatalf("creating a block: %v", err)
 	}
 
 	changes, err := es.ApplyOp(uuid, block.BlockOp{

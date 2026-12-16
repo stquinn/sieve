@@ -133,14 +133,19 @@ export function content(uuid, opts = {}) {
   }
 }
 
+/** @type {{ last: number }} the revision of the last session pageSession made */
+const sessions = { last: 0 }
+
 /**
  * The session as Go gives it the page (`editor.PageSession`): a tab of each of
  * `ids`, in order, `active` the active one (the last by default), every tab a
- * note in wysiwyg unless `tab` says otherwise.
+ * note in wysiwyg unless `tab` says otherwise, numbered after every session
+ * made before it, as Go numbers the sessions it hands out.
  * @param {string[]} ids @param {string} [active] @param {Record<string, any>} [tab]
  */
 export function pageSession(ids, active = ids[ids.length - 1] || '', tab = {}) {
   return {
+    revision: ++sessions.last,
     tabs: ids.map((id) => ({ id, kind: 'note', name: '', status: '', intent: '', mode: 'wysiwyg', presenting: false, scroll: 0, lastViewed: 0, ...tab })),
     active,
     panels: { sidebar: false, meta: false, toolbar: false, askPanel: false, lineNumbers: false },

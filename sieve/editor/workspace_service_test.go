@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"sieve/ident"
+	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/eventtest"
 	"sieve/sieve/services"
@@ -650,6 +651,7 @@ func TestWorkspaceService_SessionIsWhatThePagePaints(t *testing.T) {
 		SidebarWidth: 250, MetaWidth: 300, AskPanelHeight: 220,
 	}
 	want := PageSession{
+		Revision: 1,
 		Tabs: []PageTab{
 			{ID: testContainerUUID, Kind: domain.ChatKind, Name: "Plans", Scroll: 7},
 			{ID: buffer.UUID(), Kind: domain.KindBuffer, Name: "Plans", Status: domain.StatusUnfiled, Intent: domain.IntentKeep,
@@ -669,7 +671,7 @@ func TestWorkspaceService_SessionIsWhatThePagePaints(t *testing.T) {
 }
 
 // Each write of the session is published as the page paints it, naming the parts it changed (none
-// named is an empty list, never none at all).
+// named is an empty list, never none at all), numbered as the first session handed out.
 func TestWorkspaceService_PublishesEachSessionWrite(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -686,7 +688,8 @@ func TestWorkspaceService_PublishesEachSessionWrite(t *testing.T) {
 			heard := &eventtest.Recorder{}
 			ws.events.Subscribe(heard)
 			ws.events.Publish(services.SessionWritten{After: tc.after})
-			want := SessionUpdated{Parts: tc.parts, Session: ws.PageSessionOf(tc.after)}
+			want := SessionUpdated{Parts: tc.parts, Session: ws.pageSessionOf(tc.after)}
+			want.Session.Revision = 1
 			if got := (eventtest.Of[SessionUpdated]{Recorder: heard}).All(); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 				t.Errorf("published %+v, want %+v", got, want)
 			}
@@ -733,5 +736,262 @@ func TestWorkspaceService_ThePanelsAreTheSessions(t *testing.T) {
 				t.Errorf("the session kept is %+v, answered %+v", state.LoadSession(), answered)
 			}
 		})
+	}
+}
+
+// newKeptWorkspace is a workspace keeping its session in a StateService over the store its
+// editor's documents are kept in, the editor resolving documents and the nodes tabA, tabB and tabC
+// (newTabWorkspace), and what the store's event bus carries recorded from the start.
+func newKeptWorkspace(t *testing.T) (*editorService, *workspaceService, services.StateService, *eventtest.Recorder) {
+	t.Helper()
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	state, err := services.NewStateService(st, "", nil, storeEvents.of(st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := map[string]domain.NodeDescriptor{}
+	for id, title := range map[string]string{tabA: "A", tabB: "B", tabC: "C"} {
+		uri := "sieve://" + id
+		nodes[uri] = domain.NodeDescriptor{URI: uri, ID: id, Kind: string(domain.ChatKind), Title: title}
+	}
+	chats, err := services.NewChatService(st, block.NewChatCodec(reg), storeEvents.of(st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := newTestEditorOver(st, reg, ds, chats, newFakeNotebooks(t, st), 0, func(w *EditorWiring) {
+		w.State = state
+		w.Nodes = NewRouter(NewNotesSource(ds, reg), &fakeSource{name: "chats", nodes: nodes})
+	})
+	t.Cleanup(es.Stop)
+	heard := &eventtest.Recorder{}
+	es.events.Subscribe(heard)
+	return es, workspaceOver(es), state, heard
+}
+
+// storedBuffer is a new buffer, stored, and its uuid.
+func storedBuffer(t *testing.T, ds *services.DocumentService) string {
+	t.Helper()
+	buffer, err := ds.Save(newBuffer(t, ds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buffer.UUID()
+}
+
+// Every session the workspace hands out, answered or published, is numbered after every one
+// handed out before it: a write's publication after the answer read before it, and the answer of
+// the call that wrote after its publication.
+func TestWorkspaceService_EverySessionHandedOutIsNumberedLater(t *testing.T) {
+	_, ws, _, heard := newKeptWorkspace(t)
+	published := eventtest.Of[SessionUpdated]{Recorder: heard}
+	read := ws.Session()
+	answered, err := ws.TogglePanel(domain.PanelAskPanel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := published.Take()
+	if len(told) != 1 {
+		t.Fatalf("published %d sessions for one write, want 1", len(told))
+	}
+	if !(read.Revision < told[0].Session.Revision && told[0].Session.Revision < answered.Revision) {
+		t.Errorf("revisions read %d, published %d, answered %d; want each greater than the one before",
+			read.Revision, told[0].Session.Revision, answered.Revision)
+	}
+	if again := ws.Session(); again.Revision <= answered.Revision {
+		t.Errorf("a session read again is numbered %d, after %d", again.Revision, answered.Revision)
+	}
+}
+
+// A write of a container a tab shows is published as the session the page paints, its tabs the
+// part changed, when it changes what the tab shows, and not otherwise; a write of a container no
+// tab shows is not published.
+func TestWorkspaceService_ATabShowsItsContainerAsWritten(t *testing.T) {
+	es, ws, state, heard := newKeptWorkspace(t)
+	shown, unshown := storedBuffer(t, es.documents), storedBuffer(t, es.documents)
+	if _, err := ws.OpenTab(shown); err != nil {
+		t.Fatal(err)
+	}
+	ws.Session()
+	published := eventtest.Of[SessionUpdated]{Recorder: heard}
+	published.Take()
+	for _, step := range []struct {
+		name  string
+		write func() error
+		// want is the tab as the session published shows it; nil when none is published.
+		want func(PageTab) bool
+	}{
+		{"the tab's container renamed", func() error { return errOf(es.documents.Rename(shown, "Plans")) },
+			func(tab PageTab) bool { return tab.Name == "Plans" }},
+		{"its content saved", func() error {
+			doc, err := es.documents.LoadByUUID(shown)
+			if err != nil {
+				return err
+			}
+			doc.SetBody([]byte("# Written\n"))
+			return errOf(es.documents.Save(doc))
+		}, nil},
+		{"its intent declared", func() error { return errOf(es.documents.SetUserIntent(shown, domain.IntentKeep)) },
+			func(tab PageTab) bool { return tab.Intent == domain.IntentKeep }},
+		{"a container no tab shows renamed", func() error { return errOf(es.documents.Rename(unshown, "Elsewhere")) }, nil},
+	} {
+		if err := step.write(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		told := published.Take()
+		if step.want == nil {
+			if len(told) != 0 {
+				t.Errorf("%s: published %+v, want nothing", step.name, told)
+			}
+			continue
+		}
+		if len(told) != 1 || !slices.Equal(told[0].Parts, []domain.SessionPart{domain.SessionTabs}) ||
+			len(told[0].Session.Tabs) != 1 || !step.want(told[0].Session.Tabs[0]) {
+			t.Errorf("%s: published %+v, want the tab as written, once", step.name, told)
+		}
+	}
+	if tabs := state.LoadSession().Tabs; len(tabs) != 1 || tabs[0].ID != shown {
+		t.Errorf("the session stored is %+v", tabs)
+	}
+}
+
+// A container removed closes every tab showing it, as closing the tab does but filing nothing,
+// whether its service removed it alone or the workspace's Delete did: the person's hold is let go,
+// the container is shown no longer, and a session left with no tab is given a new buffer.
+func TestWorkspaceService_ARemovedContainersTabCloses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		es, ws, state, _ := newKeptWorkspace(t)
+		es.engine = newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker(nil))
+		filer := &countingFiler{seen: map[string]int{}}
+		es.ai = filer
+		first, second, third := storedBuffer(t, es.documents), storedBuffer(t, es.documents), storedBuffer(t, es.documents)
+		for _, uuid := range []string{first, second, third} {
+			if _, err := ws.OpenTab(uuid); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := ws.Activate(first); err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range []struct {
+			name   string
+			uuid   string
+			remove func(uuid string) error
+			tabs   []string
+		}{
+			{"removed by its service", first, es.documents.Delete, []string{second, third}},
+			{"removed through the workspace", second, ws.Delete, []string{third}},
+			{"the last tab's container removed", third, es.documents.Delete, nil},
+		} {
+			if err := step.remove(step.uuid); err != nil {
+				t.Fatalf("%s: %v", step.name, err)
+			}
+			session := state.LoadSession()
+			var tabs []string
+			for _, tab := range session.Tabs {
+				tabs = append(tabs, tab.ID)
+			}
+			if step.tabs == nil {
+				if len(tabs) != 1 || slices.Contains([]string{first, second, third}, tabs[0]) || !es.held(tabs[0]) {
+					t.Errorf("%s: the session is %v, want one new buffer, held", step.name, tabs)
+				}
+			} else if !slices.Equal(tabs, step.tabs) || session.ActiveID() != step.tabs[0] {
+				t.Errorf("%s: the tabs are %v, active %s; want %v, the first active", step.name, tabs, session.ActiveID(), step.tabs)
+			}
+			if es.held(step.uuid) || es.instanceFor(step.uuid) != nil || es.ActiveContainer() == step.uuid {
+				t.Errorf("%s: the editor still holds or shows it", step.name)
+			}
+		}
+		synctest.Wait()
+		filer.mu.Lock()
+		defer filer.mu.Unlock()
+		if len(filer.seen) != 0 {
+			t.Errorf("filed %v, want nothing filed", filer.seen)
+		}
+	})
+}
+
+// An empty session is filled with a buffer made for it, and a session that has a tab is left as
+// it is, with no buffer made.
+func TestWorkspaceService_FillsOnlyAnEmptySession(t *testing.T) {
+	es, ws, state, _ := newKeptWorkspace(t)
+	if _, err := state.UpdateSession(func(s *domain.Session) { s.Tabs = nodeTabs(tabA) }); err != nil {
+		t.Fatal(err)
+	}
+	buffers := func() int {
+		listed, err := es.documents.Buffers()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(listed)
+	}
+	before := buffers()
+	if session, err := ws.fillEmptySession(); err != nil || len(session.Tabs) != 1 || session.Tabs[0].ID != tabA {
+		t.Errorf("a session with a tab filled as %+v, %v", session, err)
+	}
+	if got := buffers(); got != before {
+		t.Errorf("%d buffers stored, want %d: one was made for a session that has a tab", got, before)
+	}
+	if _, err := state.UpdateSession(func(s *domain.Session) { s.Tabs = nil }); err != nil {
+		t.Fatal(err)
+	}
+	if session, err := ws.fillEmptySession(); err != nil || len(session.Tabs) != 1 || !es.held(session.Tabs[0].ID) || buffers() != before+1 {
+		t.Errorf("an empty session filled as %+v, %v", session, err)
+	}
+}
+
+// As a Lifecycle the workspace takes the person's hold on what each restored tab shows, and
+// leaves a tab whose container will not open unheld.
+func TestWorkspaceService_StartHoldsEveryRestoredTab(t *testing.T) {
+	es, ws, state, _ := newKeptWorkspace(t)
+	buffer := storedBuffer(t, es.documents)
+	gone := ident.New()
+	if _, err := state.UpdateSession(func(s *domain.Session) {
+		s.Tabs = []domain.Tab{{ID: buffer, Kind: domain.KindBuffer}, {ID: tabA, Kind: domain.ChatKind}, {ID: gone, Kind: domain.KindBuffer}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if !es.held(buffer) || !es.held(tabA) || es.instanceFor(gone) != nil {
+		t.Errorf("held: the buffer %v, the node %v; open: the tab of nothing %v", es.held(buffer), es.held(tabA), es.instanceFor(gone) != nil)
+	}
+}
+
+// The mode a document is switched to is recorded on its tab.
+func TestWorkspaceService_ATabKeepsTheModeItsDocumentIsShownIn(t *testing.T) {
+	es, ws, state, _ := newKeptWorkspace(t)
+	buffer := storedBuffer(t, es.documents)
+	if _, err := ws.OpenTab(buffer); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name   string
+		change func() error
+		want   domain.EditorMode
+	}{
+		{"markdown", func() error { return errOf(es.EnterMarkdown(buffer)) }, domain.ModeMarkdown},
+		{"wysiwyg", func() error { return errOf(es.EnterWysiwyg(buffer)) }, domain.ModeWysiwyg},
+	} {
+		if err := step.change(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if tab, _ := state.LoadSession().Tab(buffer); tab.Mode != step.want {
+			t.Errorf("switched to %s, the tab keeps %q", step.name, tab.Mode)
+		}
+	}
+}
+
+// Each write of the settings is published as the settings topic gone stale, once.
+func TestWorkspaceService_PublishesEachSettingsWrite(t *testing.T) {
+	_, _, state, heard := newKeptWorkspace(t)
+	stale := eventtest.Of[domain.Invalidation]{Recorder: heard}
+	stale.Take()
+	if _, err := state.UpdateSettings(func(s *domain.Settings) { s.CLITimeoutLong = 99 }); err != nil {
+		t.Fatal(err)
+	}
+	if got := stale.Take(); !slices.Equal(got, []domain.Invalidation{{Topic: domain.TopicSettings}}) {
+		t.Errorf("published %+v, want the settings topic once", got)
 	}
 }

@@ -25,20 +25,15 @@ const (
 // so it lives on that document's channel and dies with it, and one reader
 // searching is not every reader searching.
 type FindInspector struct {
-	documents *editorService
+	documents openContainers
 }
 
 // NewFindInspector binds find to the service that owns the open documents.
 // Reading a document is what an inspector is handed segments for; the service
 // comes in because replace-all is not an inspection — it walks the whole open
-// document itself and writes to it. documents must be an EditorService
-// NewEditorService returned, or nil; any other EditorService panics.
-func NewFindInspector(documents EditorService) *FindInspector {
-	es, ok := documents.(*editorService)
-	if documents != nil && !ok {
-		panic("editor: NewFindInspector needs the EditorService NewEditorService returned")
-	}
-	return &FindInspector{documents: es}
+// document itself and writes to it.
+func NewFindInspector(documents openContainers) *FindInspector {
+	return &FindInspector{documents: documents}
 }
 
 // Feature implements Inspector.
@@ -176,7 +171,7 @@ func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) Chang
 	var writable []block.TextBearing
 	for _, root := range roots {
 		if blk, ok := inst.shadow.SnapshotHolder(root); ok {
-			writable = append(writable, f.documents.registry.TextBearers([]domain.SieveBlock{blk})...)
+			writable = append(writable, f.documents.textBearers([]domain.SieveBlock{blk})...)
 		}
 	}
 	var changes Changes

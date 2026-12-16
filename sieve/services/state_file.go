@@ -31,10 +31,11 @@ type stateFile[T stateValue[T]] struct {
 	// seed is whether a missing file is written with the default when first read.
 	seed bool
 	// written hears each write update makes, with the value stored before it and
-	// the value stored now; nil hears none.
+	// the value stored now, inside the write: it must not update this file. Nil
+	// hears none.
 	written func(before, after T)
 
-	// writes is held across update's read, change and write.
+	// writes is held across update's read, change, write and telling.
 	writes sync.Mutex
 	// mu guards held.
 	mu   sync.RWMutex
@@ -53,53 +54,42 @@ func (f *stateFile[T]) load() T {
 }
 
 // update runs edit on a copy of the value as stored and, when edit changed it,
-// writes the file and then holds what was written, all under writes, and then
-// tells written. It answers the value as stored afterwards, the caller's own. A
-// failed write changes nothing held, tells nothing and answers the zero value
-// with the error.
+// writes the file, holds what was written and tells written, all under writes,
+// so two writes are told in the order they were made. It answers the value as
+// stored afterwards, the caller's own. A failed write changes nothing held,
+// tells nothing and answers the zero value with the error.
 func (f *stateFile[T]) update(edit func(*T)) (T, error) {
-	before, after, err := f.write(edit)
-	if err != nil || before == nil {
-		return after, err
-	}
-	if f.written != nil {
-		f.written(*before, after.Clone())
-	}
-	return after, nil
-}
-
-// write is update's change under writes: the value stored before, which is nil
-// when edit changed nothing and nothing was written, and the value stored now.
-func (f *stateFile[T]) write(edit func(*T)) (*T, T, error) {
 	var zero T
 	f.writes.Lock()
 	defer f.writes.Unlock()
 	current, err := f.stored()
 	if err != nil {
-		return nil, zero, err
+		return zero, err
 	}
 	before, err := current.Marshal()
 	if err != nil {
-		return nil, zero, fmt.Errorf("state %s: %w", f.key, err)
+		return zero, fmt.Errorf("state %s: %w", f.key, err)
 	}
 	changed := current.Clone()
 	edit(&changed)
 	data, err := changed.Marshal()
 	if err != nil {
-		return nil, zero, fmt.Errorf("state %s: %w", f.key, err)
+		return zero, fmt.Errorf("state %s: %w", f.key, err)
 	}
 	if bytes.Equal(before, data) {
-		return nil, current.Clone(), nil
+		return current.Clone(), nil
 	}
 	if _, err := f.st.CreateText(domain.State, f.key, data); err != nil {
-		return nil, zero, fmt.Errorf("state %s: write: %w", f.key, err)
+		return zero, fmt.Errorf("state %s: write: %w", f.key, err)
 	}
 	written := f.parse(data)
 	f.mu.Lock()
 	f.held = &written
 	f.mu.Unlock()
-	was := current.Clone()
-	return &was, written.Clone(), nil
+	if f.written != nil {
+		f.written(current.Clone(), written.Clone())
+	}
+	return written.Clone(), nil
 }
 
 // stored is the held value, reading the file the first time. The answer is

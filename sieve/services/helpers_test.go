@@ -10,6 +10,7 @@ import (
 	"sieve/sieve/eventtest"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
+	"sieve/sieve/services/servicestest"
 	"sieve/store"
 	"sieve/store/filestore"
 )
@@ -50,24 +51,10 @@ type heardEvents struct {
 	eventtest.Recorder
 }
 
-// take is every event published since it was last asked, one line each, in order: "created",
-// "content", "meta", "moved", "deleted {kind}".
+// take is every container write and removal published since it was last asked, one line each, in
+// order (servicestest.Events.Lines).
 func (h *heardEvents) take() []string {
-	var lines []string
-	for _, e := range h.Recorder.Take() {
-		switch e := e.(type) {
-		case services.ContainerWritten:
-			lines = append(lines, map[domain.ContainerChange]string{
-				domain.ChangeContent: "content", domain.ChangeMeta: "meta", domain.ChangeLocation: "moved",
-			}[e.Change])
-			if e.Created {
-				lines[len(lines)-1] = "created"
-			}
-		case services.ContainerRemoved:
-			lines = append(lines, "deleted "+string(e.Kind))
-		}
-	}
-	return lines
+	return servicestest.Events(h.Recorder.Take()).Lines()
 }
 
 // newChat is a new chat with no exchanges, made through chats.

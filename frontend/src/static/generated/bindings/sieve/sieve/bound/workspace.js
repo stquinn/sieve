@@ -55,8 +55,7 @@ export function CancelCommand(id) {
  * active no longer (EditorService.Hide). Each document whose tab closed is
  * flushed and filed on close (EditorService.CloseDocument), and the person's
  * hold each closed tab kept is released (EditorService.Close). A session left
- * with no tab is given a new buffer as its one tab (FillEmptySession), held as
- * every tab is.
+ * with no tab is given a new buffer as its one tab, held as every tab is.
  * @param {string[]} ids
  * @returns {$CancellablePromise<editor$0.PageSession>}
  */
@@ -216,8 +215,7 @@ export function PageSettings() {
  * Rename gives container uuid name, by hand, through the service that owns its
  * kind, which says what a blank name means and refuses what its rules refuse,
  * and returns the container as stored after the write. Every session tab of the
- * container then shows what it is called now, and a chat given a blank name is
- * handed back to the chats' namer (ChatNamer). A uuid naming no container is
+ * container then shows what it is called now. A uuid naming no container is
  * domain.ErrNotContainer, and a kind no service owns ErrNoService.
  * @param {string} uuid
  * @param {string} name

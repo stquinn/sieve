@@ -53,9 +53,11 @@ const chatNamingJob = "name-chat:"
 // The namer hears that a job in a chat ended (ChatAnswered), and finds what else is due
 // when it starts and whenever its one timer fires; the timer is set for the earliest moment a due
 // chat can settle. NameNow describes a chat at once, due or not. A name given by hand
-// (EditorService.Rename) is kept by a description; a blank one hands naming back, the chat then
-// due at once (handedBack). A description that fails leaves the chat undescribed until it
-// grows again. Nothing is described while the AI's tier is dumb. It is safe for concurrent use.
+// (ChatService.Rename) is kept by a description. The namer hears every write of a chat's .meta
+// (services.ContainerWritten): one that leaves the chat neither named by hand nor described, as a
+// blank name does, hands its naming back, and the chat is due at once (handedBack). A description
+// that fails leaves the chat undescribed until it grows again or its naming is handed back.
+// Nothing is described while the AI's tier is dumb. It is safe for concurrent use.
 type ChatNamer struct {
 	chats     *services.ChatService
 	registry  *block.Registry // the processors of the library, through which an exchange is read
@@ -86,8 +88,8 @@ var (
 
 // NewChatNamer is the namer of the chats chats holds, which describes them through describer,
 // runs its jobs on engine, reads whether a chat has a job running from jobs, reads the settle
-// time from settings, and hears each ChatAnswered on events (nil hears none). ChatService tells
-// each name it keeps. It names nothing until Start.
+// time from settings, and hears each ChatAnswered and each write of a chat on events (nil hears
+// none). ChatService tells each name it keeps. It names nothing until Start.
 func NewChatNamer(chats *services.ChatService, registry *block.Registry, describer ChatDescriber, engine *services.JobEngine, jobs *services.JobTracker, settings ChatSettings, events domain.EventBus) *ChatNamer {
 	n := &ChatNamer{
 		chats: chats, registry: registry, describer: describer, engine: engine, jobs: jobs, settings: settings,
@@ -96,6 +98,7 @@ func NewChatNamer(chats *services.ChatService, registry *block.Registry, describ
 	}
 	if events != nil {
 		events.Subscribe(domain.Hears[ChatAnswered](n.Answered))
+		events.Subscribe(domain.Hears[services.ContainerWritten](n.written))
 	}
 	return n
 }
@@ -161,9 +164,20 @@ func (n *ChatNamer) NameNow(ctx context.Context, uuid string) error {
 	return nil
 }
 
-// handedBack is chat uuid renamed blank (EditorService.Rename): its last failed description is
-// forgotten, and the chats are read again at once, so it is described when it has an answered
-// exchange.
+// written hears a write of a container: a chat's .meta written, the chat neither named by hand
+// nor described after it, hands its naming back (handedBack).
+func (n *ChatNamer) written(w services.ContainerWritten) {
+	chat, ok := w.Container.(*domain.Chat)
+	if !ok || w.Change != domain.ChangeMeta || w.Created || chat.NamedByHand() {
+		return
+	}
+	if _, described := chat.Description(); described == 0 {
+		n.handedBack(chat.UUID())
+	}
+}
+
+// handedBack is chat uuid's naming handed back: its last failed description is forgotten, and
+// the chats are read again at once, so it is described when it has an answered exchange.
 func (n *ChatNamer) handedBack(uuid string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()

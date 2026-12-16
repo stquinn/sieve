@@ -116,7 +116,7 @@ func (rig *chatNamerRig) newNamer() *ChatNamer {
 	}); err != nil {
 		rig.t.Fatal(err)
 	}
-	n := NewChatNamer(rig.chats, rig.editor.registry, rig.describer, rig.engine, rig.tracker, state, nil)
+	n := NewChatNamer(rig.chats, rig.editor.registry, rig.describer, rig.engine, rig.tracker, state, rig.editor.events)
 	n.now, n.afterFunc = rig.clock.Now, rig.clock.AfterFunc
 	rig.workspace = workspaceOver(rig.editor, func(w *WorkspaceWiring) {
 		w.Namers = map[domain.ContainerKind]domain.ContainerNamer{domain.ChatKind: n}
@@ -488,6 +488,33 @@ func TestChatNamer_AFailedDescriptionWaitsForTheChatToGrow(t *testing.T) {
 			t.Errorf("described %d times after the chat grew, want 2", len(calls))
 		}
 		rig.named(parserChat.Title, parserChat.Summary, 2)
+	})
+}
+
+// A chat's naming handed back, by a blank name, forgets a description that failed: the chat is
+// described again at once, without having grown.
+func TestChatNamer_AHandedBackNameForgetsAFailedDescription(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rig := newChatNamerRig(t)
+		rig.describer.set(func(d *fakeChatDescriber) { d.err = errors.New("the model said nothing") })
+		rig.answered(answeredExchange("One?", "One."))
+		rig.settled(0)
+		rig.describer.set(func(d *fakeChatDescriber) { d.err = nil })
+		if _, err := rig.workspace.Rename(rig.uuid, "Mine"); err != nil {
+			t.Fatal(err)
+		}
+		rig.settled(time.Hour)
+		if calls := rig.describer.calls(); len(calls) != 1 {
+			t.Fatalf("described %d times with a name given by hand, want the one that failed", len(calls))
+		}
+		if _, err := rig.workspace.Rename(rig.uuid, ""); err != nil {
+			t.Fatal(err)
+		}
+		rig.settled(0)
+		if calls := rig.describer.calls(); len(calls) != 2 {
+			t.Errorf("described %d times once the name was handed back, want 2", len(calls))
+		}
+		rig.named(parserChat.Title, parserChat.Summary, 1)
 	})
 }
 

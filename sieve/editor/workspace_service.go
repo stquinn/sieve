@@ -44,8 +44,7 @@ type PageWorkspace interface {
 	// active no longer (EditorService.Hide). Each document whose tab closed is
 	// flushed and filed on close (EditorService.CloseDocument), and the person's
 	// hold each closed tab kept is released (EditorService.Close). A session left
-	// with no tab is given a new buffer as its one tab (FillEmptySession), held as
-	// every tab is.
+	// with no tab is given a new buffer as its one tab, held as every tab is.
 	CloseTabs(ids []string) (PageSession, error)
 	// MoveTab moves the session tab at index from to the insertion position to
 	// (domain.Session.MoveTab) and answers the session. An index that names no
@@ -79,8 +78,7 @@ type PageWorkspace interface {
 	// Rename gives container uuid name, by hand, through the service that owns its
 	// kind, which says what a blank name means and refuses what its rules refuse,
 	// and returns the container as stored after the write. Every session tab of the
-	// container then shows what it is called now, and a chat given a blank name is
-	// handed back to the chats' namer (ChatNamer). A uuid naming no container is
+	// container then shows what it is called now. A uuid naming no container is
 	// domain.ErrNotContainer, and a kind no service owns ErrNoService.
 	Rename(uuid, name string) (domain.Container, error)
 	// Delete removes container uuid through the service that owns its kind, which
@@ -160,18 +158,31 @@ type PageWorkspace interface {
 //
 // As a domain.ContainerNamer it names a container on demand as NameNow says.
 //
-// It hears every write of the session (services.SessionWritten) and publishes
-// it as the page paints it (SessionUpdated).
+// As a domain.Lifecycle, Start takes a person's hold (EditorService.Open) on the
+// container of every tab the session restores; a tab whose container will not
+// open is logged and left unheld. Stop does nothing: the editor ends what is
+// held.
+//
+// It is the one author of what the page hears of the session and the settings,
+// and the session's one keeper of what its tabs show. It hears:
+//   - every write of the session (services.SessionWritten), published as the
+//     page paints it (SessionUpdated);
+//   - every write of a container a tab shows (services.ContainerWritten), published
+//     as SessionUpdated, its part SessionTabs, when it changes what the page
+//     session shows;
+//   - every container removed (services.ContainerRemoved): each tab showing it is
+//     closed as CloseTabs closes it, but for filing, which a container gone does
+//     not take;
+//   - every write of the settings (services.SettingsWritten), published as the
+//     settings topic gone stale (domain.TopicSettings);
+//   - each mode a document is shown in (ModeChanged), recorded on its tab.
+//
+// Every PageSession it hands out, answered or published, carries a Revision
+// greater than every one handed out before it, read no earlier.
 type WorkspaceService interface {
 	PageWorkspace
 	domain.ContainerNamer
-
-	// FillEmptySession gives a session with no tab a new buffer as its one tab,
-	// active and held (EditorService.Open), and answers the session; a session that
-	// has a tab is left as it is.
-	FillEmptySession() (domain.Session, error)
-	// PageSessionOf is session as the page paints it (PageSession).
-	PageSessionOf(session domain.Session) PageSession
+	domain.Lifecycle
 }
 
 // WorkspaceWiring is what a WorkspaceService is made with. A nil collaborator
@@ -208,9 +219,9 @@ type WorkspaceWiring struct {
 	Inspection *InspectionEngine
 	// Commands is the slash commands the page runs. Nil refuses every command.
 	Commands *command.Registry
-	// Events is where a command's steps after its first and every write of the
-	// session are published, and the session's writes heard. Nil publishes and
-	// hears nothing.
+	// Events is where a command's steps after its first, the session and the
+	// settings are published, and where what the workspace hears is heard. Nil
+	// publishes and hears nothing.
 	Events domain.EventBus
 	// Namers names each container kind other than a document on demand
 	// (NameNow); a kind it holds no namer for is named by nothing. A document is
@@ -221,7 +232,8 @@ type WorkspaceWiring struct {
 var _ WorkspaceService = (*workspaceService)(nil)
 
 // workspaceService is the WorkspaceService over the editor and the containers'
-// services. Every field is set when it is made and never written again.
+// services. Every field but pages is set when it is made and never written
+// again.
 type workspaceService struct {
 	editor     EditorService
 	documents  *services.DocumentService
@@ -238,6 +250,8 @@ type workspaceService struct {
 	// kinds is the service that owns each container kind: documents for a
 	// buffer and a note, and chats and notebooks when they are wired.
 	kinds map[domain.ContainerKind]services.ContainerService
+	// pages numbers every session handed out to the page.
+	pages pageSessions
 }
 
 // NewWorkspaceService creates a WorkspaceService made with w.
@@ -273,9 +287,24 @@ func NewWorkspaceService(w WorkspaceWiring) WorkspaceService {
 	}
 	if w.Events != nil {
 		w.Events.Subscribe(domain.Hears[services.SessionWritten](ws.sessionWritten))
+		w.Events.Subscribe(domain.Hears[services.ContainerWritten](ws.containerWritten))
+		w.Events.Subscribe(domain.Hears[services.ContainerRemoved](ws.containerRemoved))
+		w.Events.Subscribe(domain.Hears[services.SettingsWritten](ws.settingsWritten))
+		w.Events.Subscribe(domain.Hears[ModeChanged](ws.modeChanged))
 	}
 	return ws
 }
+
+func (ws *workspaceService) Start() error {
+	for _, tab := range ws.loadSession().Tabs {
+		if err := ws.editor.Open(tab.ID); err != nil && !errors.Is(err, ErrHeld) {
+			logger.Warn("editor: a restored tab's container did not open", "uuid", tab.ID, "err", err)
+		}
+	}
+	return nil
+}
+
+func (ws *workspaceService) Stop() {}
 
 // sessionWritten publishes the write of the session w as the page paints it.
 func (ws *workspaceService) sessionWritten(w services.SessionWritten) {
@@ -283,7 +312,51 @@ func (ws *workspaceService) sessionWritten(w services.SessionWritten) {
 	if parts == nil {
 		parts = []domain.SessionPart{}
 	}
-	ws.events.Publish(SessionUpdated{Parts: parts, Session: ws.PageSessionOf(w.After)})
+	ws.pages.mu.Lock()
+	page := ws.pages.number(ws.pageSessionOf(w.After))
+	ws.pages.mu.Unlock()
+	ws.events.Publish(SessionUpdated{Parts: parts, Session: page})
+}
+
+// containerWritten publishes the session as the page paints it when a tab shows
+// the container w wrote and the session painted now differs from the last one
+// handed out.
+func (ws *workspaceService) containerWritten(w services.ContainerWritten) {
+	ws.pages.mu.Lock()
+	session := ws.loadSession()
+	_, shown := session.Tab(w.Container.UUID())
+	if !shown {
+		ws.pages.mu.Unlock()
+		return
+	}
+	page := ws.pageSessionOf(session)
+	if !ws.pages.changed(page) {
+		ws.pages.mu.Unlock()
+		return
+	}
+	page = ws.pages.number(page)
+	ws.pages.mu.Unlock()
+	ws.events.Publish(SessionUpdated{Parts: []domain.SessionPart{domain.SessionTabs}, Session: page})
+}
+
+// containerRemoved closes every tab that shows the container r removed.
+func (ws *workspaceService) containerRemoved(r services.ContainerRemoved) {
+	if _, shown := ws.loadSession().Tab(r.UUID); !shown {
+		return
+	}
+	if _, err := ws.closeTabs([]string{r.UUID}, false); err != nil {
+		logger.Error("editor: could not close a removed container's tab", "uuid", r.UUID, "err", err)
+	}
+}
+
+// settingsWritten publishes the settings topic gone stale.
+func (ws *workspaceService) settingsWritten(services.SettingsWritten) {
+	ws.events.Publish(domain.Invalidation{Topic: domain.TopicSettings})
+}
+
+// modeChanged records the mode a document is now shown in on its tab.
+func (ws *workspaceService) modeChanged(m ModeChanged) {
+	ws.updateTab(m.UUID, func(t *domain.Tab) { t.Mode = m.Mode })
 }
 
 // stored is container uuid as the store holds it now; domain.ErrNotContainer
@@ -331,9 +404,6 @@ func (ws *workspaceService) Rename(uuid, name string) (domain.Container, error) 
 	renamed, err := service.Rename(uuid, name)
 	if err != nil {
 		return nil, err
-	}
-	if chats, ok := ws.namers[renamed.Kind()].(*ChatNamer); ok && strings.TrimSpace(name) == "" {
-		chats.handedBack(uuid)
 	}
 	if called := renamed.Name(); ws.state != nil && called != "" {
 		if _, err := ws.state.RenameTabs(uuid, called); err != nil {

@@ -207,7 +207,9 @@ func stateRounds() int {
 
 // Many writers each changing a different field of the session, while others
 // read it, all keep their change: every field ends at its writer's last value,
-// and the file holds what the service answers.
+// and the file holds what the service answers. The writes are told in the order
+// they were made: each told write starts from the one told before it, and the
+// last told is what is held.
 func TestStateService_ConcurrentSessionChangesAllKeepTheirField(t *testing.T) {
 	fields := []struct {
 		name string
@@ -222,7 +224,8 @@ func TestStateService_ConcurrentSessionChangesAllKeepTheirField(t *testing.T) {
 		{"window width", func(s *domain.Session, v int) { s.Window.Width = v }, func(s domain.Session) int { return s.Window.Width }},
 		{"window height", func(s *domain.Session, v int) { s.Window.Height = v }, func(s domain.Session) int { return s.Window.Height }},
 	}
-	ss, _, reopened := newCountedStateService(t, nil)
+	told := &eventtest.Recorder{}
+	ss, _, reopened := newCountedStateService(t, told)
 	rounds := stateRounds()
 
 	var wg sync.WaitGroup
@@ -254,6 +257,15 @@ func TestStateService_ConcurrentSessionChangesAllKeepTheirField(t *testing.T) {
 	}
 	if stored := reopened().LoadSession(); !reflect.DeepEqual(stored, held) {
 		t.Errorf("the file holds %+v, the service answers %+v", stored, held)
+	}
+	written := (eventtest.Of[SessionWritten]{Recorder: told}).All()
+	for i := 1; i < len(written); i++ {
+		if !reflect.DeepEqual(written[i].Before, written[i-1].After) {
+			t.Fatalf("write %d was told starting from %+v, but the write told before it left %+v", i, written[i].Before, written[i-1].After)
+		}
+	}
+	if len(written) == 0 || !reflect.DeepEqual(written[len(written)-1].After, held) {
+		t.Errorf("the last write told is not what is held")
 	}
 }
 
@@ -355,7 +367,7 @@ func TestStateService_UpdateWritesAndTellsOnlyAChangeAndHoldsOnlyWhatWasWritten(
 				_, err := ss.UpdateSettings(func(s *domain.Settings) { s.WorkerPools = maps.Clone(s.WorkerPools) })
 				return err
 			},
-			func() int { return len((eventtest.Of[domain.Invalidation]{Recorder: told}).All()) },
+			func() int { return len((eventtest.Of[SettingsWritten]{Recorder: told}).All()) },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

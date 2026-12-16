@@ -602,10 +602,12 @@ func TestSettingsSaveRoutes_BringOpenJobsUpToDate(t *testing.T) {
 				t.Fatalf("Open: %v", err)
 			}
 			before := reader.reading(sp.State.LoadSettings())
-			id, _, err := sp.Editor.CreateBlock(doc.UUID(), reader.Kind(), map[string]interface{}{"status": block.BlockStatusComplete, "madeFor": before}, block.AppendIndex)
+			made, err := sp.Editor.ApplyOp(doc.UUID(), block.BlockOp{Type: block.OpCreateBlock, Kind: reader.Kind(),
+				Attrs: map[string]interface{}{"status": block.BlockStatusComplete, "madeFor": before}})
 			if err != nil {
-				t.Fatalf("CreateBlock: %v", err)
+				t.Fatalf("create: %v", err)
 			}
+			id := made[0].Block.ID
 
 			tc.save(t, h)
 			sp.Editor.WaitForJobs()
@@ -803,22 +805,23 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	sp.Registry = newTestRegistry()
 	sp.Registry.Register(notebook.NewInkPageKind(sp.Registry))
 	var err error
-	sp.Notebooks = notebooksOver(t, sp.Store, sp.Registry, sp.State, holdingRadio{})
-	if sp.Documents, err = services.NewDocumentService(sp.Store, block.NewDocumentCodec(sp.Registry), nil); err != nil {
+	sp.Events = services.NewEventBus(nil)
+	sp.Notebooks = notebooksOver(t, sp.Store, sp.Registry, sp.State, holdingRadio{}, func(w *notebook.Wiring) { w.Events = sp.Events })
+	if sp.Documents, err = services.NewDocumentService(sp.Store, block.NewDocumentCodec(sp.Registry), sp.Events); err != nil {
 		t.Fatal(err)
 	}
-	if sp.Chats, err = services.NewChatService(sp.Store, block.NewChatCodec(sp.Registry), nil); err != nil {
+	if sp.Chats, err = services.NewChatService(sp.Store, block.NewChatCodec(sp.Registry), sp.Events); err != nil {
 		t.Fatal(err)
 	}
 	sp.Containers = services.NewContainers(sp.Store, map[string]services.ContainerService{store.TypeDocument: sp.Documents, store.TypeChat: sp.Chats, store.TypeNotebook: sp.Notebooks})
 	sp.Editor = editor.NewEditorService(editor.EditorWiring{Documents: sp.Documents, State: sp.State, Registry: sp.Registry,
-		Chats: sp.Chats, Notebooks: sp.Notebooks, Containers: sp.Containers})
+		Chats: sp.Chats, Notebooks: sp.Notebooks, Containers: sp.Containers, Events: sp.Events})
 	t.Cleanup(sp.Editor.Stop)
 	sp.Nodes = editor.NewRouter()
 	sp.RegisterNodeSources()
 	sp.Search = sp.Nodes
 	sp.Workspace = editor.NewWorkspaceService(editor.WorkspaceWiring{Editor: sp.Editor, Documents: sp.Documents, State: sp.State,
-		Chats: sp.Chats, Notebooks: sp.Notebooks, Containers: sp.Containers, Nodes: sp.Nodes})
+		Chats: sp.Chats, Notebooks: sp.Notebooks, Containers: sp.Containers, Nodes: sp.Nodes, Events: sp.Events})
 	r := chi.NewRouter()
 	h.RegisterPaths(r)
 	(&InkHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)

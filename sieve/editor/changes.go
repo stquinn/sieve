@@ -152,12 +152,22 @@ func (DocumentSaveState) EventName() domain.EventName { return EventDocumentSave
 
 // ChatAnswered is the job of an exchange of chat UUID, or of a block in its
 // answer, having ended, in success or not, and the chat as it then stood saved.
-// It is published once per job, after the save. Only Go hears it.
+// It is published once per job whose settle was saved, after the save; a job
+// whose settle could not be saved publishes none. Only Go hears it.
 type ChatAnswered struct {
 	UUID string
 }
 
 func (ChatAnswered) EventName() domain.EventName { return "" }
+
+// ModeChanged is the open document UUID switched to be shown in Mode
+// (EditorService.EnterMarkdown, EditorService.EnterWysiwyg). Only Go hears it.
+type ModeChanged struct {
+	UUID string
+	Mode domain.EditorMode
+}
+
+func (ModeChanged) EventName() domain.EventName { return "" }
 
 // FocusChanged is the open document the user is reading: UUID, or "" when the
 // focused document has gone away and nothing has taken its place. It is a cue

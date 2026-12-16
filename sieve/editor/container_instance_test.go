@@ -16,6 +16,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
+	"sieve/sieve/eventtest"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 )
@@ -121,8 +122,8 @@ func TestOpenNotebook_ANotebookIsItsPages(t *testing.T) {
 			t.Errorf("an untranscribed page's %s = %v, %v; want %q", key, v, has, want)
 		}
 	}
-	if kind, open := es.ContainerKind(uuid); !open || kind != string(domain.NotebookKind) {
-		t.Errorf("ContainerKind = %q, %v", kind, open)
+	if inst := es.instanceFor(uuid); inst == nil || inst.functions.kind(inst) != string(domain.NotebookKind) {
+		t.Errorf("the instance open on it is %+v", inst)
 	}
 	stored, err := notebooks.Load(uuid)
 	if err != nil {
@@ -200,12 +201,13 @@ func TestOpenNotebook_AReloadIsAdoptedAndRaisesNoBlockEvent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			es, notebooks, uuid, _ := newNotebookEditor(t)
-			heard := hearJobs(es, uuid, &heardBlocks{})
+			heard := eventtest.Of[BlockChanged]{Recorder: &eventtest.Recorder{}}
+			hearJobs(es, uuid, heard.Recorder)
 			if err := es.Open(uuid); err != nil {
 				t.Fatal(err)
 			}
 			editNotebook(t, notebooks, uuid, tc.edit)
-			if got := heard.all(); len(got) != 0 {
+			if got := heard.All(); len(got) != 0 {
 				t.Errorf("a reload raised %+v", got)
 			}
 			pages, err := es.Blocks(uuid)
@@ -323,11 +325,11 @@ func TestOpenNotebook_APagesJobRunsOpenOrClosed(t *testing.T) {
 				kind.set(func(f *fakeTranscription) { f.hold = func(string) { <-hold } })
 				var mu sync.Mutex
 				var heard []string
-				hearJobs(es, uuid, &heardBlocks{on: func(e BlockChanged) {
+				hearJobs(es, uuid, domain.Hears[BlockChanged](func(e BlockChanged) {
 					mu.Lock()
 					defer mu.Unlock()
 					heard = append(heard, fmt.Sprint(e.Block.ID, " ", e.Block.Attrs["status"], " name=", e.Block.Attrs["name"]))
-				}})
+				}))
 				if open {
 					if err := es.Open(uuid); err != nil {
 						t.Fatal(err)
@@ -591,8 +593,8 @@ func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
 			if err := es.Open(tc.uuid); err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			if kind, open := es.ContainerKind(tc.uuid); !open || kind != tc.kind {
-				t.Errorf("ContainerKind = %q, %v; want %q", kind, open, tc.kind)
+			if inst := es.instanceFor(tc.uuid); inst == nil || inst.functions.kind(inst) != tc.kind {
+				t.Errorf("the instance open on it is %+v; want one of kind %q", inst, tc.kind)
 			}
 			if document := es.shadowFor(tc.uuid) != nil; document != tc.document {
 				t.Errorf("opened as a document: %v, want %v", document, tc.document)
@@ -660,7 +662,8 @@ func TestEditorService_LoadsWhatAUuidNamesWithoutAHold(t *testing.T) {
 
 func TestOpenNode_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *testing.T) {
 	es, nodes, _ := newNodeEditor(t)
-	heard := hearJobs(es, nodes.uuid, &heardBlocks{})
+	heard := eventtest.Of[BlockChanged]{Recorder: &eventtest.Recorder{}}
+	hearJobs(es, nodes.uuid, heard.Recorder)
 	if err := es.Open(nodes.uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -676,7 +679,7 @@ func TestOpenNode_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *testin
 	if err := es.Refresh(nodes.uuid); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
-	if got := heard.all(); len(got) != 1 || got[0].UUID != nodes.uuid || got[0].Block.ID != nodes.uuid || got[0].Block.Attrs["page"] != "p2" {
+	if got := heard.All(); len(got) != 1 || got[0].UUID != nodes.uuid || got[0].Block.ID != nodes.uuid || got[0].Block.Attrs["page"] != "p2" {
 		t.Fatalf("told %+v, want the node's block once, carrying its new attrs", got)
 	}
 	if blocks := openBlocks(t, es, nodes.uuid); blocks[0].Attrs["page"] != "p2" {
@@ -687,7 +690,7 @@ func TestOpenNode_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *testin
 	if err := es.Refresh(nodes.uuid); err != nil {
 		t.Fatalf("Refresh of a node gone: %v", err)
 	}
-	if got := heard.all(); es.instanceFor(nodes.uuid) != nil || len(got) != 1 {
+	if got := heard.All(); es.instanceFor(nodes.uuid) != nil || len(got) != 1 {
 		t.Errorf("a node that no longer resolves: instance %v, told %+v", es.instanceFor(nodes.uuid), got)
 	}
 	if err := es.Open(nodes.uuid); err == nil {
@@ -742,7 +745,7 @@ func TestReadOnlyContainers_RefuseEveryDocumentVerb(t *testing.T) {
 				{"enter-markdown", false, func() error { _, err := es.EnterMarkdown(uuid); return err }},
 				{"enter-wysiwyg", false, func() error { _, err := es.EnterWysiwyg(uuid); return err }},
 				{"flush", false, func() error { return es.Flush(uuid) }},
-				{"create", false, func() error { _, _, err := es.CreateBlock(uuid, kind, nil, block.AppendIndex); return err }},
+				{"create", false, func() error { _, _, err := created(es, uuid, kind, nil); return err }},
 				{"paste-slice", false, func() error { _, err := es.PasteSlice(uuid, atFront, [][]block.ContentEntry{entries}); return err }},
 				{"extract", false, func() error {
 					_, err := es.Extract(uuid, kind, entries, block.ActionExtract, uuid)
@@ -1141,11 +1144,11 @@ func TestOpenChat_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 				return "The Shannon, and the Boyne.", nil
 			})
 			var told []string
-			hearJobs(es, uuid, &heardBlocks{on: func(e BlockChanged) {
+			hearJobs(es, uuid, domain.Hears[BlockChanged](func(e BlockChanged) {
 				mu.Lock()
 				defer mu.Unlock()
 				told = append(told, e.Block.ID+" "+fmt.Sprint(e.Block.Attrs["status"]))
-			}})
+			}))
 			if err := es.Open(uuid); err != nil {
 				t.Fatalf("Open: %v", err)
 			}
@@ -1224,6 +1227,35 @@ func TestOpenChat_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 				t.Errorf("after the reopen the waiting exchanges are %s, %s, want FOLDED, COMPLETE", got[3].Status(), got[4].Status())
 			}
 		})
+	}
+}
+
+// A chat's run settling is told as the chat answered (ChatAnswered) when its settle was saved,
+// and not when it could not be.
+func TestOpenChat_IsToldAnsweredOnlyWhenItsSettleWasSaved(t *testing.T) {
+	reg := newTestRegistry()
+	chats, notebooks, ds, st := newTestChats(t, reg)
+	es := newTestEditorOver(st, reg, ds, chats, notebooks, 0)
+	t.Cleanup(es.Stop)
+	uuid := newChat(t, chats).UUID()
+	if err := es.Open(uuid); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	answered := eventtest.Of[ChatAnswered]{Recorder: &eventtest.Recorder{}}
+	es.events.Subscribe(answered.Recorder)
+	inst := es.instanceFor(uuid)
+	for _, tc := range []struct {
+		name  string
+		saved bool
+		want  []ChatAnswered
+	}{
+		{"its settle not saved", false, nil},
+		{"its settle saved", true, []ChatAnswered{{UUID: uuid}}},
+	} {
+		inst.functions.settled(inst, tc.saved)
+		if got := answered.Take(); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: told %+v, want %+v", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -1511,37 +1543,50 @@ func TestContainerInstance_IsHeldOpenByName(t *testing.T) {
 	}
 }
 
-// Stop ends every instance whoever holds it: a hold let go after it ends nothing, and leaves a
-// container opened since open and unsaved.
-func TestContainerInstance_StopEndsEveryHold(t *testing.T) {
+// Stop ends every instance whoever holds it and refuses every hold after it: a hold let go after it
+// ends nothing, an Open is ErrStopped, and a job whose run was claimed before it and settles after
+// it writes nothing and opens nothing.
+func TestContainerInstance_StopEndsEveryHoldAndRefusesNew(t *testing.T) {
 	for _, kind := range heldJobKinds {
 		t.Run(kind.name, func(t *testing.T) {
-			hj := kind.build(t)
-			es, uuid := hj.es, hj.uuid
-			work, _, err := es.hold(uuid, "test work")
-			if err != nil {
-				t.Fatalf("hold: %v", err)
-			}
-			es.Stop()
-			if es.instanceFor(uuid) != nil {
-				t.Fatal("Stop left a container work holds open")
-			}
-			if err := es.Open(uuid); err != nil {
-				t.Fatalf("Open: %v", err)
-			}
-			before, err := es.stored(uuid)
-			if err != nil {
-				t.Fatalf("stored: %v", err)
-			}
-			es.release(work, "test work")
-			after, err := es.stored(uuid)
-			if err != nil {
-				t.Fatalf("stored: %v", err)
-			}
-			if es.instanceFor(uuid) == nil || after.Version() != before.Version() {
-				t.Errorf("a late release: open %v, version %d → %d; want the container opened since open and unsaved",
-					es.instanceFor(uuid) != nil, before.Version(), after.Version())
-			}
+			synctest.Test(t, func(t *testing.T) {
+				hj := kind.build(t)
+				es, uuid, id := hj.es, hj.uuid, hj.ids[0]
+				es.engine = newTestEngine(t, nil, 2, services.NewJobTracker(nil))
+				if err := es.RetryBlockJob(uuid, id); err != nil {
+					t.Fatalf("RetryBlockJob: %v", err)
+				}
+				synctest.Wait()
+				if hj.ran(id) != 1 {
+					t.Fatalf("the job ran %d times before Stop, want once", hj.ran(id))
+				}
+				work, _, err := es.hold(uuid, "test work")
+				if err != nil {
+					t.Fatalf("hold: %v", err)
+				}
+				es.Stop()
+				if es.instanceFor(uuid) != nil {
+					t.Fatal("Stop left a container work holds open")
+				}
+				before, err := es.stored(uuid)
+				if err != nil {
+					t.Fatalf("stored: %v", err)
+				}
+				es.release(work, "test work")
+				hj.open(id)
+				synctest.Wait()
+				if err := es.Open(uuid); !errors.Is(err, ErrStopped) {
+					t.Errorf("Open after Stop = %v, want ErrStopped", err)
+				}
+				after, err := es.stored(uuid)
+				if err != nil {
+					t.Fatalf("stored: %v", err)
+				}
+				if es.instanceFor(uuid) != nil || after.Version() != before.Version() || hj.landed(hj.stored(t, id)) {
+					t.Errorf("after Stop: open %v, version %d → %d, the job's result landed %v; want nothing opened or written",
+						es.instanceFor(uuid) != nil, before.Version(), after.Version(), hj.landed(hj.stored(t, id)))
+				}
+			})
 		})
 	}
 }
@@ -1571,9 +1616,9 @@ var datedHolders = []struct {
 		settled := el.Clone()
 		settled.Attrs["status"] = block.BlockStatusComplete
 		host.SetElements(block.AnswerAttr, domain.Elements{settled})
-		id, _, err := es.CreateBlock(uuid, host.Kind, host.Attrs, block.AppendIndex)
+		id, _, err := created(es, uuid, host.Kind, host.Attrs)
 		if err != nil {
-			t.Fatalf("CreateBlock: %v", err)
+			t.Fatalf("creating a block: %v", err)
 		}
 		closeWith(t, es, uuid, el)
 		return uuid, id
@@ -1673,11 +1718,11 @@ func TestContainerInstance_BringTheirJobsUpToDate(t *testing.T) {
 
 					var toldMu sync.Mutex
 					var told []string
-					hearJobs(es, uuid, &heardBlocks{on: func(e BlockChanged) {
+					hearJobs(es, uuid, domain.Hears[BlockChanged](func(e BlockChanged) {
 						toldMu.Lock()
 						defer toldMu.Unlock()
 						told = append(told, e.Block.ID)
-					}})
+					}))
 					tc.then(t, es, k, uuid)
 					es.WaitForJobs()
 
@@ -1733,11 +1778,11 @@ func TestContainerInstance_AFinishedBlockIsRunAgainWhereverItIsHeld(t *testing.T
 
 			var toldMu sync.Mutex
 			var told []string
-			hearJobs(es, uuid, &heardBlocks{on: func(e BlockChanged) {
+			hearJobs(es, uuid, domain.Hears[BlockChanged](func(e BlockChanged) {
 				toldMu.Lock()
 				defer toldMu.Unlock()
 				told = append(told, e.Block.ID)
-			}})
+			}))
 			if err := es.RetryBlockJob(uuid, el.ID); err != nil {
 				t.Fatalf("RetryBlockJob of a finished block: %v", err)
 			}

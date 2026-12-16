@@ -13,7 +13,8 @@ import (
 // tabs, the panels, the window) and the settings, through the Store, in the
 // State category (store/{hostname}/config/). Every write of the session is
 // published once written as a SessionWritten, and every write of the settings as
-// the settings topic gone stale (domain.TopicSettings).
+// a SettingsWritten, each inside the write, so writes are heard in the order
+// they were made. A hearer of either must not write what it is told of.
 type StateService interface {
 	// Store is the store the state is kept in.
 	Store() store.Store
@@ -89,6 +90,15 @@ type SessionWritten struct {
 
 func (SessionWritten) EventName() domain.EventName { return "" }
 
+// SettingsWritten is a write of the settings, once it is written: what was
+// stored before the write and what is stored now, each the hearer's own. Only Go
+// hears it: what the page is told of the settings is the workspace's to say.
+type SettingsWritten struct {
+	Before, After domain.Settings
+}
+
+func (SettingsWritten) EventName() domain.EventName { return "" }
+
 type stateService struct {
 	st        store.Store
 	storePath string // library root; where store-local theme overrides live
@@ -121,8 +131,8 @@ func NewStateService(st store.Store, storePath string, themes fs.FS, events doma
 		ss.session.written = func(before, after domain.Session) {
 			events.Publish(SessionWritten{Before: before, After: after})
 		}
-		ss.settings.written = func(domain.Settings, domain.Settings) {
-			events.Publish(domain.Invalidation{Topic: domain.TopicSettings})
+		ss.settings.written = func(before, after domain.Settings) {
+			events.Publish(SettingsWritten{Before: before, After: after})
 		}
 	}
 	return ss, nil

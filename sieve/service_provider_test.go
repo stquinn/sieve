@@ -752,8 +752,8 @@ func TestServiceProvider_ATabletsNoteIsStoredAsANotebook(t *testing.T) {
 	if err := s.Editor.Open(uuid); err != nil {
 		t.Fatal(err)
 	}
-	if kind, ok := s.Editor.ContainerKind(uuid); !ok || kind != string(notebook.KindDigitalNote) {
-		t.Errorf("the editor opened it as %q, %t", kind, ok)
+	if loaded, err := s.Editor.Load(uuid); err != nil || loaded.Container == nil || loaded.Container.Kind() != notebook.KindDigitalNote {
+		t.Errorf("the editor opened it as %+v, %v", loaded.Container, err)
 	}
 
 	if _, err := s.State.UpdateSession(func(session *domain.Session) {

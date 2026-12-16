@@ -223,7 +223,7 @@ describe('DocumentService — one call at a time per container, its tab\'s close
     await settle()
     expect(rig.services.workspace.CloseTabs).not.toHaveBeenCalled()
     two.reject(goError('boom'))
-    await expect(closed).resolves.toEqual(pageSession(['after-close']))
+    await expect(closed).resolves.toEqual({ ...pageSession(['after-close']), revision: expect.any(Number) })
     expect(rig.services.workspace.CloseTabs).toHaveBeenCalledWith(['doc-1', 'doc-2'])
   })
 })

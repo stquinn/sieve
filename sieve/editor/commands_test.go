@@ -8,6 +8,7 @@ import (
 	"sieve/ident"
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
+	"sieve/sieve/eventtest"
 	"sieve/sieve/services"
 )
 
@@ -32,19 +33,10 @@ func (c *gatedCommand) Build(text string, _ command.Context) (command.Job, error
 	}, nil
 }
 
-// heardCommands records each command step published, in order.
-type heardCommands struct{ steps []CommandResult }
-
-func (h *heardCommands) Hear(e domain.Event) {
-	if r, ok := e.(CommandResult); ok {
-		h.steps = append(h.steps, r)
-	}
-}
-
 // newCommandWorkspace is a workspace running the command "gated", of family ai, on a job engine of
-// its own, its later steps told to the heardCommands returned. It must be built inside a synctest
+// its own, its later steps told to the steps returned. It must be built inside a synctest
 // bubble.
-func newCommandWorkspace(t *testing.T) (*workspaceService, *heardCommands, chan struct{}) {
+func newCommandWorkspace(t *testing.T) (*workspaceService, eventtest.Of[CommandResult], chan struct{}) {
 	t.Helper()
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)
@@ -53,8 +45,8 @@ func newCommandWorkspace(t *testing.T) (*workspaceService, *heardCommands, chan 
 	commands.SetEngine(newTestEngine(t, map[string]int{command.Category: 1}, 1, services.NewJobTracker(nil)))
 	gate := make(chan struct{})
 	commands.Register(&gatedCommand{family: command.FamilyAI, gate: gate})
-	heard := &heardCommands{}
-	es.events.Subscribe(heard)
+	heard := eventtest.Of[CommandResult]{Recorder: &eventtest.Recorder{}}
+	es.events.Subscribe(heard.Recorder)
 	ws := workspaceOver(es, func(w *WorkspaceWiring) { w.Commands = commands })
 	return ws, heard, gate
 }
@@ -91,8 +83,9 @@ func TestWorkspaceService_RunCommandReturnsThePendingStepAndTellsTheRest(t *test
 				close(gate)
 				synctest.Wait()
 
+				steps := heard.All()
 				var got []command.Status
-				for _, step := range heard.steps {
+				for _, step := range steps {
 					if step.ID != id {
 						t.Errorf("a step was told under %q, want %q", step.ID, id)
 					}
@@ -101,8 +94,8 @@ func TestWorkspaceService_RunCommandReturnsThePendingStepAndTellsTheRest(t *test
 				if len(got) != len(tc.want) || (len(got) > 0 && got[0] != tc.want[0]) {
 					t.Fatalf("told %v, want %v", got, tc.want)
 				}
-				if len(got) > 0 && heard.steps[0].Block.Attrs["response"] != "answer:hi" {
-					t.Errorf("the settled step = %+v, want the command's answer", heard.steps[0])
+				if len(got) > 0 && steps[0].Block.Attrs["response"] != "answer:hi" {
+					t.Errorf("the settled step = %+v, want the command's answer", steps[0])
 				}
 			})
 		})
@@ -130,8 +123,8 @@ func TestWorkspaceService_RunCommandRefusedAtOnceIsAnError(t *testing.T) {
 					t.Error("RunCommand answered no error")
 				}
 				synctest.Wait()
-				if len(heard.steps) != 0 {
-					t.Errorf("told %+v of a refused command", heard.steps)
+				if steps := heard.All(); len(steps) != 0 {
+					t.Errorf("told %+v of a refused command", steps)
 				}
 			})
 		})

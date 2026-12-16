@@ -182,7 +182,7 @@ func TestEditorService_AJobClaimedBeforeATransformLandsOnNothing(t *testing.T) {
 			if err := es.Open(uuid); err != nil {
 				t.Fatal(err)
 			}
-			id, _, err := es.CreateBlock(uuid, "mock-src", nil, -1)
+			id, _, err := created(es, uuid, "mock-src", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

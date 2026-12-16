@@ -121,8 +121,8 @@ export function Drop(uuid, anchor, views) {
 }
 
 /**
- * EnterMarkdown switches the open document uuid to markdown mode and records
- * the mode on its tab. It derives whole-doc markdown from the tree, seeds the
+ * EnterMarkdown switches the open document uuid to markdown mode and publishes
+ * it (ModeChanged). It derives whole-doc markdown from the tree, seeds the
  * markdown-mode raw buffer with it, then flips mode so subsequent Flush calls
  * save the raw buffer verbatim. It returns the seed, the body the markdown
  * surface shows. A uuid no document is open under is refused.
@@ -134,8 +134,8 @@ export function EnterMarkdown(uuid) {
 }
 
 /**
- * EnterWysiwyg switches the open document uuid back to WYSIWYG mode, records
- * the mode on its tab and returns the document as Load serves it. It re-parses
+ * EnterWysiwyg switches the open document uuid back to WYSIWYG mode, publishes
+ * it (ModeChanged) and returns the document as Load serves it. It re-parses
  * the authoritative Doc from the markdown-mode raw buffer so any block YAML the
  * user edited directly in markdown mode is picked up for save. A uuid no
  * document is open under is refused.

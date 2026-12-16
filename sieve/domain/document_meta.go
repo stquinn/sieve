@@ -95,8 +95,8 @@ type DocumentMeta interface {
 	Scroll() int
 	SetScroll(v int)
 
-	Mode() string
-	SetMode(v string)
+	Mode() EditorMode
+	SetMode(v EditorMode)
 
 	// All returns the full underlying meta map. Unknown keys round-trip
 	// untouched. Prefer typed accessors for known fields; use All for
@@ -206,8 +206,8 @@ func (d *documentMeta) SetAiKeep(v *bool) { d.set("ai_keep", nullableBoolVal(v))
 func (d *documentMeta) Scroll() int     { return metaInt(d.m, "scroll") }
 func (d *documentMeta) SetScroll(v int) { d.set("scroll", strconv.Itoa(v)) }
 
-func (d *documentMeta) Mode() string     { return d.m["mode"] }
-func (d *documentMeta) SetMode(v string) { d.set("mode", v) }
+func (d *documentMeta) Mode() EditorMode     { return EditorMode(d.m["mode"]) }
+func (d *documentMeta) SetMode(v EditorMode) { d.set("mode", string(v)) }
 
 // ── Low-level conversion helpers ─────────────────────────────────────────────
 //

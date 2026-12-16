@@ -2178,6 +2178,17 @@ describe('SieveWorkspace and the session (shell/workspace.js bootEditorLifecycle
     expect([painted(), w.activeTab?.uuid, w.getTab('doc-a')]).toEqual([['doc-b', 'doc-c'], 'doc-c', null])
   })
 
+  it('leaves a session numbered no later than the one it holds', async () => {
+    const { w } = await shown()
+    const stale = pageSession(['doc-c'])
+    const held = pageSession(['doc-b', 'doc-a'], 'doc-a')
+    fire('sieve:session-updated', { parts: ['tabs'], session: held })
+    fire('sieve:session-updated', { parts: ['tabs'], session: stale })
+    fire('sieve:session-updated', { parts: ['tabs'], session: { ...pageSession(['doc-c']), revision: held.revision } })
+    await drain()
+    expect([painted(), w.activeTab?.uuid, w.session.revision]).toEqual([['doc-b', 'doc-a'], 'doc-a', held.revision])
+  })
+
   const marked = () => [...document.querySelectorAll('#tabs-area [data-tab-id]')]
     .filter((el) => !(/** @type {HTMLElement} */ (el.querySelector('[data-tab-edited]'))).hidden).map((el) => /** @type {HTMLElement} */ (el).dataset.tabId)
   const tell = (/** @type {string} */ uuid, /** @type {boolean} */ edited) => fire('sieve:document-save-state', { uuid, dirty: edited })

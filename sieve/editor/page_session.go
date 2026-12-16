@@ -1,6 +1,11 @@
 package editor
 
-import "sieve/sieve/domain"
+import (
+	"slices"
+	"sync"
+
+	"sieve/sieve/domain"
+)
 
 // EventSessionUpdated is the event of a SessionUpdated.
 const EventSessionUpdated domain.EventName = "session:updated"
@@ -21,6 +26,10 @@ func (SessionUpdated) EventName() domain.EventName { return EventSessionUpdated 
 // tab that shows a stored container carries that container's kind, name, filed
 // status and intent as the store holds them when the session is read.
 type PageSession struct {
+	// Revision numbers the session among every one the workspace has handed
+	// out, answered or published: one read later is greater. A page holding a
+	// session drops one whose Revision is not greater than its own.
+	Revision uint64 `json:"revision"`
 	// Tabs is every open tab in order; empty, never nil, when none is.
 	Tabs []PageTab `json:"tabs"`
 	// Active is the id of the active tab; "" when there is no tab.
@@ -63,14 +72,48 @@ type PagePanels struct {
 	LineNumbers bool `json:"lineNumbers"`
 }
 
-func (ws *workspaceService) Session() PageSession {
-	if ws.state == nil {
-		return ws.PageSessionOf(domain.Session{})
-	}
-	return ws.PageSessionOf(ws.state.LoadSession())
+// pageSessions numbers the sessions the workspace hands out to the page and
+// keeps the last one handed out.
+type pageSessions struct {
+	// mu is held across reading a session and numbering it, so that one read
+	// later is numbered later.
+	mu       sync.Mutex
+	revision uint64
+	last     PageSession
 }
 
-func (ws *workspaceService) PageSessionOf(session domain.Session) PageSession {
+// number gives page the next revision and keeps it as the last handed out.
+// p.mu is held.
+func (p *pageSessions) number(page PageSession) PageSession {
+	p.revision++
+	page.Revision = p.revision
+	p.last = page
+	return page
+}
+
+// changed reports whether page shows anything other than the last session
+// handed out, its revision aside. p.mu is held.
+func (p *pageSessions) changed(page PageSession) bool {
+	last := p.last
+	return !slices.Equal(page.Tabs, last.Tabs) || page.Active != last.Active || page.Panels != last.Panels || page.Sizes != last.Sizes
+}
+
+func (ws *workspaceService) Session() PageSession {
+	ws.pages.mu.Lock()
+	defer ws.pages.mu.Unlock()
+	return ws.pages.number(ws.pageSessionOf(ws.loadSession()))
+}
+
+// loadSession is the session as stored; with no session kept, the empty one.
+func (ws *workspaceService) loadSession() domain.Session {
+	if ws.state == nil {
+		return domain.Session{}
+	}
+	return ws.state.LoadSession()
+}
+
+// pageSessionOf is session as the page paints it, its revision not yet given.
+func (ws *workspaceService) pageSessionOf(session domain.Session) PageSession {
 	tabs := session.Tabs
 	if ws.containers != nil {
 		tabs = ws.containers.RefreshTabs(tabs)

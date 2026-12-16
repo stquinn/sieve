@@ -25,7 +25,7 @@ This file is in every session's context. **Budget: under 20 KB** (`wc -c CLAUDE.
 - `notebook/` sits above `block/`; `editor/` above it; only those and the root import it. `ink/` is a leaf under `notebook/`: it imports only `ink/link/` (no Sieve package) and `ink/radio/` (the only Bluetooth importer).
 - **Ports owned by `block/`** (`DocumentsPort`/`AssetsPort`/`StatePort`/`LinkPreviewPort`/`PlantumlPort`, `ports.go`) keep *processors* off concrete services and make them stubbable in tests. `BlockServices.AI` is concrete, not a port.
 - **A container's file format is a port owned by `services/`**: `DocumentFormat` and `ChatFormat`, in `domain` types, implemented by `block.DocumentCodec` and `block.ChatCodec`; that is how those services read and write their file without importing `block/`. `notebook.NotebookService` is above `block/` and holds `block.NotebookCodec`.
-- **One `domain.EventPublisher` to the page; a business service never authors a page's event.** A service publishes a typed event; the library's bus (`ServiceProvider.Events`) runs each Go subscriber (`domain.Hears[E]`), then `App` sends a named event to the page. A container's service tells Go alone that it wrote (`services.ContainerWritten`/`ContainerRemoved`, no name); `EditorService` hears them.
+- **One `domain.EventPublisher` to the page; no business service authors what the page hears of a container, the session or settings** (the job tracker and ink sync publish their own). The bus (`ServiceProvider.Events`) runs each Go hearer (`domain.Hears[E]`), then `App` sends it to the page. A container service tells Go alone it wrote (`services.ContainerWritten`/`ContainerRemoved`); `EditorService` hears it.
 
 ## Key File Locations
 

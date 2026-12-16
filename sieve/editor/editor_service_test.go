@@ -728,9 +728,9 @@ func TestEditorService_CreateBlock_code(t *testing.T) {
 	_ = es.Open(uuid)
 	defer waitJobs(t, es, uuid)
 
-	id, rawYaml, err := es.CreateBlock(uuid, "code", nil, -1)
+	id, rawYaml, err := created(es, uuid, "code", nil)
 	if err != nil {
-		t.Fatalf("CreateBlock: %v", err)
+		t.Fatalf("creating a block: %v", err)
 	}
 	if len(id) < 5 {
 		t.Errorf("expected valid id, got %q", id)
@@ -771,12 +771,12 @@ func TestEditorService_CreateBlock_withOverrides(t *testing.T) {
 	_ = es.Open(uuid)
 	defer waitJobs(t, es, uuid)
 
-	id, rawYaml, err := es.CreateBlock(doc.UUID(), "code", map[string]interface{}{
+	id, rawYaml, err := created(es, doc.UUID(), "code", map[string]interface{}{
 		"source": "print('hello')",
 		"hint":   "python",
-	}, -1)
+	})
 	if err != nil {
-		t.Fatalf("CreateBlock: %v", err)
+		t.Fatalf("creating a block: %v", err)
 	}
 	if !strings.Contains(rawYaml, "print") {
 		t.Errorf("expected source in rawYaml, got:\n%s", rawYaml)
@@ -1175,7 +1175,7 @@ func TestEditorService_NewDocument_HoldsACopyOfTheBlocks(t *testing.T) {
 	if err := es.Open(uuid); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := es.CreateBlock(uuid, "prose", map[string]interface{}{"content": "Typed afterwards."}, block.AppendIndex); err != nil {
+	if _, _, err := created(es, uuid, "prose", map[string]interface{}{"content": "Typed afterwards."}); err != nil {
 		t.Fatal(err)
 	}
 	if err := es.Flush(uuid); err != nil {
@@ -1284,11 +1284,11 @@ func TestEditorService_placementSharesWherePasteCopies(t *testing.T) {
 			if kind, _, _, ok := reg.FirstPasteMatch([]block.ContentEntry{{MIMEType: "text/uri-list", Content: src}}, block.ActionPlace); !ok || kind != tc.asset.kind {
 				t.Errorf("an unused asset's address matched %q (%v), want %s", kind, ok, tc.asset.kind)
 			}
-			first, _, err := es.CreateBlock(uuid, "prose", map[string]interface{}{"content": "first"}, block.AppendIndex)
+			first, _, err := created(es, uuid, "prose", map[string]interface{}{"content": "first"})
 			if err != nil {
 				t.Fatalf("seed prose: %v", err)
 			}
-			if _, _, err := es.CreateBlock(uuid, "prose", map[string]interface{}{"content": "last"}, block.AppendIndex); err != nil {
+			if _, _, err := created(es, uuid, "prose", map[string]interface{}{"content": "last"}); err != nil {
 				t.Fatalf("seed prose: %v", err)
 			}
 			entries := []block.ContentEntry{{MIMEType: "text/uri-list", Content: src}}
@@ -1517,9 +1517,9 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 	}
 	reg.Register(proc)
 
-	blockID, _, err := es.CreateBlock(uuid, "mock-kind", initialAttrs, -1)
+	blockID, _, err := created(es, uuid, "mock-kind", initialAttrs)
 	if err != nil {
-		t.Fatalf("CreateBlock failed: %v", err)
+		t.Fatalf("creating a block failed: %v", err)
 	}
 
 	// Call RunJob
@@ -1588,9 +1588,9 @@ func TestEditorService_AppendToAnswer_WritesWhileTheJobRuns(t *testing.T) {
 			_ = es.Open(uuid)
 
 			var drawn []int
-			hearJobs(es, uuid, &heardBlocks{on: func(e BlockChanged) {
+			hearJobs(es, uuid, domain.Hears[BlockChanged](func(e BlockChanged) {
 				drawn = append(drawn, len(domain.DecodeElements(e.Block.Attrs[block.AnswerAttr])))
-			}})
+			}))
 			el := func(text string) domain.SieveBlock {
 				return domain.NewSieveBlock(block.KindProse, ident.New(), map[string]interface{}{"content": text})
 			}
@@ -1614,11 +1614,11 @@ func TestEditorService_AppendToAnswer_WritesWhileTheJobRuns(t *testing.T) {
 					}
 				},
 			})
-			blockID, _, err := es.CreateBlock(uuid, "mock-ask", map[string]interface{}{
+			blockID, _, err := created(es, uuid, "mock-ask", map[string]interface{}{
 				"status": block.BlockStatusDispatched, block.AnswerAttr: domain.Elements{el("an earlier run's answer")},
-			}, -1)
+			})
 			if err != nil {
-				t.Fatalf("CreateBlock: %v", err)
+				t.Fatalf("creating a block: %v", err)
 			}
 
 			es.RunJob(context.Background(), uuid, blockID)
@@ -1780,9 +1780,9 @@ var answerHosts = []answerHost{
 				t.Fatalf("Open: %v", err)
 			}
 			es.registry.Register(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
-			host, _, err := es.CreateBlock(doc.UUID(), "mock-ask", map[string]interface{}{"status": block.BlockStatusDispatched}, -1)
+			host, _, err := created(es, doc.UUID(), "mock-ask", map[string]interface{}{"status": block.BlockStatusDispatched})
 			if err != nil {
-				t.Fatalf("CreateBlock: %v", err)
+				t.Fatalf("creating a block: %v", err)
 			}
 			return doc.UUID(), host
 		},
@@ -1953,7 +1953,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 
 				var told, toldRunning []string
 				var toldMu sync.Mutex
-				hearJobs(es, uuid, &heardBlocks{on: func(changed BlockChanged) {
+				hearJobs(es, uuid, domain.Hears[BlockChanged](func(changed BlockChanged) {
 					toldMu.Lock()
 					defer toldMu.Unlock()
 					told = append(told, changed.Block.ID)
@@ -1962,7 +1962,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 							toldRunning = append(toldRunning, e.ID)
 						}
 					}
-				}})
+				}))
 				tc.register(t, ds, fs)
 				el := tc.element(t, uuid)
 				if err := es.AppendToAnswer(domain.Exchange{Container: uuid, Block: host}, el, true); err != nil {
@@ -2059,10 +2059,10 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 				t.Fatalf("Open: %v", err)
 			}
 			es.registry.Register(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
-			host, _, err := es.CreateBlock(doc.UUID(), "mock-ask", map[string]interface{}{
-				"status": block.BlockStatusComplete, block.AnswerAttr: domain.Elements{pending()}}, block.AppendIndex)
+			host, _, err := created(es, doc.UUID(), "mock-ask", map[string]interface{}{
+				"status": block.BlockStatusComplete, block.AnswerAttr: domain.Elements{pending()}})
 			if err != nil {
-				t.Fatalf("CreateBlock: %v", err)
+				t.Fatalf("creating a block: %v", err)
 			}
 			return doc.UUID(), host
 		}},
@@ -2158,9 +2158,9 @@ func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 	}
 	reg.Register(proc)
 
-	blockID, _, err := es.CreateBlock(uuid, "mock-kind2", initialAttrs, -1)
+	blockID, _, err := created(es, uuid, "mock-kind2", initialAttrs)
 	if err != nil {
-		t.Fatalf("CreateBlock failed: %v", err)
+		t.Fatalf("creating a block failed: %v", err)
 	}
 
 	es.RunJob(context.Background(), uuid, blockID)

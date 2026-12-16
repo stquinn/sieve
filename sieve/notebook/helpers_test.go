@@ -17,6 +17,7 @@ import (
 	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/services"
+	"sieve/sieve/services/servicestest"
 	"sieve/store"
 	"sieve/store/filestore"
 )
@@ -260,24 +261,9 @@ type toldEvents struct {
 	taken int
 }
 
-// lines is every write published, one line each, in order: "created", "content", "meta", "moved",
-// "deleted {kind}".
+// lines is every write and removal published, one line each, in order (servicestest.Events.Lines).
 func (e *toldEvents) lines() []string {
-	var lines []string
-	for _, event := range e.All() {
-		switch event := event.(type) {
-		case services.ContainerWritten:
-			line := map[domain.ContainerChange]string{domain.ChangeContent: "content",
-				domain.ChangeMeta: "meta", domain.ChangeLocation: "moved"}[event.Change]
-			if event.Created {
-				line = "created"
-			}
-			lines = append(lines, line)
-		case services.ContainerRemoved:
-			lines = append(lines, "deleted "+string(event.Kind))
-		}
-	}
-	return lines
+	return servicestest.Events(e.All()).Lines()
 }
 
 // take is the uuid of every write an editor holding the notebook open adopts (a change of its

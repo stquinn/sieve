@@ -21,9 +21,11 @@ import (
 // once with what that kind needs.
 //
 // Every method is handed the instance it acts on, which the functions opened.
-// None publishes what EditorService tells, and none ends an instance: what an
-// instance must be told or ended for is returned as a fact (reloaded) for
-// EditorService to act on.
+// What a kind alone says of itself its functions publish: a document's whether
+// it is dirty (DocumentSaveState), a chat's that it was answered
+// (ChatAnswered). None ends an instance, and none publishes what EditorService
+// tells: what an instance must be told or ended for is returned as a fact
+// (reloaded) for EditorService to act on.
 type ContainerFunctions interface {
 	// kind is the kind of the container as stored now (domain.Container.Kind),
 	// or a node's kind; "" for a document that no longer loads.
@@ -65,9 +67,17 @@ type ContainerFunctions interface {
 	// changed: id alone, but for what a chat folded into the run.
 	claimed(i *ContainerInstance, id string) []string
 
-	// settled follows a run in the container settling, its settle saved, and
-	// returns the blocks whose jobs are to be dispatched after it.
-	settled(i *ContainerInstance) []string
+	// settled follows a run in the container settling, saved telling whether its
+	// settle was saved, and returns the blocks whose jobs are to be dispatched
+	// after it.
+	settled(i *ContainerInstance, saved bool) []string
+
+	// heldAssets is the keys of the assets the open container holds itself
+	// rather than through one of its blocks.
+	heldAssets(i *ContainerInstance) []string
+
+	// storedHeldAssets is heldAssets of c, a container of the kind, as stored.
+	storedHeldAssets(c domain.Container) []string
 
 	// stuckAfter is how long a block must have been DISPATCHED, with no run of
 	// this process behind it, before it is taken as stuck and run again.
@@ -240,7 +250,11 @@ func (f *documentFunctions) admitRetry(*ContainerInstance, string) error { retur
 
 func (f *documentFunctions) claimed(_ *ContainerInstance, id string) []string { return []string{id} }
 
-func (f *documentFunctions) settled(*ContainerInstance) []string { return nil }
+func (f *documentFunctions) settled(*ContainerInstance, bool) []string { return nil }
+
+func (f *documentFunctions) heldAssets(*ContainerInstance) []string { return nil }
+
+func (f *documentFunctions) storedHeldAssets(domain.Container) []string { return nil }
 
 func (f *documentFunctions) stuckAfter() time.Duration { return dispatchedStuckThreshold }
 
@@ -343,11 +357,12 @@ func (f *chatFunctions) claimed(i *ContainerInstance, id string) []string {
 	return []string{id}
 }
 
-// settled publishes the chat answered (ChatAnswered), and returns the exchange
-// next in line (ShadowChat.NextQueued), which runs with whatever was asked
-// while the settled run went: that run has freed the chat.
-func (f *chatFunctions) settled(i *ContainerInstance) []string {
-	if f.events != nil {
+// settled publishes the chat answered (ChatAnswered) when the settle was saved,
+// and returns the exchange next in line (ShadowChat.NextQueued), which runs
+// with whatever was asked while the settled run went: that run has freed the
+// chat.
+func (f *chatFunctions) settled(i *ContainerInstance, saved bool) []string {
+	if saved && f.events != nil {
 		f.events.Publish(ChatAnswered{UUID: i.uuid})
 	}
 	if next, ok := f.shadowOf(i).NextQueued(); ok {
@@ -357,6 +372,10 @@ func (f *chatFunctions) settled(i *ContainerInstance) []string {
 }
 
 func (f *chatFunctions) stuckAfter() time.Duration { return 0 }
+
+func (f *chatFunctions) heldAssets(*ContainerInstance) []string { return nil }
+
+func (f *chatFunctions) storedHeldAssets(domain.Container) []string { return nil }
 
 // notebookFunctions are a notebook's: a ShadowNotebook, whose blocks are the
 // notebook's pages and whose jobs are its pages' jobs. A notebook is written by
@@ -484,7 +503,22 @@ func (f *notebookFunctions) admitRetry(i *ContainerInstance, id string) error {
 
 func (f *notebookFunctions) claimed(_ *ContainerInstance, id string) []string { return []string{id} }
 
-func (f *notebookFunctions) settled(*ContainerInstance) []string { return nil }
+func (f *notebookFunctions) settled(*ContainerInstance, bool) []string { return nil }
+
+// heldAssets is the notebook's own assets as the shadow holds them
+// (ShadowNotebook.HeldAssets).
+func (f *notebookFunctions) heldAssets(i *ContainerInstance) []string {
+	return f.shadowOf(i).HeldAssets()
+}
+
+// storedHeldAssets is the notebook's own assets as stored
+// (domain.Notebook.HeldAssets).
+func (f *notebookFunctions) storedHeldAssets(c domain.Container) []string {
+	if nb, ok := c.(*domain.Notebook); ok {
+		return nb.HeldAssets()
+	}
+	return nil
+}
 
 func (f *notebookFunctions) stuckAfter() time.Duration { return 0 }
 
@@ -562,6 +596,10 @@ func (f *nodeFunctions) admitRetry(i *ContainerInstance, _ string) error {
 
 func (f *nodeFunctions) claimed(_ *ContainerInstance, id string) []string { return []string{id} }
 
-func (f *nodeFunctions) settled(*ContainerInstance) []string { return nil }
+func (f *nodeFunctions) settled(*ContainerInstance, bool) []string { return nil }
+
+func (f *nodeFunctions) heldAssets(*ContainerInstance) []string { return nil }
+
+func (f *nodeFunctions) storedHeldAssets(domain.Container) []string { return nil }
 
 func (f *nodeFunctions) stuckAfter() time.Duration { return 0 }

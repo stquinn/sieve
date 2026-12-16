@@ -79,7 +79,7 @@ export class SieveWorkspace {
   #activeTabListeners = []
 
   /** @type {PageSession} the session Go gave the page last, replaced whole by each it gives */
-  #session = Object.freeze({ tabs: [], active: '', panels: /** @type {any} */ ({}), sizes: /** @type {any} */ ({}) })
+  #session = Object.freeze({ revision: 0, tabs: [], active: '', panels: /** @type {any} */ ({}), sizes: /** @type {any} */ ({}) })
 
   /** @type {Promise<void>} the settling of the last session call asked: each is
    *  made once the one before has settled */
@@ -287,7 +287,8 @@ export class SieveWorkspace {
   }
 
   /**
-   * Takes `session` as the page's, replacing the one held: the strip is painted
+   * Takes `session` as the page's, replacing the one held, unless it is numbered
+   * no later than the one held (`revision`), which it then leaves: the strip is painted
    * from it, everything held for a tab it no longer has is let go, and the lens
    * of its active tab is mounted when another is shown. When its active tab is
    * shown already, the leaf and the text an opener asked of that tab are handed
@@ -295,7 +296,7 @@ export class SieveWorkspace {
    * @param {PageSession} session
    */
   #take(session) {
-    if (this.#stopped) return
+    if (this.#stopped || session.revision <= this.#session.revision) return
     const before = this.#session
     this.#session = session
     this.#strip?.paint(session)

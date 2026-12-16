@@ -108,7 +108,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 - **`ChatNamer.NameNow`** describes a chat at once, and refuses in `Refusal`'s words;
   **`EditorService.Rename`** gives a name by hand (`ChatService.Rename`), which every later
   description keeps while describing the rest. A blank name hands naming back: the chat counts as
-  never described, and the editor tells the `ChatNamer`, which describes it at once.
+  never described, and the `ChatNamer`, hearing that `.meta` write, describes it at once.
 - `ChatService.Search` matches a chat's name, summary, and keywords and categories as its tags, as a
   notebook's search does, all read from its `.meta`, and its exchanges' text for a content search;
   the `search` MCP tool says so.
@@ -157,7 +157,9 @@ each topic is declared stale and `sieve:containers-resync` is published, for a v
 A write of the session is a `session:updated` event, published as `sieve:session-updated` with `detail.parts`
 naming what it changed (`tabs`, `panels`, `layout`, `view`; `domain.Session.Changes`) and `detail.session`, the
 session whole as the page paints it (`editor.PageSession`); a view filters on the parts it shows, and the page
-publishes it naming every part, with no session, when it begins to listen.
+publishes it naming every part, with no session, when it begins to listen. It is also published, naming `tabs`,
+when a write of a container a tab shows changes what the tab paints, and when a removed container's tabs close.
+Each session carries a `revision`, and the page takes none not newer than the one it holds.
 
 | View | Shows | Refetches on |
 |---|---|---|
