@@ -119,7 +119,7 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
 
   it('badge state: a stale DISPATCHED job reports error, not stuck Processing', () => {
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
-    const { dom } = mount({ id: 'im-c3d4', src: '/x.png', status: 'DISPATCHED', createdAt: stale })
+    const { dom } = mount({ id: 'im-c3d4', src: '/x.png', status: 'DISPATCHED', jobDeadline: stale })
     const badge = /** @type {HTMLElement} */ (dom.querySelector('.smart-image-status'));
     expect(badge.className).toContain('smart-image-status--error')
     expect(badge.textContent).toBe('Failed')

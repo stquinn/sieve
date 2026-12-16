@@ -105,13 +105,14 @@ type PageWorkspace interface {
 	// uuid. A page id that does not parse is notebook.ErrNoSuchPage; a notebook
 	// service that transcribes nothing refuses it.
 	NewDocumentFromTranscript(uuid, pageID string) (string, error)
-	// RunCommand runs the slash command inv under id, which the page mints and
-	// which is also the id of the command's job and of its block. It returns the
-	// command's PENDING step, the block that stands for its answer while it runs;
-	// every later step is published under id (CommandResult). A command refused
-	// at once (unknown, of another family than inv names, refusing what it was
-	// given, or with nothing to run it) is an error, and nothing is told.
-	RunCommand(id string, inv command.Invocation) (CommandResult, error)
+	// RunCommand runs the slash command inv under an id it mints, which is also
+	// the id of the command's job and of its block. It returns the command's
+	// PENDING step, carrying that id and the block that stands for its answer
+	// while it runs; every later step is published under the id (CommandResult),
+	// and may be told before this returns. A command refused at once (unknown,
+	// of another family than inv names, refusing what it was given, or with
+	// nothing to run it) is an error, and nothing is told.
+	RunCommand(inv command.Invocation) (CommandResult, error)
 	// CancelCommand cancels the command running under id: no step of it is told
 	// from then on. An id running nothing changes nothing.
 	CancelCommand(id string)

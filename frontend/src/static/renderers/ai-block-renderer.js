@@ -201,7 +201,7 @@ export class AiBlockRenderer extends BlockRenderer {
    *  @param {AiBlockAttrs} attrs @returns {boolean} */
   static #answering(attrs) {
     const status = attrs.status || 'PENDING'
-    return (status === 'PENDING' || status === 'DISPATCHED') && !isJobStale(attrs.createdAt, attrs.id)
+    return (status === 'PENDING' || status === 'DISPATCHED') && !isJobStale(attrs)
   }
 
   /**
@@ -494,7 +494,7 @@ export class AiBlockRenderer extends BlockRenderer {
     const status = attrs.status || 'PENDING'
     let cls = 'ai-block__badge'
     if (status === 'PENDING' || status === 'DISPATCHED') {
-      cls += isJobStale(attrs.createdAt, attrs.id) ? ' ai-block__badge--error' : ' ai-block__badge--thinking'
+      cls += isJobStale(attrs) ? ' ai-block__badge--error' : ' ai-block__badge--thinking'
     } else if (status !== 'COMPLETE') {
       cls += ' ai-block__badge--error'
     }

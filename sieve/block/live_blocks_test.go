@@ -79,7 +79,7 @@ func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 		{"PatchBlock on a block that is gone", func(l *LiveBlocks) {
 			l.PatchBlock(domain.SieveBlock{ID: "gone", Attrs: map[string]interface{}{"k": "v"}})
 		}, 0},
-		{"TryDispatch", func(l *LiveBlocks) { l.TryDispatch("pending") }, 0},
+		{"TryDispatch", func(l *LiveBlocks) { l.TryDispatch("pending", time.Now()) }, 0},
 		{"AppendElement", func(l *LiveBlocks) {
 			if _, err := l.AppendElement("dispatched", AnswerAttr, domain.SieveBlock{ID: "el", Kind: KindProse}, false); err != nil {
 				t.Fatalf("AppendElement: %v", err)
@@ -193,6 +193,38 @@ func TestLiveBlocks_PendingHeld(t *testing.T) {
 		}
 		<-done
 	})
+}
+
+// A claim makes the block DISPATCHED and stamps it with the deadline it was
+// given; a block that is not PENDING is not claimed and keeps what it had.
+func TestLiveBlocks_TryDispatchStampsTheDeadline(t *testing.T) {
+	deadline := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		status string
+		want   bool
+	}{
+		{BlockStatusPending, true},
+		{BlockStatusDispatched, false},
+		{BlockStatusComplete, false},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: map[string]interface{}{"status": tc.status}}}, registry: NewRegistry()}
+			claimed, ok := live.TryDispatch("b", deadline)
+			if ok != tc.want {
+				t.Fatalf("TryDispatch claimed = %v, want %v", ok, tc.want)
+			}
+			stamp, _ := live.Blocks[0].Attrs[JobDeadlineAttr].(string)
+			if !tc.want {
+				if stamp != "" {
+					t.Errorf("an unclaimed block was stamped %q", stamp)
+				}
+				return
+			}
+			if claimed.Status() != BlockStatusDispatched || stamp != "2026-12-16T10:00:00Z" || claimed.StringAttr(JobDeadlineAttr) != stamp {
+				t.Errorf("claimed %v with deadline %q, want DISPATCHED stamped 2026-12-16T10:00:00Z", claimed.Attrs, stamp)
+			}
+		})
+	}
 }
 
 func TestLiveBlocks_nilHookIsANoOp(t *testing.T) {

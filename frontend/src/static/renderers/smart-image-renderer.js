@@ -202,7 +202,7 @@ export class SmartImageRenderer extends BlockRenderer {
       this.#highlights.redraw()
     }
 
-    const state = StatusBadge.classify(payload.status, payload.createdAt, payload.id)
+    const state = StatusBadge.classify(payload)
     if (state === 'pending') {
       badge.textContent = 'Processing…'
       badge.className = 'smart-image-status smart-image-status--pending'

@@ -316,7 +316,7 @@ export class ReferenceRenderer extends BlockRenderer {
     this.#drew({ [TextHighlights.TextClass.LABEL]: chip.labelElement, [TextHighlights.TextClass.CAPTION]: summaryEl })
 
     if (root) {
-      const pending = StatusBadge.classify(payload.status, payload.createdAt, payload.id) === 'pending'
+      const pending = StatusBadge.classify(payload) === 'pending'
       root.classList.toggle('reference-block--pending', pending)
     }
   }

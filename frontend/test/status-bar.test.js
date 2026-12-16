@@ -93,3 +93,29 @@ describe('StatusBar save state', () => {
     expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
   })
 })
+
+describe('StatusBar hovered block', () => {
+  /** @type {Array<(tab: any) => void>} */ let switched = []
+  const tab = (/** @type {string} */ uuid) => ({ uuid, onStats: () => () => {}, holdsEdits: false, onHeldEdits: () => () => {} })
+
+  beforeEach(() => {
+    document.body.innerHTML = '<div class="status-bar__blockid"></div>'
+    switched = []
+    const ws = { activeTab: tab('note-1'), onActiveTabChanged: (/** @type {(tab: any) => void} */ fn) => { switched.push(fn) } }
+    new StatusBar(/** @type {any} */ (ws), new SaveStates(new EventTarget()))
+  })
+
+  const slot = () => /** @type {HTMLElement} */ (document.querySelector('.status-bar__blockid'))
+  const hover = (/** @type {any} */ detail) => document.dispatchEvent(new CustomEvent('editor:blockhover', { detail }))
+
+  it.each([
+    ['the pointer leaving the block keeps it, to be clicked', () => hover(null), 'prose·b-1 ⧉'],
+    ['another tab shown clears it: the block is the last tab\'s', () => switched.forEach((fn) => fn(tab('note-2'))), ''],
+    ['no tab shown clears it', () => switched.forEach((fn) => fn(null)), ''],
+  ])('shows the block last hovered: %s', (_name, act, want) => {
+    hover({ id: 'b-1', kind: 'prose' })
+    expect(slot().textContent).toBe('prose·b-1 ⧉')
+    act()
+    expect(slot().textContent).toBe(want)
+  })
+})

@@ -194,7 +194,7 @@ describe('the kinds that honour it', () => {
     for (const attrs of [
       { status: 'ERROR', error: 'the page did not load' },
       { status: 'TIMEOUT' },
-      { status: 'DISPATCHED', createdAt: stale },
+      { status: 'DISPATCHED', jobDeadline: stale },
     ]) {
       const block = new SieveBlock('web-clip', Object.assign({ id: 'w1', source: 'https://go.dev' }, attrs))
       expect(new WebClipRenderer(block, /** @type {any} */ (spyProvider())).render().querySelector('.web-clip-block__retry')).toBeTruthy()

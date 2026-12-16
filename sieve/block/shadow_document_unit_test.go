@@ -106,7 +106,7 @@ func TestShadowDocument_liveBlocksHookArmsTheDebounce(t *testing.T) {
 		{"PatchBlock", func(s *ShadowDocument) {
 			s.PatchBlock(domain.SieveBlock{ID: "b", Attrs: map[string]interface{}{"k": "v"}})
 		}, true},
-		{"TryDispatch", func(s *ShadowDocument) { s.TryDispatch("b") }, false},
+		{"TryDispatch", func(s *ShadowDocument) { s.TryDispatch("b", time.Now()) }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			shadow := NewShadow("test-uuid", "", NewDocumentCodec(NewRegistry()), time.Hour, func() {})
@@ -123,12 +123,12 @@ func TestShadowDocument_liveBlocksHookArmsTheDebounce(t *testing.T) {
 	}
 }
 
-// A document owes a save from a change until a save that took the change is
+// A document is dirty from a change until a save that took the change is
 // written. A save being written counts as written unless the document changes
 // under it or it fails; SaveWritten and SaveNotWritten say what their caller
 // has to tell, and onOwedChanged is heard each time a change to the document
-// changes whether a save is owed.
-func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
+// changes whether it is dirty.
+func TestShadowDocument_IsDirtyUntilASaveIsWritten(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// during is what happens between BeginSave and the save ending.
@@ -152,20 +152,20 @@ func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
 			heard := 0
 			shadow.SetOnOwedChanged(func() { heard++ })
 			if shadow.Dirty() {
-				t.Fatal("a document nobody changed owes a save")
+				t.Fatal("a document nobody changed is dirty")
 			}
 			shadow.SetMarkdown("first")
 			shadow.SetMarkdown("second")
 			if !shadow.Dirty() || heard != 1 {
-				t.Fatalf("after two changes the document owes a save: %v, heard %d times; want true, once", shadow.Dirty(), heard)
+				t.Fatalf("after two changes the document is dirty: %v, heard %d times; want true, once", shadow.Dirty(), heard)
 			}
 
 			ticket := shadow.BeginSave()
 			if shadow.Dirty() {
-				t.Error("the document owes a save while the one that took its changes is being written")
+				t.Error("the document is dirty while the save that took its changes is being written")
 			}
 			if shadow.SetMarkdown(ticket.Content); shadow.Dirty() || heard != 1 {
-				t.Errorf("stating what the document holds: owes %v, heard %d; want false, 1", shadow.Dirty(), heard)
+				t.Errorf("stating what the document holds: dirty %v, heard %d; want false, 1", shadow.Dirty(), heard)
 			}
 			if tc.during != nil {
 				tc.during(shadow)
@@ -183,17 +183,17 @@ func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
 				t.Errorf("after the save the document owes one: %v, want %v", got, tc.wantOwing)
 			}
 			if heard != tc.wantHeard {
-				t.Errorf("heard whether the document owes a save change %d times, want %d", heard, tc.wantHeard)
+				t.Errorf("heard whether the document is dirty change %d times, want %d", heard, tc.wantHeard)
 			}
 		})
 	}
 }
 
-// Every change to a document that changes whether a save is owed has told the
+// Every change to a document that changes whether it is dirty has told the
 // listener by the time the call making it returns, and has told it with the
-// document's lock released: a listener asking the document whether a save is
-// owed is answered with the change in it.
-func TestShadowDocument_TellsWhetherASaveIsOwedBeforeAChangeReturns(t *testing.T) {
+// document's lock released: a listener asking the document whether it is
+// dirty is answered with the change in it.
+func TestShadowDocument_TellsWhetherItIsDirtyBeforeAChangeReturns(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(s *ShadowDocument)
@@ -230,9 +230,9 @@ func TestShadowDocument_TellsWhetherASaveIsOwedBeforeAChangeReturns(t *testing.T
 	}
 }
 
-// Whether a save is owed is the hash of what the document would write against
+// Whether a document is dirty is the hash of what it would write against
 // the hash of what is stored, and nothing of how the document came to hold it.
-func TestShadowDocument_OwesASaveExactlyWhileItsContentIsNotWhatIsStored(t *testing.T) {
+func TestShadowDocument_IsDirtyExactlyWhileItsContentIsNotWhatIsStored(t *testing.T) {
 	shadow := NewShadow("test-uuid", "", NewDocumentCodec(NewRegistry()), time.Hour, func() {})
 	t.Cleanup(shadow.StopDebounce)
 	shadow.rawAuthoritative = true
@@ -254,7 +254,7 @@ func TestShadowDocument_OwesASaveExactlyWhileItsContentIsNotWhatIsStored(t *test
 	} {
 		step.act()
 		if got := shadow.Dirty(); got != step.wantOwing || heard != step.wantHeard {
-			t.Errorf("%s: owes a save %v, heard %d times; want %v, %d", step.name, got, heard, step.wantOwing, step.wantHeard)
+			t.Errorf("%s: dirty %v, heard %d times; want %v, %d", step.name, got, heard, step.wantOwing, step.wantHeard)
 		}
 	}
 }

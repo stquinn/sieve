@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sieve/logger"
+	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/notebook"
@@ -565,3 +566,157 @@ func (f *nodeFunctions) claimed(_ *ContainerInstance, id string) []string { retu
 func (f *nodeFunctions) settled(*ContainerInstance) []string { return nil }
 
 func (f *nodeFunctions) stuckAfter() time.Duration { return 0 }
+
+// textFunctions are the functions of a container the page edits as one whole
+// text, in markdown: a document, as its serialized form, and a prompt. A text
+// verb (EnterMarkdown, UpdateMarkdown, Flush) asked of a container whose
+// functions are not textFunctions answers ErrNotDocument.
+type textFunctions interface {
+	ContainerFunctions
+
+	// text is the container's whole text as the instance holds it now.
+	text(i *ContainerInstance) (string, error)
+
+	// enterText is text, the container edited as text from then on.
+	enterText(i *ContainerInstance) (string, error)
+
+	// setText makes text the container's whole text, kept as given until a
+	// save writes it.
+	setText(i *ContainerInstance, text string)
+
+	// tellIfDirty publishes DocumentSaveState for the instance when it holds
+	// text no save has written.
+	tellIfDirty(i *ContainerInstance)
+}
+
+func (f *documentFunctions) text(i *ContainerInstance) (string, error) {
+	return f.shadowOf(i).ContentForSave(), nil
+}
+
+// enterText derives the text from the blocks and has the shadow keep it as the
+// truth until the blocks are entered again.
+func (f *documentFunctions) enterText(i *ContainerInstance) (string, error) {
+	shadow := f.shadowOf(i)
+	merged := shadow.ContentForSave()
+	shadow.EnterMarkdownMode(merged)
+	return merged, nil
+}
+
+func (f *documentFunctions) setText(i *ContainerInstance, text string) {
+	f.shadowOf(i).SetMarkdown(text)
+}
+
+func (f *documentFunctions) tellIfDirty(i *ContainerInstance) {
+	if shadow := f.shadowOf(i); shadow.Dirty() {
+		f.tellDirty(shadow)
+	}
+}
+
+// promptFunctions are a prompt's: the addendum of one AI task, named by its
+// prompt id (ai.PromptEntry.ID), read and written through the prompt service.
+// Its instance holds the prompt's text (promptText). A prompt holds no blocks,
+// runs no jobs and has no autosave: what the person typed is written by a save
+// (Flush) and on close. It is dirty while it holds text no save has written, and
+// says so (DocumentSaveState) each time that changes.
+type promptFunctions struct {
+	prompts ai.PagePrompts
+	// events is where DocumentSaveState is published; nil publishes nothing.
+	events domain.EventPublisher
+}
+
+// open is the instance prompt id opens as, holding the addendum as stored;
+// false when id names no prompt.
+func (f *promptFunctions) open(id string) (*ContainerInstance, bool) {
+	text, err := f.prompts.Addendum(id)
+	if err != nil {
+		return nil, false
+	}
+	logger.Info("editor: open prompt", "id", id, "bytes", len(text))
+	return &ContainerInstance{uuid: id, shadow: &promptText{text: text, stored: text}, functions: f}, true
+}
+
+// heldOf is the prompt text of i, which open made.
+func (f *promptFunctions) heldOf(i *ContainerInstance) *promptText { return i.shadow.(*promptText) }
+
+// tell publishes whether the prompt of i is dirty.
+func (f *promptFunctions) tell(i *ContainerInstance, dirty bool) {
+	if f.events != nil {
+		f.events.Publish(DocumentSaveState{UUID: i.uuid, Dirty: dirty})
+	}
+}
+
+func (f *promptFunctions) kind(*ContainerInstance) string { return string(domain.TabKindPrompt) }
+
+func (f *promptFunctions) container(*ContainerInstance) (domain.Container, error) { return nil, nil }
+
+// traits are a prompt's: its text is the person's to write, and it holds no
+// block whose text is inspected.
+func (f *promptFunctions) traits(*ContainerInstance) domain.ContainerTraits {
+	return domain.ContainerTraits{}
+}
+
+// text is the text the instance holds while it is dirty, and otherwise the
+// addendum as stored now, which the instance then holds.
+func (f *promptFunctions) text(i *ContainerInstance) (string, error) {
+	held := f.heldOf(i)
+	if text, dirty := held.read(); dirty {
+		return text, nil
+	}
+	stored, err := f.prompts.Addendum(i.uuid)
+	if err != nil {
+		return "", err
+	}
+	return held.adopt(stored), nil
+}
+
+func (f *promptFunctions) enterText(i *ContainerInstance) (string, error) { return f.text(i) }
+
+func (f *promptFunctions) setText(i *ContainerInstance, text string) {
+	if dirty, flipped := f.heldOf(i).set(text); flipped {
+		f.tell(i, dirty)
+	}
+}
+
+func (f *promptFunctions) tellIfDirty(i *ContainerInstance) {
+	if _, dirty := f.heldOf(i).read(); dirty {
+		f.tell(i, true)
+	}
+}
+
+// save writes the text the instance holds as the addendum when it is dirty. A
+// save that leaves nothing unwritten is told.
+func (f *promptFunctions) save(i *ContainerInstance, reason string) error {
+	held := f.heldOf(i)
+	text, dirty := held.read()
+	if !dirty {
+		return nil
+	}
+	if err := f.prompts.SaveAddendum(i.uuid, text); err != nil {
+		logger.Warn("editor: prompt save failed", "id", i.uuid, "source", reason, "err", err)
+		return err
+	}
+	logger.Info("editor: saved prompt", "id", i.uuid, "source", reason, "bytes", len(text))
+	if held.written(text) {
+		f.tell(i, false)
+	}
+	return nil
+}
+
+func (f *promptFunctions) close(i *ContainerInstance, reason string) { _ = f.save(i, reason) }
+
+func (f *promptFunctions) remove(_ *ContainerInstance, remove func() error) error { return remove() }
+
+func (f *promptFunctions) reload(*ContainerInstance) (reloaded, error) { return reloaded{}, nil }
+
+func (f *promptFunctions) adopt(*ContainerInstance) reloaded { return reloaded{} }
+
+func (f *promptFunctions) admitRetry(i *ContainerInstance, _ string) error {
+	_, err := i.jobs()
+	return err
+}
+
+func (f *promptFunctions) claimed(_ *ContainerInstance, id string) []string { return []string{id} }
+
+func (f *promptFunctions) settled(*ContainerInstance) []string { return nil }
+
+func (f *promptFunctions) stuckAfter() time.Duration { return 0 }

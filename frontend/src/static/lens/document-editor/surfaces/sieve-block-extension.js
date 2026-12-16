@@ -204,6 +204,7 @@ var BASE_ATTRS = {
   id:               { default: '',        parseHTML: function (el) { return el.getAttribute('data-id')          || '' } },
   status:           { default: 'PENDING', parseHTML: function (el) { return el.getAttribute('data-status')      || 'PENDING' } },
   createdAt:        { default: null,      parseHTML: function (el) { return el.getAttribute('data-created-at')  || null } },
+  jobDeadline:      { default: null,      parseHTML: function (el) { return el.getAttribute('data-job-deadline') || null } },
   supportsEmbedding: { default: false, parseHTML: function (el) { return el.getAttribute('data-supports-embedding') === 'true' } },
   smartPaste: { default: false, parseHTML: function (el) { return el.getAttribute('data-smart-paste') === 'true' } },
 }
@@ -335,6 +336,9 @@ class NodeViewRegistry {
     }
     if (data.createdAt) {
       htmlAttrs.push('data-created-at="' + esc(data.createdAt) + '"')
+    }
+    if (data.jobDeadline) {
+      htmlAttrs.push('data-job-deadline="' + esc(data.jobDeadline) + '"')
     }
     if (data.supportsEmbedding) {
       htmlAttrs.push('data-supports-embedding="true"')
@@ -490,8 +494,8 @@ class NodeViewRegistry {
   // The block menu's item that runs the job of `node` again, by one rule for
   // every kind and wherever the block sits: the kind's own, when its adapter
   // has retryItem (asked with the node and `dom`, the view drawing it); else
-  // Retry while the job failed (ERROR, TIMEOUT) or is stale (PENDING or
-  // DISPATCHED, and no longer running), and Replay once it is COMPLETE, either
+  // Retry while the job failed (ERROR, TIMEOUT) or is stale (isJobStale), and
+  // Replay once it is COMPLETE, either
   // of which calls `rerun`. Null when none is offered.
   /** @param {any} node @param {SieveBlockAdapter|null|undefined} adapter @param {HTMLElement} dom
    *  @param {() => void} rerun @returns {{icon: any, label: string, action: () => void}|null} */
@@ -502,7 +506,7 @@ class NodeViewRegistry {
       return own ? { icon: IC.refresh, label: own.label, action: own.act } : null
     }
     var status = node.attrs.status || 'PENDING'
-    var isStale = (status === 'PENDING' || status === 'DISPATCHED') && isJobStale(node.attrs.createdAt, node.attrs.id)
+    var isStale = isJobStale(node.attrs)
     var isError = status === 'ERROR' || status === 'TIMEOUT'
     if (!isStale && !isError && status !== 'COMPLETE') return null
     return { icon: IC.refresh, label: (isStale || isError) ? 'Retry' : 'Replay', action: rerun }

@@ -102,9 +102,9 @@ describe('WebClipRenderer (Phase 4 — bare-page DoD)', () => {
     expect(isVisible(dom.querySelector('.web-clip-block__retry'))).toBe(false)
   })
 
-  it('status chrome: a stale PENDING job shows "interrupted" + a VISIBLE retry button', () => {
+  it('status chrome: a stale DISPATCHED job shows "interrupted" + a VISIBLE retry button', () => {
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
-    const { dom } = mount({ id: 'wc-c3d4', source: 'example.com', mode: 'summarise', status: 'PENDING', createdAt: stale }, WRITABLE)
+    const { dom } = mount({ id: 'wc-c3d4', source: 'example.com', mode: 'summarise', status: 'DISPATCHED', jobDeadline: stale }, WRITABLE)
     document.body.appendChild(dom)
     expect(dom.querySelector('.web-clip-block__label')?.textContent).toContain('interrupted')
     expect(isVisible(dom.querySelector('.web-clip-block__retry'))).toBe(true)

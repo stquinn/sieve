@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"sieve/sieve/domain"
 	"sieve/store"
@@ -272,7 +273,7 @@ func TestShadowNotebook_KeepsItsJobsWritesUntilStored(t *testing.T) {
 	if err := shadow.Requeue(shadowPage2); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := shadow.TryDispatch(shadowPage2); !ok {
+	if _, ok := shadow.TryDispatch(shadowPage2, time.Now()); !ok {
 		t.Fatal("a queued page was not claimed")
 	}
 	if err := shadow.Requeue(shadowPage2); err == nil {

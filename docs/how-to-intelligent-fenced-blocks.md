@@ -385,16 +385,7 @@ hub.Broadcast("ai:job-ended",   mustJSON(map[string]string{"jobId": blkID}))
 
 `GET /api/ai/active-jobs` is served by `h.JobTracker.ServeActiveJobs` and returns all currently in-flight jobs — used by JS to restore state on tab switch.
 
-**JS-side:** `renderers/job-status.js` owns job tracking — a stateful `JobStatusTracker` singleton (seeded from `/api/jobs` on module load, kept current by the `sse:jobs:changed` full-snapshot listener). It exports `isJobActive(id)` / `isJobQueued(id)` / `isJobStale(createdAt, id)` / `isStaleByTime(createdAt)` — import and call them in every block extension's `isStale`:
-
-```js
-import { isStaleByTime, isJobActive } from '../../../renderers/job-status.js'
-
-function isStale(createdAt, id) {
-  if (isJobActive(id)) return false
-  return isStaleByTime(createdAt)
-}
-```
+**JS-side:** `renderers/job-status.js` owns job tracking — a stateful `JobStatusTracker` singleton kept current by the `jobs:changed` full snapshot (`sieve:jobs-changed`). It exports `isJobActive(id)` / `isJobQueued(id)` / `isJobStale(attrs)`. Staleness is Go's answer, not the page's arithmetic: a claim stamps the block `jobDeadline` (`block.JobDeadlineAttr`: the longest CLI run the settings allow, per-prompt timeouts included, and a grace), and a block is stale when it is `DISPATCHED`, the snapshot holds its job neither active nor queued, and that deadline has passed. A renderer asks `StatusBadge.classify(attrs)` (or `isJobStale(attrs)`) and never reads a timeout.
 
 No manual `window.__sieve*` Set management in the extension. No `trackJob()` calls. The status bar is also driven automatically by the same jobs snapshot, via `shell/jobs-status.js`.
 
@@ -434,15 +425,14 @@ All fenced block extensions are loaded as `type="module"`. Import shared utiliti
 import { esc } from '../../../renderers/html-escape.js'
 import { renderSanctionedMarkdown } from '../../../renderers/sanctioned-markdown.js'
 import { applyHighlighting } from '../../../renderers/highlighting.js'
-import { isStaleByTime, isJobActive } from '../../../renderers/job-status.js'
+import { isJobStale } from '../../../renderers/job-status.js'
 ```
 
 | Export (module) | Purpose |
 |--------|---------|
 | `esc(str)` (`html-escape.js`) | HTML-escape a string for `data-*` attribute values |
 | `renderSanctionedMarkdown(text)` (`sanctioned-markdown.js`) | Render markdown via the SANCTIONED dedicated markdown-it instance (html:false — never the editor's own html:true one, DEFECT SEC-B / issue #48); plain-text fallback. |
-| `isStaleByTime(createdAt)` (`job-status.js`) | Time-based PENDING staleness — always the final fallback in `isStale` |
-| `isJobActive(id)` (`job-status.js`) | Returns true if the block's job ID is currently in-flight on the server — check this first in `isStale` |
+| `isJobStale(attrs)` (`job-status.js`) | Whether a block's job is stale, from its `status`, `id` and Go's `jobDeadline` and the jobs snapshot |
 | `applyHighlighting(container)` (`highlighting.js`) | Box styling + line numbers + syntax colours for rendered content (see Rule 11) |
 
 The IIFE wrapper in extension files is kept for compatibility; the `import` line goes before it.
@@ -651,7 +641,7 @@ ranged copy (`clipboard-slice.test.js`), undo and redo (`editor_blockop_test.go`
 - [ ] If a model may write the kind in an answer: `block.AnswerKind` (card + source), `Waits` when it has a job, a row in each kind table (see "Offering a Kind in an AI Answer")
 
 **JS side**
-- [ ] Extension file is `type="module"`; import shared utilities directly from `renderers/` (`esc` ← html-escape.js, `renderSanctionedMarkdown` ← sanctioned-markdown.js, `applyHighlighting` ← highlighting.js, `isStaleByTime`/`isJobActive` ← job-status.js — Rule 10)
+- [ ] Extension file is `type="module"`; import shared utilities directly from `renderers/` (`esc` ← html-escape.js, `renderSanctionedMarkdown` ← sanctioned-markdown.js, `applyHighlighting` ← highlighting.js, `isJobStale` ← job-status.js — Rule 10)
 - [ ] `flushSave().then(...)` wraps every `fetch` that causes Go to write the document
 - [ ] TipTap Node extension:
   - [ ] Fence hook replaces ` ```tag ``` ` → `<div data-type="...">` with `data-*` attributes including `data-raw-yaml`
@@ -661,7 +651,7 @@ ranged copy (`clipboard-slice.test.js`), undo and redo (`editor_blockop_test.go`
   - [ ] Markdown serialiser replays `node.attrs.rawYaml` verbatim
 - [ ] After `contentEl.innerHTML = renderMarkdown(...)` → call `applyHighlighting(contentEl)`
 - [ ] Block identity `data-*` (`data-id`/`data-kind`) is stamped by the renderer's own `render()` from the envelope — adapters never write renderer DOM
-- [ ] `isStale(createdAt, id)`: call `isJobActive(id)` first (from `renderers/job-status.js` — or just use its `isJobStale(createdAt, id)`), then `return isStaleByTime(createdAt)` — no manual Set management needed
+- [ ] Staleness: `StatusBadge.classify(attrs)` or `isJobStale(attrs)` from `renderers/job-status.js`; the block's attrs carry Go's `jobDeadline`, so no timeout and no manual Set management
 - [ ] Context menu dispatches `sieve:contextmenu`; sets node selection before opening
 - [ ] SSE/server completion arrives as a render-back op (insert-block / replace-block / block-attrs-updated) applied as a TRACKED transaction — never `softReloadContent` for an operation (that wipes undo; backend-is-source-of-truth rule)
 

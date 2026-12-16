@@ -2454,3 +2454,35 @@ func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
 		t.Errorf("Blocks = %v, want ErrNotContainer", err)
 	}
 }
+
+// A job claimed now is given up for lost once the longest CLI run its settings
+// allow, a per-prompt timeout included, and the grace after it have passed.
+func TestEditorService_AJobsDeadlineIsTheLongestCLIRunAndTheGrace(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prompts map[string]int
+		want    time.Duration
+	}{
+		{"the default timeout", nil, 60*time.Second + jobDeadlineGrace},
+		{"a longer prompt", map[string]int{"note-meta": 120}, 120*time.Second + jobDeadlineGrace},
+		{"a shorter prompt", map[string]int{"note-meta": 10}, 60*time.Second + jobDeadlineGrace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reg := newTestRegistry()
+				ds, fs := newTestDocumentService(t, reg)
+				state, err := services.NewStateService(fs, "", nil, nil)
+				if err != nil {
+					t.Fatalf("NewStateService: %v", err)
+				}
+				if _, err := state.UpdateSettings(func(s *domain.Settings) { s.CLITimeoutLong, s.PromptTimeouts = 60, tc.prompts }); err != nil {
+					t.Fatalf("UpdateSettings: %v", err)
+				}
+				es := newTestEditorOver(fs, reg, ds, nil, newFakeNotebooks(t, fs), 0, func(w *EditorWiring) { w.Services.State = state })
+				if got := es.jobDeadline().Sub(time.Now()); got != tc.want {
+					t.Errorf("deadline in %v, want %v", got, tc.want)
+				}
+			})
+		})
+	}
+}

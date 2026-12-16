@@ -109,14 +109,15 @@ It imports nothing but the generated models. What each package may import is one
   block removed takes what waited for it with it.
 - `ContainerModelFeed` holds a model from the `open` of whoever shows its container (a mount, a
   notebook's connection) to its `close`: a model's lifetime is its mount's.
-- `ProviderAdapter` / `BlockProviderAdapter` / `WholeContentAdapter` / `PromptAdapter` /
+- `ProviderAdapter` / `BlockProviderAdapter` / `WholeContentAdapter` /
   `InkProviderAdapter` / `ChatProviderAdapter` are the wall: guards and settling over (model,
   `DocumentService`, the bound services), computing nothing; each makes its own bound calls, through
   the chain by the rule above. `BlockProviderAdapter` maps the contract's paste kinds onto
   the bound calls (`smart`, `native-clipboard` → `Paste`; `native-drop` → `Drop`; `place` → `Place`;
   `slice` → `PasteSlice`) and answers spelling from `DocumentService.spelling`. `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
-  which of its events (a notebook's `notebook:ink`) become feed events. A prompt is no container:
-  `PromptAdapter` reads and keeps its text through the bound `prompts` (`Addendum`, `SaveAddendum`). `InMemoryContainerProvider`'s `requestRetry` and
+  which of its events (a notebook's `notebook:ink`) become feed events. A prompt is mounted over
+  `WholeContentAdapter`, loaded, edited and saved through the bound editor as a document in markdown
+  is (`Load`, `EnterMarkdown`, `UpdateMarkdown`, `Flush`). `InMemoryContainerProvider`'s `requestRetry` and
   `requestRetryHeld` do nothing: a draft runs no job.
 - `SpellControl` (`container/spell-control.js`, owned by `DocumentService` as `spelling`): spelling
   is checked in every document or in none, so its one switch (`enabled`, `check(enabled)`, the
@@ -659,10 +660,11 @@ lenses and the chat lens draw it in the toolbar.
   Down forward and past the newest an empty draft; emptiness and an edit are read from the
   container, not the surface.
 - `CommandService` (`shell/command-service.js`): slash-command dispatch and cancellation through
-  the bound workspace's `RunCommand` and `CancelCommand`. The page gives each command its id; the call
-  answers the first step (PENDING, or a refusal, which rejects), and each later step arrives as the
-  `editor:command-result` event (heard through `DesktopBridge.on`) under that id. A step heard
-  before the call answers makes the call's answer stale.
+  the bound workspace's `RunCommand` and `CancelCommand`. Go names each run: the call answers the
+  first step (PENDING, carrying the run's id, or a refusal, which rejects), and each later step
+  arrives as the `editor:command-result` event (heard through `DesktopBridge.on`) under that id. A
+  step heard before the call answers is kept, the latest per run, and supersedes the answer. A
+  `DispatchHandle` cancelled before the answer cancels the run by its id once the answer names it.
 - `MentionService`: the `@` picker's typeahead and address lookup, through the bound workspace's
   `Mentions` and `Resolve`. It sends no limit: Go answers every durable thing whose name holds the
   query, ranked, and the popover's list scrolls. `resolve` answers Go's `OpenTarget`, or null when

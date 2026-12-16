@@ -3,6 +3,7 @@ package block
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"sieve/sieve/domain"
 )
@@ -147,7 +148,7 @@ func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
 				exchanges[i].Attrs[AnsweredByAttr] = domain.NewLeafAddress(uuid, exchanges[into].ID).String()
 			}
 			chat := NewShadowChat(uuid, exchanges, NewRegistry())
-			got, ok := chat.TryDispatch(exchanges[tc.claim].ID)
+			got, ok := chat.TryDispatch(exchanges[tc.claim].ID, time.Now())
 			if ok != (tc.want >= 0) {
 				t.Fatalf("TryDispatch claimed %v, want %v", ok, tc.want >= 0)
 			}
@@ -182,7 +183,7 @@ func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
 		el := domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": "x", "status": BlockStatusPending})
 		running.SetElements(AnswerAttr, domain.Elements{el})
 		chat := NewShadowChat(uuid, []domain.SieveBlock{running}, newTestRegistry(newFakeParentProc(KindAIBlock)))
-		if _, ok := chat.TryDispatch(el.ID); !ok {
+		if _, ok := chat.TryDispatch(el.ID, time.Now()); !ok {
 			t.Error("an answer element was refused")
 		}
 	})
@@ -211,7 +212,7 @@ func TestShadowChat_SettledBatch(t *testing.T) {
 	folded := queuedExchange("Which is longest?", BlockStatusPending)
 	last := queuedExchange("And which is shortest?", BlockStatusPending)
 	chat := NewShadowChat(uuid, []domain.SieveBlock{first, folded, last}, NewRegistry())
-	if _, ok := chat.TryDispatch(folded.ID); !ok {
+	if _, ok := chat.TryDispatch(folded.ID, time.Now()); !ok {
 		t.Fatal("the queued batch was not claimed")
 	}
 	chat.PatchBlock(domain.SieveBlock{ID: last.ID, Attrs: map[string]interface{}{"status": BlockStatusComplete}})

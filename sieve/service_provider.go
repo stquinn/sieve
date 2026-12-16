@@ -337,7 +337,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	s.ChatNamer = editor.NewChatNamer(s.Chats, s.Registry, s.AI, s.Engine, s.Jobs, s.State, s.Events)
 	s.Editor = editor.NewEditorService(editor.EditorWiring{
 		Documents: s.Documents, State: s.State, Registry: s.Registry, Debounce: autosave,
-		Chats: s.Chats, Notebooks: s.Notebooks, Containers: s.Containers, Nodes: s.Nodes,
+		Chats: s.Chats, Notebooks: s.Notebooks, Prompts: s.Prompts, Containers: s.Containers, Nodes: s.Nodes,
 		Services: s.BlockServices(), Jobs: s.Jobs, Engine: s.Engine, AI: s.AI, Tier: s.AI.Tier,
 		// The OS clipboard, read outside the webview. On a cgo-off build this is the package's
 		// no-op half, so a native-clipboard paste answers "nothing" rather than failing.

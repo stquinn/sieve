@@ -11,7 +11,7 @@ import { LensTable } from './lens-table.js'
 import { ContainerModelFeed } from '../container/container-model-feed.js'
 import { DocumentService } from '../container/document-service.js'
 import { ProviderAdapter } from '../container/provider-adapter.js'
-import { PromptAdapter } from '../container/prompt-adapter.js'
+import { WholeContentAdapter } from '../container/whole-content-adapter.js'
 import { BlockProviderAdapter } from '../container/block-provider-adapter.js'
 import { InkProviderAdapter } from '../container/ink-provider-adapter.js'
 import { InkConnections } from '../container/ink-connections.js'
@@ -58,7 +58,7 @@ import { SieveIcons } from '../base/icons.js'
 import * as AppEvent from '../generated/bindings/events/index.js'
 
 /** A document: a block tree that also projects itself as text. */
-const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, container: true, document: true })
+const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, document: true })
 
 export class SieveWorkspace {
   /** How each container kind is mounted: one line per kind with a lens of its
@@ -66,11 +66,11 @@ export class SieveWorkspace {
   static #LENSES = new LensTable(Object.freeze({
     [ContainerKind.KindNote]: DOCUMENT_MOUNTING,
     [ContainerKind.KindBuffer]: DOCUMENT_MOUNTING,
-    [ContainerKind.TabKindPrompt]: Object.freeze({ lens: PromptEditor, provider: PromptAdapter, container: false, document: false }),
-    [ContainerKind.NotebookKind]: Object.freeze({ lens: DigitalNoteLens, provider: InkProviderAdapter, container: true, document: false }),
-    [ContainerKind.KindLive]: Object.freeze({ lens: LiveInkLens, provider: InkProviderAdapter, container: true, document: false }),
-    [ContainerKind.ChatKind]: Object.freeze({ lens: ChatLens, provider: ChatProviderAdapter, container: true, document: false, pinsAskPanel: true }),
-  }), Object.freeze({ lens: BlockLens, provider: ProviderAdapter, container: true, document: false }))
+    [ContainerKind.TabKindPrompt]: Object.freeze({ lens: PromptEditor, provider: WholeContentAdapter, document: false }),
+    [ContainerKind.NotebookKind]: Object.freeze({ lens: DigitalNoteLens, provider: InkProviderAdapter, document: false }),
+    [ContainerKind.KindLive]: Object.freeze({ lens: LiveInkLens, provider: InkProviderAdapter, document: false }),
+    [ContainerKind.ChatKind]: Object.freeze({ lens: ChatLens, provider: ChatProviderAdapter, document: false, pinsAskPanel: true }),
+  }), Object.freeze({ lens: BlockLens, provider: ProviderAdapter, document: false }))
 
   /** @type {Map<string, SieveTab>} uuid → the Tab of each container a lens has been mounted for */
   #tabs = new Map()
@@ -853,9 +853,8 @@ export class SieveWorkspace {
    * no tab holds has nothing unsaved, and resolves at once. When the
    * active editor shows it, the editor first hands over the edits it holds
    * (flushEdits); one bound Flush is queued behind the calls carrying them,
-   * both before this returns, and this resolves once Go has written it. An
-   * active editor showing no container saves itself (its flushSave), and this
-   * resolves once it has. Never rejects.
+   * both before this returns, and this resolves once Go has written it. Never
+   * rejects.
    * @param {string} [uuid]
    * @returns {Promise<void>}
    */
@@ -863,12 +862,7 @@ export class SieveWorkspace {
     const tab = uuid ? this.getTab(uuid) : null
     if (!tab) return Promise.resolve()
     const ed = this.activeEditor
-    if (ed && ed.uuid === uuid) {
-      if (!SieveWorkspace.#LENSES.lookup(tab.kind).container) {
-        return Promise.resolve(ed.flushSave()).then(() => undefined)
-      }
-      ed.flushEdits()
-    }
+    if (ed && ed.uuid === uuid) ed.flushEdits()
     return this.#documentService.call(uuid, () => this.#services.editor.Flush(uuid))
       .then(() => undefined, (err) => console.warn('[workspace] the save did not land', uuid, err))
   }
@@ -898,16 +892,14 @@ export class SieveWorkspace {
   }
 
   /**
-   * Reloads the active tab when it shows `uuid` and is no container, as a
-   * prompt is not: a container hears its own changes in its model and is left
-   * alone. A caller that changed a prompt through a bound service asks this once
-   * the change is made.
-   * @param {string} [uuid] what was changed; none for any
+   * Loads the active tab again when it shows `uuid`. A caller that changed what
+   * a tab shows through a bound service the editor does not hear, as the
+   * prompts' RemoveAddendum, asks this once the change is made.
+   * @param {string} uuid what was changed
    */
   reloadShown(uuid) {
     const tab = this.#shown
-    if (tab && tab.mount && (uuid === undefined || uuid === tab.uuid) &&
-        !SieveWorkspace.#LENSES.lookup(tab.kind).container) {
+    if (tab && tab.mount && uuid === tab.uuid) {
       this.initEditor(this.#mountEl, tab.uuid, this.activeEditor?.mode, tab.kind)
     }
   }
@@ -922,10 +914,7 @@ export class SieveWorkspace {
       if (session) this.#take(session)
     })
 
-    document.addEventListener('notes:changed', () => {
-      this.reloadShown()
-      this.#refresh()
-    })
+    document.addEventListener('notes:changed', () => { this.#refresh() })
 
     // RECONCILIATION, not an operation: the app tells that a container is
     // already gone, and everything this workspace still holds for it goes too.

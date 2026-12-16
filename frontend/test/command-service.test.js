@@ -21,10 +21,15 @@ describe('CommandService', () => {
     service = new CommandService(/** @type {any} */ (services), { commands: cmds })
   }
 
-  /** The invocation the nth RunCommand call carried, and the id it was given. */
-  const ran = (n = 0) => {
-    const [id, inv] = services.workspace.RunCommand.mock.calls[n]
-    return { id, inv }
+  /** The invocation the nth RunCommand call carried. */
+  const ran = (n = 0) => ({ inv: services.workspace.RunCommand.mock.calls[n][0] })
+
+  /** Holds the next RunCommand call's answer until `answer` is called with it. */
+  const answerLater = () => {
+    /** @type {(r: any) => void} */
+    let answer = () => {}
+    services.workspace.RunCommand.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+    return (/** @type {any} */ first) => answer(first)
   }
 
   beforeEach(() => build(commands))
@@ -44,13 +49,12 @@ describe('CommandService', () => {
     expect(service.resolve('not a command')).toBeNull()
   })
 
-  it('runs the command under an id of its own: the call answers PENDING and the event COMPLETE, and nothing after', async () => {
+  it('runs the command under the id Go names: the call answers PENDING and the event COMPLETE, and nothing after', async () => {
     const results = []
-    const handle = service.dispatch('btw', 'hello', { docId: 'doc-1' }, (res) => { results.push(res) })
+    service.dispatch('btw', 'hello', { docId: 'doc-1' }, (res) => { results.push(res) })
 
-    const { id, inv } = ran()
-    expect(id).toBe(handle.id)
-    expect(id).toMatch(/^c-/)
+    const id = 'run-btw'
+    const { inv } = ran()
     expect(inv).toEqual({ family: 'ai', cmd: 'btw', text: 'hello', context: { docId: 'doc-1' }, attachments: [], body: [] })
 
     await settle()
@@ -63,18 +67,23 @@ describe('CommandService', () => {
     expect(results[1]).toEqual(done)
   })
 
-  it('a step told before the call answers makes the call\'s answer stale', async () => {
-    /** @type {(r: any) => void} */
-    let answer = () => {}
-    services.workspace.RunCommand.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+  it.each([
+    ['a later step makes the call\'s answer stale', 'PENDING', 1],
+    ['a terminal step ends the run', 'COMPLETE', 0],
+  ])('a step told before the call answers is kept for the run Go names: %s', async (_name, status, later) => {
+    const answer = answerLater()
     const results = []
-    const handle = service.dispatch('btw', 'hello', {}, (res) => { results.push(res) })
+    service.dispatch('btw', 'hello', {}, (res) => { results.push(res) })
 
-    services.events.emit('editor:command-result', { id: handle.id, cmd: 'btw', status: 'PENDING', block: { kind: 'ai-block', attrs: { partial: true } } })
-    answer({ id: handle.id, cmd: 'btw', status: 'PENDING', block: { kind: 'ai-block', attrs: {} } })
+    services.events.emit('editor:command-result', { id: 'run-early', cmd: 'btw', status, block: { kind: 'ai-block', attrs: { partial: true } } })
+    answer({ id: 'run-early', cmd: 'btw', status: 'PENDING', block: { kind: 'ai-block', attrs: {} } })
     await settle()
     expect(results).toHaveLength(1)
+    expect(results[0].status).toBe(status)
     expect(results[0].block.attrs.partial).toBe(true)
+
+    services.events.emit('editor:command-result', { id: 'run-early', cmd: 'btw', status: 'COMPLETE' })
+    expect(results).toHaveLength(1 + later)
   })
 
   it('a command refused at once is an ERROR result saying why', async () => {
@@ -82,20 +91,35 @@ describe('CommandService', () => {
     const results = []
     service.dispatch('nope', '', {}, (res) => { results.push(res) })
     await settle()
-    expect(results).toEqual([{ id: expect.stringMatching(/^c-/), cmd: 'nope', status: 'ERROR', error: 'unknown command "nope"' }])
+    expect(results).toEqual([{ id: '', cmd: 'nope', status: 'ERROR', error: 'unknown command "nope"' }])
   })
 
   it('ignores a step of a command it never ran', () => {
-    expect(() => services.events.emit('editor:command-result', { id: 'c-never-mine', cmd: 'btw', status: 'COMPLETE' })).not.toThrow()
+    expect(() => services.events.emit('editor:command-result', { id: 'run-never-mine', cmd: 'btw', status: 'COMPLETE' })).not.toThrow()
   })
 
-  it('cancelling asks Go to cancel and hears nothing more of the command', async () => {
+  it.each([
+    ['once Go has named the run', true],
+    ['before Go has named it, sent once it is named', false],
+  ])('cancelling %s asks Go to cancel it by its id and hears nothing more of the command', async (_name, answered) => {
+    const answer = answerLater()
     const results = []
     const handle = service.dispatch('btw', 'cancel me', {}, (res) => { results.push(res) })
+    const first = { id: 'run-c', cmd: 'btw', status: 'PENDING' }
+    if (answered) {
+      answer(first)
+      await settle()
+      results.length = 0
+    }
     handle.cancel()
-    expect(services.workspace.CancelCommand).toHaveBeenCalledWith(handle.id)
+    if (!answered) {
+      expect(services.workspace.CancelCommand).not.toHaveBeenCalled()
+      answer(first)
+      await settle()
+    }
+    expect(services.workspace.CancelCommand.mock.calls).toEqual([['run-c']])
 
-    services.events.emit('editor:command-result', { id: handle.id, cmd: 'btw', status: 'COMPLETE' })
+    services.events.emit('editor:command-result', { id: 'run-c', cmd: 'btw', status: 'COMPLETE' })
     await settle()
     expect(results).toEqual([])
   })

@@ -564,7 +564,7 @@ export class DiagramRenderer extends BlockRenderer {
     const parts = [engine, String(this._lensHost.look.getVersion()), attrs.source || '']
     if (engine === 'plantuml') {
       parts.push(
-        StatusBadge.classify(attrs.status, attrs.createdAt, attrs.id),
+        StatusBadge.classify(attrs),
         String(attrs.svgAsset || ''),
         String(attrs.error || ''),
       )
@@ -625,7 +625,7 @@ export class DiagramRenderer extends BlockRenderer {
     const src = (attrs.source || '').trim()
     if (!src) { this.#showEmptyHint(); return }
 
-    const state = StatusBadge.classify(attrs.status, attrs.createdAt, attrs.id)
+    const state = StatusBadge.classify(attrs)
     if (state === 'pending') { this.#showLoading(); return }
     if (state === 'complete') {
       const raw = String(attrs.svgAsset || '')

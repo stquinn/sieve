@@ -7,7 +7,6 @@
 // question/answer into contentDOM as live PM nodes), the read-only-container
 // guard plugin, and chain-glow hover (gatherChain/applyChain).
 
-import { isJobStale } from '../../../../renderers/job-status.js'
 import { T } from '../tiptap-vendor.js'
 import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.js'
 import { REGION } from '../../../../renderers/block-renderer.js'

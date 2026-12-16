@@ -156,12 +156,13 @@ func (s *ShadowNotebook) Adopt(nb *domain.Notebook) ([]NotebookChange, error) {
 
 // TryDispatch claims the run of the block id as LiveBlocks.TryDispatch does,
 // the claim kept to be stored.
-func (s *ShadowNotebook) TryDispatch(id string) (domain.SieveBlock, bool) {
+func (s *ShadowNotebook) TryDispatch(id string, deadline time.Time) (domain.SieveBlock, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	claimed, ok := s.claim(id)
+	claimed, ok := s.claim(id, deadline)
 	if ok {
-		s.record(pageWrite{block: id, set: map[string]interface{}{"status": BlockStatusDispatched}})
+		s.record(pageWrite{block: id, set: map[string]interface{}{
+			"status": BlockStatusDispatched, JobDeadlineAttr: claimed.Attrs[JobDeadlineAttr]}})
 	}
 	return claimed, ok
 }

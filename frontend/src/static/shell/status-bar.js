@@ -63,12 +63,14 @@ export class StatusBar {
   /**
    * Re-points the stats subscription at the new active tab's editor, then
    * PULL-seeds the current stats so a subscription that lands after the editor's
-   * initial-present emit still paints.
+   * initial-present emit still paints. The hovered block's readout is the last
+   * tab's, and is cleared.
    * @param {import('./tab.js').SieveTab|null} tab
    */
   #pointAt(tab) {
     if (this.#unsubEditor) { this.#unsubEditor(); this.#unsubEditor = null }
     if (this.#unsubHeld) { this.#unsubHeld(); this.#unsubHeld = null }
+    this.#clearBlockId()
     if (!tab) return
     this.#paintSave(this.#edited(tab))
     this.#unsubHeld = tab.onHeldEdits(() => this.#paintSave(this.#edited(tab)))
@@ -214,6 +216,15 @@ export class StatusBar {
     this.#blockIdSlot.textContent = (kind ? kind + '·' : '') + this.#idTail(id) + ' ⧉'
     this.#blockIdSlot.title = id + ' (click to copy)'
     this.#blockIdSlot.style.cursor = 'pointer'
+  }
+
+  /** Empties the __blockid slot: no block is the one last hovered. */
+  #clearBlockId() {
+    this.#hoveredBlockId = ''
+    if (!this.#blockIdSlot) return
+    this.#blockIdSlot.textContent = ''
+    this.#blockIdSlot.title = ''
+    this.#blockIdSlot.style.cursor = ''
   }
 
   /**

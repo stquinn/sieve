@@ -295,11 +295,10 @@ func (s Session) ShowsNonDocument(id string) bool {
 // the SAME active tab when it survives — otherwise the nearest surviving tab to
 // its right (clamped left when the active tab was the last). This is the one
 // close mechanism: a single close passes one id, Close All passes every id, Close
-// Others passes the complement of the kept tab. It returns the closed NON-prompt
-// tab ids — the documents the caller must Smart-Close file (`Editor.CloseDocument`);
-// prompt tabs carry nothing to file. An emptied session is the caller's to handle
-// (mint a fresh note): CloseTabs only mutates the tab list + active index.
-func (s *Session) CloseTabs(ids []string) []string {
+// Others passes the complement of the kept tab. It returns every tab it closed,
+// in the order they stood. An emptied session is the caller's to handle (mint a
+// fresh note): CloseTabs only mutates the tab list + active index.
+func (s *Session) CloseTabs(ids []string) []Tab {
 	closing := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		closing[id] = true
@@ -307,15 +306,13 @@ func (s *Session) CloseTabs(ids []string) []string {
 	oldIdx := s.ActiveIdx
 	removedBefore := 0
 	kept := make([]Tab, 0, len(s.Tabs))
-	filed := make([]string, 0, len(ids))
+	closed := make([]Tab, 0, len(ids))
 	for i, t := range s.Tabs {
 		if closing[t.ID] {
 			if i < oldIdx {
 				removedBefore++
 			}
-			if t.IsDocument() {
-				filed = append(filed, t.ID)
-			}
+			closed = append(closed, t)
 			continue
 		}
 		kept = append(kept, t)
@@ -330,7 +327,7 @@ func (s *Session) CloseTabs(ids []string) []string {
 	if s.ActiveIdx < 0 {
 		s.ActiveIdx = 0
 	}
-	return filed
+	return closed
 }
 
 // Panel is a part of the workspace the session shows or hides.

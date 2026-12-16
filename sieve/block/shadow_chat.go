@@ -72,7 +72,7 @@ func (s *ShadowChat) AppendExchange(exchange domain.SieveBlock) error {
 // every question the old one did. The batch ends at the first exchange that is
 // not PENDING, so it never straddles an answered turn. An element of an answer
 // is claimed as LiveBlocks claims any block.
-func (s *ShadowChat) TryDispatch(id string) (domain.SieveBlock, bool) {
+func (s *ShadowChat) TryDispatch(id string, deadline time.Time) (domain.SieveBlock, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	start := -1
@@ -83,7 +83,7 @@ func (s *ShadowChat) TryDispatch(id string) (domain.SieveBlock, bool) {
 		}
 	}
 	if start < 0 {
-		return s.claim(id)
+		return s.claim(id, deadline)
 	}
 	if s.Blocks[start].Status() != BlockStatusPending {
 		return domain.SieveBlock{}, false
@@ -111,7 +111,7 @@ func (s *ShadowChat) TryDispatch(id string) (domain.SieveBlock, bool) {
 		}
 	}
 	s.Blocks[end].Attrs[DispatchedAtAttr] = time.Now().UTC().Format(time.RFC3339)
-	return s.claim(s.Blocks[end].ID)
+	return s.claim(s.Blocks[end].ID, deadline)
 }
 
 // NextQueued is the earliest PENDING exchange, when no exchange is DISPATCHED:

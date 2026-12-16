@@ -1153,7 +1153,7 @@ export class AbstractEditor extends Lens {
    * Hands the provider any edit the surface's debounce still holds, then asks it
    * to persist (`requestPersist`). Both are asked before this returns and neither
    * is awaited: the save announces itself as a `container-updated`. The returned
-   * promise is already settled. PromptEditor overrides this with a save it awaits.
+   * promise is already settled.
    * @returns {Promise<unknown>}
    */
   flushSave() {

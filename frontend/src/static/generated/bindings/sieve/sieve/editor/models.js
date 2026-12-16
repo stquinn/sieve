@@ -208,8 +208,8 @@ export const ChangeKind = {
  */
 
 /**
- * CommandResult is one step of a command's lifecycle, under the id the page
- * gave the command. A command answers PENDING when it is accepted, PENDING
+ * CommandResult is one step of a command's lifecycle, under the id Go gave the
+ * run. A command answers PENDING when it is accepted, PENDING
  * again each time its running block changes (the block as it now stands, its
  * answer grown), then COMPLETE or ERROR. An ERROR after any of the answer was
  * written carries the block, cut short, with what was written.
@@ -420,8 +420,9 @@ export class Content {
         }
         if (!("body" in $$source)) {
             /**
-             * Body is a document's serialized form as the editor holds it now, the
-             * markdown surface's seed; "" for any other container.
+             * Body is the container's whole text as the editor holds it now, the
+             * markdown surface's seed: a document's serialized form, a prompt's text;
+             * "" for any other container.
              * @member
              * @type {string}
              */
@@ -493,11 +494,11 @@ export class Content {
 }
 
 /**
- * DocumentSaveState is whether the document open under UUID is dirty: whether it
- * holds content no save has written (block.ShadowDocument.Dirty). A document's
- * functions publish it each time that answer changes, and for every dirty
- * document when the page begins to listen (EditorService.TellDirty). No other
- * container is ever dirty.
+ * DocumentSaveState is whether the document or prompt open under UUID is dirty:
+ * whether it holds content no save has written (block.ShadowDocument.Dirty, a
+ * prompt's text unsaved). Its functions publish it each time that answer
+ * changes, and for every dirty one when the page begins to listen
+ * (EditorService.TellDirty). No other container is ever dirty.
  */
 export class DocumentSaveState {
     /**

@@ -191,7 +191,7 @@ export class WebClipRenderer extends BlockRenderer {
     const domain = attrs.source || ''
     const modeLabel = attrs.mode === 'summarise' ? 'Summarising' : 'Fetching'
     const completeModeLabel = attrs.mode === 'summarise' ? 'Summarised' : 'Fetched'
-    const state = StatusBadge.classify(attrs.status, attrs.createdAt, attrs.id)
+    const state = StatusBadge.classify(attrs)
 
     if (state === 'complete') {
       spinnerEl.hidden = true

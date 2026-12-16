@@ -672,7 +672,7 @@ describe('AskPanel — @ attachments (#74 P4, re-sourced onto the draft in #118)
     const commands = {
       list: () => [{ name: 'btw', description: 'by the way' }],
       resolve: vi.fn(() => ({ cmd: { name: 'btw' }, args: 'about @Auth Design' })),
-      dispatch: vi.fn(() => ({ id: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
+      dispatch: vi.fn(() => ({ onResult: vi.fn(), cancel: vi.fn() })),
     }
     const { composer } = build(fakeWorkspace(fakeEditor()), { commands })
     composer.mention(AUTH, '/btw about @Auth Design')
@@ -890,7 +890,7 @@ describe('AskPanel — Slash command routing (#55)', () => {
       resolve: vi.fn((input) => input.startsWith('/btw')
         ? { cmd: { name: 'btw', description: 'Ask btw' }, args: 'what is X' } : null),
       // Returns a dispatch handle; the badge (not the panel) wires onResult.
-      dispatch: vi.fn(() => ({ id: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
+      dispatch: vi.fn(() => ({ onResult: vi.fn(), cancel: vi.fn() })),
     }
     const { composer } = build(fakeWorkspace(editor), { commands })
     composer.type('/btw what is X')
@@ -912,7 +912,7 @@ describe('AskPanel — Slash command routing (#55)', () => {
     const commands = {
       list: () => [{ name: 'btw', description: 'Ask btw' }],
       resolve: vi.fn(() => ({ cmd: { name: 'btw', description: 'Ask btw' }, args: 'x' })),
-      dispatch: vi.fn(() => ({ id: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
+      dispatch: vi.fn(() => ({ onResult: vi.fn(), cancel: vi.fn() })),
     }
     const { composer } = build(fakeWorkspace(fakeEditor()), { commands })
     composer.type('/btw x')
@@ -964,9 +964,9 @@ describe('AskPanel — command mode is derived from the draft (#126)', () => {
   function commandPlane(commands = VERBS) {
     /** @type {any[]} */ const frames = []
     const services = fakeServices()
-    services.workspace.RunCommand.mockImplementation((/** @type {string} */ id, /** @type {any} */ inv) => {
+    services.workspace.RunCommand.mockImplementation((/** @type {any} */ inv) => {
       frames.push(inv)
-      return Promise.resolve({ id, cmd: inv.cmd, status: 'PENDING' })
+      return Promise.resolve({ id: 'run-' + frames.length, cmd: inv.cmd, status: 'PENDING' })
     })
     const service = new CommandService(/** @type {any} */ (services), { commands })
     return { service, frames }
@@ -1205,7 +1205,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     return {
       list: () => [{ name: 'btw', description: 'Ask btw' }],
       resolve: vi.fn((input) => input.startsWith('/btw') ? { cmd: { name: 'btw', description: 'Ask btw' }, args: '' } : null),
-      dispatch: vi.fn(() => ({ id: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
+      dispatch: vi.fn(() => ({ onResult: vi.fn(), cancel: vi.fn() })),
     }
   }
 

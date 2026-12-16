@@ -250,23 +250,32 @@ func (l *LiveBlocks) PendingHeld(id string) []string {
 	return pending
 }
 
-// TryDispatch atomically transitions the block from PENDING to DISPATCHED and
-// returns a deep copy of the now-DISPATCHED block. Returns false (no change) if
-// the block is absent or not PENDING — so the caller dispatches a job exactly
-// once even under concurrent calls.
-func (l *LiveBlocks) TryDispatch(id string) (domain.SieveBlock, bool) {
+// JobDeadlineAttr is the attr stamping, RFC 3339, when a DISPATCHED block's job
+// is given up for lost if the jobs Go reports (services.JobsSnapshot) do not
+// hold it, active or queued: the block is then stale, and its job is offered to
+// be run again. A DISPATCHED block without it is stale whenever its job is not
+// reported. It is written by the claim (TryDispatch) and read by the page only.
+const JobDeadlineAttr = "jobDeadline"
+
+// TryDispatch atomically transitions the block from PENDING to DISPATCHED,
+// stamped JobDeadlineAttr with deadline, and returns a deep copy of the
+// now-DISPATCHED block. Returns false (no change) if the block is absent or not
+// PENDING — so the caller dispatches a job exactly once even under concurrent
+// calls.
+func (l *LiveBlocks) TryDispatch(id string, deadline time.Time) (domain.SieveBlock, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.claim(id)
+	return l.claim(id, deadline)
 }
 
 // claim is TryDispatch with l.mu held by the caller.
-func (l *LiveBlocks) claim(id string) (domain.SieveBlock, bool) {
+func (l *LiveBlocks) claim(id string, deadline time.Time) (domain.SieveBlock, bool) {
 	b := l.findBlock(id)
 	if b == nil || b.Status() != BlockStatusPending {
 		return domain.SieveBlock{}, false
 	}
 	b.Attrs["status"] = BlockStatusDispatched
+	b.Attrs[JobDeadlineAttr] = deadline.UTC().Format(time.RFC3339)
 	return b.Clone(), true
 }
 
@@ -367,7 +376,7 @@ func (l *LiveBlocks) stuck(blk *domain.SieveBlock, threshold time.Duration, runn
 // container, through the job protocol, and the snapshot a job is described
 // from. Every method takes the holder's lock itself; a caller holds none.
 type JobHolder interface {
-	TryDispatch(id string) (domain.SieveBlock, bool)
+	TryDispatch(id string, deadline time.Time) (domain.SieveBlock, bool)
 	Requeue(id string) error
 	SnapshotBlock(id string) (domain.SieveBlock, bool)
 	SnapshotHolder(id string) (domain.SieveBlock, bool)

@@ -154,9 +154,9 @@ describe('AiBlockRenderer (Phase 3 — bare-page DoD)', () => {
     expect(badge?.textContent).toBe('EXPLAIN')
   })
 
-  it('badge state machine: a stale PENDING job (long past createdAt) reports the error state, not thinking', () => {
+  it('badge state machine: a stale DISPATCHED job (past its deadline) reports the error state, not thinking', () => {
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
-    const { dom } = mount({ id: 'ai-c3d4', ref: 'doc', type: 'ASK', status: 'PENDING', createdAt: stale })
+    const { dom } = mount({ id: 'ai-c3d4', ref: 'doc', type: 'ASK', status: 'DISPATCHED', jobDeadline: stale })
     const badge = dom.querySelector('.ai-block__badge')
     expect(badge?.className).toBe('ai-block__badge ai-block__badge--error')
   })
@@ -307,15 +307,15 @@ describe('AiBlockRenderer — the answer the body shows', () => {
   // awaiting, which empties the body out of the way of the status line.
   it('the body is the answer or a failure, and the footer says the exchange is thinking, still thinking or was cut short', () => {
     const answer = prose('an answer arriving')
-    const now = new Date().toISOString()
+    const due = new Date(Date.now() + 10 * 60 * 1000).toISOString()
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
     for (const [name, attrs, wantBody, wantStatus] of /** @type {[string, any, string, string][]} */ ([
       ['complete', { status: 'COMPLETE', answer }, 'an answer arriving', ''],
-      ['running, nothing written', { status: 'PENDING', createdAt: now }, '', 'thinking'],
-      ['running, blocks written', { status: 'DISPATCHED', createdAt: now, answer }, 'an answer arriving', 'still thinking'],
-      ['given up on, nothing written', { status: 'DISPATCHED', createdAt: stale }, 'Request timed out. (Right-click to Retry)', ''],
+      ['running, nothing written', { status: 'PENDING' }, '', 'thinking'],
+      ['running, blocks written', { status: 'DISPATCHED', jobDeadline: due, answer }, 'an answer arriving', 'still thinking'],
+      ['given up on, nothing written', { status: 'DISPATCHED', jobDeadline: stale }, 'Request timed out. (Right-click to Retry)', ''],
       ['failed, nothing written', { status: 'ERROR', error: 'the CLI timed out' }, 'the CLI timed out', ''],
-      ['given up on, blocks written', { status: 'DISPATCHED', createdAt: stale, answer }, 'an answer arriving', AiBlockRenderer.CUT_SHORT],
+      ['given up on, blocks written', { status: 'DISPATCHED', jobDeadline: stale, answer }, 'an answer arriving', AiBlockRenderer.CUT_SHORT],
       ['failed, blocks written', { status: 'ERROR', error: 'the CLI failed', answer }, 'an answer arriving', AiBlockRenderer.CUT_SHORT],
       ['timed out, blocks written', { status: 'TIMEOUT', error: 'cli timeout', answer }, 'an answer arriving', AiBlockRenderer.CUT_SHORT],
     ])) {
@@ -332,7 +332,7 @@ describe('AiBlockRenderer — the answer the body shows', () => {
 
   it('the status line goes when the answer settles', () => {
     const answer = prose('an answer arriving')
-    const { renderer, dom } = mount({ id: 'ai-a1b2', status: 'DISPATCHED', createdAt: new Date().toISOString(), answer })
+    const { renderer, dom } = mount({ id: 'ai-a1b2', status: 'DISPATCHED', jobDeadline: new Date(Date.now() + 60 * 1000).toISOString(), answer })
     renderer.update(blk({ id: 'ai-a1b2', status: 'COMPLETE', answer }))
     expect(/** @type {HTMLElement} */ (dom.querySelector('.ai-block__status')).style.display).toBe('none')
   })

@@ -60,7 +60,7 @@ import { LensTable } from '../src/static/shell/lens-table.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
 import { InkProviderAdapter } from '../src/static/container/ink-provider-adapter.js'
 import { ChatProviderAdapter } from '../src/static/container/chat-provider-adapter.js'
-import { PromptAdapter } from '../src/static/container/prompt-adapter.js'
+import { WholeContentAdapter } from '../src/static/container/whole-content-adapter.js'
 import { BlockProviderAdapter } from '../src/static/container/block-provider-adapter.js'
 import { AbstractSurface, SurfaceIntent } from '../src/static/lens/abstract-surface.js'
 import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
@@ -990,27 +990,26 @@ describe('AbstractEditor.presentMode — the host names a mode, the lens fetches
 
 describe('the workspace LensTable — a kind decides the lens, never a uuid', () => {
   it.each([
-    ['note', NoteEditor, BlockProviderAdapter, true, true, false],
-    ['buffer', NoteEditor, BlockProviderAdapter, true, true, false],
-    ['prompt', PromptEditor, PromptAdapter, false, false, false],
-    ['code', BlockLens, ProviderAdapter, true, false, false],
-    ['digital-note', DigitalNoteLens, InkProviderAdapter, true, false, false],
-    ['ink-live', LiveInkLens, InkProviderAdapter, true, false, false],
-    ['chat', ChatLens, ChatProviderAdapter, true, false, true],
-    ['a-kind-nothing-draws', BlockLens, ProviderAdapter, true, false, false],
-    ['', NoteEditor, BlockProviderAdapter, true, true, false],
-  ])('%j mounts its lens over its provider', (kind, lens, provider, container, isDocument, pinsAskPanel) => {
+    ['note', NoteEditor, BlockProviderAdapter, true, false],
+    ['buffer', NoteEditor, BlockProviderAdapter, true, false],
+    ['prompt', PromptEditor, WholeContentAdapter, false, false],
+    ['code', BlockLens, ProviderAdapter, false, false],
+    ['digital-note', DigitalNoteLens, InkProviderAdapter, false, false],
+    ['ink-live', LiveInkLens, InkProviderAdapter, false, false],
+    ['chat', ChatLens, ChatProviderAdapter, false, true],
+    ['a-kind-nothing-draws', BlockLens, ProviderAdapter, false, false],
+    ['', NoteEditor, BlockProviderAdapter, true, false],
+  ])('%j mounts its lens over its provider', (kind, lens, provider, isDocument, pinsAskPanel) => {
     const mounting = SieveWorkspace.lensTable.lookup(kind)
     expect(mounting.lens).toBe(lens)
     expect(mounting.provider).toBe(provider)
-    expect(mounting.container).toBe(container)
     expect(mounting.document).toBe(isDocument)
     expect(!!mounting.pinsAskPanel).toBe(pinsAskPanel)
     expect(Object.isFrozen(mounting)).toBe(true)
   })
 
   it('refuses a table that cannot mount a document or has no fallback', () => {
-    const fallback = { lens: BlockLens, provider: ProviderAdapter, container: true }
+    const fallback = { lens: BlockLens, provider: ProviderAdapter }
     expect(() => new LensTable({}, fallback)).toThrow('must say how a note is mounted')
     expect(() => new LensTable({ note: fallback }, /** @type {any} */ (null))).toThrow('fallback')
   })
@@ -1371,69 +1370,24 @@ describe('flushSave routing — in-flight text down, then persist', () => {
     await expect(ed.flushSave()).resolves.toBeUndefined()
   })
 
-  it('a PROMPT persists by STATING ITSELF — the buffer IS the container', async () => {
-    // requestPersist would be asking a container to write down what it holds, and
-    // what a prompt holds is whatever this lens last said it was.
-    const provider = wholeContentProvider()
-    const ed = new (withFakeSurfaces(PromptEditor))('prompt:p', { provider })
-    const surface = ed.presentSurface('markdown', document.createElement('div'), 'seed')
-    surface.bodyValue = 'prompt body'
-    ed.onSurfaceEvent({ type: 'doc-changed' })
-    await ed.flushSave()
-    expect(provider.setContents).toHaveBeenCalledWith('prompt body')
-  })
-
-  it('an UNTOUCHED prompt does not write — reading one must not write', async () => {
-    // A save on open would be a write for a prompt merely READ.
-    const provider = wholeContentProvider()
-    const ed = new (withFakeSurfaces(PromptEditor))('prompt:p', { provider })
-    const surface = ed.presentSurface('markdown', document.createElement('div'), 'seed')
-    surface.bodyValue = 'seed'
-    await ed.flushSave()
-    expect(provider.setContents).not.toHaveBeenCalled()
-  })
-
-  it('a prompt holds its edit until the save is ANSWERED: handing the buffer over stores nothing, and a failed save keeps it', async () => {
-    // No workspace frame tells a prompt's save: it is no stored container. The
-    // answer to the save is the only word that it landed.
-    const provider = wholeContentProvider()
+  it('a prompt hands its buffer to Go as a document\'s markdown is handed, and lets go of its edit once handed', () => {
+    vi.useFakeTimers()
+    const provider = wholeContentProvider({ flushContents: vi.fn() })
     const ed = new (withFakeSurfaces(PromptEditor))('prompt:p', { provider })
     ed.presentSurface('markdown', document.createElement('div'), 'seed')
     ed.onSurfaceEvent({ type: 'doc-changed' })
+    ed.setRawContent('prompt body')
+    expect(provider.flushContents).toHaveBeenCalledWith('prompt body')
     ed.onSurfaceEvent({ type: 'edits-handed' })
     expect(ed.holdsEdits).toBe(true)
-
-    provider.setContents.mockRejectedValueOnce(new Error('disk full'))
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    await ed.flushSave()
-    logged.mockRestore()
-    expect(ed.holdsEdits).toBe(true)
-
-    await ed.flushSave()
+    vi.advanceTimersByTime(AbstractEditor.HANDED_GRACE_MS)
     expect(ed.holdsEdits).toBe(false)
     ed.destroy()
+    vi.useRealTimers()
   })
 
   it('PromptEditor mode is markdown by default (fixed)', () => {
     expect(new PromptEditor('prompt:p', { provider: wholeContentProvider() }).mode).toBe('markdown')
-  })
-
-  it('a prompt skips the save while a whole-container load is mid-flight', async () => {
-    // A save now would race the re-render; isSaveSuppressed is the same flag that
-    // holds the container cues.
-    let release
-    const provider = wholeContentProvider()
-    const ed = new (withFakeSurfaces(PromptEditor))('prompt:p', {
-      provider, loadContainer: vi.fn(() => new Promise((r) => { release = r })),
-    })
-    ed.presentSurface('markdown', document.createElement('div'), 'seed')
-    const reloading = ed.reload()
-    expect(ed.isSaveSuppressed()).toBe(true)
-    await ed.flushSave()
-    expect(provider.setContents).not.toHaveBeenCalled()
-    release({ body: 'x' })
-    await reloading
-    expect(ed.isSaveSuppressed()).toBe(false)
   })
 })
 
@@ -1599,7 +1553,7 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
 
     expect(promptTab.editor).toBeInstanceOf(PromptEditor)
     expect(promptTab.kind).toBe('prompt')
-    expect(promptTab.mount.provider).toBeInstanceOf(PromptAdapter)
+    expect(promptTab.mount.provider).toBeInstanceOf(WholeContentAdapter)
     expect(log).toEqual(['open:doc-a', 'close:doc-a', 'open:p'])
   })
 
@@ -2142,9 +2096,8 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it.each([
-    ['a prompt, which has no model to hear its changes in, reloads', 'prompt', 'reload-prompt', 1],
+    ['the prompt changed reloads', 'prompt', 'reload-prompt', 1],
     ['a prompt not the one changed does not', 'prompt', 'another', 0],
-    ['a container whose kind has no lens of its own, which hears them in its model, does not', 'code', 'reload-code', 0],
   ])('reloadShown: %s', (_name, kind, changed, reloads) => {
     const w = newWorkspace()
     w.bootEditorLifecycle()
@@ -2168,9 +2121,9 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it.each([
-    ['a container the editor holds: its edits handed over, then one Flush, resolving once Go has written it', 'note', ['edits', 'flush doc-a'], [['doc-a']]],
-    ['a prompt, by its editor\'s own save, resolving once it has saved', 'prompt', ['save'], []],
-  ])('flushSave resolves quietly with no active editor, else saves %s', async (_name, kind, order, flushed) => {
+    ['a document', 'note', ['edits', 'flush doc-a'], [['doc-a']]],
+    ['a prompt', 'prompt', ['edits', 'flush doc-a'], [['doc-a']]],
+  ])('flushSave resolves quietly with no active editor, else saves %s: its edits handed over, then one Flush, resolving once Go has written it', async (_name, kind, order, flushed) => {
     const services = fakeServices()
     const w = newWorkspace(services)
     await expect(w.flushSave()).resolves.toBeUndefined()
@@ -2203,14 +2156,16 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   it('initEditor: a superseded in-flight load is dropped (staleness guard)', async () => {
     const services = fakeServices()
     const w = newWorkspace(services)
-    // A prompt is read as its text BOTH for the host's load and for the lens's
-    // projection, so a prompt is asked more than once and each ask gets its own
-    // settler.
+    // A prompt is read through the editor BOTH for the host's load and for the
+    // lens's projection, so a prompt is asked more than once and each ask gets
+    // its own settler.
     /** @type {Record<string, Array<(body: string) => void>>} */
     const pending = {}
-    services.prompts.Addendum.mockImplementation((id) => new Promise((res) => {
-      ;(pending[id] = pending[id] || []).push(res)
-    }))
+    const ask = (/** @type {string} */ id, /** @type {(body: string) => any} */ answered) => new Promise((res) => {
+      ;(pending[id] = pending[id] || []).push((body) => res(answered(body)))
+    })
+    services.editor.Load.mockImplementation((id) => ask(id, (body) => content(id, { kind: 'prompt', mode: 'markdown', body })))
+    services.editor.EnterMarkdown.mockImplementation((id) => ask(id, (body) => body))
     /** Settles every ask made for a uuid, and any the settling provokes. */
     const answer = async (uuid, body) => {
       for (let round = 0; round < 4; round++) {

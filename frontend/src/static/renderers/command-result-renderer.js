@@ -94,7 +94,7 @@ export class CommandResultRenderer extends BlockRenderer {
   #renderBadge(attrs) {
     const badge = this.#badge
     if (!badge) return
-    const state = StatusBadge.classify(attrs.status, attrs.createdAt, attrs.id)
+    const state = StatusBadge.classify(attrs)
     badge.className = 'command-result__badge command-result__badge--' + state
     badge.textContent = CommandResultRenderer.#BADGE_TEXT[state] || state.toUpperCase()
   }

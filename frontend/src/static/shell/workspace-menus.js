@@ -42,7 +42,7 @@ import { OpenOutcome } from '../generated/bindings/sieve/sieve/ink/models.js'
  * @property {(uuid: string) => Promise<any>} closeOthers
  * @property {() => Promise<any>} closeAll
  * @property {() => Promise<any>} newChat
- * @property {(uuid?: string) => void} reloadShown
+ * @property {(uuid: string) => void} reloadShown
  * @property {(verb: string, uuid: string) => any} fileContainer
  */
 

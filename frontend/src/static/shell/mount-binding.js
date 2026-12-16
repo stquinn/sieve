@@ -33,7 +33,6 @@ export class MountBinding {
   /** @type {any} */ #provider
   /** @type {Array<(context: Readonly<any>) => void>} */ #advertListeners = []
   /** @type {Readonly<any>|null} */ #lastAdvert = null
-  /** @type {boolean} whether it shows a container the editor holds, else a prompt */ #container
   /** @type {import('../contract/container-update-listener.js').ContainerUpdateListener|null} */ #membership = null
   /** @type {ReturnType<typeof setTimeout>|null} */ #membershipTimer = null
   /** @type {Readonly<import('../container/document-service.js').ContainerTraits>|null} what the last load said the container is */ #traits = null
@@ -45,9 +44,7 @@ export class MountBinding {
    *   shared across mounts: one feed per workspace, one model per container
    * @param {string} kind the container's kind as a DATA word
    * @param {Readonly<import('./lens-table.js').Mounting>} mounting what the kind is
-   *   mounted with: the provider is built from it, and it says whether the mount
-   *   shows a container, which is loaded through the editor and announces its
-   *   membership, or a prompt
+   *   mounted with: the provider is built from it
    * @param {import('./service-context.js').ServiceContext} services the Go
    *   services hosting the page, handed to the provider beside the DocumentService
    */
@@ -62,13 +59,10 @@ export class MountBinding {
     this.#feed = feed
     this.#model = feed.open(uuid, kind)
     this.#provider = new mounting.provider(this.#model, documentService, services)
-    this.#container = mounting.container
-    if (mounting.container) {
-      let seeded = false
-      this.#membership = { onChanged: (change) => { if (seeded && change.orderChanged) this.#announceMembership() } }
-      this.#model.subscribe(this.#membership)
-      seeded = true
-    }
+    let seeded = false
+    this.#membership = { onChanged: (change) => { if (seeded && change.orderChanged) this.#announceMembership() } }
+    this.#model.subscribe(this.#membership)
+    seeded = true
   }
 
   #announceMembership() {
@@ -91,15 +85,13 @@ export class MountBinding {
   get provider() { return this.#provider }
 
   /**
-   * Loads what the mount shows. A container's load resets its model and is
-   * refused, rejecting, for a uuid that names nothing; a prompt's reads its
-   * text. This answers what the host presents at open, and the traits it
-   * answers are the mount's from then on.
+   * Loads what the mount shows through the editor: its model is reset, and a
+   * uuid that names nothing is refused, rejecting. This answers what the host
+   * presents at open, and the traits it answers are the mount's from then on.
    * @returns {Promise<import('../container/document-service.js').Loaded>}
    */
   load() {
-    const loading = this.#container ? this.#documents.load(this.#uuid) : this.#provider.load()
-    return loading.then((loaded) => {
+    return this.#documents.load(this.#uuid).then((loaded) => {
       this.#traits = loaded.traits
       return loaded
     })
@@ -113,16 +105,13 @@ export class MountBinding {
 
   /**
    * The server's clean whole-container export — the "Copy as Markdown" text. Its
-   * filtering (ai-blocks dropped, cards and clips reduced to links) is Go's. A
-   * prompt has nothing to filter: its export is its text.
+   * filtering (ai-blocks dropped, cards and clips reduced to links) is Go's.
    * @param {ExportFormat} [format]
    * @returns {Promise<string>}
    */
   exportAs(format = ExportFormat.ExportFormatMarkdown) {
     const uuid = this.#uuid
-    return this.#container
-      ? this.#documents.call(uuid, () => this.#services.editor.ExportAs(uuid, format))
-      : this.#provider.getContents()
+    return this.#documents.call(uuid, () => this.#services.editor.ExportAs(uuid, format))
   }
 
   /**

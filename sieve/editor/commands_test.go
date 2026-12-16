@@ -5,6 +5,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"sieve/ident"
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
@@ -58,8 +59,8 @@ func newCommandWorkspace(t *testing.T) (*workspaceService, *heardCommands, chan 
 	return ws, heard, gate
 }
 
-// A command's call returns its PENDING step, the block standing for its answer under the id the
-// page gave it, and every later step is told under that id: the command settled, or nothing once
+// A command's call returns its PENDING step, the block standing for its answer under the id Go
+// gave the run, and every later step is told under that id: the command settled, or nothing once
 // it is cancelled.
 func TestWorkspaceService_RunCommandReturnsThePendingStepAndTellsTheRest(t *testing.T) {
 	for _, tc := range []struct {
@@ -74,25 +75,26 @@ func TestWorkspaceService_RunCommandReturnsThePendingStepAndTellsTheRest(t *test
 			synctest.Test(t, func(t *testing.T) {
 				ws, heard, gate := newCommandWorkspace(t)
 
-				pending, err := ws.RunCommand("c-1", command.Invocation{Family: command.FamilyAI, Cmd: "gated", Text: "hi"})
+				pending, err := ws.RunCommand(command.Invocation{Family: command.FamilyAI, Cmd: "gated", Text: "hi"})
 				if err != nil {
 					t.Fatalf("RunCommand: %v", err)
 				}
-				if pending.ID != "c-1" || pending.Cmd != "gated" || pending.Status != command.StatusPending ||
-					pending.Block == nil || pending.Block.Attrs["id"] != "c-1" || pending.Block.Attrs["question"] != "hi" {
-					t.Fatalf("pending = %+v, want the PENDING block under c-1", pending)
+				id := pending.ID
+				if !ident.Valid(id) || pending.Cmd != "gated" || pending.Status != command.StatusPending ||
+					pending.Block == nil || pending.Block.Attrs["id"] != id || pending.Block.Attrs["question"] != "hi" {
+					t.Fatalf("pending = %+v, want the PENDING block under a uuid Go minted", pending)
 				}
 
 				if tc.cancel {
-					ws.CancelCommand("c-1")
+					ws.CancelCommand(id)
 				}
 				close(gate)
 				synctest.Wait()
 
 				var got []command.Status
 				for _, step := range heard.steps {
-					if step.ID != "c-1" {
-						t.Errorf("a step was told under %q, want c-1", step.ID)
+					if step.ID != id {
+						t.Errorf("a step was told under %q, want %q", step.ID, id)
 					}
 					got = append(got, step.Status)
 				}
@@ -111,14 +113,12 @@ func TestWorkspaceService_RunCommandReturnsThePendingStepAndTellsTheRest(t *test
 func TestWorkspaceService_RunCommandRefusedAtOnceIsAnError(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		id   string
 		inv  command.Invocation
 		none bool // no registry
 	}{
-		{name: "an unknown command", id: "c-1", inv: command.Invocation{Cmd: "nope"}},
-		{name: "another family", id: "c-1", inv: command.Invocation{Family: command.FamilyUtil, Cmd: "gated"}},
-		{name: "no id", inv: command.Invocation{Cmd: "gated"}},
-		{name: "no commands", id: "c-1", inv: command.Invocation{Cmd: "gated"}, none: true},
+		{name: "an unknown command", inv: command.Invocation{Cmd: "nope"}},
+		{name: "another family", inv: command.Invocation{Family: command.FamilyUtil, Cmd: "gated"}},
+		{name: "no commands", inv: command.Invocation{Cmd: "gated"}, none: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -126,7 +126,7 @@ func TestWorkspaceService_RunCommandRefusedAtOnceIsAnError(t *testing.T) {
 				if tc.none {
 					ws.commands = nil
 				}
-				if _, err := ws.RunCommand(tc.id, tc.inv); err == nil {
+				if _, err := ws.RunCommand(tc.inv); err == nil {
 					t.Error("RunCommand answered no error")
 				}
 				synctest.Wait()

@@ -379,8 +379,8 @@ func TestBlockDoc_ApplyOp_SetOrderRejectsIncompleteOrUnknown(t *testing.T) {
 }
 
 // A lens states a block again whenever it draws it, a document just opened
-// included: a statement of what the document already holds owes no save.
-func TestShadowDocument_AStatementOfWhatItHoldsOwesNoSave(t *testing.T) {
+// included: a statement of what the document already holds leaves it clean.
+func TestShadowDocument_AStatementOfWhatItHoldsLeavesItClean(t *testing.T) {
 	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(newTestRegistry()), time.Hour, func() {})
 	t.Cleanup(shadow.StopDebounce)
 	ticket := shadow.BeginSave()
@@ -402,18 +402,17 @@ func TestShadowDocument_AStatementOfWhatItHoldsOwesNoSave(t *testing.T) {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if got := shadow.Dirty(); got != tc.wantOwing {
-			t.Errorf("%s: the document owes a save: %v, want %v", tc.name, got, tc.wantOwing)
+			t.Errorf("%s: the document is dirty: %v, want %v", tc.name, got, tc.wantOwing)
 		}
 	}
 	if heard != 1 {
-		t.Errorf("heard whether the document owes a save change %d times, want once", heard)
+		t.Errorf("heard whether the document is dirty change %d times, want once", heard)
 	}
 }
 
-// Whether a save is owed is asked of the document as it is, so a change made
-// by a job, which no lens states, is owed a save, and the save of it leaves
-// nothing owed.
-func TestShadowDocument_AChangeNoLensStatedIsOwedASaveUntilItIsWritten(t *testing.T) {
+// Whether a document is dirty is asked of it as it is, so a change made by a
+// job, which no lens states, makes it dirty, and the save of it leaves it clean.
+func TestShadowDocument_AChangeNoLensStatedIsDirtyUntilItIsWritten(t *testing.T) {
 	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(newTestRegistry()), time.Hour, func() {})
 	t.Cleanup(shadow.StopDebounce)
 	save := func() {
@@ -434,11 +433,11 @@ func TestShadowDocument_AChangeNoLensStatedIsOwedASaveUntilItIsWritten(t *testin
 	} {
 		tc.change()
 		if !shadow.Dirty() {
-			t.Errorf("%s: the document owes no save for %q", tc.name, shadow.ContentForSave())
+			t.Errorf("%s: the document is clean holding %q", tc.name, shadow.ContentForSave())
 		}
 		save()
 		if shadow.Dirty() {
-			t.Errorf("%s: the document owes a save after the save that wrote it", tc.name)
+			t.Errorf("%s: the document is dirty after the save that wrote it", tc.name)
 		}
 	}
 }

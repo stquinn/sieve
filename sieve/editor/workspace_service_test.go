@@ -326,8 +326,9 @@ type promptsListed []ai.PromptEntry
 func (p promptsListed) ListPrompts() []ai.PromptEntry { return p }
 
 // newTabWorkspace is a workspace keeping its tabs in a sessionHeld, and its editor, opening
-// documents as containers and resolving them through NotesSource, and the one node
-// "sieve://"+testContainerUUID, a chat named Plans.
+// documents as containers and resolving them through NotesSource, the one node
+// "sieve://"+testContainerUUID, a chat named Plans, and the prompts prompt:a, prompt:b, prompt:c
+// and prompt:file.
 func newTabWorkspace(t *testing.T) (*editorService, *workspaceService, *sessionHeld) {
 	t.Helper()
 	reg := newTestRegistry()
@@ -335,6 +336,7 @@ func newTabWorkspace(t *testing.T) (*editorService, *workspaceService, *sessionH
 	held := &sessionHeld{}
 	uri := "sieve://" + testContainerUUID
 	es := NewEditorService(EditorWiring{Events: storeEvents.of(st), Documents: ds, State: held, Registry: reg,
+		Prompts:    newPromptsKept("prompt:a", "prompt:b", "prompt:c", "prompt:file"),
 		Containers: services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds}),
 		Nodes: NewRouter(NewNotesSource(ds, reg), &fakeSource{name: "chats", nodes: map[string]domain.NodeDescriptor{
 			uri: {URI: uri, ID: testContainerUUID, Kind: string(domain.ChatKind), Title: "Plans"},
@@ -430,7 +432,7 @@ func TestWorkspaceService_CloseTabsKeepsTheActiveTabOrFillsAnEmptySession(t *tes
 
 // A tab is the hold: opening a tab holds what it shows, which then loads and refuses a second
 // person's Open, and closing the tab lets it go, after which a load holds nothing. A prompt's tab
-// holds nothing.
+// holds its prompt as any tab does.
 func TestWorkspaceService_ATabHoldsWhatItShowsUntilItCloses(t *testing.T) {
 	es, ws, held := newTabWorkspace(t)
 	es.engine = newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker(nil))
@@ -463,8 +465,11 @@ func TestWorkspaceService_ATabHoldsWhatItShowsUntilItCloses(t *testing.T) {
 		t.Errorf("Load with the tab closed = %v, leaving a session %v", err, es.instanceFor(uuid))
 	}
 
-	if _, err := ws.OpenTab("prompt:a"); err != nil || es.held("prompt:a") {
+	if _, err := ws.OpenTab("prompt:a"); err != nil || !es.held("prompt:a") {
 		t.Errorf("a prompt's tab: %v, held %t", err, es.held("prompt:a"))
+	}
+	if _, err := ws.CloseTabs([]string{"prompt:a"}); err != nil || es.held("prompt:a") {
+		t.Errorf("a prompt's tab closed: %v, held %t", err, es.held("prompt:a"))
 	}
 }
 

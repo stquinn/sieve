@@ -16,13 +16,11 @@ func (ws *workspaceService) OpenTab(id string) (PageSession, error) {
 		return PageSession{}, err
 	}
 	holds := false
-	if tab.ContainerKind() != domain.TabKindPrompt {
-		switch err := ws.editor.Open(id); {
-		case err == nil:
-			holds = true
-		case !errors.Is(err, ErrHeld):
-			return PageSession{}, err
-		}
+	switch err := ws.editor.Open(id); {
+	case err == nil:
+		holds = true
+	case !errors.Is(err, ErrHeld):
+		return PageSession{}, err
 	}
 	session, err := ws.updateSession(func(session *domain.Session) { session.OpenTab(tab, time.Now()) })
 	if err != nil {
@@ -59,7 +57,7 @@ func (ws *workspaceService) Activate(uuid string) (PageSession, error) {
 }
 
 func (ws *workspaceService) CloseTabs(ids []string) (PageSession, error) {
-	var closed []string
+	var closed []domain.Tab
 	now := time.Now()
 	session, err := ws.updateSession(func(session *domain.Session) {
 		was := session.ActiveID()
@@ -71,9 +69,11 @@ func (ws *workspaceService) CloseTabs(ids []string) (PageSession, error) {
 	if err != nil {
 		return PageSession{}, err
 	}
-	for _, id := range closed {
-		ws.editor.CloseDocument(id)
-		ws.editor.Close(id)
+	for _, tab := range closed {
+		if tab.IsDocument() {
+			ws.editor.CloseDocument(tab.ID)
+		}
+		ws.editor.Close(tab.ID)
 	}
 	if active := ws.editor.ActiveContainer(); active != "" {
 		if _, shown := session.Tab(active); !shown {

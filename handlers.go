@@ -144,7 +144,6 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		MetaWidth      int
 		PromptsHeight  int
 		AskPanelHeight int
-		CLITimeoutLong int
 	}{
 		StoreRoot:         storeRoot,
 		StartError:        startError,
@@ -154,7 +153,6 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		MetaWidth:         session.MetaWidth,
 		PromptsHeight:     session.PromptsHeight,
 		AskPanelHeight:    session.AskPanelHeight,
-		CLITimeoutLong:    settings.CLITimeoutLong,
 	}
 
 	if data.ThemeName == "" {

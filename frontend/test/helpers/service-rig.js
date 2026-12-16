@@ -196,7 +196,7 @@ export function fakeServices() {
       NewDocumentFromTranscript: () => Promise.resolve(''),
       Mentions: () => Promise.resolve([]),
       Resolve: (/** @type {string} */ uri) => Promise.resolve({ uri, uuid: '', blockId: '', kind: '', title: '' }),
-      RunCommand: (/** @type {string} */ id, /** @type {any} */ inv) => Promise.resolve({ id, cmd: inv.cmd, status: Status.StatusPending }),
+      RunCommand: (/** @type {any} */ inv) => Promise.resolve({ id: 'run-' + inv.cmd, cmd: inv.cmd, status: Status.StatusPending }),
       PageSettings: () => Promise.resolve({ spellcheckEnabled: true, commands: [], assetUrlPrefix: '/ui/assets/' }),
     })),
     prompts: /** @type {any} */ (fakeBinding(Prompts, { Addendum: () => Promise.resolve('') })),

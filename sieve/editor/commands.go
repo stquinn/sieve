@@ -4,12 +4,13 @@ import (
 	"errors"
 	"sync"
 
+	"sieve/ident"
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
 )
 
-// CommandResult is one step of a command's lifecycle, under the id the page
-// gave the command. A command answers PENDING when it is accepted, PENDING
+// CommandResult is one step of a command's lifecycle, under the id Go gave the
+// run. A command answers PENDING when it is accepted, PENDING
 // again each time its running block changes (the block as it now stands, its
 // answer grown), then COMPLETE or ERROR. An ERROR after any of the answer was
 // written carries the block, cut short, with what was written.
@@ -29,14 +30,12 @@ const EventCommandResult domain.EventName = "editor:command-result"
 
 func (CommandResult) EventName() domain.EventName { return EventCommandResult }
 
-func (ws *workspaceService) RunCommand(id string, inv command.Invocation) (CommandResult, error) {
+func (ws *workspaceService) RunCommand(inv command.Invocation) (CommandResult, error) {
 	commands, events := ws.commands, ws.events
-	if id == "" {
-		return CommandResult{}, errors.New("a command needs an id")
-	}
 	if commands == nil {
 		return CommandResult{}, errors.New("commands are unavailable")
 	}
+	id := ident.New()
 	run := &commandRun{id: id, cmd: inv.Cmd, events: events}
 	commands.Dispatch(inv.Cmd, inv.Family, inv.Text, inv.Invoked(), id, run.step)
 	first := run.first()

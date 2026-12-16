@@ -23,15 +23,15 @@ func activeTabID(s Session) string {
 // Closing a BACKGROUND tab keeps the same tab active (by identity, not index).
 func TestCloseTabs_keepsActiveIdentityWhenBackgroundClosed(t *testing.T) {
 	s := tabsSession(2, "A", "B", "C", "D") // active C
-	filed := s.CloseTabs([]string{"B"})
+	closed := s.CloseTabs([]string{"B"})
 	if got := activeTabID(s); got != "C" {
 		t.Fatalf("active = %q, want C", got)
 	}
 	if len(s.Tabs) != 3 {
 		t.Fatalf("tabs = %d, want 3", len(s.Tabs))
 	}
-	if len(filed) != 1 || filed[0] != "B" {
-		t.Fatalf("filed = %v, want [B]", filed)
+	if len(closed) != 1 || closed[0].ID != "B" {
+		t.Fatalf("closed = %v, want [B]", closed)
 	}
 }
 
@@ -65,21 +65,19 @@ func TestCloseTabs_closeOthersLeavesTargetActive(t *testing.T) {
 	}
 }
 
-// Close All: every id closes → empty session; all non-prompt ids returned to file.
-func TestCloseTabs_closeAllEmptiesAndFilesDocs(t *testing.T) {
+// Close All: every id closes → empty session.
+func TestCloseTabs_closeAllEmpties(t *testing.T) {
 	s := tabsSession(0, "A", "B")
-	filed := s.CloseTabs([]string{"A", "B"})
+	s.CloseTabs([]string{"A", "B"})
 	if len(s.Tabs) != 0 {
 		t.Fatalf("tabs = %d, want 0", len(s.Tabs))
 	}
-	if len(filed) != 2 {
-		t.Fatalf("filed = %v, want 2 docs", filed)
-	}
 }
 
-// Only document tabs are filed: a prompt or a notebook is removed and
-// handed back to nobody, whether its tab names its kind or predates kinds.
-func TestCloseTabs_onlyDocumentTabsAreFiled(t *testing.T) {
+// Every tab closed is handed back, in the order they stood, whatever it shows:
+// a prompt, a notebook and a document alike, whether its tab names its kind or
+// predates kinds.
+func TestCloseTabs_handsBackEveryTabClosed(t *testing.T) {
 	s := Session{Tabs: []Tab{
 		{ID: "prompt:file"},
 		{ID: "A"},
@@ -87,11 +85,15 @@ func TestCloseTabs_onlyDocumentTabsAreFiled(t *testing.T) {
 		{ID: "N", Kind: KindNote},
 		{ID: "P", Kind: TabKindPrompt},
 	}}
-	filed := s.CloseTabs([]string{"prompt:file", "A", "C", "N", "P"})
+	closed := s.CloseTabs([]string{"prompt:file", "A", "C", "N", "P"})
 	if len(s.Tabs) != 0 {
 		t.Fatalf("tabs = %d, want 0", len(s.Tabs))
 	}
-	if strings.Join(filed, ",") != "A,N" {
-		t.Fatalf("filed = %v, want [A N]", filed)
+	var ids []string
+	for _, tab := range closed {
+		ids = append(ids, tab.ID)
+	}
+	if strings.Join(ids, ",") != "prompt:file,A,C,N,P" {
+		t.Fatalf("closed = %v, want every tab", ids)
 	}
 }

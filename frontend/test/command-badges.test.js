@@ -18,7 +18,7 @@ describe('CommandBadges', () => {
   })
 
   it('track() paints a pending badge labelled with the command', () => {
-    const handle = { correlationId: 'c-1', onResult: vi.fn(), cancel: vi.fn() }
+    const handle = { onResult: vi.fn(), cancel: vi.fn() }
     badges.track(handle, { cmd: 'btw', text: 'what is DRY' })
 
     const btn = slot.querySelector('.command-badge')
@@ -32,7 +32,7 @@ describe('CommandBadges', () => {
     // error red) — running progress lives in the status-bar jobs spinner, not on
     // the badge. Terminal state must drop --pending.
     let resultCb
-    const handle = { correlationId: 'c-1', onResult: (cb) => { resultCb = cb }, cancel: vi.fn() }
+    const handle = { onResult: (cb) => { resultCb = cb }, cancel: vi.fn() }
     badges.track(handle, { cmd: 'btw', text: 'q' })
 
     const btn = slot.querySelector('.command-badge')
@@ -46,7 +46,6 @@ describe('CommandBadges', () => {
   it('terminal COMPLETE flips badge to holding and auto-summons popup', () => {
     let resultCb
     const handle = {
-      correlationId: 'c-1',
       onResult: (cb) => { resultCb = cb },
       cancel: vi.fn()
     }
@@ -70,7 +69,7 @@ describe('CommandBadges', () => {
     ['its popup open over the pending badge', true],
   ])('a block-less COMPLETE takes the badge away and shows no popup, %s', (_name, opened) => {
     let resultCb
-    const handle = { correlationId: 'c-1', onResult: (cb) => { resultCb = cb }, cancel: vi.fn() }
+    const handle = { onResult: (cb) => { resultCb = cb }, cancel: vi.fn() }
     badges.track(handle, { cmd: 'metadata', text: '' })
     resultCb({ status: 'PENDING' })
     if (opened) slot.querySelector('.command-badge').click()
@@ -82,7 +81,7 @@ describe('CommandBadges', () => {
 
   it('a block-less ERROR does NOT fabricate an ai-block; popup shows a generic error', () => {
     let resultCb
-    const handle = { correlationId: 'c-1', onResult: (cb) => { resultCb = cb }, cancel: vi.fn() }
+    const handle = { onResult: (cb) => { resultCb = cb }, cancel: vi.fn() }
     badges.track(handle, { cmd: 'btw', text: 'boom' })
 
     resultCb({ status: 'ERROR', error: 'backend exploded' })
@@ -98,7 +97,7 @@ describe('CommandBadges', () => {
 
   it('an ERROR after a prior block merges into a fresh block of the SAME kind', () => {
     let resultCb
-    const handle = { correlationId: 'c-1', onResult: (cb) => { resultCb = cb }, cancel: vi.fn() }
+    const handle = { onResult: (cb) => { resultCb = cb }, cancel: vi.fn() }
     badges.track(handle, { cmd: 'render', text: 'diagram' })
 
     // A non-terminal result arrives first, establishing the block kind.

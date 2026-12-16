@@ -80,13 +80,19 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   the instance holding the container open adopts a `content` or `meta` write
   (`ContainerFunctions.adopt`), and then the page is told `editor.ContainerUpdated` or
   `editor.ContainerDeleted`.
-- **Only a document is dirty**, and says so with its own event, `editor.DocumentSaveState`
-  (`document:save-state`, `uuid`, `dirty`), published by the document's `ContainerFunctions` alone each
-  time `ShadowDocument.Dirty` changes (an edit, an edit taken back, a save written or not written)
-  and for every dirty open document when the page begins to listen (`EditorService.TellDirty`).
-  `Dirty` is the hash of what the document would write against `DocumentMeta.ContentHash`, which the
-  store stamps on every write of the body. A chat and a notebook are written as they change and are
-  never dirty.
+- **Only a document or a prompt is dirty**, and says so with its own event, `editor.DocumentSaveState`
+  (`document:save-state`, `uuid`, `dirty`), published by its `ContainerFunctions` alone each
+  time the answer changes (an edit, an edit taken back, a save written or not written)
+  and for every dirty open one when the page begins to listen (`EditorService.TellDirty`).
+  A document's is `ShadowDocument.Dirty`, the hash of what it would write against
+  `DocumentMeta.ContentHash`, which the store stamps on every write of the body; a prompt's is its
+  text held unlike the text last saved or read stored. A chat and a notebook are written as they
+  change and are never dirty.
+- **A claimed job carries its deadline**: the claim (`LiveBlocks.TryDispatch`) stamps the block's
+  `jobDeadline` (`block.JobDeadlineAttr`, RFC 3339), the claim's time plus the longest CLI run the
+  settings allow (`Settings.LongestCLITimeout`, every per-prompt timeout counted) and a grace. A
+  DISPATCHED block the jobs snapshot does not hold is stale once its deadline has passed; the page
+  only compares the deadline with now.
 - **Optional kind capabilities read by the editor** (`block/processor_registry.go`, asked through
   `block.Registry`): `SteadyAttrs` names the keys a block always carries on the wire, and
   `JobAdmitter` is a kind that may refuse to run a block's job now, given the block and the
@@ -268,10 +274,12 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 - **An open container is a `ContainerInstance`** (`container_instance.go`): `EditorService` holds one
   map, uuid to instance. The instance holds the container's shadow, behind the one small interface
   every shadow answers (its blocks, the block holding a given one, where its text sits; a node's is
-  `oneBlock`, its one read-only block), what its blocks' jobs run against (the shadow itself, none for
+  `oneBlock`, its one read-only block; a prompt's is `promptText`, its text and no block), what its blocks' jobs run against (the shadow itself, none for
   a node), what is fixed while it is open (its AI abilities, a notebook's reload lock), its
   `ContainerFunctions`, and who holds it open. A document verb asks the instance for its
-  `*block.ShadowDocument` (`ContainerInstance.document`) and any other kind answers `ErrNotDocument`.
+  `*block.ShadowDocument` (`ContainerInstance.document`) and any other kind answers `ErrNotDocument`;
+  a text verb (`EnterMarkdown`, `UpdateMarkdown`, `Flush`, and `Load`'s `Body`) asks the functions for
+  `textFunctions`, which a document's and a prompt's are.
   The verbs (`ApplyOp`, `Paste`, `Extract`, `Flush`, the job machinery) stay on `EditorService` and
   work on the shadow.
 - **Holders are named.** A container is held open by whoever needs it live, each by name: the person
@@ -288,14 +296,15 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 - **What differs by kind is `ContainerFunctions`** (`container_functions.go`): a strategy chosen by
   kind when the container opens, one implementation per kind made once with that kind's service
   (`documentFunctions` over `DocumentService`, `chatFunctions` over `ChatService`,
-  `notebookFunctions` over `NotebookService`, `nodeFunctions` over the node resolver, which in the
-  library is the Live view). It opens the kind, saves, closes, reloads, adopts a write its service
+  `notebookFunctions` over `NotebookService`, `promptFunctions` over the prompts' addenda
+  (`ai.PagePrompts`), opened by a prompt's id (`prompt:{task}`) before the store is asked,
+  `nodeFunctions` over the node resolver, which in the library is the Live view). It opens the kind, saves, closes, reloads, adopts a write its service
   told, removes, reads the stored container, states its traits, and holds the job rules that differ
   (`admitRetry`, what a claim changed, what follows a settle, the stuck rule). None of it reaches back
   into `EditorService`: what an instance must be told or ended for comes back as a fact (`reloaded`:
   blocks to inspect, a block to tell, the container gone) and `EditorService` acts on it
-  (`takeUp`); a settle returns the jobs to dispatch next. The document's functions publish
-  `DocumentSaveState`, the chat's `ChatAnswered`. `notebook.NodeListener.Refresh` is the editor's, and
+  (`takeUp`); a settle returns the jobs to dispatch next. The document's and the prompt's functions
+  publish `DocumentSaveState`, the chat's `ChatAnswered`. `notebook.NodeListener.Refresh` is the editor's, and
   is a reload of the instance open on the node.
 - A person's `Open` brings the container's jobs up to date whether it opened the instance or joined
   one work holds, and so does every save of settings for each container open then

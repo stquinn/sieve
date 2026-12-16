@@ -551,18 +551,23 @@ func (r *nodeResolver) set(attrs map[string]interface{}, gone bool) {
 	r.attrs, r.gone = attrs, gone
 }
 
-// newNodeEditor builds an editor that opens notebooks and the one node a nodeResolver resolves,
-// wired as the composition root wires it, and the uuid of the notebook it opens (storeIdeas).
+// newNodeEditor builds an editor that opens notebooks, the one node a nodeResolver resolves and
+// the prompt testPrompt, wired as the composition root wires it, and the uuid of the notebook it
+// opens (storeIdeas).
 func newNodeEditor(t *testing.T) (*editorService, *nodeResolver, string) {
 	t.Helper()
 	nodes := &nodeResolver{uuid: "019a0000-0000-7000-8000-00000000beef", attrs: map[string]interface{}{"page": "p1"}}
-	es, _, ideas, _ := newNotebookEditor(t, func(w *EditorWiring) { w.Nodes = nodes })
+	es, _, ideas, _ := newNotebookEditor(t, func(w *EditorWiring) { w.Nodes, w.Prompts = nodes, newPromptsKept(testPrompt) })
 	return es, nodes, ideas
 }
 
+// testPrompt is the id of the prompt newNodeEditor opens.
+const testPrompt = "prompt:file"
+
 // open asks services.Containers which container a uuid names and opens it as its kind: a buffer
-// and a note as documents, a chat and a notebook as theirs. A uuid naming no container opens as
-// the node the resolver gives, and one naming nothing opens nothing.
+// and a note as documents, a chat and a notebook as theirs. A prompt's id opens as the prompt. A
+// uuid naming no container opens as the node the resolver gives, and one naming nothing opens
+// nothing.
 func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
 	es, nodes, ideas := newNodeEditor(t)
 	buffer := newBuffer(t, es.documents)
@@ -586,6 +591,7 @@ func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
 		{"a chat", chat.UUID(), string(domain.ChatKind), false},
 		{"a notebook", ideas, string(domain.NotebookKind), false},
 		{"a node", nodes.uuid, nodeKind, false},
+		{"a prompt", testPrompt, string(domain.TabKindPrompt), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := es.Open(tc.uuid); err != nil {
@@ -628,6 +634,7 @@ func TestEditorService_LoadsWhatAUuidNamesWithoutAHold(t *testing.T) {
 		{"a chat", chat.UUID(), true, false},
 		{"a notebook", ideas, true, true},
 		{"a node", nodes.uuid, false, true},
+		{"a prompt", testPrompt, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, held := range []bool{false, true} {
@@ -1227,6 +1234,92 @@ func TestOpenChat_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 	}
 }
 
+// A prompt is its text: Load serves it as the markdown surface's seed, holding no block, and
+// EnterMarkdown answers it too. An edit makes it dirty and says so; Flush writes it through the
+// prompt service and says it is clean; a flush with nothing new writes nothing. While it is clean
+// it reads the addendum as stored, a change made outside it included; while it is dirty it keeps
+// what the person typed, and closing it writes that. A block verb is refused as ErrNotDocument.
+func TestOpenPrompt_ItsTextIsEditedAndSavedThroughItsService(t *testing.T) {
+	prompts := newPromptsKept(testPrompt)
+	es, _, _, _ := newNotebookEditor(t, func(w *EditorWiring) { w.Prompts = prompts })
+	heard := newHeardContainers()
+	es.events.Subscribe(heard)
+	if err := prompts.SaveAddendum(testPrompt, "Be brief."); err != nil {
+		t.Fatal(err)
+	}
+	if err := es.Open(testPrompt); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	body := func() string {
+		t.Helper()
+		content, err := es.Load(testPrompt)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if content.Container != nil || len(content.Blocks) != 0 {
+			t.Errorf("Load served %v and blocks %v, want no container and no block", content.Container, content.Blocks)
+		}
+		return content.Body
+	}
+	if got := body(); got != "Be brief." {
+		t.Errorf("Load body = %q, want the addendum", got)
+	}
+
+	if err := es.UpdateMarkdown(testPrompt, "Be briefer."); err != nil {
+		t.Fatalf("UpdateMarkdown: %v", err)
+	}
+	if got, err := es.EnterMarkdown(testPrompt); err != nil || got != "Be briefer." {
+		t.Errorf("EnterMarkdown = %q, %v; want the text typed", got, err)
+	}
+	if err := prompts.SaveAddendum(testPrompt, "Changed elsewhere."); err != nil {
+		t.Fatal(err)
+	}
+	if got := body(); got != "Be briefer." {
+		t.Errorf("while dirty, Load body = %q, want the text typed", got)
+	}
+	es.TellDirty()
+	if err := es.Flush(testPrompt); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if err := es.Flush(testPrompt); err != nil {
+		t.Fatalf("a second Flush: %v", err)
+	}
+	if got := prompts.saved(); !slices.Equal(got, []string{"Be brief.", "Changed elsewhere.", "Be briefer."}) {
+		t.Errorf("saved %q, want the text typed written once", got)
+	}
+	if got := heard.dirtied(testPrompt); !slices.Equal(got, []bool{true, true, false}) {
+		t.Errorf("the prompt said it was dirty %v, want dirty, dirty again when asked, then clean", got)
+	}
+
+	if err := prompts.SaveAddendum(testPrompt, "Changed again."); err != nil {
+		t.Fatal(err)
+	}
+	if got := body(); got != "Changed again." {
+		t.Errorf("while clean, Load body = %q, want the addendum as stored", got)
+	}
+
+	for name, verb := range map[string]func() error{
+		"create-block": func() error {
+			return errOf(es.ApplyOp(testPrompt, block.BlockOp{Type: "create-block", Kind: block.KindProse}))
+		},
+		"enter-wysiwyg": func() error { _, err := es.EnterWysiwyg(testPrompt); return err },
+		"export":        func() error { _, err := es.ExportAs(testPrompt, ""); return err },
+		"jobs":          func() error { _, err := es.instanceFor(testPrompt).jobs(); return err },
+	} {
+		if err := verb(); !errors.Is(err, ErrNotDocument) {
+			t.Errorf("%s = %v, want ErrNotDocument", name, err)
+		}
+	}
+
+	if err := es.UpdateMarkdown(testPrompt, "Kept on close."); err != nil {
+		t.Fatalf("UpdateMarkdown: %v", err)
+	}
+	es.Close(testPrompt)
+	if got := prompts.saved(); got[len(got)-1] != "Kept on close." || es.instanceFor(testPrompt) != nil {
+		t.Errorf("after Close saved %q, instance %v; want the text typed written and the prompt let go", got, es.instanceFor(testPrompt))
+	}
+}
+
 // Each kind's functions state what its container is; a node holding one block
 // holds text when its kind bears text or holds children, asked of the kind.
 func TestContainerFunctions_StateTheirTraits(t *testing.T) {
@@ -1250,6 +1343,7 @@ func TestContainerFunctions_StateTheirTraits(t *testing.T) {
 		{"a node of a text-bearing kind", &nodeFunctions{registry: reg}, node(block.KindProse), readOnly(true)},
 		{"a node of a parent kind", &nodeFunctions{registry: reg}, node(block.KindAIBlock), readOnly(true)},
 		{"a node of any other kind", &nodeFunctions{registry: reg}, node("no-such-kind"), readOnly(false)},
+		{"a prompt", &promptFunctions{}, &ContainerInstance{}, domain.ContainerTraits{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.functions.traits(tc.inst); got != tc.want {
@@ -1386,8 +1480,8 @@ type pausingHolder struct {
 	proceed chan struct{}
 }
 
-func (p *pausingHolder) TryDispatch(id string) (domain.SieveBlock, bool) {
-	blk, ok := p.JobHolder.TryDispatch(id)
+func (p *pausingHolder) TryDispatch(id string, deadline time.Time) (domain.SieveBlock, bool) {
+	blk, ok := p.JobHolder.TryDispatch(id, deadline)
 	p.once.Do(func() {
 		close(p.claimed)
 		<-p.proceed

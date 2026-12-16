@@ -4,15 +4,15 @@
 // Three things are under test. The assembly: a binding builds the provider its
 // Mounting names over its container's model, and that provider's verbs reach the
 // bound editor through the DocumentService. The lifetime: the model is the
-// mount's, opened with it and discarded on its close, and a container is loaded
-// through the editor while a prompt is read as its text. And the presence seam:
+// mount's, opened with it and discarded on its close, and whatever it shows is
+// loaded through the editor. And the presence seam:
 // adverts flow host-ward and land where the shell's selection plumbing reads them.
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { documentRig, change, content } from './helpers/service-rig.js'
 import { MountBinding } from '../src/static/shell/mount-binding.js'
 import { BlockProviderAdapter } from '../src/static/container/block-provider-adapter.js'
-import { PromptAdapter } from '../src/static/container/prompt-adapter.js'
+import { WholeContentAdapter } from '../src/static/container/whole-content-adapter.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
 import { InkProviderAdapter } from '../src/static/container/ink-provider-adapter.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
@@ -20,9 +20,8 @@ import { ContractViolation } from '../src/static/contract/sieve-block.js'
 const UUID = 'doc-1'
 
 /** What a document is mounted with, as the workspace's LensTable states it. The
- *  binding reads only the provider and the container flag, so no lens is named. */
-const DOCUMENT = Object.freeze({ lens: Object, provider: BlockProviderAdapter, container: true })
-const PROMPT = Object.freeze({ lens: Object, provider: PromptAdapter, container: false })
+ *  binding reads only the provider, so no lens is named. */
+const DOCUMENT = Object.freeze({ lens: Object, provider: BlockProviderAdapter })
 
 const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
 
@@ -50,14 +49,14 @@ describe('MountBinding', () => {
   })
 
   it.each([
-    ['a document', 'note', BlockProviderAdapter, true],
-    ['a prompt', 'prompt', PromptAdapter, false],
-    ['a container whose kind has no lens of its own', 'code', ProviderAdapter, true],
-    ['a digital note', 'digital-note', InkProviderAdapter, true],
-  ])('mounts %s over the provider its Mounting names, announcing membership only for a container', async (_name, kind, provider, container) => {
+    ['a document', 'note', BlockProviderAdapter],
+    ['a prompt', 'prompt', WholeContentAdapter],
+    ['a container whose kind has no lens of its own', 'code', ProviderAdapter],
+    ['a digital note', 'digital-note', InkProviderAdapter],
+  ])('mounts %s over the provider its Mounting names, announcing its membership', async (_name, kind, provider) => {
     vi.useFakeTimers()
     const rig = documentRig({ uuid: '' })
-    const binding = new MountBinding(UUID, rig.documentService, rig.feed, kind, { lens: Object, provider: provider, container: container }, /** @type {any} */ (rig.services))
+    const binding = new MountBinding(UUID, rig.documentService, rig.feed, kind, { lens: Object, provider: provider }, /** @type {any} */ (rig.services))
     expect(binding.provider.constructor).toBe(provider)
     expect(binding.provider.getKind()).toBe(kind)
 
@@ -66,7 +65,7 @@ describe('MountBinding', () => {
     rig.feed.get(UUID)?.applyChange(change.inserted('b1', 'prose', {}, -1))
     await vi.runAllTimersAsync()
     document.removeEventListener(MountBinding.MEMBERSHIP_CHANGED, heard)
-    expect(heard).toHaveBeenCalledTimes(container ? 1 : 0)
+    expect(heard).toHaveBeenCalledTimes(1)
     binding.close()
   })
 
@@ -95,19 +94,14 @@ describe('MountBinding', () => {
     next.close()
   })
 
-  it.each([
-    ['a container, through the editor, keeping the traits Go served', DOCUMENT, 'editor', 'Load', [UUID],
-      { holdsText: true, readOnly: true, reloadOnContentChange: true }],
-    ['a prompt, as its text, which nothing reloads', PROMPT, 'prompts', 'Addendum', [UUID],
-      { holdsText: true, readOnly: false, reloadOnContentChange: false }],
-  ])('loads %s', async (_name, mounting, service, method, args, traits) => {
+  it('loads what it shows through the editor, keeping the traits Go served', async () => {
     const rig = documentRig({ uuid: '' })
-    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', mounting, /** @type {any} */ (rig.services))
+    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.services))
     rig.services.editor.Load.mockResolvedValueOnce(content(UUID, { traits: { readOnly: true, reloadOnContentChange: true } }))
     expect(binding.traits).toBeNull()
     await binding.load()
-    expect(/** @type {any} */ (rig.services)[service][method].mock.calls).toEqual([args])
-    expect(binding.traits).toEqual(traits)
+    expect(rig.services.editor.Load.mock.calls).toEqual([[UUID]])
+    expect(binding.traits).toEqual({ holdsText: true, readOnly: true, reloadOnContentChange: true })
   })
 
   it('rejects the load of a container Go refuses, keeping no traits', async () => {
@@ -118,14 +112,11 @@ describe('MountBinding', () => {
     expect(binding.traits).toBeNull()
   })
 
-  it.each([
-    ['a container, as Go exports it', DOCUMENT, 'editor', 'ExportAs', [UUID, 'markdown']],
-    ['a prompt, as its text', PROMPT, 'prompts', 'Addendum', [UUID]],
-  ])('exports %s', async (_name, mounting, service, method, args) => {
+  it('exports a container as Go exports it', async () => {
     const rig = documentRig({ uuid: '' })
-    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', mounting, /** @type {any} */ (rig.services))
+    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.services))
     await binding.exportAs()
-    expect(/** @type {any} */ (rig.services)[service][method].mock.calls).toEqual([args])
+    expect(rig.services.editor.ExportAs.mock.calls).toEqual([[UUID, 'markdown']])
   })
 
   it('setFeature switches a feature for its container alone', async () => {

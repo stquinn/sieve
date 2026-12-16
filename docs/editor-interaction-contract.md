@@ -574,8 +574,9 @@ transcript is current and it can be asked (none while it is being transcribed or
 a page whose notebook answers for it asks the notebook. A replay transcribes the page again whatever
 it holds. A kind supplies that item through its
 adapter's `retryItem(node, dom)` (`{label, act}`, or `null` for none); a kind without one gets the
-framework's `Retry` while its job failed (`ERROR`, `TIMEOUT`) or is stale (`PENDING` or
-`DISPATCHED`, and no longer running) and `Replay` once it is `COMPLETE`. One rule
+framework's `Retry` while its job failed (`ERROR`, `TIMEOUT`) or is stale (`DISPATCHED`, its job
+no longer reported by Go, and the `jobDeadline` Go stamped at the claim passed) and `Replay` once it
+is `COMPLETE`. One rule
 (`NodeViewRegistry`'s run-again item) offers it to a block and to an element in its host's menu
 (*The host's menu over an element*, below). A page drawn as an element is read-only, offers no
 Transcribe, and so gets no item there. It is moved by the gutter handle as

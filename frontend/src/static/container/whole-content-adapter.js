@@ -2,13 +2,15 @@
 // The host's WholeContentProvider, the middle rung of three:
 //
 //     ProviderAdapter        reads only          ← a pinned version viewer, an outline
-//     WholeContentAdapter    + container as text ← PromptAdapter, a prompt's text
+//     WholeContentAdapter    + container as text ← a PROMPT, its text
 //     BlockProviderAdapter   + the block verbs   ← a DOCUMENT
 //
 // A DOCUMENT reaches the block verbs THROUGH this rung, so the hierarchy cannot
 // express "block verbs but no text projection" — a container Sieve does not have.
 // Its text is the document's markdown mode: getContents enters it, setContents
-// leaves it. Verb semantics are contract/container-provider.js's.
+// leaves it. A prompt is its text alone: getContents reads it, flushContents
+// hands it to Go, and the workspace's save writes it. Verb semantics are
+// contract/container-provider.js's.
 //
 // Possession of a provider is authorization for exactly ONE container: the uuid
 // every verb names is the model's, and nothing above this class holds one.

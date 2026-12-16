@@ -17,20 +17,11 @@ import * as AppEvent from '../generated/bindings/events/index.js'
  */
 
 /**
- * The badge lifecycle (command-badges.js) tracks a dispatch by this handle,
- * NOT by a CommandResult.
- * @typedef {object} DispatchHandle
- * @property {string} id
- * @property {(fn: (res: CommandResult) => void) => void} onResult
- * @property {() => void} cancel
- */
-
-/**
  * What CommandService needs of the page's services: the bound workspace's command
  * verbs and the events that tell a command's later steps.
  * @typedef {object} CommandServices
  * @property {{
- *   RunCommand: (id: string, inv: Record<string, any>) => Promise<CommandResult>,
+ *   RunCommand: (inv: Record<string, any>) => Promise<CommandResult>,
  *   CancelCommand: (id: string) => Promise<void>,
  * }} workspace
  * @property {Pick<import('./desktop-bridge.js').DesktopBridge, 'on'>} events
@@ -46,10 +37,63 @@ const FILING_VERBS = Object.freeze([
   Word.WordKeepAndFile,
 ])
 
+/**
+ * One dispatch of a command, as its caller holds it: the badge lifecycle
+ * (command-badges.js) tracks a dispatch by this handle, NOT by a CommandResult.
+ * Its id is Go's, known once `RunCommand` answers; a cancel asked before then
+ * is sent once it is known.
+ */
+export class DispatchHandle {
+  /** @type {Set<(res: CommandResult) => void>} */ #listeners = new Set()
+  /** @type {(id: string) => void} */ #cancelRun
+  /** @type {string|null} the run's id, null until Go answers */ #id = null
+  #cancelled = false
+
+  /**
+   * @param {(id: string) => void} cancelRun cancels the run Go named id
+   * @param {(res: CommandResult) => void} [onResult]
+   */
+  constructor(cancelRun, onResult) {
+    this.#cancelRun = cancelRun
+    if (onResult) this.#listeners.add(onResult)
+  }
+
+  /** @returns {boolean} whether the caller cancelled the dispatch */
+  get cancelled() { return this.#cancelled }
+
+  /** @param {(res: CommandResult) => void} fn told each step of the run from now on */
+  onResult(fn) {
+    this.#listeners.add(fn)
+  }
+
+  /** Cancels the run and tells nothing more of it. */
+  cancel() {
+    this.#cancelled = true
+    this.#listeners.clear()
+    if (this.#id !== null) this.#cancelRun(this.#id)
+  }
+
+  /**
+   * Takes the id Go named the run; a dispatch already cancelled cancels it now.
+   * @param {string} id
+   */
+  named(id) {
+    this.#id = id
+    if (this.#cancelled) this.#cancelRun(id)
+  }
+
+  /** @param {CommandResult} res a step of the run */
+  tell(res) {
+    this.#listeners.forEach((fn) => fn(res))
+  }
+}
+
 export class CommandService {
   /** @type {CommandServices} */ #services
   /** @type {CommandDescriptor[]} */ #commands
-  /** @type {Map<string, (res: CommandResult) => void>} command id -> its listeners */ #running = new Map()
+  /** @type {Map<string, DispatchHandle>} run id -> its dispatch */ #running = new Map()
+  /** @type {Map<string, CommandResult>} run id -> the latest step told before its call answered */ #early = new Map()
+  /** the RunCommand calls not yet answered */ #awaiting = 0
 
   /**
    * @param {CommandServices} services
@@ -66,15 +110,42 @@ export class CommandService {
   }
 
   /**
-   * Tells a step to the listeners of its command, and forgets the command on a
-   * terminal status. A step of a command no longer running is dropped.
+   * Tells a step to the dispatch of its run, and forgets the run on a terminal
+   * status. A step of a run whose call has not answered is kept, the latest per
+   * run, while any call is unanswered; any other step is dropped.
    * @param {CommandResult} res
    */
   #settle(res) {
-    const tell = res && this.#running.get(res.id)
-    if (!tell) return
+    if (!res) return
+    const run = this.#running.get(res.id)
+    if (!run) {
+      if (this.#awaiting > 0) this.#early.set(res.id, res)
+      return
+    }
     if (res.status === Status.StatusComplete || res.status === Status.StatusError) this.#running.delete(res.id)
-    tell(res)
+    run.tell(res)
+  }
+
+  /**
+   * Takes up a run once its call answered with its first step: a step told
+   * before the answer supersedes it.
+   * @param {DispatchHandle} run
+   * @param {CommandResult} first
+   */
+  #answered(run, first) {
+    const early = this.#early.get(first.id)
+    this.#early.delete(first.id)
+    if (--this.#awaiting === 0) this.#early.clear()
+    run.named(first.id)
+    if (run.cancelled) return
+    this.#running.set(first.id, run)
+    this.#settle(early || first)
+  }
+
+  /** @param {string} id the run to cancel */
+  #cancel(id) {
+    this.#running.delete(id)
+    this.#services.workspace.CancelCommand(id).catch((err) => console.warn('[command] cancel', id, err))
   }
 
   /** @param {CommandDescriptor[]} commands the commands the page may run, as it read them at boot */
@@ -106,9 +177,9 @@ export class CommandService {
   }
 
   /**
-   * Runs a command under an id of its own. Its first step, the PENDING answer or
-   * the refusal, is what `RunCommand` answers; each later step is told by the
-   * desktop's events.
+   * Runs a command. Go names the run: its first step, the PENDING answer
+   * carrying the run's id, or the refusal, is what `RunCommand` answers; each
+   * later step is told by the desktop's events under that id.
    * @param {string} commandName
    * @param {string} text
    *   — the message after the verb as the caller's raw text/plain. `text` and
@@ -126,16 +197,7 @@ export class CommandService {
    * @returns {DispatchHandle}
    */
   dispatch(commandName, text, context, onResult, attachments, body) {
-    const id = 'c-' + crypto.randomUUID()
-
-    /** @type {Set<(res: CommandResult) => void>} */
-    const listeners = new Set()
-    if (onResult) listeners.add(onResult)
-    let told = false
-    this.#running.set(id, (res) => {
-      told = true
-      listeners.forEach((fn) => fn(res))
-    })
+    const run = new DispatchHandle((id) => this.#cancel(id), onResult)
 
     // Family is the descriptor's own namespace declaration, sent so Go can
     // integrity-check the invocation. No descriptor or no family → omit it.
@@ -148,24 +210,15 @@ export class CommandService {
       attachments: attachments || [],
       body: body || []
     }
-    // A later step can be told before the call answers its first; the first is
-    // then stale and is not told.
-    this.#services.workspace.RunCommand(id, invocation).then(
-      (first) => { if (!told) this.#settle(first) },
-      (err) => this.#settle({ id, cmd: commandName, status: Status.StatusError, error: String((err && err.message) || err) })
-    )
-
-    return {
-      id,
-      onResult: (fn) => {
-        listeners.add(fn)
-      },
-      cancel: () => {
-        this.#running.delete(id)
-        listeners.clear()
-        this.#services.workspace.CancelCommand(id).catch((err) => console.warn('[command] cancel', id, err))
+    this.#awaiting++
+    this.#services.workspace.RunCommand(invocation).then(
+      (first) => this.#answered(run, first),
+      (err) => {
+        if (--this.#awaiting === 0) this.#early.clear()
+        run.tell({ id: '', cmd: /** @type {any} */ (commandName), status: Status.StatusError, error: String((err && err.message) || err) })
       }
-    }
+    )
+    return run
   }
 
   /**

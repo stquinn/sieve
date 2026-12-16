@@ -3,9 +3,9 @@
 // kind reads status off ONE tree instead of re-deriving it (a hand-rolled badge
 // collapses TIMEOUT into its generic "else → error" bucket).
 //
-// PM-free: a pure function of (status, createdAt, id), usable by a renderer's
-// own DOM building or by an adapter-side header builder that needs the same
-// bucket. isJobStale itself lives in ./job-status.js.
+// PM-free: a function of a block's attrs, usable by a renderer's own DOM
+// building or by an adapter-side header builder that needs the same bucket.
+// isJobStale itself lives in ./job-status.js.
 
 import { isJobStale } from './job-status.js'
 
@@ -14,17 +14,15 @@ import { isJobStale } from './job-status.js'
 export class StatusBadge {
   /**
    * Classifies a block's job-lifecycle status into one of five buckets. 'stale'
-   * means "was PENDING/DISPATCHED, but the server has no record of it AND the
-   * CLI-timeout threshold has passed" — see isJobStale in ./job-status.js.
-   * @param {string} [status]
-   * @param {string|null} [createdAt]
-   * @param {string} [id]
+   * means "DISPATCHED, but the server has no record of its job and the deadline
+   * it stamped has passed" — see isJobStale in ./job-status.js.
+   * @param {import('./job-status.js').JobAttrs} attrs
    * @returns {StatusBadgeState}
    */
-  static classify(status, createdAt, id) {
-    const s = status || 'PENDING'
+  static classify(attrs) {
+    const s = attrs.status || 'PENDING'
     if (s === 'PENDING' || s === 'DISPATCHED') {
-      return isJobStale(createdAt, id) ? 'stale' : 'pending'
+      return isJobStale(attrs) ? 'stale' : 'pending'
     }
     if (s === 'COMPLETE') return 'complete'
     if (s === 'TIMEOUT') return 'timeout'

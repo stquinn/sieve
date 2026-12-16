@@ -288,9 +288,9 @@ describe('the answer projects as element-mode sieve nodes', () => {
   })
 
   it('an answer still being written projects its blocks so far and nothing after them', () => {
-    const now = new Date().toISOString()
+    const due = new Date(Date.now() + 60 * 1000).toISOString()
     const running = new AiBlockRenderer(
-      new SieveBlock('ai-block', { id: AI_ID, status: 'DISPATCHED', createdAt: now, answer: SHOWCASE_ANSWER.slice(0, 2) }),
+      new SieveBlock('ai-block', { id: AI_ID, status: 'DISPATCHED', jobDeadline: due, answer: SHOWCASE_ANSWER.slice(0, 2) }),
     ).bodyElements()
     const nodes = parseNodes(registry.elementsHTML(running))
     expect(nodes.map((n) => n.type.name)).toEqual(['paragraph', 'sieve-code'])
@@ -306,7 +306,7 @@ describe('the answer projects as element-mode sieve nodes', () => {
   it('a failure stays text: a job given up on, a failure', () => {
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
     for (const attrs of [
-      { status: 'DISPATCHED', createdAt: stale },
+      { status: 'DISPATCHED', jobDeadline: stale },
       { status: 'ERROR', error: 'the CLI timed out' },
     ]) {
       const r = new AiBlockRenderer(new SieveBlock('ai-block', { id: AI_ID, ...attrs }))
@@ -318,7 +318,7 @@ describe('the answer projects as element-mode sieve nodes', () => {
   it('an answer cut short projects the blocks that landed', () => {
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
     for (const attrs of [
-      { status: 'DISPATCHED', createdAt: stale, answer: SHOWCASE_ANSWER.slice(0, 2) },
+      { status: 'DISPATCHED', jobDeadline: stale, answer: SHOWCASE_ANSWER.slice(0, 2) },
       { status: 'ERROR', error: 'the CLI timed out', answer: SHOWCASE_ANSWER.slice(0, 2) },
       { status: 'TIMEOUT', error: 'cli timeout after 60 seconds', answer: SHOWCASE_ANSWER.slice(0, 2) },
     ]) {
@@ -599,16 +599,15 @@ describe('element mode: what the seam takes away, and from whom', () => {
     // the exchange's own Replay stays and still names the exchange.
     describe('its run-again item', () => {
       const OLD = '2020-01-01T00:00:00Z'
-      const NOW = () => new Date().toISOString()
+      const DUE = () => new Date(Date.now() + 60 * 1000).toISOString()
       /** [status row, the item it is offered ('' for none), its attrs] */
       const BY_STATUS = /** @type {[string, string, () => Record<string, any>][]} */ ([
         ['failed', 'Retry', () => ({ status: 'ERROR' })],
         ['timed out', 'Retry', () => ({ status: 'TIMEOUT' })],
-        ['stale pending', 'Retry', () => ({ status: 'PENDING', createdAt: OLD })],
-        ['stale dispatched', 'Retry', () => ({ status: 'DISPATCHED', createdAt: OLD })],
+        ['stale dispatched', 'Retry', () => ({ status: 'DISPATCHED', jobDeadline: OLD })],
         ['complete', 'Replay', () => ({ status: 'COMPLETE' })],
-        ['running', '', () => ({ status: 'DISPATCHED', createdAt: NOW() })],
-        ['queued, not yet stale', '', () => ({ status: 'PENDING', createdAt: NOW() })],
+        ['running', '', () => ({ status: 'DISPATCHED', jobDeadline: DUE() })],
+        ['not yet claimed', '', () => ({ status: 'PENDING', jobDeadline: OLD })],
       ])
       const retrying = () => ({ getUuid: () => '', getBlock: () => null, requestRetry: vi.fn(), requestRetryHeld: vi.fn() })
       const probe = (/** @type {Record<string, any>} */ attrs, kind = 'probe') =>
@@ -660,7 +659,7 @@ describe('element mode: what the seam takes away, and from whom', () => {
         const none = () => Promise.resolve([])
         const failed = await rightClick(probe({ status: 'ERROR' }), onProbe, { provider: retrying(), detect: none })
         expect(sectionOf(failed.labels)).toEqual(['# FROM PROBE', 'Retry', '—'])
-        const running = await rightClick(probe({ status: 'DISPATCHED', createdAt: NOW() }), onProbe, { provider: retrying(), detect: none })
+        const running = await rightClick(probe({ status: 'DISPATCHED', jobDeadline: DUE() }), onProbe, { provider: retrying(), detect: none })
         expect(running.labels).toEqual(HOST)
       })
 
