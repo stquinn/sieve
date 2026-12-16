@@ -43,6 +43,7 @@ import { SaveStates } from './save-states.js'
 import { SidebarView } from './sidebar-view.js'
 import { AssetPlacement } from './asset-placement.js'
 import { WorkspaceLensHost } from './workspace-lens-host.js'
+import { OrderedEditor } from './ordered-editor.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
 import { TabStrip } from './tab-strip.js'
 import { ContainerActions } from './container-actions.js'
@@ -154,8 +155,12 @@ export class SieveWorkspace {
   /** @type {WorkspaceToolbar} the toolbar, showing the active tab's lens's answer */
   #toolbar
 
-  /** @type {import('./service-context.js').ServiceContext} the page's one way to the Go services hosting it */
+  /** @type {import('./service-context.js').ServiceContext} the page's one way to the Go services hosting
+   *  it, its editor the OrderedEditor's */
   #services
+
+  /** @type {OrderedEditor} the bound editor as every call of the page makes it */
+  #editor
 
   /** @type {boolean} whether the desktop app tells this page of a file drop
    *  (`AppFilesDropped`), so an editor places one only when told */
@@ -167,12 +172,14 @@ export class SieveWorkspace {
   #macroCatalog
 
   /**
-   * @param {import('./service-context.js').ServiceContext} services the Go services hosting the page
+   * @param {import('./service-context.js').ServiceContext} bound the Go services hosting the page
    */
-  constructor(services) {
+  constructor(bound) {
+    this.#editor = new OrderedEditor(bound.editor)
+    const services = bound.withEditor(this.#editor.editor)
     this.#services = services
     this.#feed = new ContainerModelFeed()
-    this.#documentService = new DocumentService(services, this.#feed)
+    this.#documentService = new DocumentService(services, this.#feed, this.#editor)
     this.#commandService = new CommandService(services)
     this.#mentionService = new MentionService(services.workspace)
     this.#inkConnections = new InkConnections(this.#documentService, this.#feed, this.#mentionService, services)
@@ -868,7 +875,7 @@ export class SieveWorkspace {
     if (!tab) return Promise.resolve()
     const ed = this.activeEditor
     if (ed && ed.uuid === uuid) ed.flushEdits()
-    return this.#documentService.call(uuid, () => this.#services.editor.Flush(uuid))
+    return this.#services.editor.Flush(uuid)
       .then(() => undefined, (err) => console.warn('[workspace] the save did not land', uuid, err))
   }
 

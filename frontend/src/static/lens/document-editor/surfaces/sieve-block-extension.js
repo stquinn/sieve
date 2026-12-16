@@ -426,14 +426,14 @@ class NodeViewRegistry {
   // down.
   /** @returns {Promise<any[]>} */
   extractionItems({ sourceNode, sourceKind, entries, blockId, sourcePos, sourceRange, extractSourceLabel, editor }) {
-    // Capability discovery is a facade QUERY: the lens asks its container which
-    // kinds this content could become, and is answered with offers — never with
-    // document content, and never over a transport it can see.
+    // Capability discovery is a QUERY on the host's editor: which kinds this
+    // content could become in the lens's container, answered with offers, never
+    // with document content. A host with no editor (a draft's) offers none.
     var self = this
-    var provider = editor && editor.provider
-    if (!provider || typeof provider.detectExtractions !== 'function') return Promise.resolve([])
+    var bound = editor && editor.lensHost && editor.lensHost.editor
+    if (!bound) return Promise.resolve([])
     var nested = (entries || []).some(function (en) { return !!(en && en.context && en.context.parentId) })
-    return provider.detectExtractions(sourceKind, entries).then(function (offers) {
+    return bound.DetectExtractions(editor.uuid, sourceKind, entries || []).then(function (offers) {
       if (!offers || offers.length === 0) return []
 
       var IC = SieveIcons

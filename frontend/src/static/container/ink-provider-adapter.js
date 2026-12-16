@@ -34,7 +34,7 @@ export class InkProviderAdapter extends ProviderAdapter {
    */
   constructor(model, documentService, services) {
     super(model)
-    if (!documentService || typeof documentService.call !== 'function') {
+    if (!documentService || typeof documentService.load !== 'function') {
       throw new ContractViolation('InkProviderAdapter: construct over the DocumentService')
     }
     if (!services || !services.notebooks || !services.editor || !services.workspace || !services.events) {

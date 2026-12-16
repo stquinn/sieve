@@ -208,6 +208,17 @@ export function Load(uuid) {
 }
 
 /**
+ * Ordered names the verbs of OrderedVerbs, read from that interface itself,
+ * so the page queues exactly the calls Go declares ordered.
+ * @returns {$CancellablePromise<string[]>}
+ */
+export function Ordered() {
+    return $Call.ByID(2303310669).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType9($result);
+    }));
+}
+
+/**
  * Paste pastes into the open document uuid, where anchor names, and returns
  * what it did. When the page sent no views it pastes whatever the OS clipboard
  * holds (NativeClipboardPort), and otherwise the views, matched against the
@@ -285,7 +296,7 @@ export function Place(uuid, anchor, views) {
  */
 export function ReplaceText(uuid, edit) {
     return $Call.ByID(3051853307, uuid, edit).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType9($result);
+        return $$createType10($result);
     }));
 }
 
@@ -382,4 +393,5 @@ const $$createType5 = block$0.FrontendBlock.createFrom;
 const $$createType6 = $Create.Array($$createType5);
 const $$createType7 = editor$0.Pasted.createFrom;
 const $$createType8 = editor$0.Content.createFrom;
-const $$createType9 = editor$0.TextReplaced.createFrom;
+const $$createType9 = $Create.Array($Create.Any);
+const $$createType10 = editor$0.TextReplaced.createFrom;

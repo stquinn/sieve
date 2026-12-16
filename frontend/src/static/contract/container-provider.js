@@ -100,8 +100,10 @@
  * `requestSetOrder` states the COMPLETE child order rather than moving one block
  * relative to another, so a duplicate or late request is idempotent.
  *
- * `requestPersist` commits what the container already holds; `flush` hands over
- * one block's in-flight text. Neither implies the other.
+ * `flush` hands over one block's in-flight text; it does not save. A save, and
+ * every other call that forwards to the bound editor with nothing of the page
+ * to add, is not a provider member: the lens makes it on its host's `editor`
+ * (`Flush`, `DetectExtractions`) naming the container's uuid.
  *
  * `requestReplaceText` writes one anchored run of a block's text — the write the
  * host's marks made possible, where a lens points at text it was shown and says
@@ -123,11 +125,9 @@
  *   requestSetOrder: (order: ReadonlyArray<string>) => void,
  *   requestTransform: (blockId: string, targetKind: string, operation: string, entries: ContentEntry[]) => void,
  *   requestReplaceText: (blockId: string, anchor: Readonly<import('./container-update-listener.js').SieveTextMark>, replacement: string) => void,
- *   requestPersist: () => void,
  *   isSpellChecked: () => boolean,
  *   requestSpellCheck: (checked: boolean) => void,
  *   paste: (payload: PastePayload, afterBlockId: string|null) => Promise<PasteDecision>,
- *   detectExtractions: (sourceKind: string, entries: ContentEntry[]) => Promise<ExtractionOffer[]>,
  *   flush: (blockId: string, text: string) => void,
  * }} BlockContainerProvider
  */
@@ -136,19 +136,17 @@
  * The whole-container-as-text extension. The projection is Go-serialized; never
  * re-implement serialization client-side.
  *
- *   getContents()      — the authoritative whole projection. On a container the
- *                        editor holds open this IS the hand-over: Go starts
- *                        treating the text as the truth.
  *   setContents(text)  — hand the entirety back. Go RE-PARSES, and the deltas
  *                        arrive down `onChanged`. Resolves once Go has taken it.
- *   flushContents(text)— keep this buffer, do NOT re-parse. Never use
- *                        `setContents` for a half-typed buffer: re-parsing takes
- *                        Go out of verbatim mode mid-keystroke.
+ *
+ * The text is entered, and a buffer handed over as it stands, on the host's
+ * `editor`: `EnterMarkdown` answers the authoritative whole projection, from
+ * when Go treats the text as the truth, and `UpdateMarkdown` keeps a buffer
+ * without re-parsing it. Never use `setContents` for a half-typed buffer:
+ * re-parsing takes Go out of verbatim mode mid-keystroke.
  *
  * @typedef {ContainerProvider & {
- *   getContents: () => Promise<string>,
  *   setContents: (text: string) => Promise<void>,
- *   flushContents: (text: string) => void,
  * }} WholeContentProvider
  */
 

@@ -512,7 +512,7 @@ describe('element mode: what the seam takes away, and from whom', () => {
      * `pick` chooses. A structured element hosting prose draws its first child as
      * a <p> in its contentDOM. Resolves the whole menu, appended sections included.
      * `provider` is the mounted container's provider, `lensHost` the pane's,
-     * `detect` the offers in place of detectExtractions, and `question` the
+     * `detect` the offers its editor's DetectExtractions answers, and `question` the
      * exchange's question.
      * @param {any} element
      * @param {(parts: {host: HTMLElement, element: HTMLElement, inner: HTMLElement|null}) => Element} pick
@@ -523,7 +523,9 @@ describe('element mode: what the seam takes away, and from whom', () => {
         { id: AI_ID, kind: 'ai-block', status: 'COMPLETE', answer: [], question: opts.question || [] }, [element])])
       const pane = fakePane(EditorState.create({ schema, doc }), opts.provider || mounted(), opts.lensHost)
       const extract = vi.fn()
-      pane.sieveHost = { provider: { detectExtractions: opts.detect || detectExtractions }, extract, ask: vi.fn(), explain: vi.fn() }
+      const detect = opts.detect || detectExtractions
+      pane.lensHost.editor?.DetectExtractions.mockImplementation((/** @type {string} */ _uuid, /** @type {string} */ kind, /** @type {any[]} */ entries) => detect(kind, entries))
+      pane.sieveHost = { uuid: DOC, lensHost: pane.lensHost, extract, ask: vi.fn(), explain: vi.fn() }
       const host = nodeViewAt('sieve-ai-block', pane, 0)
       pane.view.dom.appendChild(host.dom)
       const sieve = element.type.name.indexOf('sieve-') === 0
@@ -666,9 +668,9 @@ describe('element mode: what the seam takes away, and from whom', () => {
         expect(running.labels).toEqual(HOST)
       })
 
-      it('a host with no editor, as a draft\'s is, offers neither an element nor its host a run-again item', async () => {
+      it('a host with no editor, as a draft\'s is, offers an element neither a section nor its host a run-again item', async () => {
         const { labels } = await rightClick(probe({ status: 'ERROR' }), onProbe, { provider: mounted(), lensHost: new FakeLensHost({ editor: false }) })
-        expect(sectionOf(labels)).toEqual(['# FROM PROBE', 'Add to Document', '—'])
+        expect(sectionOf(labels)).toEqual([])
         expect(labels.filter((l) => l === 'Retry' || l === 'Replay')).toEqual([])
       })
 

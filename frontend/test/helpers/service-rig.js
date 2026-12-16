@@ -1,13 +1,15 @@
 // @ts-check
 // service-rig.js — shared test rig for the host data plane and the services
 // under it. `fakeServices` is an object of ServiceContext's shape, each bound
-// call a spy that resolves; `documentRig` builds a REAL DocumentService and
-// follower models over it, and `providerRig` adds the provider a lens is
-// handed, so a test holds what a lens holds and asserts the bound calls its
-// verbs make. `change` builds the changes Go returns. Nothing touches Go.
+// call a spy that resolves; `documentRig` builds a REAL OrderedEditor over its
+// editor and a REAL DocumentService and follower models over that, and
+// `providerRig` adds the provider a lens is handed, so a test holds what a lens
+// holds and asserts the bound calls its verbs make. `change` builds the changes
+// Go returns. Nothing touches Go.
 
 import { vi } from 'vitest'
 import { DocumentService } from '../../src/static/container/document-service.js'
+import { OrderedEditor } from '../../src/static/shell/ordered-editor.js'
 import { ContainerModelFeed } from '../../src/static/container/container-model-feed.js'
 import { ContainerModel } from '../../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../../src/static/container/block-provider-adapter.js'
@@ -18,17 +20,15 @@ import { Status } from '../../src/static/generated/bindings/sieve/sieve/command/
 import { OpenOutcome } from '../../src/static/generated/bindings/sieve/sieve/ink/models.js'
 
 /**
- * A DocumentService that makes each call it is handed at once, with no queue,
- * and folds nothing: a provider over it makes its bound calls synchronously, for
- * a test asserting those calls on `fakeServices` rather than the queue. Its own
- * verbs are spies that resolve.
+ * A DocumentService that folds nothing: a provider over it makes its bound calls
+ * as it makes them, for a test asserting those calls on `fakeServices` rather
+ * than the folding. Its own verbs are spies that resolve.
  * @param {Record<string, any>} [overrides]
  */
 export function stubDocumentService(overrides = {}) {
   return Object.assign({
-    call: vi.fn((/** @type {string} */ _uuid, /** @type {() => any} */ call) => Promise.resolve(call())),
-    apply: vi.fn((/** @type {string} */ _uuid, /** @type {() => any} */ call) => Promise.resolve(call()).then(() => {})),
-    applyPasted: vi.fn((/** @type {string} */ _uuid, /** @type {() => any} */ call) => Promise.resolve(call()).then((pasted) => pasted.result)),
+    apply: vi.fn((/** @type {string} */ _uuid, /** @type {PromiseLike<any>} */ call) => Promise.resolve(call).then(() => {})),
+    applyPasted: vi.fn((/** @type {string} */ _uuid, /** @type {PromiseLike<any>} */ call) => Promise.resolve(call).then((pasted) => pasted.result)),
     setContents: vi.fn(() => Promise.resolve()),
     replaceText: vi.fn(() => Promise.resolve(DocumentService.TextReplaceOutcome.OK)),
   }, overrides)
@@ -36,7 +36,7 @@ export function stubDocumentService(overrides = {}) {
 
 /** Runs the promise jobs queued, and those they queue: what a bound call nobody
  *  awaits needs before its spy has been called. */
-export const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
+export const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve() }
 
 /** A promise the test settles by hand, so a call can be held mid-air. */
 export function deferred() {
@@ -159,7 +159,7 @@ export function pageSession(ids, active = ids[ids.length - 1] || '', tab = {}) {
  * @param {Record<string, unknown>} binding @param {Record<string, (...args: any[]) => any>} answers
  * @returns {Record<string, import('vitest').Mock>}
  */
-function fakeBinding(binding, answers) {
+export function fakeBinding(binding, answers) {
   /** @type {Record<string, import('vitest').Mock>} */
   const fake = {}
   for (const [name, member] of Object.entries(binding)) {
@@ -169,17 +169,26 @@ function fakeBinding(binding, answers) {
 }
 
 /**
+ * The verbs EditorService.Ordered answers: the methods of Go's OrderedVerbs
+ * (sieve/editor/editor_service.go), which TestPageEditor_EveryVerbIsOrderedOrImmediate
+ * pins on the Go side.
+ */
+export const ORDERED_VERBS = Object.freeze(['AppendExchange', 'ApplyOp', 'Drop', 'EnterMarkdown', 'EnterWysiwyg', 'ExportAs', 'Extract', 'Flush', 'Load', 'Paste', 'PasteSlice', 'Place', 'ReplaceText', 'Restore', 'SetFeature', 'UpdateMarkdown'])
+
+/**
  * An object of ServiceContext's shape: every function each bound service's
  * generated binding exports, as a spy that resolves, and the desktop app's
  * events (a FakeEvents). The calls that answer data answer the least a caller
  * reads: the workspace's OpenTab a session of the one tab asked, and its
  * CloseTabs a session of one tab, 'after-close'; the
- * editor's Load, Restore and EnterWysiwyg an empty container; every call that
- * changes blocks no change; a lookup nothing.
+ * editor's Load, Restore and EnterWysiwyg an empty container, and its Ordered
+ * the verbs Go declares ordered (ORDERED_VERBS); every call that changes blocks
+ * no change; a lookup nothing.
  */
 export function fakeServices() {
   return {
     editor: /** @type {any} */ (fakeBinding(Editor, {
+      Ordered: () => Promise.resolve(ORDERED_VERBS.slice()),
       Load: (/** @type {string} */ uuid) => Promise.resolve(content(uuid)),
       Restore: (/** @type {string} */ uuid) => Promise.resolve(content(uuid)),
       EnterWysiwyg: (/** @type {string} */ uuid) => Promise.resolve(content(uuid)),
@@ -213,6 +222,9 @@ export function fakeServices() {
     desktop: /** @type {any} */ (fakeBinding(Desktop, { ChooseDirectory: () => Promise.resolve('') })),
     library: /** @type {any} */ (fakeBinding(Library, { Move: (/** @type {string} */ uuid) => Promise.resolve({ uuid }) })),
     events: new FakeEvents(),
+    /** This object with `editor` as its editor, as ServiceContext.withEditor answers.
+     *  @param {any} editor */
+    withEditor(editor) { return Object.assign({}, this, { editor }) },
   }
 }
 
@@ -227,24 +239,26 @@ export function documentRig(opts = {}) {
   const uuid = opts.uuid === undefined ? 'doc-1' : opts.uuid
   const services = fakeServices()
   const feed = new ContainerModelFeed()
-  const documentService = new DocumentService(/** @type {any} */ (services), feed)
+  const ordered = new OrderedEditor(services.editor)
+  const bound = services.withEditor(ordered.editor)
+  const documentService = new DocumentService(/** @type {any} */ (bound), feed, ordered)
   const model = /** @type {ContainerModel} */ (uuid ? feed.open(uuid, opts.kind || 'note') : null)
   if (opts.blocks) {
     model.applyLoad({ uuid: uuid, blocks: opts.blocks.map((b) => ({ id: b.id, kind: b.kind, attrs: b.attrs || {} })) })
   }
-  return { uuid, services, feed, documentService, model }
+  return { uuid, services, bound, ordered, feed, documentService, model }
 }
 
 /**
  * documentRig and the provider a lens would be handed: `Adapter` is the
  * provider class its mounting wraps the model in (BlockProviderAdapter by
- * default). A verb asserted through `provider` makes its bound call on
- * `services`.
+ * default), over the rig's ordered editor (`bound`). A verb asserted through
+ * `provider` makes its bound call on `services`.
  * @param {{uuid?: string, kind?: string, Adapter?: new (model: any, documentService: any, services: any) => any, blocks?: Array<{id: string, kind: string, attrs?: Record<string, any>}>}} [opts]
  */
 export function providerRig(opts = {}) {
   const rig = documentRig(opts)
   const Adapter = opts.Adapter || BlockProviderAdapter
-  const provider = new Adapter(rig.model, rig.documentService, rig.services)
+  const provider = new Adapter(rig.model, rig.documentService, rig.bound)
   return Object.assign({}, rig, { provider })
 }

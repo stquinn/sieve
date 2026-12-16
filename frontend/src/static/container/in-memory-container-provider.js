@@ -8,7 +8,7 @@
 // lens minted, and this authority adopts it.
 //
 // WHAT IT OMITS IS PART OF THE CONTRACT. There is no `paste`, no
-// `detectExtractions`, no `requestTransform` and no whole-content half. Each of
+// `requestTransform` and no whole-content half. Each of
 // those is server work, and each is gated at its call site by the presence of
 // the method; their ABSENCE is what removes the affordances riding them, so a
 // stub here would silently put every one of them back.
@@ -168,9 +168,6 @@ export class InMemoryContainerProvider {
       block: { id: blockId, kind: node.kind, attrs: Object.assign({}, node.attrs, patch) },
     })
   }
-
-  /** A draft persists nowhere, so there is nothing to commit. */
-  requestPersist() {}
 
   /**
    * The container position a child anchored after `afterBlockId` takes. Omitted

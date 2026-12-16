@@ -27,7 +27,7 @@ const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(
 /** A document mounted and loaded with two prose blocks. */
 async function mounted() {
   const rig = documentRig({ uuid: '' })
-  const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.services))
+  const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.bound))
   rig.services.editor.Load.mockResolvedValueOnce(content(UUID, {
     blocks: [{ id: 'p1', kind: 'prose', attrs: { content: 'one' } }, { id: 'p2', kind: 'prose', attrs: { content: 'two' } }],
   }))
@@ -54,7 +54,7 @@ describe('MountBinding', () => {
   ])('mounts %s over the provider its Mounting names, announcing its membership', async (_name, kind, provider) => {
     vi.useFakeTimers()
     const rig = documentRig({ uuid: '' })
-    const binding = new MountBinding(UUID, rig.documentService, rig.feed, kind, { lens: Object, provider: provider }, /** @type {any} */ (rig.services))
+    const binding = new MountBinding(UUID, rig.documentService, rig.feed, kind, { lens: Object, provider: provider }, /** @type {any} */ (rig.bound))
     expect(binding.provider.constructor).toBe(provider)
     expect(binding.provider.getKind()).toBe(kind)
 
@@ -85,7 +85,7 @@ describe('MountBinding', () => {
   it('a spent binding closed again leaves the model of the mount after it alone', async () => {
     const { rig, binding } = await mounted()
     binding.close()
-    const next = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.services))
+    const next = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.bound))
     const model = rig.feed.get(UUID)
     binding.close()
     expect(rig.feed.get(UUID)).toBe(model)
@@ -94,7 +94,7 @@ describe('MountBinding', () => {
 
   it('loads what it shows through the editor, keeping the traits Go served', async () => {
     const rig = documentRig({ uuid: '' })
-    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.services))
+    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.bound))
     rig.services.editor.Load.mockResolvedValueOnce(content(UUID, { traits: { readOnly: true, reloadOnContentChange: true } }))
     expect(binding.traits).toBeNull()
     await binding.load()
@@ -104,7 +104,7 @@ describe('MountBinding', () => {
 
   it('rejects the load of a container Go refuses, keeping no traits', async () => {
     const rig = documentRig({ uuid: '' })
-    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.services))
+    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.bound))
     rig.services.editor.Load.mockRejectedValueOnce(new Error('names nothing'))
     await expect(binding.load()).rejects.toThrow('names nothing')
     expect(binding.traits).toBeNull()
@@ -112,7 +112,7 @@ describe('MountBinding', () => {
 
   it('exports a container as Go exports it', async () => {
     const rig = documentRig({ uuid: '' })
-    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.services))
+    const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT, /** @type {any} */ (rig.bound))
     await binding.exportAs()
     expect(rig.services.editor.ExportAs.mock.calls).toEqual([[UUID, 'markdown']])
   })
@@ -158,7 +158,6 @@ describe('MountBinding', () => {
       [UUID, { type: 'update-block', blockId: 'p1', kind: 'prose', attrs: { content: 'typed text' } }]],
     ['requestTransform', (/** @type {any} */ p) => p.requestTransform('p1', 'code', 'transform', [{ mimeType: 'text/plain', content: 'x' }]), 'Extract',
       [UUID, 'code', [{ mimeType: 'text/plain', content: 'x' }], 'transform', 'p1']],
-    ['detectExtractions', (/** @type {any} */ p) => p.detectExtractions('prose', []), 'DetectExtractions', [UUID, 'prose', []]],
     ['paste', (/** @type {any} */ p) => p.paste({ entries: [] }, 'p1'), 'Paste', [UUID, { afterBlockId: 'p1' }, []]],
   ])('the provider\'s %s reaches the editor for its container', async (_name, act, method, args) => {
     const { binding, editor } = await mounted()

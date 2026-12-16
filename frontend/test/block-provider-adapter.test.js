@@ -69,9 +69,9 @@ describe('BlockProviderAdapter', () => {
   // MODEL's, and two providers over one service cannot reach each other's document.
   it('names its own container on every verb, from the model it follows', () => {
     const other = new BlockProviderAdapter(seeded('doc-2'), documents, /** @type {any} */ ({ editor }))
-    provider.requestPersist()
-    other.requestPersist()
-    expect(editor.Flush.mock.calls).toEqual([[UUID], ['doc-2']])
+    provider.requestRemoveBlock('c1')
+    other.requestRemoveBlock('c1')
+    expect(editor.ApplyOp.mock.calls.map((/** @type {any[]} */ c) => c[0])).toEqual([UUID, 'doc-2'])
   })
 
   // ── Verbs ───────────────────────────────────────────────────────────────────
@@ -209,32 +209,10 @@ describe('BlockProviderAdapter', () => {
     })
   })
 
-  describe('requestPersist', () => {
-    it('asks the container to reach disk, naming no block', () => {
-      provider.requestPersist()
-      expect(editor.Flush).toHaveBeenCalledWith(UUID)
-      // Persist is not a flush: nothing about any block's text goes out with it.
-      expect(editor.ApplyOp).not.toHaveBeenCalled()
-    })
-  })
-
   describe('whole-content (a document carries BOTH extensions)', () => {
-    it('reads the container\'s authoritative text', async () => {
-      editor.EnterMarkdown.mockResolvedValue('# doc')
-      expect(await provider.getContents()).toBe('# doc')
-      expect(editor.EnterMarkdown).toHaveBeenCalledWith(UUID)
-    })
-
     it('hands the whole container back and answers when Go has taken it', async () => {
       await provider.setContents('# edited')
       expect(documents.setContents).toHaveBeenCalledWith(UUID, '# edited')
-    })
-
-    it('flushes an in-flight buffer WITHOUT asking for a re-parse', () => {
-      provider.flushContents('# half typed')
-      expect(editor.UpdateMarkdown).toHaveBeenCalledWith(UUID, '# half typed')
-      expect(documents.setContents).not.toHaveBeenCalled()
-      expect(editor.EnterWysiwyg).not.toHaveBeenCalled()
     })
   })
 
@@ -280,12 +258,9 @@ describe('BlockProviderAdapter', () => {
     provider.requestRemoveBlock('c1')
     provider.requestSetOrder(['p2', 'p1', 'c1'])
     provider.requestTransform('c1', 'diagram', 'transform', [])
-    provider.requestPersist()
     provider.flush('p1', 'typed')
-    provider.flushContents('# raw')
     await provider.setContents('# raw')
     await provider.paste({ kind: 'smart', entries: [] }, 'p1')
-    await provider.detectExtractions('code', [])
 
     expect(snapshot(model)).toEqual(before)
   })
@@ -296,9 +271,7 @@ describe('BlockProviderAdapter', () => {
     expect(provider.requestRemoveBlock('c1')).toBeUndefined()
     expect(provider.requestSetOrder(['p2', 'p1', 'c1'])).toBeUndefined()
     expect(provider.requestTransform('c1', 'code', 'extract', [])).toBeUndefined()
-    expect(provider.requestPersist()).toBeUndefined()
     expect(provider.flush('p1', 'x')).toBeUndefined()
-    expect(provider.flushContents('x')).toBeUndefined()
   })
 
   it('swallows a declined verb rather than rejecting into the gesture', async () => {
@@ -374,23 +347,6 @@ describe('BlockProviderAdapter', () => {
       editor.Paste.mockResolvedValue({ result: { outcome: 'block', kind: 'web-clip', id: 'b1', rawYaml: 'x' }, changes: [] })
       const p = new BlockProviderAdapter(seeded(), stubDocuments(), /** @type {any} */ ({ editor }))
       expect(Object.keys(await p.paste({ entries: [] }, null))).toEqual(['outcome'])
-    })
-  })
-
-  describe('detectExtractions', () => {
-    it('asks in the offer vocabulary and answers the offers verbatim', async () => {
-      const offers = [{ kind: 'code', actions: ['extract', 'transform'] }]
-      editor.DetectExtractions.mockResolvedValue(offers)
-      const p = new BlockProviderAdapter(seeded(), stubDocuments(), /** @type {any} */ ({ editor }))
-      expect(await p.detectExtractions('prose', [{ mimeType: 'text/plain', content: 'x' }])).toEqual(offers)
-    })
-
-    it('degrades a failure to an empty offer list', async () => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      editor.DetectExtractions.mockRejectedValue(new Error('refused'))
-      const p = new BlockProviderAdapter(seeded(), stubDocuments(), /** @type {any} */ ({ editor }))
-      expect(await p.detectExtractions('prose', [])).toEqual([])
-      warn.mockRestore()
     })
   })
 })

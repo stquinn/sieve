@@ -27,13 +27,13 @@
  */
 
 /**
- * The bound editor, as a lens may call it: running a block's job again and
- * stopping it, each naming the block by the uuid of the container it is drawn
- * from and its id. Neither is an edit, so neither waits on the container's
- * edits. Each answers once Go has taken the call, `StopBlockJob` with the
- * block's status as it then stands, and rejects with Go's reason when refused;
- * the outcome arrives as the block changing.
- * @typedef {Pick<typeof import('../generated/bindings/sieve/sieve/bound/editor.js'), 'RetryBlockJob'|'StopBlockJob'>} EditorService
+ * The bound editor, whole, as a lens calls it: every verb names the container
+ * by its uuid. The host queues a call of a verb Go declares ordered behind the
+ * calls made before it on the same container, and makes every other at once,
+ * so a lens calls each as it is: an edit is served after the edit before it,
+ * and a job's `StopBlockJob` or `RetryBlockJob` waits on no save. A call
+ * answers once Go has served it and rejects with Go's reason when refused.
+ * @typedef {typeof import('../generated/bindings/sieve/sieve/bound/editor.js')} EditorService
  */
 
 /**
@@ -82,8 +82,8 @@
 /**
  * @typedef {object} LensHost
  * @property {Readonly<DesktopService>} desktop
- * @property {Readonly<EditorService>|null} editor null for a host whose blocks
- *   have no job to run (a draft's), so none is offered
+ * @property {Readonly<EditorService>|null} editor null for a host whose content
+ *   is no container Go holds (a draft's), so nothing is called on Go
  * @property {Readonly<TabsService>} tabs
  * @property {Readonly<LookService>} look
  * @property {Readonly<AskService>} ask

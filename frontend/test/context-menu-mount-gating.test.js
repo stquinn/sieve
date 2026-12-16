@@ -2,9 +2,9 @@
 // context-menu-mount-gating.test.js — the editor context menu is DERIVED FROM
 // THE MOUNT (#118 2e).
 //
-// Two rules, and only two. DATA verbs gate on PROVIDER SHAPE: a container with
-// no `detectExtractions` offers no Extract / Transform / Embed-in-Document, and
-// the gate is the one `typeof` already inside extractionItems. HOST
+// Two rules, and only two. DATA verbs gate on the LENS HOST: a lens whose host
+// carries no editor (a draft's) offers no Extract / Transform / Embed-in-Document,
+// and the gate is the one inside extractionItems. HOST
 // verbs gate on the lens's published capabilities: a verb that MAKES a block is
 // not offered where none can be made — which is what "no Ask inside an Ask"
 // means mechanically.
@@ -283,10 +283,10 @@ describe('Clear Draft belongs to a mount that can be retired', () => {
   })
 })
 
-// The extraction path is gated ONCE, inside extractionItems, on the
-// presence of the provider's `detectExtractions`. The menu's part is only to
-// describe the source and ask; when there is nothing to describe it never asks.
-describe('data verbs gate on provider shape', () => {
+// The extraction path is gated ONCE, inside extractionItems, on the lens
+// host's editor. The menu's part is only to describe the source and ask; when
+// there is nothing to describe it never asks.
+describe('data verbs gate on the lens host', () => {
   it('the menu asks nothing of a caret with no convertible source under it', () => {
     menuLabels(paneFor(lensWith(NOTE_CAPS)))
     expect(extractionItems).not.toHaveBeenCalled()

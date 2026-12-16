@@ -1,11 +1,13 @@
 // @ts-check
 // fake-lens-host.js — FakeLensHost: a LensHost (contract/lens-host.js) whose
 // every verb is a recording mock, whose PickFile answers the file it was built
-// with, whose editor resolves every call unless built without one, and whose
-// look a test changes with
-// redraw().
+// with, whose editor is every verb of the bound Editor resolving (StopBlockJob
+// STOPPED, DetectExtractions no offers) unless built without one, and whose look
+// a test changes with redraw().
 
 import { vi } from 'vitest'
+import { fakeBinding } from './service-rig.js'
+import { Editor } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
 
 /** @typedef {import('../../src/static/contract/lens-host.js').RedrawListener} RedrawListener */
 /** @typedef {import('../../src/static/contract/lens-host.js').PickedFile} PickedFile */
@@ -26,10 +28,11 @@ export class FakeLensHost {
       ExportAsset: vi.fn(() => Promise.resolve()),
       PickFile: vi.fn(() => Promise.resolve(picked)),
     })
-    this.editor = options.editor === false ? null : Object.freeze({
-      RetryBlockJob: vi.fn(() => Promise.resolve()),
-      StopBlockJob: vi.fn(() => Promise.resolve('STOPPED')),
-    })
+    /** @type {any} */
+    this.editor = options.editor === false ? null : Object.freeze(fakeBinding(Editor, {
+      StopBlockJob: () => Promise.resolve('STOPPED'),
+      DetectExtractions: () => Promise.resolve([]),
+    }))
     this.tabs = Object.freeze({ open: vi.fn() })
     this.look = Object.freeze({
       getVersion: () => this.#look,

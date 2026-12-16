@@ -57,7 +57,7 @@ describe('BlockLens', () => {
     expect(lens.getCapabilities()).toEqual({ markdown: false, mentions: false, commands: false, blocks: false, ask: false })
     expect(lens.canEditBlocks).toBe(false)
     const provider = /** @type {any} */ (lens.provider)
-    for (const verb of ['requestAddBlock', 'requestSetBlock', 'requestRemoveBlock', 'requestReplaceText', 'requestPersist', 'setContents', 'flushContents', 'paste']) {
+    for (const verb of ['requestAddBlock', 'requestSetBlock', 'requestRemoveBlock', 'requestReplaceText', 'setContents', 'paste']) {
       expect(typeof provider[verb]).toBe('undefined')
     }
     lens.createBlock('code', {})

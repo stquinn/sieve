@@ -51,9 +51,9 @@ function blockProvider() {
     getUuid: () => 'doc-1', getKind: () => 'note', getOrder: () => [], getBlock: () => null,
     subscribe: vi.fn(), unsubscribe: vi.fn(),
     requestAddBlock: vi.fn(), requestSetBlock: vi.fn(), requestRemoveBlock: vi.fn(),
-    requestSetOrder: vi.fn(), requestTransform: vi.fn(), requestPersist: vi.fn(),
-    paste: vi.fn(), detectExtractions: vi.fn(), flush: vi.fn(),
-    getContents: vi.fn(), setContents: vi.fn(), flushContents: vi.fn(),
+    requestSetOrder: vi.fn(), requestTransform: vi.fn(),
+    paste: vi.fn(), flush: vi.fn(),
+    setContents: vi.fn(),
   }
 }
 
@@ -62,7 +62,7 @@ function wholeContentProvider() {
   return {
     getUuid: () => 'text-1', getKind: () => 'code', getOrder: () => [], getBlock: () => null,
     subscribe: vi.fn(), unsubscribe: vi.fn(),
-    getContents: vi.fn(), setContents: vi.fn(), flushContents: vi.fn(),
+    setContents: vi.fn(),
   }
 }
 

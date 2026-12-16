@@ -122,7 +122,6 @@ describe.each(ARRANGEMENTS)('$name provider — the verbs a lens may call', ({ m
     expect(provider.requestReplaceBlock('p1', 'prose', {})).toBeUndefined()
     expect(provider.requestRemoveBlock('c1')).toBeUndefined()
     expect(provider.requestSetOrder(['p2', 'p1', 'c1'])).toBeUndefined()
-    expect(provider.requestPersist()).toBeUndefined()
     expect(provider.flush('p1', 'x')).toBeUndefined()
   })
 
@@ -234,11 +233,6 @@ describe('the in-memory provider IS the authority — a draft has nothing behind
     expect(provider.getBlock('c1').attrs.source).toBe('x = 3')
   })
 
-  it('persists nowhere, quietly', () => {
-    provider.requestPersist()
-    expect(lens.cues).toEqual([])
-  })
-
   it('names itself when it is given no name — a draft is a real container', () => {
     const bare = new InMemoryContainerProvider()
     expect(Ident.valid(bare.getUuid())).toBe(true)
@@ -253,7 +247,7 @@ describe('the in-memory provider IS the authority — a draft has nothing behind
 // ── Capability is SHAPE ──────────────────────────────────────────────────────
 
 describe('what the in-memory provider deliberately does NOT offer', () => {
-  it.each(['paste', 'detectExtractions', 'requestTransform', 'getContents', 'setContents', 'flushContents'])(
+  it.each(['paste', 'requestTransform', 'setContents'])(
     'has no %s — the absence is what removes the affordance riding it',
     (method) => {
       const provider = /** @type {any} */ (new InMemoryContainerProvider())

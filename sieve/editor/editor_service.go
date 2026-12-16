@@ -38,8 +38,20 @@ var ErrNoService = errors.New("no service owns this kind of container")
 // PageEditor is what the page may call of EditorService: the content of one
 // container, open or opened for the call, by its uuid. A container it returns is
 // written as its domain.ContainerReport, and every write is announced as the
-// service that owns the container announces its writes.
+// service that owns the container announces its writes. Every verb is declared in
+// exactly one of OrderedVerbs and ImmediateVerbs, which say how the page's calls
+// of it are served.
 type PageEditor interface {
+	OrderedVerbs
+	ImmediateVerbs
+}
+
+// OrderedVerbs are the verbs served one at a time per container, in the order
+// the page made them: a call waits until every call the page made before it on
+// the same container has settled, so an edit, a save and a read of one
+// container are served as the page made them. Each takes the container's uuid
+// first, which is what its calls are queued on.
+type OrderedVerbs interface {
 	// Load is container uuid as the editor holds it, whether or not a tab holds
 	// it: read through the instance open on it, or through one opened for the read
 	// alone and ended once read, so that a read leaves no instance and no hold
@@ -91,11 +103,6 @@ type PageEditor interface {
 	// processor builds the block under ActionPlace, and the block is never marked a
 	// smart paste, because a deliberate placement has no guess to undo.
 	Place(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted
-	// DetectExtractions composes the offer set for a source in this document. It is the
-	// document-scoped half of block.Registry.DetectExtractions: content a source merely HOLDS
-	// lives in the document directory, so only a caller that knows the uuid can put it
-	// in front of the recognisers.
-	DetectExtractions(uuid, sourceKind string, entries []block.ContentEntry) []block.SupportedActions
 	// ReplaceText applies one anchored text edit to a block and returns what
 	// happened. It is the write half of the text substrate: the client points at a
 	// run it saw — a spelling mark, later anything else that names text — and asks
@@ -147,6 +154,28 @@ type PageEditor interface {
 	// its parameters carried made to the container's blocks (find's replace-all).
 	// A feature nothing registers, or one switched for the workspace, is refused.
 	SetFeature(uuid string, feature domain.Feature, enabled bool, parameters map[string]any) (Changes, error)
+	// AppendExchange asks question in the open chat uuid and answers the new
+	// exchange, inserted, as the change it made. The question blocks become,
+	// verbatim and in order, the question elements of a new ai-block, made by the
+	// ai-block processor's InitAttrs and so born PENDING; an element with no id
+	// keeps the one its attrs carry, and one carrying none is given one. The exchange is appended after the last and the chat saved. Its
+	// job is dispatched now when the chat is idle; while another exchange is being
+	// answered it waits PENDING, and goes, folded with whatever else was asked
+	// meanwhile, as the next run (ShadowChat.TryDispatch). A question element born
+	// PENDING, at any depth, has its job dispatched then too (dispatchHeld). A chat
+	// that is not open, and a question with no blocks, are refused.
+	AppendExchange(uuid string, question []domain.SieveBlock) (Changes, error)
+}
+
+// ImmediateVerbs are the verbs served as they arrive, waiting on no other call
+// the page made, so a stop or a retry of a block's job is never held behind a
+// save.
+type ImmediateVerbs interface {
+	// DetectExtractions composes the offer set for a source in this document. It is the
+	// document-scoped half of block.Registry.DetectExtractions: content a source merely HOLDS
+	// lives in the document directory, so only a caller that knows the uuid can put it
+	// in front of the recognisers.
+	DetectExtractions(uuid, sourceKind string, entries []block.ContentEntry) []block.SupportedActions
 	// RetryBlockJob runs the job of block id in container uuid again, as
 	// notebook.PageJobs says; its progress arrives as editor:block-changed events.
 	RetryBlockJob(uuid, id string) error
@@ -163,17 +192,6 @@ type PageEditor interface {
 	// block's status as it stands when the call returns, which may still be
 	// DISPATCHED.
 	StopBlockJob(uuid, id string) (domain.BlockStatus, error)
-	// AppendExchange asks question in the open chat uuid and answers the new
-	// exchange, inserted, as the change it made. The question blocks become,
-	// verbatim and in order, the question elements of a new ai-block, made by the
-	// ai-block processor's InitAttrs and so born PENDING; an element with no id
-	// keeps the one its attrs carry, and one carrying none is given one. The exchange is appended after the last and the chat saved. Its
-	// job is dispatched now when the chat is idle; while another exchange is being
-	// answered it waits PENDING, and goes, folded with whatever else was asked
-	// meanwhile, as the next run (ShadowChat.TryDispatch). A question element born
-	// PENDING, at any depth, has its job dispatched then too (dispatchHeld). A chat
-	// that is not open, and a question with no blocks, are refused.
-	AppendExchange(uuid string, question []domain.SieveBlock) (Changes, error)
 	// DraftPaste builds the blocks a paste into a draft makes, without placing them
 	// in any document: the draft is the client's, and the client places them. Each
 	// item (the views of one clipboard thing) is matched by the registry and built
@@ -190,6 +208,9 @@ type PageEditor interface {
 	// one item per file, each read under the attachment ceiling, and anything else
 	// is one item.
 	DraftPaste(container string, items [][]block.ContentEntry, native bool) []block.FrontendBlock
+	// Ordered names the verbs of OrderedVerbs, read from that interface itself,
+	// so the page queues exactly the calls Go declares ordered.
+	Ordered() []string
 }
 
 // EditorService is the Go-side editor model: it holds each open container as a
@@ -2234,6 +2255,17 @@ func (es *editorService) AppendExchange(uuid string, question []domain.SieveBloc
 	c := es.change(uuid, ChangeInserted, created)
 	c.Index = shadow.IndexOfBlock(id)
 	return Changes{c}, nil
+}
+
+// Ordered names OrderedVerbs' methods, as reflection reads them off the
+// interface.
+func (es *editorService) Ordered() []string {
+	verbs := reflect.TypeFor[OrderedVerbs]()
+	names := make([]string, verbs.NumMethod())
+	for i := range names {
+		names[i] = verbs.Method(i).Name
+	}
+	return names
 }
 
 func (es *editorService) RetryBlockJob(uuid, id string) error {

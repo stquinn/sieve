@@ -60,7 +60,7 @@ export class ChatProviderAdapter extends ProviderAdapter {
       return
     }
     const uuid = this.getUuid()
-    this.#documents.apply(uuid, () => this.#services.editor.AppendExchange(uuid, /** @type {any[]} */ (question)))
+    this.#documents.apply(uuid, this.#services.editor.AppendExchange(uuid, /** @type {any[]} */ (question)))
       .catch((err) => console.warn('[chat-provider] requestAsk failed', uuid, err))
   }
 

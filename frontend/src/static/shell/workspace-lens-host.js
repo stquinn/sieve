@@ -67,7 +67,8 @@ export class WorkspaceLensHost {
   /**
    * @param {LensHostWorkspace} workspace
    * @param {import('../contract/lens-host.js').DesktopService} desktop the bound desktop, handed to lenses as it is
-   * @param {import('../contract/lens-host.js').EditorService} editor the bound editor, handed to lenses as it is
+   * @param {import('../contract/lens-host.js').EditorService} editor the bound editor as the workspace calls it
+   *   (OrderedEditor), handed to lenses as it is
    * @param {EventTarget|null} invalidations where the invalidation of a topic is
    *   published (InvalidationService); none means the look never changes
    */

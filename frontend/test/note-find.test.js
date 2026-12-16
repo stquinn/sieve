@@ -114,13 +114,13 @@ let order = ORDER
 const pushed = vi.fn() // every attr a renderer asked the host to set
 const raised = vi.fn() // every event the surface raised to its host
 /** @type {FakeLensHost} the lens host its renderers are handed */ let lensHost
-/** every ask of which kinds a block could become; answers none unless a test says otherwise */
+/** every ask of which kinds a block could become, as the lens host's editor is asked it; answers none unless a test says otherwise */
 const offered = vi.fn((/** @type {string} */ _kind, /** @type {any[]} */ _entries) => Promise.resolve(/** @type {any[]} */ ([])))
 
 const provider = Object.freeze({
   getUuid: () => 'doc-1', getKind: () => 'note',
   getOrder: () => order, getBlock: (/** @type {string} */ id) => blocks[id] || null,
-  subscribe() {}, unsubscribe() {}, requestSetBlock: pushed, flush() {}, detectExtractions: offered,
+  subscribe() {}, unsubscribe() {}, requestSetBlock: pushed, flush() {},
 })
 
 /** @type {any} */ let surface = null
@@ -133,6 +133,7 @@ beforeEach(() => {
   pushed.mockClear()
   raised.mockClear()
   lensHost = new FakeLensHost()
+  lensHost.editor.DetectExtractions.mockImplementation((/** @type {string} */ _uuid, /** @type {string} */ kind, /** @type {any[]} */ entries) => offered(kind, entries))
   offered.mockClear()
   fake = new FakeHighlights().install()
   scrolled = vi.fn()

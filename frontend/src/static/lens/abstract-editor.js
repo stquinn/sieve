@@ -627,14 +627,16 @@ export class AbstractEditor extends Lens {
    * surface is never presented without it. A seedless mode reads the model on its
    * bootstrap cue and needs no seed at all.
    *
-   * REJECTS when the projection does not arrive: an unseeded verbatim buffer
-   * would state that the container is empty.
+   * REJECTS when the projection does not arrive, or there is no editor to ask
+   * for it: an unseeded verbatim buffer would state that the container is empty.
    * @param {string} mode
    * @returns {Promise<string|null>}
    */
   #seedFor(mode) {
     if (this._seedlessModes.includes(mode)) return Promise.resolve(null)
-    return this.provider.getContents()
+    const editor = this.#lensHost.editor
+    if (!editor) return Promise.reject(new ContractViolation('the host carries no editor to project the container\'s text'))
+    return editor.EnterMarkdown(this.#uuid)
   }
 
   /**
@@ -756,14 +758,15 @@ export class AbstractEditor extends Lens {
 
   /**
    * Hands the container the whole raw buffer this lens holds — the whole-content
-   * flavour of `flush`. Deliberately NOT `setContents`: that means "re-parse
-   * this", and a half-typed break-glass buffer must not be re-parsed.
+   * flavour of `flush` — on the host's editor (`UpdateMarkdown`). Deliberately
+   * NOT `setContents`: that means "re-parse this", and a half-typed break-glass
+   * buffer must not be re-parsed. A host with no editor keeps nothing.
    * @param {string} raw
    */
   setRawContent(raw) {
-    if (typeof this.provider.flushContents === 'function') {
-      this.provider.flushContents(raw)
-    }
+    const uuid = this.#uuid
+    this.#lensHost.editor?.UpdateMarkdown(uuid, raw || '')
+      .catch((err) => console.warn('[editor] the buffer was not handed over', uuid, err))
   }
 
   /** Pastes a clipboard's text views through the mounted surface's paste path, so
@@ -1146,18 +1149,19 @@ export class AbstractEditor extends Lens {
   }
 
   /**
-   * Hands the provider any edit the surface's debounce still holds, then asks it
-   * to persist (`requestPersist`). Both are asked before this returns and neither
-   * is awaited: the save announces itself as a `container-updated`. The returned
-   * promise is already settled.
+   * Hands the provider any edit the surface's debounce still holds, then saves
+   * the container on the host's editor (`Flush`), queued behind those edits. Both
+   * are asked before this returns and neither is awaited: the save announces
+   * itself as a `container-updated`. A host with no editor saves nothing. The
+   * returned promise is already settled.
    * @returns {Promise<unknown>}
    */
   flushSave() {
     const s = this.#surface
     if (s) s.flushPending()
-    if (typeof this.provider.requestPersist === 'function') {
-      this.provider.requestPersist()
-    }
+    const uuid = this.#uuid
+    this.#lensHost.editor?.Flush(uuid)
+      .catch((err) => console.warn('[editor] the save did not land', uuid, err))
     return Promise.resolve()
   }
 

@@ -48,6 +48,7 @@ export class ServiceContext {
     events: Events,
   })
 
+  /** @type {ServiceRuntime} */ #runtime
   /** @type {EditorBindings} */ #editor
   /** @type {WorkspaceBindings} */ #workspace
   /** @type {DesktopBindings} */ #desktop
@@ -60,6 +61,7 @@ export class ServiceContext {
    *   desktop app's runtime and the generated bindings
    */
   constructor(runtime = ServiceContext.#WAILS) {
+    this.#runtime = runtime
     this.#editor = runtime.editor
     this.#workspace = runtime.workspace
     this.#desktop = runtime.desktop
@@ -67,6 +69,12 @@ export class ServiceContext {
     this.#notebooks = runtime.notebooks
     this.#events = new DesktopBridge(runtime.events)
   }
+
+  /**
+   * This context with `editor` as its editor and every other member as it is.
+   * @param {EditorBindings} editor @returns {ServiceContext}
+   */
+  withEditor(editor) { return new ServiceContext(Object.assign({}, this.#runtime, { editor })) }
 
   /** @returns {EditorBindings} the open containers' content, each by its uuid */
   get editor() { return this.#editor }

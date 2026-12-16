@@ -1,9 +1,11 @@
 // @ts-check
-// document-wire.test.js — DocumentService over the bound editor: what a load
+// document-wire.test.js — DocumentService over the ordered editor: what a load
 // answers and resets, that what a call changed is folded into the container's
-// model BEFORE the call answers, that a container's calls run one at a time in
-// order with its tab's close last, and how each failure reaches the caller. The
-// services are fakeServices spies; nothing reaches Go.
+// model BEFORE the call answers, that a mode switch's two verbs reach Go as one
+// turn, that a tab's close is queued after its container's calls, and how each
+// failure reaches the caller. The services are fakeServices spies; nothing
+// reaches Go. The order of single calls is the OrderedEditor's
+// (ordered-editor.test.js).
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { documentRig, change, content, deferred, goError, settle, pageSession } from './helpers/service-rig.js'
@@ -24,12 +26,14 @@ const SEED = [
 afterEach(() => vi.restoreAllMocks())
 
 describe('DocumentService construction', () => {
+  const calls = { across: () => Promise.resolve() }
   it.each([
-    ['no services', null, new ContainerModelFeed()],
-    ['services without the editor', {}, new ContainerModelFeed()],
-    ['no feed', { editor: {} }, null],
-  ])('refuses %s', (_, services, feed) => {
-    expect(() => new DocumentService(/** @type {any} */ (services), /** @type {any} */ (feed))).toThrow(ContractViolation)
+    ['no services', null, new ContainerModelFeed(), calls],
+    ['services without the editor', {}, new ContainerModelFeed(), calls],
+    ['no feed', { editor: {}, workspace: {} }, null, calls],
+    ['no queue of the editor\'s calls', { editor: {}, workspace: {} }, new ContainerModelFeed(), null],
+  ])('refuses %s', (_, services, feed, queue) => {
+    expect(() => new DocumentService(/** @type {any} */ (services), /** @type {any} */ (feed), /** @type {any} */ (queue))).toThrow(ContractViolation)
   })
 })
 
@@ -85,8 +89,8 @@ describe('DocumentService — what a call changed is folded before it answers', 
 
   /** @type {Array<[string, (changes: any[]) => any, (ds: DocumentService, answer: any) => Promise<unknown>]>} */
   const calls = [
-    ['apply', (changes) => changes, (ds, answer) => ds.apply('doc-1', () => Promise.resolve(answer))],
-    ['applyPasted', (changes) => ({ result: { outcome: 'block' }, changes }), (ds, answer) => ds.applyPasted('doc-1', () => Promise.resolve(answer))],
+    ['apply', (changes) => changes, (ds, answer) => ds.apply('doc-1', Promise.resolve(answer))],
+    ['applyPasted', (changes) => ({ result: { outcome: 'block' }, changes }), (ds, answer) => ds.applyPasted('doc-1', Promise.resolve(answer))],
     ['a text replace', (changes) => ({ changes }), (ds) => ds.replaceText('doc-1', /** @type {any} */ ({ blockId: 'p1', quote: 'hello', grain: 'word' }), 'hi')],
   ]
 
@@ -103,26 +107,25 @@ describe('DocumentService — what a call changed is folded before it answers', 
 
   it('folds the changes in the order Go returned them', async () => {
     const rig = documentRig({ blocks: SEED })
-    await rig.documentService.apply('doc-1', () => Promise.resolve([change.inserted('i1', 'code', {}, 0), change.order(['p1', 'c1', 'i1']), change.removed('c1')]))
+    await rig.documentService.apply('doc-1', Promise.resolve([change.inserted('i1', 'code', {}, 0), change.order(['p1', 'c1', 'i1']), change.removed('c1')]))
     expect(rig.model.getOrder()).toEqual(['p1', 'i1'])
   })
 
   it('folds nothing for a container with no model, and still answers', async () => {
     const rig = documentRig()
-    await expect(rig.documentService.apply('doc-9', () => Promise.resolve([change.inserted('i1', 'code', {}, 0)]))).resolves.toBeUndefined()
+    await expect(rig.documentService.apply('doc-9', Promise.resolve([change.inserted('i1', 'code', {}, 0)]))).resolves.toBeUndefined()
     expect(rig.feed.get('doc-9')).toBeNull()
   })
 
   it('answers a paste\'s result', async () => {
     const rig = documentRig()
-    await expect(rig.documentService.applyPasted('doc-1', () => Promise.resolve({ result: { outcome: 'content', html: '<p>x</p>' }, changes: [] })))
+    await expect(rig.documentService.applyPasted('doc-1', Promise.resolve({ result: { outcome: 'content', html: '<p>x</p>' }, changes: [] })))
       .resolves.toEqual({ outcome: 'content', html: '<p>x</p>' })
   })
 
   it.each([
-    ['call', (/** @type {DocumentService} */ ds) => ds.call('doc-1', () => Promise.reject(goError('boom')))],
-    ['apply', (/** @type {DocumentService} */ ds) => ds.apply('doc-1', () => Promise.reject(goError('boom')))],
-    ['applyPasted', (/** @type {DocumentService} */ ds) => ds.applyPasted('doc-1', () => Promise.reject(goError('boom')))],
+    ['apply', (/** @type {DocumentService} */ ds) => ds.apply('doc-1', Promise.reject(goError('boom')))],
+    ['applyPasted', (/** @type {DocumentService} */ ds) => ds.applyPasted('doc-1', Promise.reject(goError('boom')))],
   ])('%s rejects when its call fails', async (_, act) => {
     await expect(act(documentRig().documentService)).rejects.toThrow('boom')
   })
@@ -148,6 +151,18 @@ describe('DocumentService mode switch — back to blocks', () => {
     await expect(rig.documentService.setContents('doc-1', '# raw')).rejects.toThrow('refused')
     expect(rig.services.editor.EnterWysiwyg).toHaveBeenCalledTimes(enters)
     expect(rig.model.getOrder()).toEqual(['p1', 'c1'])
+  })
+
+  it('setContents reaches Go as one turn: a call made on the container meanwhile waits for both its verbs', async () => {
+    const rig = documentRig({ blocks: SEED })
+    const stored = deferred()
+    rig.services.editor.UpdateMarkdown.mockReturnValueOnce(stored.promise)
+    const switched = rig.documentService.setContents('doc-1', '# raw')
+    await settle()
+    const saved = rig.bound.editor.Flush('doc-1')
+    stored.resolve()
+    await Promise.all([switched, saved])
+    expect(rig.services.editor.Flush.mock.invocationCallOrder[0]).toBeGreaterThan(rig.services.editor.EnterWysiwyg.mock.invocationCallOrder[0])
   })
 })
 
@@ -182,40 +197,14 @@ describe('DocumentService.replaceText — the write the marks made possible', ()
   })
 })
 
-describe('DocumentService — one call at a time per container, its tab\'s close last', () => {
-  it('runs a container\'s calls in the order they were made, each after the last settled', async () => {
-    const rig = documentRig()
-    const first = deferred()
-    /** @type {string[]} */ const ran = []
-    const one = rig.documentService.call('doc-1', () => { ran.push('one'); return first.promise })
-    const two = rig.documentService.call('doc-1', () => { ran.push('two'); return Promise.resolve() })
-    await settle()
-    expect(ran).toEqual(['one'])
-    first.resolve()
-    await Promise.all([one, two])
-    expect(ran).toEqual(['one', 'two'])
-  })
-
-  it('a call that failed holds up nothing behind it', async () => {
-    const rig = documentRig()
-    const one = rig.documentService.call('doc-1', () => Promise.reject(goError('boom')))
-    const two = rig.documentService.call('doc-1', () => Promise.resolve('two'))
-    await expect(one).rejects.toThrow('boom')
-    await expect(two).resolves.toBe('two')
-  })
-
-  it('a call on another container does not wait', async () => {
-    const rig = documentRig()
-    rig.documentService.call('doc-1', () => new Promise(() => {}))
-    await expect(rig.documentService.call('doc-2', () => Promise.resolve('two'))).resolves.toBe('two')
-  })
-
+describe('DocumentService.closeTabs — after every call made before on each container it closes', () => {
   it('closes the tabs once every call made before on any of their containers has settled', async () => {
     const rig = documentRig()
     const one = deferred()
     const two = deferred()
-    rig.documentService.call('doc-1', () => one.promise)
-    rig.documentService.call('doc-2', () => two.promise).catch(() => {})
+    rig.services.editor.Flush.mockReturnValueOnce(one.promise).mockReturnValueOnce(two.promise)
+    rig.bound.editor.Flush('doc-1')
+    rig.bound.editor.Flush('doc-2').catch(() => {})
     const closed = rig.documentService.closeTabs(['doc-1', 'doc-2'])
     await settle()
     one.resolve()

@@ -2489,3 +2489,37 @@ func TestEditorService_AJobsDeadlineIsTheLongestCLIRunAndTheGrace(t *testing.T) 
 		})
 	}
 }
+
+// The page queues an ordered verb's call on its first argument, so every
+// ordered verb takes the container's uuid first; and every verb the page may
+// call is declared in exactly one of the two groups, so none is served by
+// accident of omission. Ordered answers the ordered group, read off it.
+func TestPageEditor_EveryVerbIsOrderedOrImmediate(t *testing.T) {
+	ordered := reflect.TypeFor[OrderedVerbs]()
+	immediate := reflect.TypeFor[ImmediateVerbs]()
+	page := reflect.TypeFor[PageEditor]()
+
+	for i := range ordered.NumMethod() {
+		verb := ordered.Method(i)
+		if verb.Type.NumIn() == 0 || verb.Type.In(0).Kind() != reflect.String {
+			t.Errorf("ordered verb %s does not take the container's uuid (a string) first", verb.Name)
+		}
+	}
+	for i := range page.NumMethod() {
+		name := page.Method(i).Name
+		_, inOrdered := ordered.MethodByName(name)
+		_, inImmediate := immediate.MethodByName(name)
+		if inOrdered == inImmediate {
+			t.Errorf("verb %s is in ordered=%v and immediate=%v; it must be in exactly one", name, inOrdered, inImmediate)
+		}
+	}
+
+	es := &editorService{}
+	var want []string
+	for i := range ordered.NumMethod() {
+		want = append(want, ordered.Method(i).Name)
+	}
+	if got := es.Ordered(); !slices.Equal(got, want) || len(got) == 0 {
+		t.Errorf("Ordered() = %v, want %v", got, want)
+	}
+}

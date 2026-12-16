@@ -57,12 +57,15 @@ the fragments Go renders.
     resolves the one file the person chose as a `PickedFile` (a paste's `ContentEntry`), null when
     nothing was chosen, and rejects with Go's reason when the file is refused. A lens that asks
     handles a rejection where it asks.
-  - `editor` — the bound `Editor` service itself, the same way, as `EditorService`:
-    `RetryBlockJob(uuid, id)` and `StopBlockJob(uuid, id)`, a block named by the container it is
-    drawn from and its id. Neither is an edit, so neither is ordered behind the container's edits;
-    a verb that must be stays behind the provider. Null for a host whose blocks have no job to
-    run: the inert host and a draft's, so neither Retry nor Stop is offered there. A renderer
-    reaches it only as its `job` (`BlockJob`, `renderers/`).
+  - `editor` — the bound `Editor` service, whole, the same way (`EditorService`, typed by its
+    generated module): every verb, each naming its container by uuid. The workspace's is the
+    `OrderedEditor`'s (`shell/`), so a verb Go declares ordered is served after the calls made
+    before it on that container and every other goes at once (a Stop does not wait on a save); a
+    lens calls each as it is. The lens calls on it what has nothing of the page to add: the
+    markdown seed (`EnterMarkdown`), a buffer handed over unparsed (`UpdateMarkdown`), a save
+    (`Flush`), the extraction offers (`DetectExtractions`). Null for the inert host and a draft's,
+    which is no container Go holds, so none of those is asked there and neither Retry nor Stop is
+    offered. A renderer reaches it only as its `job` (`BlockJob`, `renderers/`).
   - `tabs` — `open(address, seek?)` (void; an address is opaque: what opening it means is the
     host's to decide, and the workspace's asks Go).
   - `look` — `getVersion()` and the redraw signal, `subscribe(listener)` / `unsubscribe(listener)`
@@ -85,17 +88,15 @@ It imports nothing but the generated models. What each package may import is one
 
 ## 3. `container/` — the host data plane
 
-- `DocumentService` is the per-container call chain and what is folded from it. `call(uuid, fn)`
-  runs a bound call one at a time per container on a `CallChain` (a rejected call holds up nothing
-  behind it; closing tabs runs after every call on them); `apply` and `applyPasted` do the same
-  and fold the `BlockChange` the call answers into the container's model before it answers. It
-  owns `load`, `restore` and `setContents` (each resets the model from the `Content` Go answers),
-  `replaceText` (resolves `OK`, `STALE` or `ERROR` of `TextReplaceOutcome`, `STALE` being Go's
-  `Refusal.RefusalStale` answered in its `TextReplaced`) and `closeTabs`. **The chain rule:** a call
-  goes through the chain when it reads or changes what the container holds (its blocks, its text,
-  its save, an export of it, a job's retry) or when its answer is folded into the model; every
-  other call (tab state, dwell, presenting, ink and the tablet, naming, a lookup over the
-  entries passed) is made by its caller directly on the bound service.
+- `DocumentService` folds what a call on a container answers into its model, over the workspace's
+  ordered editor (`shell/OrderedEditor`, which queues what Go declares ordered). `apply(uuid, call)`
+  and `applyPasted(uuid, call)` take the call's promise and fold the `BlockChange` it answers into
+  the container's model before they settle. It owns `load`, `restore` and `setContents` (each
+  resets the model from the `Content` Go answers; `setContents`'s two verbs reach Go as one turn,
+  through the ordered editor's `across`), `replaceText` (resolves `OK`, `STALE` or `ERROR` of
+  `TextReplaceOutcome`, `STALE` being Go's `Refusal.RefusalStale` answered in its `TextReplaced`)
+  and `closeTabs` (the bound workspace's `CloseTabs`, queued with `across` after every call made
+  before on each container it closes).
 - `ContainerModel` is the client's ONE follower of a container. `getAbilities()` is the load
   answer's `abilities` (the generated `Ability` words; absent is false), passed on by every
   provider adapter, each of which also answers `canTranscribe()` from it so a renderer can ask: a
@@ -113,12 +114,14 @@ It imports nothing but the generated models. What each package may import is one
   notebook's connection) to its `close`: a model's lifetime is its mount's.
 - `ProviderAdapter` / `BlockProviderAdapter` / `InkProviderAdapter` / `ChatProviderAdapter`
   are the wall: guards and settling over (model,
-  `DocumentService`, the bound services), computing nothing; each makes its own bound calls, through
-  the chain by the rule above. `BlockProviderAdapter` maps the contract's paste kinds onto
+  `DocumentService`, the bound services, their editor the ordered one), computing nothing. A
+  provider keeps a verb only when it does page work of its own (builds an op from the model,
+  checks a block is held, folds what Go answers); a call that only forwards to the bound editor is
+  the lens's, on its host's `editor`. `BlockProviderAdapter` maps the contract's paste kinds onto
   the bound calls (`smart`, `native-clipboard` → `Paste`; `native-drop` → `Drop`; `place` → `Place`;
   `slice` → `PasteSlice`) and answers spelling from `DocumentService.spelling`. `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
   which of its events (a notebook's `notebook:ink`) become feed events. `BlockProviderAdapter` is a
-  document's provider, the block verbs and the container-as-text trio both.
+  document's provider, the block verbs and `setContents` both.
 - `SpellControl` (`container/spell-control.js`, owned by `DocumentService` as `spelling`): spelling
   is checked in every document or in none, so its one switch (`enabled`, `check(enabled)`, the
   bound `SetWorkspaceFeature`) is shared by every document's provider, whose `isSpellChecked` /
@@ -736,14 +739,26 @@ lenses and the chat lens draw it in the toolbar.
   JSDoc, so a method added to a page interface needs no JS beside its caller. What these offer is
   the page's half of the allow-list whose Go half is `bound.Services`. Its last member, `events`,
   is a `DesktopBridge`. Its constructor takes an object of the same shape (the five bindings and
-  `events`' runtime), which is how a test builds one; `test/helpers/service-rig.js`
+  `events`' runtime), which is how a test builds one; `withEditor(editor)` is the same context
+  with another editor (the workspace's ordered one); `test/helpers/service-rig.js`
   `fakeServices()` is a whole fake of it.
+- `OrderedEditor` (`shell/ordered-editor.js`): the bound editor as the page calls it. Built once by
+  the `Workspace` over the context's editor, it asks Go which verbs are ordered (the bound
+  `Ordered`, which reads Go's `editor.OrderedVerbs` interface) and answers `editor`, a `Proxy` over
+  the bound editor: a call of an ordered verb is queued on the `CallChain` (`shell/call-chain.js`)
+  of the container its first argument names, one at a time per container in the order made (a
+  rejected call holds up nothing behind it); any other verb goes at once; a call made before Go
+  has answered waits for the answer. No verb is named on the page. `across(uuids, call)` queues one
+  call behind every call made before on each of several containers, handing it the bound editor
+  unqueued (a tab's close; a mode switch's two verbs as one turn). The workspace's context, every
+  provider's services and the lens host's `editor` are over it, so a new ordered or immediate verb
+  costs the page nothing but its caller.
 - The page's entry (`shell/main.js`, the module `index.html` loads) builds the `ServiceContext`,
   then the `Workspace` over it, exposes it as `window.sieveWorkspace` and boots it (chrome, with
   the tab strip, editor lifecycle, then its events: `bootEvents`, after which the app's events
   reach the views and the workspace reads the session and shows its active tab), all before
-  `DOMContentLoaded`. `Workspace`
-  passes the context to what needs it: `MountBinding` hands it to each provider beside the
+  `DOMContentLoaded`. `Workspace` builds the `OrderedEditor` and passes the context over it
+  (`withEditor`) to what needs it: `MountBinding` hands it to each provider beside the
   DocumentService. A page the desktop app does not host cannot load the runtime, so the entry
   fails to load and the page has no workspace. `shell/workspace.js` has no side effects, so a
   test imports it and builds a `Workspace` over a fake context.

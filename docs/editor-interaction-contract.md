@@ -1646,7 +1646,7 @@ only three:
 | Gate | Read | Effect |
 |---|---|---|
 | capability | the lens's published spec (`blocks`) | a verb that MAKES a block — Ask AI, Explain, `==` Highlight Target — is absent where none can be made |
-| provider shape | `typeof provider.detectExtractions` | Extract / Transform / Embed-in-Document are absent for a container that describes no extractions |
+| lens host | the lens host's `editor` (`DetectExtractions`) | Extract / Transform / Embed-in-Document are absent where the host carries no editor (a draft's) |
 | data | what the caret is actually in or on | the table, fence and attachment sections appear only over their subject |
 
 `==` is gated with Ask AI deliberately: it names an ask TARGET, so it means

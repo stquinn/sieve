@@ -110,8 +110,7 @@ export class MountBinding {
    * @returns {Promise<string>}
    */
   exportAs(format = ExportFormat.ExportFormatMarkdown) {
-    const uuid = this.#uuid
-    return this.#documents.call(uuid, () => this.#services.editor.ExportAs(uuid, format))
+    return this.#services.editor.ExportAs(this.#uuid, format)
   }
 
   /**
@@ -125,7 +124,7 @@ export class MountBinding {
    */
   setFeature(feature, enabled, parameters) {
     const uuid = this.#uuid
-    this.#documents.apply(uuid, () => this.#services.editor.SetFeature(uuid, /** @type {any} */ (feature), enabled, parameters || {}))
+    this.#documents.apply(uuid, this.#services.editor.SetFeature(uuid, /** @type {any} */ (feature), enabled, parameters || {}))
       .catch((err) => console.warn('[mount-binding] feature ' + feature + ' failed', uuid, err))
   }
 

@@ -13,4 +13,11 @@ describe('ServiceContext — the page\'s one way to the Go services hosting it',
     services.events.on(MenuCommand, () => {})
     expect(/** @type {any} */ (Events.On).mock.calls.map((/** @type {any[]} */ c) => c[0])).toEqual(['menu:command'])
   })
+
+  it('withEditor answers a context with that editor, every other member as it was', () => {
+    const editor = /** @type {any} */ ({})
+    const services = new ServiceContext().withEditor(editor)
+    expect(services.editor).toBe(editor)
+    expect([services.desktop, services.library, services.workspace, services.notebooks]).toEqual([Desktop, Library, Workspace, Notebooks])
+  })
 })

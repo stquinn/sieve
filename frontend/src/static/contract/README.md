@@ -30,11 +30,9 @@ one deliberate exception — see `container-provider.js`.
 | `requestSetBlock(blockId, patch)` | verb | change this block's state by this delta |
 | `requestRemoveBlock(blockId)` | verb | this block should leave the container |
 | `requestSetOrder(order)` | verb | this is the order the container's children should be in |
-| `requestTransform(blockId, targetKind, operation, entries)` | verb | play back an offer `detectExtractions` produced |
+| `requestTransform(blockId, targetKind, operation, entries)` | verb | play back an offer the editor's `DetectExtractions` produced |
 | `requestReplaceText(blockId, anchor, replacement)` | verb | this is what belongs where that mark points |
-| `requestPersist()` | verb | put what you already hold on disk, now |
 | `paste(payload, afterBlockId)` | query | what should be made of this clipboard/drop/gesture? |
-| `detectExtractions(sourceKind, entries)` | query | which kinds can this content become? |
 | `flush(blockId, text)` | handoff | here is the in-flight text I have been holding |
 
 Removal is a verb of its own rather than a consequence of some larger
@@ -62,9 +60,7 @@ frame, four kinds". The empty-`DataTransfer` screenshot case is
 
 | member | class | what it says |
 |---|---|---|
-| `getContents()` | read (async) | give me the whole container as its authoritative text |
 | `setContents(text)` | handoff (async) | this text is the container now — re-parse it |
-| `flushContents(text)` | handoff | here is my buffer as it stands; keep it, do not re-parse |
 
 A DOCUMENT's provider carries this extension AND the block one: the mode flip
 is one lens speaking both vocabularies about one container. No other
@@ -141,10 +137,10 @@ first keystroke, and it recognises the block's arrival by the plain id it chose.
   lens every renderer it draws: only what any lens may need, as six
   services. `desktop` is the bound `Desktop` service itself (a lens types it, never imports it):
   `RevealAsset`, `ExportAsset` and `PickFile` (a paste's content entry, null when cancelled, a
-  rejection when Go refuses the file); `editor` is the bound `Editor` the same way, as
-  `RetryBlockJob` and `StopBlockJob` (a block's job run again or stopped, named by its
-  container's uuid and its id; neither is ordered with the container's edits, which is why it is
-  not the provider's), and null where no block has a job to run (a draft's host); `tabs` opens an opaque address (`open(address, seek?)`);
+  rejection when Go refuses the file); `editor` is the bound `Editor` the same way, whole (every
+  verb, named by its container's uuid; the verbs Go declares ordered are queued per container by
+  the host, so a lens calls each as it is and none waits on another it should not, as a Stop does
+  not wait on a save), and null where nothing is called on Go (a draft's host); `tabs` opens an opaque address (`open(address, seek?)`);
   `look` is the version of
   the host's look and the `subscribe` / `unsubscribe` signal that what was
   drawn from it is stale; `ask` opens the host's Ask panel; `help` shows its

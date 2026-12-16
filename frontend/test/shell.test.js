@@ -77,6 +77,7 @@ import { WorkspaceToolbar } from '../src/static/shell/workspace-toolbar.js'
 import * as AppEvent from '../src/static/generated/bindings/events/index.js'
 import { ContainerModelFeed } from '../src/static/container/container-model-feed.js'
 import { documentRig, fakeServices, content, settle, deferred, pageSession } from './helpers/service-rig.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 /** The page's window, as the scripts that are not modules see it. */
 const win = /** @type {any} */ (window)
@@ -157,13 +158,9 @@ function fakeProvider(overrides = {}) {
     requestRemoveBlock: vi.fn(),
     requestSetOrder: vi.fn(),
     requestTransform: vi.fn(),
-    requestPersist: vi.fn(),
     paste: vi.fn(() => Promise.resolve({ outcome: 'none' })),
-    detectExtractions: vi.fn(() => Promise.resolve([])),
     flush: vi.fn(),
-    getContents: vi.fn(() => Promise.resolve('FROM GO')),
     setContents: vi.fn(() => Promise.resolve()),
-    flushContents: vi.fn(),
     _order: order,
     _blocks: blocks,
     _cue: (change) => listeners.slice().forEach((l) => l.onChanged(change)),
@@ -179,8 +176,8 @@ function fakeProvider(overrides = {}) {
 function wholeContentProvider(overrides = {}) {
   const p = fakeProvider(overrides)
   for (const verb of ['requestAddBlock', 'requestSetBlock', 'requestRemoveBlock',
-    'requestSetOrder', 'requestTransform', 'requestPersist',
-    'paste', 'detectExtractions', 'flush']) delete p[verb]
+    'requestSetOrder', 'requestTransform',
+    'paste', 'flush']) delete p[verb]
   return p
 }
 
@@ -258,9 +255,11 @@ const FakeSurfaceNoteEditor = withFakeSurfaces(NoteEditor)
 // into `made` and logs lifecycle order into `log`.
 function noteRig(uuid = 'n', options = {}) {
   const provider = options.provider || fakeProvider()
+  const lensHost = options.lensHost || new FakeLensHost()
+  lensHost.editor?.EnterMarkdown.mockResolvedValue('FROM GO')
   const loadContainer = options.loadContainer || vi.fn(() => Promise.resolve({ body: '', scroll: 0 }))
-  const ed = new FakeSurfaceNoteEditor(uuid, Object.assign({}, options, { provider, loadContainer }))
-  return { ed, provider, loadContainer, log: ed.surfaceLog, made: ed.made }
+  const ed = new FakeSurfaceNoteEditor(uuid, Object.assign({}, options, { provider, loadContainer, lensHost }))
+  return { ed, provider, editor: lensHost.editor, loadContainer, log: ed.surfaceLog, made: ed.made }
 }
 
 function makeNote(uuid = 'n', options = {}) { return noteRig(uuid, options).ed }
@@ -934,26 +933,26 @@ describe('AbstractEditor.presentSurface (P2.B lifecycle)', () => {
 // flip makes, which is also what hands the container's text over to that buffer.
 describe('AbstractEditor.presentMode — the host names a mode, the lens fetches its seed', () => {
   it('markdown is seeded by the container projection, and asks for it exactly once', async () => {
-    const { ed, provider, made } = noteRig('n')
-    provider.getContents.mockResolvedValue('# from the container')
+    const { ed, editor, made } = noteRig('n')
+    editor.EnterMarkdown.mockResolvedValue('# from the container')
     const root = document.createElement('div')
     await ed.presentMode('markdown', root)
-    expect(provider.getContents).toHaveBeenCalledTimes(1)
+    expect(editor.EnterMarkdown.mock.calls).toEqual([['n']])
     expect(made[0].mountArgs).toEqual([root, '# from the container'])
     expect(ed.mode).toBe('markdown')
   })
 
   it('wysiwyg is seeded by nothing — the bootstrap cue paints it from the model', async () => {
-    const { ed, provider, made } = noteRig('n')
+    const { ed, editor, made } = noteRig('n')
     await ed.presentMode('wysiwyg', document.createElement('div'))
-    expect(provider.getContents).not.toHaveBeenCalled()
+    expect(editor.EnterMarkdown).not.toHaveBeenCalled()
     expect(made[0].mountArgs[1]).toBeNull()
     expect(made[0].changes).toHaveLength(1)
   })
 
   it('a projection that never arrives presents the BLOCKS instead — never an unseeded buffer', async () => {
-    const { ed, provider, made } = noteRig('n')
-    provider.getContents.mockRejectedValue(new Error('ws timeout: enter-markdown'))
+    const { ed, editor, made } = noteRig('n')
+    editor.EnterMarkdown.mockRejectedValue(new Error('ws timeout: enter-markdown'))
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     await ed.presentMode('markdown', document.createElement('div'))
     expect(made).toHaveLength(1)
@@ -1056,11 +1055,11 @@ describe('NoteEditor.setMode — the flip is ONE lens using both of its containe
 
   it('wysiwyg→markdown: flushes, asks for the container\'s own projection, mounts it', async () => {
     const rig = flipRig('wysiwyg')
-    rig.provider.getContents.mockResolvedValue('FROM GO')
+    rig.editor.EnterMarkdown.mockResolvedValue('FROM GO')
     const flip = rig.ed.setMode('markdown')
     expect(rig.log[0]).toBe('flush:wysiwyg')
     await expect(flip).resolves.toBe(true)
-    expect(rig.provider.getContents).toHaveBeenCalledTimes(1)
+    expect(rig.editor.EnterMarkdown).toHaveBeenCalledTimes(1)
     expect(rig.log).toEqual(['flush:wysiwyg', 'unmount:wysiwyg', 'mount:markdown', 'cue'])
     // The projection is Go's — the frontend never serialises a document.
     expect(rig.made[1].mountArgs).toEqual([rig.root, 'FROM GO'])
@@ -1069,7 +1068,7 @@ describe('NoteEditor.setMode — the flip is ONE lens using both of its containe
 
   it('a projection that never arrives leaves the editor exactly where it was', async () => {
     const rig = flipRig('wysiwyg')
-    rig.provider.getContents.mockRejectedValue(new Error('ws timeout: enter-markdown'))
+    rig.editor.EnterMarkdown.mockRejectedValue(new Error('ws timeout: enter-markdown'))
     await expect(rig.ed.setMode('markdown')).rejects.toThrow('ws timeout')
     expect(rig.made).toHaveLength(1)           // no new surface was ever created
     expect(rig.made[0].unmountCount).toBe(0)   // the old one never unmounted
@@ -1080,7 +1079,7 @@ describe('NoteEditor.setMode — the flip is ONE lens using both of its containe
   it('a late projection is dropped — the failed flip took its continuation with it', async () => {
     const rig = flipRig('wysiwyg')
     const held = deferred()
-    rig.provider.getContents.mockReturnValue(held.promise)
+    rig.editor.EnterMarkdown.mockReturnValue(held.promise)
     const flip = rig.ed.setMode('markdown')
     const assertion = expect(flip).rejects.toThrow('gone')
     held.reject(new Error('gone'))
@@ -1134,7 +1133,7 @@ describe('NoteEditor.setMode — the flip is ONE lens using both of its containe
   it('setMode with a value not in EditorMode resolves false and asks the container nothing', async () => {
     const rig = flipRig('markdown')
     await expect(rig.ed.setMode('markdwon')).resolves.toBe(false)
-    expect(rig.provider.getContents).not.toHaveBeenCalled()
+    expect(rig.editor.EnterMarkdown).not.toHaveBeenCalled()
     expect(rig.provider.setContents).not.toHaveBeenCalled()
     expect(rig.made).toHaveLength(1)
     expect(rig.ed.mode).toBe('markdown')
@@ -1183,7 +1182,8 @@ describe('NoteEditor.setMode — the flip is ONE lens using both of its containe
       }
     }
     const provider = wholeContentProvider()
-    const ed = new TwoViews('u', { provider, viewState: { left: 'before' } })
+    const lensHost = new FakeLensHost()
+    const ed = new TwoViews('u', { provider, lensHost, viewState: { left: 'before' } })
     const root = document.createElement('div')
     await ed.presentMode('first', root)
     expect(ed.canEditBlocks).toBe(false)
@@ -1196,7 +1196,7 @@ describe('NoteEditor.setMode — the flip is ONE lens using both of its containe
       ['first', null, { left: 'before' }], ['second', null, { left: 'first' }], ['first', null, { left: 'second' }],
       ['second', null, { left: 'first' }],
     ])
-    expect(provider.getContents).not.toHaveBeenCalled()
+    expect(lensHost.editor.EnterMarkdown).not.toHaveBeenCalled()
     expect(provider.setContents).not.toHaveBeenCalled()
     expect(events.filter((t) => t === 'mode-changed')).toHaveLength(2)
   })
@@ -1321,21 +1321,26 @@ describe('AbstractEditor.onChanged — origin-blind, and the only way in', () =>
 
 // ── flush/save routing ──────────────────────────────────────────────────────────
 
-describe('flushSave routing — in-flight text down, then persist', () => {
-  it('a NoteEditor flushes the active surface BEFORE asking the container to persist', () => {
-    const { ed, made, log, provider } = noteRig('n')
+describe('flushSave routing — in-flight text down, then the save on the host\'s editor', () => {
+  it('a NoteEditor flushes the active surface BEFORE asking the host\'s editor to save its container', () => {
+    const { ed, made, log, editor } = noteRig('n')
     ed.presentSurface('markdown', document.createElement('div'), 'x')
     log.length = 0
     ed.flushSave()
     expect(made[0].flushCount).toBe(1)
     expect(log[0]).toBe('flush:markdown')
-    expect(provider.requestPersist).toHaveBeenCalledTimes(1)
+    expect(editor.Flush.mock.calls).toEqual([['n']])
   })
 
-  it('flushSave with no surface still asks the container to persist', () => {
-    const { ed, provider } = noteRig('n')
+  it('flushSave with no surface still saves the container', () => {
+    const { ed, editor } = noteRig('n')
     ed.flushSave()
-    expect(provider.requestPersist).toHaveBeenCalledTimes(1)
+    expect(editor.Flush.mock.calls).toEqual([['n']])
+  })
+
+  it('a host with no editor, as a draft\'s is, saves nothing', async () => {
+    const { ed } = noteRig('n', { lensHost: new FakeLensHost({ editor: false }) })
+    await expect(ed.flushSave()).resolves.toBeUndefined()
   })
 
   it('a bare lens (no container) drops both halves rather than throwing', async () => {
@@ -2493,9 +2498,10 @@ describe('a WHOLE-CONTENT lens', () => {
     // Deliberately not setContents: that one means "the text is the document now",
     // and a half-typed break-glass buffer is exactly what must not be re-parsed.
     const provider = wholeContentProvider()
-    const ed = new FakeSurfaceEditor('text-x', { provider })
+    const lensHost = new FakeLensHost()
+    const ed = new FakeSurfaceEditor('text-x', { provider, lensHost })
     ed.setRawContent('# hello')
-    expect(provider.flushContents).toHaveBeenCalledWith('# hello')
+    expect(lensHost.editor.UpdateMarkdown.mock.calls).toEqual([['text-x', '# hello']])
     expect(provider.setContents).not.toHaveBeenCalled()
   })
 
@@ -3539,6 +3545,18 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
 
   it('the lens host\'s desktop is the bound desktop itself', () => {
     expect(ws.lensHost.desktop).toBe(services.desktop)
+  })
+
+  it('the lens host\'s editor is the bound editor whole, an ordered verb queued behind the container\'s unsettled call and a Stop sent at once', async () => {
+    await settle()
+    services.editor.Flush.mockReturnValueOnce(new Promise(() => {}))
+    const editor = /** @type {any} */ (ws.lensHost.editor)
+    editor.Flush('doc-1')
+    editor.UpdateMarkdown('doc-1', '# x')
+    editor.StopBlockJob('doc-1', 'ai-1')
+    await settle()
+    expect([services.editor.Ordered.mock.calls.length, services.editor.Flush.mock.calls, services.editor.UpdateMarkdown.mock.calls, services.editor.StopBlockJob.mock.calls])
+      .toEqual([1, [['doc-1']], [], [['doc-1', 'ai-1']]])
   })
 
   it('the lens host\'s ask opens the workspace\'s Ask panel', () => {

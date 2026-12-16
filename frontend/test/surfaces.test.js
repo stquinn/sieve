@@ -355,7 +355,6 @@ function wyHost(overrides = {}) {
     // transport anywhere in the surface's reach.
     provider: {
       paste: vi.fn(() => Promise.resolve({ outcome: 'none' })),
-      detectExtractions: vi.fn(() => Promise.resolve([])),
       requestAddBlock: vi.fn(),
       requestSetBlock: vi.fn(),
       requestReplaceBlock: vi.fn(),
@@ -401,7 +400,7 @@ function wyBlocklessHost(overrides = {}) {
       subscribe: vi.fn(), unsubscribe: vi.fn(),
       getUuid: () => 'text-1', getKind: () => 'code',
       getOrder: () => [], getBlock: () => null,
-      getContents: vi.fn(), setContents: vi.fn(), flushContents: vi.fn(),
+      setContents: vi.fn(),
     },
     uuid: 'text-1',
   }, overrides))

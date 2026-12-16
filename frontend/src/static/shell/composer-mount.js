@@ -49,7 +49,7 @@ const WHOLE_FENCE = /^```([^\s`]*)[ \t]*\r?\n([\s\S]*?)\r?\n?```$/
  * @property {object|null} [macroCatalog]    what the `{` picker offers
  * @property {object|null} [commandService]  the `/` picker's peer
  * @property {import('../contract/lens-host.js').LensHost|null} [lensHost]  the host's own verbs and redraw signal;
- *   a draft's lens is handed it without its editor, since a draft has no job to run
+ *   a draft's lens is handed it without its editor, since a draft is no container Go holds
  */
 
 /**
