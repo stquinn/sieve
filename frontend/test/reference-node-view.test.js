@@ -4,10 +4,10 @@
 //
 // The renderer reports a target and names no mechanism; this adapter is where
 // that turns into an action:
-//   the target's address, whatever it names, → the lens host's requestOpen. Go
+//   the target's address, whatever it names, → the lens host's desktop.open. Go
 //     owns the address grammar and decides what opening it is, so this side
 //     never parses. For a file, the context menu also offers Show in Files and
-//     Export, the host's requestReveal and requestExport.
+//     Export, the desktop's reveal and export.
 //
 // Registration needs a TipTap runtime (NodeViewRegistry.register is an inert
 // no-op without one), so a marker Node.create is seeded BEFORE the import, the
@@ -131,14 +131,14 @@ describe('reference NodeView — double click opens where it lives', () => {
     mountHosted(attrs)
     const el = /** @type {HTMLElement} */ (document.querySelector(drawn))
     el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(lensHost.requestOpen.mock.calls).toEqual(calls)
-    expect(lensHost.requestReveal).not.toHaveBeenCalled()
+    expect(lensHost.desktop.open.mock.calls).toEqual(calls)
+    expect(lensHost.desktop.reveal).not.toHaveBeenCalled()
   })
 
   it('does nothing for a block that addresses nothing', () => {
     mountHosted({})
     dblclickChip()
-    expect(lensHost.requestOpen).not.toHaveBeenCalled()
+    expect(lensHost.desktop.open).not.toHaveBeenCalled()
   })
 
   it('a node view mounted with no host opens nothing, never a throw', () => {
@@ -151,14 +151,14 @@ describe('reference NodeView — double click opens where it lives', () => {
     expect(cites[0]).toEqual({ type: 'header', label: 'Reference' })
     expect(cites.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Open Reference', 'Copy Address'])
     cites[1].action()
-    expect(lensHost.requestOpen.mock.calls).toEqual([['sieve://9f2b', undefined]])
+    expect(lensHost.desktop.open.mock.calls).toEqual([['sieve://9f2b', undefined]])
 
     const holds = menuFor({ uri: 'sieve://doc-1/swagger.yml', cache: { mime: 'text/yaml' } })
     expect(holds.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Open File', 'Show in Files', 'Export…', 'Copy Filename'])
     holds[1].action()
     holds[2].action()
     holds[3].action()
-    expect([lensHost.requestOpen.mock.calls[1], lensHost.requestReveal.mock.calls, lensHost.requestExport.mock.calls]).toEqual([
+    expect([lensHost.desktop.open.mock.calls[1], lensHost.desktop.reveal.mock.calls, lensHost.desktop.export.mock.calls]).toEqual([
       ['sieve://doc-1/swagger.yml', undefined], [['sieve://doc-1/swagger.yml']], [['sieve://doc-1/swagger.yml']],
     ])
 

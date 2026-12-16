@@ -175,6 +175,13 @@ export class BlockProviderAdapter extends WholeContentAdapter {
       (e) => console.warn('[block-provider] requestReplaceText failed', e))
   }
 
+  /** @returns {boolean} whether spelling is checked, in this document and every other */
+  isSpellChecked() { return this._documents.spelling.enabled }
+
+  /** Checks spelling, or stops, in this document and every other.
+   *  @param {boolean} checked */
+  requestSpellCheck(checked) { this._documents.spelling.check(checked) }
+
   /**
    * Asks the container to reach disk NOW rather than on its own debounce. It is not
    * `flush`: flush hands over one block's in-flight text, this commits whatever the

@@ -473,11 +473,11 @@ describe('SieveWorkspace', () => {
   it('reads the page settings at boot and hands each to its owner', async () => {
     const services = fakeServices()
     const commands = [{ name: 'now', description: 'the time', family: 'util', resultKind: 'command-result' }]
-    services.editor.PageSettings.mockResolvedValueOnce({ spellcheckEnabled: false, maxAttachmentBytes: 1024, commands, assetUrlPrefix: '/ui/assets/' })
+    services.editor.PageSettings.mockResolvedValueOnce({ spellcheckEnabled: false, commands, assetUrlPrefix: '/ui/assets/' })
     const w = newWorkspace(services)
-    expect([w.spell.enabled, w.maxAttachmentBytes, w.commandService.list()]).toEqual([true, Number.POSITIVE_INFINITY, []])
+    expect([w.spell.enabled, w.commandService.list()]).toEqual([true, []])
     await w.bootSettings()
-    expect([w.spell.enabled, w.maxAttachmentBytes, w.commandService.list()]).toEqual([false, 1024, commands])
+    expect([w.spell.enabled, w.commandService.list()]).toEqual([false, commands])
     expect(services.editor.PageSettings).toHaveBeenCalledTimes(1)
   })
 
@@ -487,7 +487,7 @@ describe('SieveWorkspace', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const w = newWorkspace(services)
     await expect(w.bootSettings()).resolves.toBeUndefined()
-    expect([w.spell.enabled, w.maxAttachmentBytes, w.commandService.list()]).toEqual([true, Number.POSITIVE_INFINITY, []])
+    expect([w.spell.enabled, w.commandService.list()]).toEqual([true, []])
     warn.mockRestore()
   })
 
@@ -3621,9 +3621,8 @@ describe('AbstractEditor.reload — the host loads, the lens repaints once', () 
 })
 
 describe('SieveWorkspace chrome delegation (P2.C transitional; P4.C/P4.D dissolved)', () => {
-  // P4.C moved the find bar + the two insert dialogs OUT of the provideChrome
-  // registry into Workspace-owned children (FindDialog / InsertDialogs, built by
-  // bootChrome). P4.D retired the registry ENTIRELY: copyDocumentAs now
+  // P4.C moved the find bar OUT of the provideChrome registry into a
+  // Workspace-owned child (FindDialog, built by bootChrome). P4.D retired the registry ENTIRELY: copyDocumentAs now
   // delegates DIRECTLY to the active editor's copyAsMarkdown (the editor owns the
   // export). provideChrome / #chromeCall / WorkspaceChrome are GONE. These tests pin
   // the post-P4.D contract.
@@ -3640,37 +3639,22 @@ describe('SieveWorkspace chrome delegation (P2.C transitional; P4.C/P4.D dissolv
     expect(() => newWorkspace().copyDocumentAs('markdown')).not.toThrow()
   })
 
-  it('the find + insert-dialog verbs delegate to the Workspace children, NOT #chromeCall', () => {
+  it('toggleFind delegates to the Workspace\'s FindDialog, NOT #chromeCall', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       const w = newWorkspace()
       w.bootChrome()
-      const find = w.findDialog
-      const dialogs = w.insertDialogs
-      expect(find).toBeTruthy()
-      expect(dialogs).toBeTruthy()
-      const toggle = vi.spyOn(find, 'toggle').mockImplementation(() => {})
-      const clip = vi.spyOn(dialogs, 'openWebClip').mockImplementation(() => {})
-      const card = vi.spyOn(dialogs, 'openUrlCard').mockImplementation(() => {})
-
+      const toggle = vi.spyOn(w.findDialog, 'toggle').mockImplementation(() => {})
       w.toggleFind()
-      w.openWebClipDialog('https://a.example')
-      w.openUrlCardDialog('https://b.example')
-
       expect(toggle).toHaveBeenCalledTimes(1)
-      expect(clip).toHaveBeenCalledWith('https://a.example')
-      expect(card).toHaveBeenCalledWith('https://b.example')
-      // These verbs never hit the provideChrome registry → no unregistered-chrome warn.
       expect(warn).not.toHaveBeenCalled()
     } finally {
       warn.mockRestore()
     }
   })
 
-  it('the find + insert-dialog verbs null-guard safely before bootChrome', () => {
-    const w = newWorkspace()
-    // No bootChrome() → children are null; verbs must no-op, not throw.
-    expect(() => { w.toggleFind(); w.openWebClipDialog(); w.openUrlCardDialog() }).not.toThrow()
+  it('toggleFind null-guards safely before bootChrome', () => {
+    expect(() => newWorkspace().toggleFind()).not.toThrow()
   })
 })
 
@@ -3766,29 +3750,6 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
     expect(newWorkspace().activeAskableLens()).toBeNull()
   })
 
-  it('beginFileAttach captures the anchor BEFORE the picker opens, and attachFile spends it once', async () => {
-    document.body.innerHTML = '<input id="tb-attach-input" type="file">'
-    const input = /** @type {HTMLInputElement} */ (document.getElementById('tb-attach-input'))
-    const ed = makeNote('n')
-    const order = []
-    vi.spyOn(ed, 'captureImageInsert').mockImplementation(() => { order.push('capture'); return 'b2' })
-    vi.spyOn(input, 'click').mockImplementation(() => { order.push('picker') })
-    const { w, mount } = activeWith(ed)
-    const paste = vi.spyOn(/** @type {any} */ (mount.provider), 'paste').mockResolvedValue({ outcome: 'block' })
-
-    w.beginFileAttach()
-    expect(order).toEqual(['capture', 'picker'])
-    const file = { mimeType: 'image/png', content: 'data:image/png;base64,AA', filename: 'a.png' }
-    await w.attachFile(file)
-    await w.attachFile(file)
-    expect(paste.mock.calls.map((c) => c[1])).toEqual(['b2', undefined])
-    expect(paste.mock.calls[0][0]).toEqual({
-      kind: 'smart',
-      entries: [{ mimeType: 'image/png', content: 'data:image/png;base64,AA', context: { filename: 'a.png' } }],
-    })
-    ed.destroy()
-  })
-
   it.each([
     ['a note', () => makeNote('n'), [[40, 50]]],
     ['a prompt', () => new PromptEditor('prompt:p', { provider: wholeContentProvider() }), []],
@@ -3799,15 +3760,6 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
     activeWith(ed, services).w.bootEditorLifecycle()
     services.events.emit('app:files-dropped', { x: 40, y: 50 })
     expect(place.mock.calls).toEqual(placed)
-    ed.destroy()
-  })
-
-  it('beginFileAttach opens no picker without a block editor', () => {
-    document.body.innerHTML = '<input id="tb-attach-input" type="file">'
-    const clicked = vi.spyOn(/** @type {HTMLInputElement} */ (document.getElementById('tb-attach-input')), 'click')
-    const ed = new PromptEditor('prompt:p', { provider: wholeContentProvider() })
-    activeWith(ed).w.beginFileAttach()
-    expect(clicked).not.toHaveBeenCalled()
     ed.destroy()
   })
 })
@@ -3915,27 +3867,14 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   })
 
   it.each([
-    ['a uuid, through open', { uuid: 'note-x' }, [], ['note-x']],
-    ['an address, through openAddress', { uri: 'sieve://note-x/b7' }, [['sieve://note-x/b7', undefined]], []],
-    ['an address and the text sought there, both through openAddress, as given', { uri: 'sieve://note-x/b7', seek: '  Quoted text…' }, [['sieve://note-x/b7', '  Quoted text…']], []],
-    ['both, by its address', { uuid: 'note-x', uri: 'sieve://note-y' }, [['sieve://note-y', undefined]], []],
-    ['neither: nothing', {}, [], []],
-  ])('opens what a lens asks for when it names %s', (_name, intent, addresses, uuids) => {
+    ['a uuid, through open', { uuid: 'note-x' }, ['note-x']],
+    ['an address alone: nothing, since an address is opened through the lens host\'s desktop', { uri: 'sieve://note-x/b7' }, []],
+    ['neither: nothing', {}, []],
+  ])('opens what a lens asks for when it names %s', (_name, intent, uuids) => {
     const openAddress = vi.spyOn(ws, 'openAddress').mockResolvedValue(true)
     const open = vi.spyOn(ws, 'open')
-    ws.onEditorModeEvent({ type: 'open-container', ...intent })
-    expect(openAddress.mock.calls).toEqual(addresses)
-    expect(open.mock.calls).toEqual(uuids.map((u) => [u]))
-  })
-
-  it.each([
-    ['a web address', SurfaceIntent.OPEN_URL, { uri: 'https://example.com/a' }, [['https://example.com/a']]],
-    ['a file\'s address', SurfaceIntent.OPEN_FILE, { uri: 'sieve://doc/key' }, [['sieve://doc/key']]],
-    ['no address: nothing', SurfaceIntent.OPEN_URL, {}, []],
-  ])('opens what a lens asks to open as a file or on the web through openAddress, as Go decides: %s', (_name, type, intent, addresses) => {
-    const openAddress = vi.spyOn(ws, 'openAddress').mockResolvedValue(true)
-    ws.onEditorModeEvent({ type, ...intent })
-    expect(openAddress.mock.calls).toEqual(addresses)
+    ws.onEditorModeEvent({ type: SurfaceIntent.OPEN_CONTAINER, ...intent })
+    expect([openAddress.mock.calls, open.mock.calls]).toEqual([[], uuids.map((u) => [u])])
   })
 
   it.each([
@@ -3953,43 +3892,59 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     warn.mockRestore()
   })
 
-  // The LensHost every lens is mounted with: each verb is a bound call or a
-  // workspace verb, and the settings topic going stale is the redraw signal.
+  // The LensHost every lens is mounted with: its desktop is the bound desktop,
+  // its ask and help are the workspace's, and the settings topic going stale is
+  // its look's redraw signal.
   it.each([
-    ['requestOpen', ['sieve://doc/b7', 'quoted'], 'Open', [['sieve://doc/b7']]],
-    ['requestReveal', ['sieve://doc/key'], 'RevealAsset', [['sieve://doc/key']]],
-    ['requestExport', ['sieve://doc/key'], 'ExportAsset', [['sieve://doc/key']]],
-  ])('the lens host\'s %s makes the bound desktop\'s %s call', async (verb, args, bound, calls) => {
+    ['open', ['sieve://doc/b7', 'quoted'], 'Open', [['sieve://doc/b7']]],
+    ['reveal', ['sieve://doc/key'], 'RevealAsset', [['sieve://doc/key']]],
+    ['export', ['sieve://doc/key'], 'ExportAsset', [['sieve://doc/key']]],
+  ])('the lens host\'s desktop.%s makes the bound desktop\'s %s call', async (verb, args, bound, calls) => {
     services.desktop.Open.mockResolvedValue(/** @type {any} */ ({ tab: null, leaf: '' }))
-    ws.lensHost[verb](...args)
+    ws.lensHost.desktop[verb](...args)
     await settle()
     expect(/** @type {any} */ (services.desktop)[bound].mock.calls).toEqual(calls)
   })
 
-  it.each([
-    ['requestToggleSpelling', () => vi.spyOn(ws.spell, 'toggle').mockImplementation(() => {})],
-    ['requestWebClip', () => vi.spyOn(ws, 'openWebClipDialog').mockImplementation(() => {})],
-    ['requestAttach', () => vi.spyOn(ws, 'beginFileAttach').mockImplementation(() => {})],
-  ])('the lens host\'s %s is the workspace\'s own verb', (verb, spy) => {
-    const done = spy()
-    ws.lensHost[verb]()
-    expect(done).toHaveBeenCalledTimes(1)
+  it('the lens host\'s desktop.pickFile answers the file the bound native chooser read, and null when it was cancelled', async () => {
+    const entry = { mime: 'image/png', data: 'data:image/png;base64,AA', context: { filename: 'a.png' } }
+    services.desktop.PickFile.mockResolvedValueOnce(/** @type {any} */ (entry)).mockResolvedValueOnce(null)
+    await expect(ws.lensHost.desktop.pickFile()).resolves.toEqual(entry)
+    await expect(ws.lensHost.desktop.pickFile()).resolves.toBe(null)
+    expect(services.desktop.PickFile).toHaveBeenCalledTimes(2)
   })
 
-  it('the lens host\'s requestHelp shows the shortcuts dialog the menu shows', () => {
-    ws.lensHost.requestHelp()
+  it('the lens host\'s desktop.pickFile says why a file was refused, and answers null rather than rejecting', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    services.desktop.PickFile.mockRejectedValueOnce(new Error('"huge.pdf" is 30.0 MB, larger than the 25.0 MB limit for an attached file'))
+    await expect(ws.lensHost.desktop.pickFile()).resolves.toBe(null)
+    expect(alert.mock.calls).toEqual([['"huge.pdf" is 30.0 MB, larger than the 25.0 MB limit for an attached file']])
+    warn.mockRestore()
+  })
+
+  it('the lens host\'s ask opens the workspace\'s Ask panel', () => {
+    const open = vi.fn()
+    vi.spyOn(ws, 'askPanel', 'get').mockReturnValue(/** @type {any} */ ({ open }))
+    ws.lensHost.ask.open()
+    expect(open).toHaveBeenCalledTimes(1)
+  })
+
+  it('the lens host\'s help shows the shortcuts dialog the menu shows', () => {
+    ws.lensHost.help.show()
     expect(ajaxCalls.map((c) => [c.url, c.opts.target])).toEqual([['/ui/views/help', '#help-dialog-content']])
   })
 
-  it('the lens host tells its listeners to redraw, a new look version first, when the settings go stale, and for no other topic', () => {
+  it('the lens host\'s look tells its listeners to redraw, a new version first, when the settings go stale, and for no other topic', () => {
+    const look = ws.lensHost.look
     /** @type {number[]} */ const heard = []
-    const listener = { onRedraw: () => heard.push(ws.lensHost.getLookVersion()) }
-    ws.lensHost.subscribeRedraw(listener)
+    const listener = { onRedraw: () => heard.push(look.getVersion()) }
+    look.subscribe(listener)
     services.events.emit('workspace:invalidate', { topic: 'folders' })
     services.events.emit('workspace:invalidate', { topic: 'settings' })
-    ws.lensHost.unsubscribeRedraw(listener)
+    look.unsubscribe(listener)
     services.events.emit('workspace:invalidate', { topic: 'settings' })
-    expect([heard, ws.lensHost.getLookVersion()]).toEqual([[1], 2])
+    expect([heard, look.getVersion()]).toEqual([[1], 2])
   })
 
   it('when the window is asked to close, it acknowledges, saves, waits for the save to land and the running jobs to end, then quits', async () => {

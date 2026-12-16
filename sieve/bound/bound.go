@@ -520,6 +520,13 @@ type DesktopPort interface {
 	// title, and answers its absolute path; "" when it was cancelled. It
 	// chooses only: nothing is opened or made.
 	ChooseDirectory(title string) (string, error)
+	// PickFile asks for one file with the native chooser and answers it read
+	// as the one content view a paste matches on: its bytes as a data URI,
+	// its media type and, in the context, its filename. Nil when the chooser
+	// was cancelled. A file that cannot be read, or is larger than the
+	// person's attachment ceiling, is refused, with an error saying which;
+	// the bytes of a file over the ceiling are never read.
+	PickFile() (*block.ContentEntry, error)
 	// ShowInFiles reveals in the file manager the file of container id, the
 	// prompts folder for a prompt id ("prompt:…"), or the folder id names.
 	ShowInFiles(id string) error

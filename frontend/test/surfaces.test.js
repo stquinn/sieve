@@ -2675,8 +2675,26 @@ describe('WysiwygSurface.macrosFor — composing one mount\'s macros', () => {
   }
 
   it('leads with everything the HOST offers, then this surface\'s own presets', () => {
-    const macros = WysiwygSurface.macrosFor(catalogOf('Code', 'Web Clip'), paneStub(), NOTE_CAPS)
-    expect(macros.map((m) => m.label)).toEqual(['Code', 'Web Clip', 'Table', 'Quote', 'Divider', 'Fence', 'Slide marker'])
+    const macros = WysiwygSurface.macrosFor(catalogOf('Code', 'Diagram'), paneStub(), NOTE_CAPS)
+    expect(macros.map((m) => m.label)).toEqual(['Code', 'Diagram', 'Table', 'Quote', 'Divider', 'Fence', 'Slide marker'])
+  })
+
+  /** A lens's insert verb, recording what it was run with. @param {string} label @param {string} requires */
+  function verbOf(label, requires = LensCapability.BLOCKS) {
+    return Object.freeze({ label, name: label.toLowerCase(), description: label, icon: '', requires, run: vi.fn() })
+  }
+
+  it('places the LENS\'s own verbs between the host\'s entries and the presets, each running that verb with the argument typed', () => {
+    const clip = verbOf('Web Clip')
+    const macros = WysiwygSurface.macrosFor(catalogOf('Code'), paneStub(), NOTE_CAPS, [clip, verbOf('Attach File')])
+    expect(macros.map((m) => m.label)).toEqual(['Code', 'Web Clip', 'Attach File', 'Table', 'Quote', 'Divider', 'Fence', 'Slide marker'])
+    macros[1].run(/** @type {any} */ ({ replaceRange: () => {} }), token(0, 4), 'https://example.com')
+    expect(clip.run.mock.calls).toEqual([['https://example.com']])
+  })
+
+  it('drops a lens verb the mount cannot honour, by the same rule as any entry', () => {
+    const macros = WysiwygSurface.macrosFor(null, paneStub(), COMPOSER_CAPS, [verbOf('Web Clip')])
+    expect(macros.map((m) => m.label)).toEqual(['Table', 'Quote', 'Divider', 'Fence', 'Slide marker'])
   })
 
   it('offers its presets alone when the host carries no catalog', () => {
@@ -2800,18 +2818,18 @@ describe('WysiwygSurface.macrosFor — composing one mount\'s macros', () => {
   // same rule for a catalog entry and a preset alike.
 
   it('leaves a NOTE mount\'s list exactly as it was — everything on offer is supported', () => {
-    const macros = WysiwygSurface.macrosFor(catalogOf('Code', 'Web Clip'), paneStub(), NOTE_CAPS)
-    expect(macros.map((m) => m.label)).toEqual(['Code', 'Web Clip', 'Table', 'Quote', 'Divider', 'Fence', 'Slide marker'])
+    const macros = WysiwygSurface.macrosFor(catalogOf('Code', 'Diagram'), paneStub(), NOTE_CAPS)
+    expect(macros.map((m) => m.label)).toEqual(['Code', 'Diagram', 'Table', 'Quote', 'Divider', 'Fence', 'Slide marker'])
   })
 
   it('drops every block-minting entry for a COMPOSER mount, keeping the flow presets', () => {
-    const macros = WysiwygSurface.macrosFor(catalogOf('Web Clip', 'Attach File'), paneStub(), COMPOSER_CAPS)
+    const macros = WysiwygSurface.macrosFor(catalogOf('Code', 'Diagram'), paneStub(), COMPOSER_CAPS)
     expect(macros.map((m) => m.label)).toEqual(['Table', 'Quote', 'Divider', 'Fence', 'Slide marker'])
   })
 
   it('offers nothing at all to a mount that supports neither', () => {
     const caps = Object.freeze({ markdown: false, mentions: false, commands: false, blocks: false })
-    expect(WysiwygSurface.macrosFor(catalogOf('Web Clip'), paneStub(), caps)).toEqual([])
+    expect(WysiwygSurface.macrosFor(catalogOf('Code'), paneStub(), caps, [verbOf('Web Clip')])).toEqual([])
   })
 
   /** @param {number} start @param {number} end */

@@ -65,10 +65,8 @@
             </dialog>
 
             <!-- The workspace toolbar: shell/workspace-toolbar.js draws the active lens's own buttons
-                 into it. The hidden file input stays here: the attach button and the upload handler
-                 below both reach it by id. -->
+                 into it. -->
             <div id="editor-toolbar"></div>
-            <input id="tb-attach-input" type="file" style="display:none">
 
             <!-- Table toolbar — appears below main toolbar when cursor is inside a table -->
             <div id="table-toolbar">
@@ -380,42 +378,6 @@
           });
           tableToolbar.addEventListener('click', handleTableToolbarClick);
         }
-
-        // ── Toolbar file attach ─────────────────────────────────────────────────
-        // No kind is named here: the entry carries the file's mime type and Go's
-        // paste-match registry routes it (image/* -> smart-image, else reference).
-        // The ceiling is the user's `max_attachment_bytes` setting, as the
-        // Workspace read it at boot.
-        var tbAttachmentCeiling = function() {
-          return window.sieveWorkspace.maxAttachmentBytes;
-        };
-        document.getElementById('tb-attach-input')?.addEventListener('change', function(e) {
-          var file = e.target.files && e.target.files[0];
-          if (!file) return;
-          // Refused BEFORE the read, so an enormous file never enters memory, and
-          // never silently: the message names the file, its size and the limit.
-          if (file.size > tbAttachmentCeiling()) {
-            var mb = function(n) { return (n / (1024 * 1024)).toFixed(1) + ' MB'; };
-            window.alert('"' + file.name + '" is ' + mb(file.size) + ' \u2014 larger than the '
-              + mb(tbAttachmentCeiling()) + ' limit for an attached file, so it was not attached.');
-            e.target.value = '';
-            return;
-          }
-          var ws = window.sieveWorkspace;
-          if (!ws || !window.__tiptap) return;
-          var reader = new FileReader();
-          reader.onload = function(ev) {
-            if (!ev.target || !ev.target.result) return;
-            // Reached through the Workspace rather than by importing anything: this
-            // inline script is not a module. The Workspace holds the anchor it
-            // captured before the picker opened.
-            ws.attachFile(
-              { mimeType: file.type, content: ev.target.result, filename: file.name }
-            ).catch(function(err) { console.error('[toolbar] file attach failed', err); });
-          };
-          reader.readAsDataURL(file);
-          e.target.value = '';
-        });
 
         // A drop anywhere the page has NOT claimed must never navigate the
         // webview — WebKit's default for browser-recognisable content would turn

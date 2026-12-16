@@ -166,10 +166,10 @@ import { INERT_LENS_HOST } from '../../../../contract/lens-host.js'
       var dom = renderer.render()
       var contentDOM = bodyContainer   // the claimed body container PM binds as its contentDOM
 
-      // Click-to-open on an attachment chip: the lens host's requestOpen. The
+      // Click-to-open on an attachment chip: the lens host's desktop `open`. The
       // uri is OPAQUE: no scheme test, no split, no pin rule.
       var lensHost = (ctx && ctx.renderOptions && ctx.renderOptions.lensHost) || INERT_LENS_HOST
-      renderer.onOpenAttachment(function (uri) { lensHost.requestOpen(uri) })
+      renderer.onOpenAttachment(function (uri) { lensHost.desktop.open(uri) })
 
       function applyChain(action) {
         var id = dom.getAttribute('data-id') || ''

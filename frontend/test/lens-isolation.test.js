@@ -172,6 +172,7 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'document-editor', 'composer', 'composer-editor.js'),
       path.join('lens', 'document-editor', 'context-menu.js'),
       path.join('lens', 'document-editor', 'editor-mode.js'),
+      path.join('lens', 'document-editor', 'insert-dialogs.js'),
       path.join('lens', 'document-editor', 'interaction-policy.js'),
       path.join('lens', 'document-editor', 'note-editor.js'),
       path.join('lens', 'document-editor', 'paste-context.js'),

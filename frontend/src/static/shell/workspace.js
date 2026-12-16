@@ -22,7 +22,7 @@ import { DigitalNoteLens } from '../lens/ink/digital-note-lens.js'
 import { LiveInkLens } from '../lens/ink/live-ink-lens.js'
 import { ChatLens } from '../lens/chat/chat-lens.js'
 import { SurfaceIntent } from '../lens/abstract-surface.js'
-import { SpellControl } from './spell-control.js'
+/** @typedef {import('../container/spell-control.js').SpellControl} SpellControl */
 import { CommandService } from './command-service.js'
 import { MentionService } from './mention-service.js'
 import { DraftPaste } from './draft-paste.js'
@@ -32,7 +32,6 @@ import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.j
 import { InkPageDrawer } from './ink-page-drawer.js'
 import { CommandBadges } from './command-badges.js'
 import { AskPanel } from './ask-panel.js'
-import { InsertDialogs } from './insert-dialogs.js'
 import { MacroCatalog } from './macro-catalog.js'
 import { CodeFormattingService } from '../renderers/code-formatting-service.js'
 import { PrettierFormatter } from '../renderers/prettier-formatter.js'
@@ -126,11 +125,6 @@ export class SieveWorkspace {
    *  opened, for the next presentation to hand the find bar; any presentation takes it */
   #pendingSought = null
 
-  /** @type {string|null|undefined} the insert anchor `beginFileAttach` captured
-   *  before the file picker blurred the editor, held for `attachFile` to spend.
-   *  `undefined` is "append", as every insert anchor reads it. */
-  #pendingAttachAnchor = undefined
-
   /** @type {DocumentService} the document vocabulary over the bound services,
    *  folding what a call changed into #feed. */
   #documentService
@@ -161,8 +155,6 @@ export class SieveWorkspace {
   /** @type {InkPageDrawer} what draws a note's page when the app asks; held so it stays alive */
   #inkPageDrawer
 
-  /** @type {SpellControl} the workspace's spelling verbs, and the toggle's state. */
-  #spell
 
   /** @type {WorkspaceLensHost} the LensHost every lens this workspace mounts is handed */
   #lensHost
@@ -177,9 +169,9 @@ export class SieveWorkspace {
    *  (`AppFilesDropped`), so an editor places one only when told */
   #nativeFileDrops = false
 
-  /** @type {MacroCatalog} what this host offers a `{` picker: the block kinds,
-   *  plus the URL verbs it owns the dialogs for. Built ONCE — a surface composes
-   *  its own presets onto a read of it, and registers nothing. */
+  /** @type {MacroCatalog} what this host offers a `{` picker: the block kinds
+   *  and the moment. Built ONCE — a lens composes its own entries onto a read of
+   *  it, and registers nothing. */
   #macroCatalog
 
   /**
@@ -196,9 +188,8 @@ export class SieveWorkspace {
     this.#codeFormattingService = new CodeFormattingService([new PrettierFormatter()])
     this.#invalidationService = new InvalidationService(services.events, services.desktop)
     this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
-    this.#spell = new SpellControl(services.editor)
-    this.#lensHost = new WorkspaceLensHost(this, typeof document !== 'undefined' ? document : null)
-    this.#macroCatalog = new MacroCatalog(this)
+    this.#lensHost = new WorkspaceLensHost(this, services.desktop, typeof document !== 'undefined' ? document : null)
+    this.#macroCatalog = new MacroCatalog()
     this.#toolbar = new WorkspaceToolbar(typeof document !== 'undefined' ? document.getElementById('editor-toolbar') : null)
     if (typeof document !== 'undefined') {
       this.#jobs = new JobsStatus(document).attach()
@@ -206,7 +197,7 @@ export class SieveWorkspace {
         this.#services.editor.Focus(uuid).catch((err) => console.warn('[workspace] focus failed', uuid, err))
       })
       this.#contextMenu = new ContextMenu(document)
-      new EditorContextMenu(this.#spell, SieveIcons).register(this.#contextMenu)
+      new EditorContextMenu(this.#documentService.spelling, SieveIcons).register(this.#contextMenu)
       new WorkspaceMenus(this.#services, this, document).register(this.#contextMenu)
     }
   }
@@ -241,7 +232,8 @@ export class SieveWorkspace {
 
   get macroCatalog() { return this.#macroCatalog }
 
-  get spell() { return this.#spell }
+  /** @returns {SpellControl} whether spelling is checked, and its verbs */
+  get spell() { return this.#documentService.spelling }
 
   /** @returns {WorkspaceLensHost} the LensHost every lens this workspace mounts is handed */
   get lensHost() { return this.#lensHost }
@@ -861,25 +853,16 @@ export class SieveWorkspace {
 
   /** The non-toolbar chrome reactions to the editor's view events: the body
    *  `markdown-mode` class plus the tab-strip re-render, the failure alert, the
-   *  body `presenting` class, a lens asking for something to be opened, a lens
-   *  asking for its own menu, which the app's one context menu shows, and a lens
-   *  saying the reader quoted, which the Ask panel puts into its draft.
-   *
-   *  `open-file` and `open-url` hand their `uri` to `openAddress`, as Go
-   *  decides what opening it is.
-   *  `open-container` names what to open by EITHER `uri`, an address the lens
-   *  was handed, which `openAddress` resolves, OR `uuid`, a container the lens
-   *  was handed, which `open` opens; an address is taken when both are given.
-   *  The `seek` beside an address goes to `openAddress` with it, unread.
-   *  `quote` hands the panel what it carries, `blockId` and `text`, with the
-   *  uuid of the container the active tab holds.
-   *  @param {{type: string, mode?: string, error?: unknown, uuid?: string, uri?: string, seek?: string, blockId?: string, text?: string, x?: number, y?: number, items?: ReadonlyArray<any>}} event */
+   *  body `presenting` class, a lens asking for a container it was handed to be
+   *  opened (`open-container`, its `uuid`), a lens asking for its own menu,
+   *  which the app's one context menu shows, and a lens saying the reader
+   *  quoted, which the Ask panel puts into its draft: `quote` hands the panel
+   *  what it carries, `blockId` and `text`, with the uuid of the container the
+   *  active tab holds.
+   *  @param {{type: string, mode?: string, error?: unknown, uuid?: string, blockId?: string, text?: string, x?: number, y?: number, items?: ReadonlyArray<any>}} event */
   onEditorModeEvent(event) {
     if (event.type === SurfaceIntent.OPEN_CONTAINER) {
-      if (event.uri) this.openAddress(event.uri, event.seek)
-      else if (event.uuid) this.open(event.uuid)
-    } else if (event.type === SurfaceIntent.OPEN_FILE || event.type === SurfaceIntent.OPEN_URL) {
-      if (event.uri) this.openAddress(event.uri)
+      if (event.uuid) this.open(event.uuid)
     } else if (event.type === SurfaceIntent.QUOTE) {
       const tab = this.#activeTab
       if (tab) this.#askPanel?.insertQuote(tab.uuid, event.blockId || '', event.text || '')
@@ -1083,12 +1066,6 @@ export class SieveWorkspace {
   /** Puts the caret in the Library search, the sidebar's. */
   findInNotes() { this.#sidebarView?.focusSearch() }
 
-  /** @param {string} [url] optional href prefill */
-  openWebClipDialog(url) { this.#insertDialogs?.openWebClip(url) }
-
-  /** @param {string} [url] optional href prefill */
-  openUrlCardDialog(url) { this.#insertDialogs?.openUrlCard(url) }
-
   /**
    * Copies the active container's export in `format` to the clipboard. A HOST
    * verb, not a lens one: the rendering and filtering the export applies are Go's,
@@ -1112,42 +1089,6 @@ export class SieveWorkspace {
         return this.#services.desktop.CopyText(text)
       })
       .catch((err) => { console.warn(`export (${format}) copy failed`, err) })
-  }
-
-  /**
-   * Opens the file picker for an attach, capturing the insert ANCHOR first:
-   * opening the picker blurs the editor, and the caret would re-derive to the end
-   * of the document. NON-consuming, so a cancelled pick leaves the blank line.
-   * It names no block kind: the paste-match registry decides that from the bytes.
-   * No-op without a block-capable active editor.
-   */
-  beginFileAttach() {
-    const editor = this.activeBlockEditor()
-    if (!editor) return
-    this.#pendingAttachAnchor = editor.captureImageInsert()
-    const input = document.getElementById('tb-attach-input')
-    if (input) /** @type {HTMLInputElement} */ (input).click()
-  }
-
-  /**
-   * Attaches the file the picker returned, after the anchor `beginFileAttach`
-   * captured, and spends that anchor. The created block arrives as a container
-   * change; the promise reports only a failure.
-   * @param {{mimeType: string, content: string, filename: string}} file
-   * @returns {Promise<unknown>}
-   */
-  attachFile(file) {
-    const afterBlockId = this.#pendingAttachAnchor
-    this.#pendingAttachAnchor = undefined
-    const mount = this.#activeTab ? this.#activeTab.mount : null
-    const provider = mount ? /** @type {any} */ (mount.provider) : null
-    if (!provider || typeof provider.paste !== 'function') return Promise.resolve()
-    // context.filename is what says "this came from a FILE" rather than "this is
-    // pasted text": without it a picked .yml is claimed by nobody.
-    return provider.paste({
-      kind: 'smart',
-      entries: [{ mimeType: file.mimeType, content: file.content, context: { filename: file.filename } }],
-    }, afterBlockId)
   }
 
   /** @param {(tab: SieveTab|null) => void} fn @returns {() => void} unsubscribe */
@@ -1280,8 +1221,6 @@ export class SieveWorkspace {
   /** @type {AskPanel|null} the permanent Ask-panel child (constructed once) */
   #askPanel = null
 
-  /** @type {InsertDialogs|null} the URL insert dialogs child */
-  #insertDialogs = null
 
   /** @type {FindDialog|null} the find-and-replace bar child */
   #findDialog = null
@@ -1318,15 +1257,11 @@ export class SieveWorkspace {
   /** @type {FocusDwell|null} counts the user's dwell on the active tab's container */
   #dwell = null
 
-  /** @type {number} see maxAttachmentBytes */
-  #maxAttachmentBytes = Number.POSITIVE_INFINITY
-
   /** Constructs the Workspace-owned chrome children, once at module load. Each
    *  null-guards its structural DOM, so a headless import leaves writes no-ops. */
   bootChrome() {
     if (!this.#commandBadges) this.#commandBadges = new CommandBadges(null, (docUuid, element, holderId) => this.#addToDocument(docUuid, element, holderId))
     if (!this.#askPanel) this.#askPanel = new AskPanel(this, this.#commandService, this.#commandBadges, this.#mentionService)
-    if (!this.#insertDialogs) this.#insertDialogs = new InsertDialogs(this)
     if (!this.#findDialog) this.#findDialog = new FindDialog(this)
     if (!this.#statusBar) this.#statusBar = new StatusBar(this, this.#saveStates)
     if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
@@ -1366,10 +1301,9 @@ export class SieveWorkspace {
 
   /**
    * Reads the page's settings once (the bound editor's PageSettings) and hands
-   * each to its owner: the commands to the CommandService, whether spelling is
-   * checked to the SpellControl, and the attachment ceiling to
-   * `maxAttachmentBytes`. With no library open there are none, and each owner
-   * keeps its own default.
+   * each to its owner: the commands to the CommandService, and whether spelling
+   * is checked to the DocumentService's SpellControl. With no library open there
+   * are none, and each owner keeps its own default.
    * @returns {Promise<void>} never rejects
    */
   bootSettings() {
@@ -1377,14 +1311,10 @@ export class SieveWorkspace {
       .then(() => this.#services.editor.PageSettings())
       .then((settings) => {
         this.#commandService.setCommands(settings.commands)
-        this.#spell.enabled = settings.spellcheckEnabled
-        this.#maxAttachmentBytes = settings.maxAttachmentBytes
+        this.#documentService.spelling.enabled = settings.spellcheckEnabled
       })
       .catch((err) => console.warn('[workspace] the page settings were not read', err))
   }
-
-  /** @returns {number} the most bytes a file attached to the Ask panel may have; unbounded until the page settings are read */
-  get maxAttachmentBytes() { return this.#maxAttachmentBytes }
 
   /** @returns {CommandBadges|null} */
   get commandBadges() { return this.#commandBadges }
@@ -1404,9 +1334,6 @@ export class SieveWorkspace {
 
   /** @returns {AskPanel|null} the permanent Ask-panel child */
   get askPanel() { return this.#askPanel }
-
-  /** @returns {InsertDialogs|null} the URL insert dialogs child */
-  get insertDialogs() { return this.#insertDialogs }
 
   /** @returns {FindDialog|null} the find-and-replace bar child */
   get findDialog() { return this.#findDialog }

@@ -18,6 +18,7 @@ import MarkdownIt from 'markdown-it'
 import { AiBlockRenderer } from '../src/static/renderers/ai-block-renderer.js'
 import { QuestionListView } from '../src/static/renderers/question-list-view.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 // The DOCUMENT's own cascade, as the app serves it (editor.css). Installed so
 // the whitespace assertions below have teeth: these are the margins a question's
@@ -445,21 +446,19 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
   })
 
   it.each([
-    ['open, a reference: its address alone', { uri: 'sieve://' + SELF + '/b1', cache: { title: 'Elsewhere' } }, '.sieve-reference-chip', [['sieve://' + SELF + '/b1']], []],
-    ['open, a quote: its address and the text it seeks there', { uri: 'sieve://' + SELF + '/b1', displayAs: 'quote', cache: { quote: 'the quoted words' } }, '.reference-block__quote', [['sieve://' + SELF + '/b1', 'the quoted words']], []],
-    ['openFile, a held file: its address alone', { uri: 'sieve://' + SELF + '/hello.rs', cache: { title: 'hello.rs', mime: 'text/x-rust' } }, '.sieve-reference-chip', [], [['sieve://' + SELF + '/hello.rs']]],
-    ['openFile, a pointer at an asset: its address alone', { uri: 'sieve://' + SELF + '/hello.rs', cache: { title: 'hello.rs', mime: 'sieve/asset' } }, '.sieve-reference-chip', [], [['sieve://' + SELF + '/hello.rs']]],
-  ])('an element that asks to open is passed to the view\'s %s, naming no kind', (_name, attrs, drawn, opens, fileOpens) => {
-    const open = vi.fn()
-    const openFile = vi.fn()
+    ['a reference: its address alone', { uri: 'sieve://' + SELF + '/b1', cache: { title: 'Elsewhere' } }, '.sieve-reference-chip', [['sieve://' + SELF + '/b1']]],
+    ['a quote: its address and the text it seeks there', { uri: 'sieve://' + SELF + '/b1', displayAs: 'quote', cache: { quote: 'the quoted words' } }, '.reference-block__quote', [['sieve://' + SELF + '/b1', 'the quoted words']]],
+    ['a held file: its address alone', { uri: 'sieve://' + SELF + '/hello.rs', cache: { title: 'hello.rs', mime: 'text/x-rust' } }, '.sieve-reference-chip', [['sieve://' + SELF + '/hello.rs']]],
+    ['a pointer at an asset: its address alone', { uri: 'sieve://' + SELF + '/hello.rs', cache: { title: 'hello.rs', mime: 'sieve/asset' } }, '.sieve-reference-chip', [['sieve://' + SELF + '/hello.rs']]],
+  ])('an element that asks to open is passed to the lens host\'s desktop, %s, naming no kind', (_name, attrs, drawn, opens) => {
+    const lensHost = new FakeLensHost()
     const el = document.createElement('div')
     document.body.appendChild(el)
-    const view = new QuestionListView(SELF, { open, openFile })
+    const view = new QuestionListView(SELF, { lensHost })
     view.fill(el, [{ kind: 'reference', attrs }])
     const face = /** @type {HTMLElement} */ (el.querySelector(drawn))
     face.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(open.mock.calls).toEqual(opens)
-    expect(openFile.mock.calls).toEqual(fileOpens)
+    expect(lensHost.desktop.open.mock.calls).toEqual(opens)
     view.destroy()
   })
 

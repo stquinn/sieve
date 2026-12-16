@@ -32,7 +32,6 @@ vi.mock('../src/static/lens/prompt/prompt-editor.js', () => ({ PromptEditor: cla
 vi.mock('../src/static/shell/ask-panel.js', () => ({
   AskPanel: class { constructor() { this.composer = { editor: null } } pinFor() {} },
 }))
-vi.mock('../src/static/shell/insert-dialogs.js', () => ({ InsertDialogs: class {} }))
 vi.mock('../src/static/shell/find-dialog.js', () => ({ FindDialog: class {} }))
 vi.mock('../src/static/shell/status-bar.js', () => ({ StatusBar: class {} }))
 vi.mock('../src/static/shell/sidebar-view.js', () => ({

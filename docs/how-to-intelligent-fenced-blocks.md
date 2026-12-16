@@ -487,13 +487,13 @@ dom.addEventListener('contextmenu', function (e) {
 
 `ContextMenu` (`renderers/context-menu.js`) receives the event and has the builder registered for `context.type` build the menu. This keeps menu logic in one place and makes it easy to add new items (Ask AI, Explain, Retry, Delete…) without touching the extension.
 
-**Important:** When a context menu item triggers an AI action (Ask, Explain), re-assert the node selection before dispatching the AI event, otherwise `buildAiContext` may not find the right block:
+**Important:** When a context menu item triggers an AI action (Ask, Explain), re-assert the node selection before calling the lens's own verb (`ask()` or `explain()` on `editor.sieveHost`), otherwise `buildAiContext` may not find the right block:
 
 ```js
 { label: 'Ask AI...', action: function () {
   if (typeof getPos === 'function') editor.chain().focus().setNodeSelection(getPos()).run()
   else editor.commands.focus()
-  document.dispatchEvent(new CustomEvent('sieve:ai-ask'))
+  editor.sieveHost.ask()
 }}
 ```
 

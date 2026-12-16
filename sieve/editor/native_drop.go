@@ -2,6 +2,7 @@ package editor
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -43,16 +44,16 @@ func (es *editorService) Drop(uuid string, anchor block.Anchor, views []block.Co
 
 // takeDrop is the files of the OS drop that has just landed, taken from the
 // bucket so no later drop takes them again; none when no drop is waiting.
-func (es *editorService) takeDrop() []droppedFile {
+func (es *editorService) takeDrop() []LocalFile {
 	es.mu.RLock()
 	bucket := es.pendingDrops
 	es.mu.RUnlock()
 	if bucket == nil {
 		return nil
 	}
-	var files []droppedFile
+	var files []LocalFile
 	for _, p := range bucket.TakeDrop(0) {
-		files = append(files, droppedFile(p))
+		files = append(files, LocalFile(p))
 	}
 	return files
 }
@@ -65,14 +66,14 @@ type droppedViews []block.ContentEntry
 // files is the local files the views name, in order: each `file:` URI and
 // each line that is an absolute path, kept only when os.Stat says it is a
 // regular file.
-func (v droppedViews) files() []droppedFile {
-	var out []droppedFile
+func (v droppedViews) files() []LocalFile {
+	var out []LocalFile
 	for _, e := range v {
 		for _, line := range strings.Split(e.Content, "\n") {
 			line = strings.TrimSpace(line)
-			var named []droppedFile
+			var named []LocalFile
 			if filepath.IsAbs(line) {
-				named = []droppedFile{droppedFile(line)}
+				named = []LocalFile{LocalFile(line)}
 			} else {
 				named = uriList(line).files()
 			}
@@ -92,7 +93,7 @@ func (v droppedViews) files() []droppedFile {
 //
 // A file that cannot be read is skipped rather than failing the whole batch.
 // Everything skipped leaves the outcome as PasteNothing.
-func (es *editorService) ingestFiles(uuid string, files []droppedFile, index int) Pasted {
+func (es *editorService) ingestFiles(uuid string, files []LocalFile, index int) Pasted {
 	nothing := Pasted{Result: block.PasteNothing()}
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
@@ -106,8 +107,9 @@ func (es *editorService) ingestFiles(uuid string, files []droppedFile, index int
 	ceiling := es.attachmentCeiling()
 	var changes Changes
 	for _, f := range files {
-		entry, ok := f.entry(ceiling)
-		if !ok {
+		entry, err := f.Entry(ceiling)
+		if err != nil {
+			logger.Warn("native files: file skipped", "path", string(f), "err", err)
 			continue
 		}
 		pasted := es.pasteViews(uuid, []block.ContentEntry{entry}, index+len(changes))
@@ -144,8 +146,8 @@ type uriList string
 // ONLY `file:` URIs are returned — a link dragged out of a browser rides this
 // same flavour — so a caller must not read "the list is empty" as "the drop was
 // malformed".
-func (l uriList) files() []droppedFile {
-	var out []droppedFile
+func (l uriList) files() []LocalFile {
+	var out []LocalFile
 	for _, line := range strings.Split(string(l), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -162,51 +164,55 @@ func (l uriList) files() []droppedFile {
 		}
 		// u.Path is the percent-DECODED path: reading u.RawPath (or the line
 		// itself) would look for a filename containing a literal percent sign.
-		out = append(out, droppedFile(u.Path))
+		out = append(out, LocalFile(u.Path))
 	}
 	return out
 }
 
-// droppedFile is one local path a native drop named.
-type droppedFile string
+// LocalFile is the path of one file on this machine that a gesture named: a
+// drop, a copied file list, or the person's pick in the native chooser.
+type LocalFile string
 
-// entry reads the file into the single content view the paste registry matches
+// Entry reads the file into the single content view the paste registry matches
 // on: a data URI carrying the bytes, with the original filename in Context. Both
 // halves are load-bearing — a data URI carries the bytes and not the name, and a
 // consumer that cannot name a file refuses the entry.
 //
 // The size is asked BEFORE the bytes are, so a file over the ceiling never
 // enters memory. The ceiling is the user's setting, normalised in one place
-// (Settings.AttachmentCeilingBytes).
-func (f droppedFile) entry(ceiling int) (block.ContentEntry, bool) {
+// (Settings.AttachmentCeilingBytes). A path that is no regular file, one over
+// the ceiling, or one that cannot be read is refused with an error saying so.
+func (f LocalFile) Entry(ceiling int) (block.ContentEntry, error) {
 	path := string(f)
+	name := filepath.Base(path)
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		logger.Warn("native files: not a readable file", "path", path, "err", err)
-		return block.ContentEntry{}, false
+	if err != nil {
+		return block.ContentEntry{}, fmt.Errorf("%q cannot be read: %w", name, err)
+	}
+	if !info.Mode().IsRegular() {
+		return block.ContentEntry{}, fmt.Errorf("%q is not a file", name)
 	}
 	if info.Size() > int64(ceiling) {
-		logger.Warn("native files: file over the attachment ceiling — not read",
-			"path", path, "bytes", info.Size(), "limit", ceiling)
-		return block.ContentEntry{}, false
+		const mb = 1024 * 1024
+		return block.ContentEntry{}, fmt.Errorf("%q is %.1f MB, larger than the %.1f MB limit for an attached file",
+			name, float64(info.Size())/mb, float64(ceiling)/mb)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		logger.Warn("native files: read failed", "path", path, "err", err)
-		return block.ContentEntry{}, false
+		return block.ContentEntry{}, fmt.Errorf("%q cannot be read: %w", name, err)
 	}
 	mimeType := f.mimeType(data)
 	return block.ContentEntry{
 		MIMEType: mimeType,
 		Content:  "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data),
-		Context:  map[string]interface{}{"filename": filepath.Base(path)},
-	}, true
+		Context:  map[string]interface{}{"filename": name},
+	}, nil
 }
 
 // mimeType is what this file is by Sieve's one rule: its extension first, then
 // its bytes. The extension goes first because sniffing answers "text/plain" for
 // YAML, JSON and every other structured text, and the type reaches a paste
 // matcher that compares it.
-func (f droppedFile) mimeType(data []byte) string {
+func (f LocalFile) mimeType(data []byte) string {
 	return string(domain.AssetName(filepath.Base(string(f))).MediaType(data))
 }

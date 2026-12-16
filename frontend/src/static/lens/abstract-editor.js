@@ -68,9 +68,9 @@ const EVERY_CAPABILITY = Object.freeze({
  *   the host's InkPagePort, handed to every renderer this editor's surface
  *   builds. Optional: without it a notebook's page shows its image.
  * @property {import('../contract/lens-host.js').LensHost|null} [lensHost]
- *   the host's own verbs and its redraw signal, used by this editor and handed
- *   to every renderer its surface builds. Optional: without it the editor has
- *   the inert host, whose verbs do nothing.
+ *   the host's services (desktop, look, ask, help), used by this editor and
+ *   handed to every renderer its surface builds. Optional: without it the
+ *   editor has the inert host, whose services do nothing.
  * @property {() => boolean} [fileDropsArriveNatively]
  *   whether the host delivers a file dropped on the page through
  *   `placeFileDrop`, asked at each drop. Optional: without it the page's own

@@ -1,45 +1,40 @@
 // @ts-check
 // fake-lens-host.js — FakeLensHost: a LensHost (contract/lens-host.js) whose
-// every verb is a recording mock, whose spelling setting the toggle flips, and
-// whose redraw signal a test fires with redraw().
+// every verb is a recording mock, whose pickFile answers the file it was built
+// with, and whose look a test changes with redraw().
 
 import { vi } from 'vitest'
 
+/** @typedef {import('../../src/static/contract/lens-host.js').RedrawListener} RedrawListener */
+/** @typedef {import('../../src/static/contract/lens-host.js').PickedFile} PickedFile */
+
 /** @implements {import('../../src/static/contract/lens-host.js').LensHost} */
 export class FakeLensHost {
-  /** @type {boolean} */ #spelling
   /** @type {number} */ #look = 0
-  /** @type {Set<import('../../src/static/contract/lens-host.js').RedrawListener>} */ #listeners = new Set()
+  /** @type {Set<RedrawListener>} */ #listeners = new Set()
 
-  requestOpen = vi.fn()
-  requestReveal = vi.fn()
-  requestExport = vi.fn()
-  requestWebClip = vi.fn()
-  requestAttach = vi.fn()
-  requestExplain = vi.fn()
-  requestAsk = vi.fn()
-  requestHelp = vi.fn()
-  requestToggleSpelling = vi.fn(() => { this.#spelling = !this.#spelling })
-
-  /** @param {{spelling?: boolean}} [options] */
+  /** @param {{picked?: PickedFile|null}} [options] the file `pickFile` answers; none answers null */
   constructor(options = {}) {
-    this.#spelling = !!options.spelling
+    const picked = options.picked || null
+    this.desktop = Object.freeze({
+      open: vi.fn(),
+      reveal: vi.fn(),
+      export: vi.fn(),
+      pickFile: vi.fn(() => Promise.resolve(picked)),
+    })
+    this.look = Object.freeze({
+      getVersion: () => this.#look,
+      subscribe: (/** @type {RedrawListener} */ listener) => { this.#listeners.add(listener) },
+      unsubscribe: (/** @type {RedrawListener} */ listener) => { this.#listeners.delete(listener) },
+    })
+    this.ask = Object.freeze({ open: vi.fn() })
+    this.help = Object.freeze({ show: vi.fn() })
   }
-
-  getSpelling() { return this.#spelling }
-
-  getLookVersion() { return this.#look }
-
-  /** @param {import('../../src/static/contract/lens-host.js').RedrawListener} listener */
-  subscribeRedraw(listener) { this.#listeners.add(listener) }
-
-  /** @param {import('../../src/static/contract/lens-host.js').RedrawListener} listener */
-  unsubscribeRedraw(listener) { this.#listeners.delete(listener) }
 
   /** How many listeners hear the redraw signal now. @returns {number} */
   get redrawListeners() { return this.#listeners.size }
 
-  /** Fires the redraw signal: a new look, then every listener told. */
+  /** Changes the look: a new version, then every listener told. */
   redraw() {
     this.#look++
     for (const listener of [...this.#listeners]) listener.onRedraw()

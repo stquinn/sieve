@@ -411,26 +411,31 @@ class FakeSurfaceNoteEditor extends NoteEditor {
   _createSurface(mode) { return new FakeSurface(mode) }
 }
 
-/** A block-capable container, as a document's provider is. */
-function blockProvider() {
+/** A block-capable container, as a document's provider is, spelling checked
+ *  when `spelling` says so. @param {{spelling?: boolean}} [options] */
+function blockProvider({ spelling = false } = {}) {
+  let checked = spelling
   return {
     getUuid: () => 'doc-1', getKind: () => 'note', getOrder: () => [], getBlock: () => null,
     subscribe: vi.fn(), unsubscribe: vi.fn(),
     requestAddBlock: vi.fn(), requestSetBlock: vi.fn(), requestRemoveBlock: vi.fn(),
     requestSetOrder: vi.fn(), requestTransform: vi.fn(), requestPersist: vi.fn(),
     getContents: vi.fn(() => Promise.resolve('the body')), setContents: vi.fn(() => Promise.resolve()), flushContents: vi.fn(),
+    paste: vi.fn(() => Promise.resolve()),
+    isSpellChecked: () => checked,
+    requestSpellCheck: vi.fn((/** @type {boolean} */ on) => { checked = on }),
   }
 }
 
 /** A NoteEditor presented in `mode`, shown by a WorkspaceToolbar.
- * @param {string} [mode] @param {FakeLensHost} [lensHost] */
-function shownNote(mode = 'wysiwyg', lensHost = new FakeLensHost()) {
+ * @param {string} [mode] @param {FakeLensHost} [lensHost] @param {ReturnType<typeof blockProvider>} [provider] */
+function shownNote(mode = 'wysiwyg', lensHost = new FakeLensHost(), provider = blockProvider()) {
   const el = host()
-  const editor = new FakeSurfaceNoteEditor('doc-1', { provider: blockProvider(), lensHost })
+  const editor = new FakeSurfaceNoteEditor('doc-1', { provider, lensHost })
   const toolbar = new WorkspaceToolbar(el)
   toolbar.show(editor)
   editor.presentSurface(mode, document.createElement('div'), mode === 'markdown' ? 'the body' : null)
-  return { el, editor, toolbar }
+  return { el, editor, toolbar, provider, lensHost }
 }
 
 /** @param {HTMLElement} el @returns {string[]} every item of the one place drawn, a group as its buttons' ids or titles */
@@ -492,16 +497,15 @@ describe("NoteEditor's toolbar", () => {
     expect(el.querySelector('#bold')?.classList.contains('active')).toBe(true)
   })
 
-  // Spelling is a WORKSPACE setting: the button reads and writes the host's, not
-  // the editor's, and repaints itself on the press rather than waiting for the
-  // editor's next event (a toggle fires none).
-  it('the spellcheck button reflects the host\'s setting and toggles it', () => {
-    const lensHost = new FakeLensHost({ spelling: true })
-    const { el } = shownNote('wysiwyg', lensHost)
+  // Spelling is the document's own capability, read and turned through its
+  // provider; the button repaints itself on the press rather than waiting for
+  // the editor's next event (a toggle fires none).
+  it('the spellcheck button reflects the provider\'s spelling and turns it the other way', () => {
+    const { el, provider } = shownNote('wysiwyg', new FakeLensHost(), blockProvider({ spelling: true }))
     const btn = /** @type {HTMLElement} */ (el.querySelector('#tb-spellcheck-btn'))
     expect(btn.classList.contains('active')).toBe(true)
     btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect([lensHost.requestToggleSpelling.mock.calls.length, lensHost.getSpelling(), btn.classList.contains('active')]).toEqual([1, false, false])
+    expect([provider.requestSpellCheck.mock.calls, btn.classList.contains('active')]).toEqual([[[false]], false])
   })
 
   it('every button of a note mounted with no host is inert, never a throw', () => {
@@ -515,23 +519,27 @@ describe("NoteEditor's toolbar", () => {
     }
   })
 
+  // The toolbar, the slash menu, the context menu and the native menu reach
+  // the SAME lens verb; what each verb does is pinned beside it below.
   it.each([
-    ['tb-ask-btn', 'requestAsk'],
-    ['tb-explain-btn', 'requestExplain'],
-    ['tb-clip-btn', 'requestWebClip'],
-    ['tb-attach-btn', 'requestAttach'],
-    ['tb-help-btn', 'requestHelp'],
-  ])('%s asks the host to %s, and nothing else, naming no block kind', (id, verb) => {
-    const lensHost = new FakeLensHost()
-    const { el, editor } = shownNote('wysiwyg', lensHost)
-    const createBlock = vi.spyOn(editor, 'createBlock')
+    ['tb-ask-btn', 'ask'],
+    ['tb-explain-btn', 'explain'],
+    ['tb-clip-btn', 'insertWebClip'],
+    ['tb-attach-btn', 'attachFile'],
+  ])('%s is the lens\'s own %s, and nothing else, naming no block kind', (id, verb) => {
+    const { el, editor } = shownNote()
+    const verbs = /** @type {const} */ (['ask', 'explain', 'insertWebClip', 'attachFile', 'createBlock'])
+    const spies = Object.fromEntries(verbs.map((v) => [v, vi.spyOn(editor, v).mockImplementation(() => /** @type {any} */ (undefined))]))
     click(el, id)
-    const verbs = /** @type {const} */ (['requestAsk', 'requestExplain', 'requestWebClip', 'requestAttach', 'requestHelp', 'requestToggleSpelling', 'requestOpen'])
-    expect(Object.fromEntries(verbs.map((v) => [v, lensHost[v].mock.calls.length]))).toEqual(
+    expect(Object.fromEntries(verbs.map((v) => [v, spies[v].mock.calls.length]))).toEqual(
       Object.fromEntries(verbs.map((v) => [v, v === verb ? 1 : 0])))
-    expect(createBlock).not.toHaveBeenCalled()
   })
 
+  it('tb-help-btn shows the host\'s help, and nothing else', () => {
+    const { el, lensHost } = shownNote()
+    click(el, 'tb-help-btn')
+    expect([lensHost.help.show.mock.calls.length, lensHost.ask.open.mock.calls.length]).toEqual([1, 0])
+  })
   it.each([
     ['wysiwyg', 'Insert code block', [['code', {}]]],
     ['wysiwyg', 'Insert diagram', [['diagram', {}]]],
@@ -550,6 +558,76 @@ describe("NoteEditor's toolbar", () => {
     const { el } = shownNote()
     const insert = [...el.querySelectorAll('.tb-group')[2].querySelectorAll('button')]
     expect([insert[0].innerHTML, insert[1].innerHTML]).toEqual(['<svg data-icon="reg-code"></svg>', '<svg data-icon="reg-diagram"></svg>'])
+  })
+})
+
+// ── NoteEditor's own verbs, the one each of its menus reaches ──────────────────
+
+describe("NoteEditor's verbs", () => {
+  /** A provider without block mutations: a lens over it cannot make blocks. */
+  function proseOnly() {
+    const { requestAddBlock, ...rest } = blockProvider()
+    return rest
+  }
+
+  it('ask opens the host\'s Ask panel and asks the AI nothing itself', () => {
+    const { editor, lensHost } = shownNote()
+    const askAi = vi.spyOn(editor, 'askAi')
+    editor.ask()
+    expect([lensHost.ask.open.mock.calls.length, askAi.mock.calls.length]).toEqual([1, 0])
+  })
+
+  it('explain asks the AI to explain what the selection names, opening no panel', () => {
+    const { editor, lensHost } = shownNote()
+    vi.spyOn(editor, 'getSelectionContext').mockReturnValue(/** @type {any} */ ({ text: 'the words' }))
+    const askAi = vi.spyOn(editor, 'askAi').mockResolvedValue(undefined)
+    editor.explain()
+    expect([askAi.mock.calls, lensHost.ask.open.mock.calls.length]).toEqual([[[{ type: 'explain', context: { text: 'the words' } }]], 0])
+  })
+
+  it('attachFile reads the caret\'s anchor before the host\'s picker is asked, then pastes what was picked after it', async () => {
+    const picked = { mime: 'application/pdf', data: 'data:application/pdf;base64,AA==', context: { filename: 'a.pdf' } }
+    const { editor, lensHost, provider } = shownNote('wysiwyg', new FakeLensHost({ picked }))
+    /** @type {string[]} */ const order = []
+    vi.spyOn(editor, 'captureImageInsert').mockImplementation(() => { order.push('anchor'); return 'b2' })
+    lensHost.desktop.pickFile.mockImplementation(() => { order.push('pick'); return Promise.resolve(picked) })
+    await editor.attachFile()
+    expect([order, provider.paste.mock.calls]).toEqual([['anchor', 'pick'], [[{ kind: 'smart', entries: [picked] }, 'b2']]])
+  })
+
+  it('attachFile pastes nothing when the picker is cancelled', async () => {
+    const { editor, provider } = shownNote('wysiwyg', new FakeLensHost({ picked: null }))
+    await editor.attachFile()
+    expect(provider.paste).not.toHaveBeenCalled()
+  })
+
+  it('insertWebClip opens the Insert from URL dialog, its URL as given', () => {
+    const { editor } = shownNote()
+    editor.insertWebClip('https://example.com/a')
+    const dialog = /** @type {HTMLDialogElement} */ (document.querySelector('dialog'))
+    expect([dialog.querySelector('.ask-popup__label')?.textContent, dialog.querySelector('input')?.value]).toEqual(['Insert from URL', 'https://example.com/a'])
+    editor.destroy()
+    expect(document.querySelector('dialog')).toBe(null)
+  })
+
+  it('a lens that cannot make blocks asks for no URL and no file', async () => {
+    const lensHost = new FakeLensHost()
+    const pickFile = lensHost.desktop.pickFile
+    const { editor } = shownNote('wysiwyg', lensHost, /** @type {any} */ (proseOnly()))
+    editor.insertWebClip()
+    editor.insertLinkCard()
+    await editor.attachFile()
+    expect([document.querySelector('dialog'), pickFile.mock.calls.length]).toEqual([null, 0])
+  })
+
+  it('offers its web clip and attach to the slash and context menus as verbs needing blocks, each the same verb', () => {
+    const { editor } = shownNote()
+    const clip = vi.spyOn(editor, 'insertWebClip').mockImplementation(() => {})
+    const attach = vi.spyOn(editor, 'attachFile').mockResolvedValue(undefined)
+    const verbs = editor.insertVerbs
+    expect([Object.isFrozen(verbs), verbs.map((v) => [v.label, v.requires])]).toEqual([true, [['Web Clip', 'blocks'], ['Attach File', 'blocks']]])
+    for (const verb of verbs) verb.run()
+    expect([clip.mock.calls.length, attach.mock.calls.length]).toEqual([1, 1])
   })
 })
 

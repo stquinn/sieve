@@ -29,10 +29,11 @@
 // It reports every intent through the callback it was handed, or the port, and
 // does nothing else about it: no clipboard, no navigation, no provider. Quote reports the
 // text selected inside the message when the selection lies within it, else the
-// message's opening, on every press. Open is reported from an attachment chip
-// and from any block whose renderer offers an open intent, with the address it
-// was handed and, from a block, the text it seeks there. Nothing here edits,
-// removes or reorders an exchange or a block of one.
+// message's opening, on every press. What an attachment chip, or any block whose
+// renderer offers an open intent, asks to open goes to the desktop of the
+// LensHost it was handed, with the address it was handed and, from a block, the
+// text it seeks there. Nothing here edits, removes or reorders an exchange or a
+// block of one.
 
 import { rendererStyles } from './renderer-style-registry.js'
 import { chatMessageStyles } from './chat-message.styles.js'
@@ -44,6 +45,7 @@ import { AiBlockRenderer } from './ai-block-renderer.js'
 import { PendingSlot } from './pending-slot.js'
 import { ThreadTime } from './thread-time.js'
 import { ContractViolation } from '../contract/sieve-block.js'
+import { INERT_LENS_HOST } from '../contract/lens-host.js'
 
 /** @typedef {import('./question-list.js').QuestionElement} QuestionElement */
 /** @typedef {'question'|'answer'} MessageSide */
@@ -64,12 +66,6 @@ import { ContractViolation } from '../contract/sieve-block.js'
  * @property {(exchangeId: string) => void} [retry]   run this exchange's job
  *   again; required of an answer, which offers it only once its status is ERROR
  *   or TIMEOUT
- * @property {(uri: string, seek?: string) => void} [open]   open this address,
- *   handed over as the chip or block that asked held it, with the text the block
- *   seeks there when it names one (BlockRecordView); without it a chip is a
- *   label and no block opens
- * @property {(uri: string) => void} [openFile]   open the file a block names at
- *   this address; without it no file opens
  */
 
 /**
@@ -130,6 +126,7 @@ export class ChatMessage {
 
   /** @type {MessageSide} */ #side
   /** @type {MessageIntents} */ #intents
+  /** @type {Readonly<import('../contract/lens-host.js').DesktopService>} where a chip's address opens */ #desktop
   /** @type {string} */ #container
   /** @type {HTMLElement} */ #root
   /** @type {HTMLElement} */ #body
@@ -166,7 +163,8 @@ export class ChatMessage {
    *   `drawnBlocks` is where each of the message's blocks is, under its own id,
    *   while it is drawn; `inkPages` and `lensHost` are handed to each block's renderer;
    *   `blockRetry`, bound to the exchange, is handed to each block of an
-   *   answer, and a question ignores it
+   *   answer, and a question ignores it; `lensHost`'s desktop opens what a chip
+   *   or a block asks to open, and without it nothing opens
    */
   constructor(side, container, intents, options = {}) {
     if (side !== ChatMessage.Side.QUESTION && side !== ChatMessage.Side.ANSWER) {
@@ -178,20 +176,16 @@ export class ChatMessage {
         throw new ContractViolation('ChatMessage: intents.' + name + ' must be a function')
       }
     }
-    for (const name of ['open', 'openFile']) {
-      if ((/** @type {any} */ (intents))[name] !== undefined && typeof (/** @type {any} */ (intents))[name] !== 'function') {
-        throw new ContractViolation('ChatMessage: intents.' + name + ', when given, must be a function')
-      }
-    }
     rendererStyles.register(ChatMessage)
     this.#side = side
     this.#container = String(container || '')
     this.#intents = intents
     const drawnBlocks = options.drawnBlocks || null
     const inkPages = options.inkPages || null
-    const lensHost = options.lensHost || null
+    const lensHost = options.lensHost || INERT_LENS_HOST
+    this.#desktop = lensHost.desktop
     const blockRetry = side === ChatMessage.Side.ANSWER ? (options.blockRetry || null) : null
-    this.#view = new QuestionListView(this.#container, { open: intents.open, openFile: intents.openFile, drawnBlocks, inkPages, blockRetry, lensHost })
+    this.#view = new QuestionListView(this.#container, { drawnBlocks, inkPages, blockRetry, lensHost })
 
     const root = document.createElement('article')
     root.className = ChatMessage.ROOT_CLASS + ' ' + ChatMessage.ROOT_CLASS + '--' + side
@@ -201,7 +195,7 @@ export class ChatMessage {
 
     this.#body = ChatMessage.#part('div', 'body')
     if (side === ChatMessage.Side.QUESTION) {
-      this.#mediaView = new QuestionListView(this.#container, { open: intents.open, openFile: intents.openFile, drawnBlocks, inkPages, lensHost })
+      this.#mediaView = new QuestionListView(this.#container, { drawnBlocks, inkPages, lensHost })
       this.#media = ChatMessage.#part('div', 'media')
       this.#bubble = ChatMessage.#part('div', 'bubble')
       this.#attachments = ChatMessage.#part('div', 'attachments')
@@ -476,8 +470,7 @@ export class ChatMessage {
     const attrs = element.attrs || {}
     const uri = String(attrs.uri || '').trim()
     const chip = new ReferenceChip({ uri: uri, label: ReferenceRenderer.labelFor(attrs), tooltip: uri })
-    const open = this.#intents.open
-    if (open) chip.onActivate((address) => open(address))
+    chip.onActivate((address) => this.#desktop.open(address))
     return chip.element
   }
 

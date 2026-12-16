@@ -19,6 +19,7 @@ import (
 	"sieve/requesthandlers"
 	"sieve/sieve"
 	"sieve/sieve/ai"
+	"sieve/sieve/block"
 	"sieve/sieve/bound"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
@@ -865,6 +866,30 @@ func (a *App) ChooseDirectory(title string) (string, error) {
 		CanCreateDirectories: true,
 		Window:               a.window.Load(),
 	}).PromptForSingleSelection()
+}
+
+func (a *App) PickFile() (*block.ContentEntry, error) {
+	app := a.app.Load()
+	if app == nil {
+		return nil, errNotAttached
+	}
+	current := a.orch.Current()
+	if current == nil {
+		return nil, errors.New("pick file: no store is open")
+	}
+	path, err := app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+		Title:          "Attach a file",
+		CanChooseFiles: true,
+		Window:         a.window.Load(),
+	}).PromptForSingleSelection()
+	if err != nil || path == "" {
+		return nil, err
+	}
+	entry, err := editor.LocalFile(path).Entry(current.State.LoadSettings().AttachmentCeilingBytes())
+	if err != nil {
+		return nil, err
+	}
+	return &entry, nil
 }
 
 // ── File manager ──────────────────────────────────────────────────────────────

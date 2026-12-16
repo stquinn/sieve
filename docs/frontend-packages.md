@@ -50,16 +50,23 @@ the fragments Go renders.
 - `ContainerFeedListener` (`container-feed-listener.js`): host → lens, what happens to a container
   that is not its state.
 - `LensHost` (`lens-host.js`): what a host hands every lens it mounts (`lensHost` option, the
-  editor's `lensHost`) and the lens hands every renderer it draws (`lensHost` render option): the
-  host's own verbs and its look. The verbs are void: `requestOpen(address, seek?)`,
-  `requestReveal(address)`, `requestExport(address)` (an address is opaque: what opening it means
-  is the host's to decide, and the workspace's asks Go), `getSpelling()` /
-  `requestToggleSpelling()`, `requestWebClip()`, `requestAttach()`, `requestExplain()`,
-  `requestAsk()`, `requestHelp()`. The look is `getLookVersion()` and the redraw signal,
-  `subscribeRedraw(listener)` / `unsubscribeRedraw(listener)` with a `RedrawListener`'s `onRedraw`:
-  what was drawn from the host's look is stale. `INERT_LENS_HOST` is the host of a lens or renderer
-  mounted with none; a host that cannot do a verb spreads it. Nothing behind the wall reads a page
-  global or hears a `document` event for what a `LensHost` says.
+  editor's `lensHost`) and the lens hands every renderer it draws (`lensHost` render option). It
+  carries only what ANY lens may need, as four frozen services fixed at construction:
+  - `desktop` — `open(address, seek?)`, `reveal(address)`, `export(address)` (void; an address is
+    opaque: what opening it means is the host's to decide, and the workspace's asks Go) and
+    `pickFile()`, which resolves the one file the person chose as a `PickedFile` (a paste's
+    `ContentEntry`), or null when nothing was chosen or it was refused; it never rejects.
+  - `look` — `getVersion()` and the redraw signal, `subscribe(listener)` / `unsubscribe(listener)`
+    with a `RedrawListener`'s `onRedraw`: what was drawn from the host's look is stale.
+  - `ask` — `open()`: the host's Ask panel, over whatever the lens's selection names.
+  - `help` — `show()`: the host's keyboard shortcuts.
+
+  The toolbar's chrome is the host's, its contents the lens's (`_toolbarGroups()`): no toolbar verb
+  is on the host. Formatting and inserts, web clip, attach, Explain and Ask are the lens's own verbs,
+  the one its toolbar, slash menu and context menu all reach; spelling is the document provider's
+  (`BlockContainerProvider.isSpellChecked` / `requestSpellCheck`). `INERT_LENS_HOST` is the host of
+  a lens or renderer mounted with none: frozen, each service inert, `pickFile` resolving null.
+  Nothing behind the wall reads a page global or hears a `document` event for what a `LensHost` says.
 - `SelectionListener`, the typed `SieveBlock`, and `ContractViolation`.
 
 It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.js`.
@@ -93,10 +100,15 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
   `DocumentService`, the bound services), computing nothing; each makes its own bound calls, through
   the chain by the rule above. `BlockProviderAdapter` maps the contract's paste kinds onto
   the bound calls (`smart`, `native-clipboard` → `Paste`; `native-drop` → `Drop`; `place` → `Place`;
-  `slice` → `PasteSlice`). `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
+  `slice` → `PasteSlice`) and answers spelling from `DocumentService.spelling`. `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
   which of its events (a notebook's `notebook:ink`) become feed events. A prompt is no container:
   `PromptAdapter` reads and keeps its text through the bound `prompts` (`Addendum`, `SaveAddendum`). `InMemoryContainerProvider`'s `requestRetry` and
   `requestRetryHeld` do nothing: a draft runs no job.
+- `SpellControl` (`container/spell-control.js`, owned by `DocumentService` as `spelling`): spelling
+  is checked in every document or in none, so its one switch (`enabled`, `check(enabled)`, the
+  bound `SetWorkspaceFeature`) is shared by every document's provider, whose `isSpellChecked` /
+  `requestSpellCheck` read and turn it; it also carries the bound editor's `IgnoreWord` /
+  `LearnWord` verbs, which the editor context menu calls.
 - `InkConnections` (`ink-connections.js`) is the host's `InkPagePort`: one connection per notebook
   in the window, shared by every page shown of it. A notebook mounted in a tab is `adopt`ed and its
   pages are answered at once over that mount's provider, found by the page whose
@@ -175,7 +187,7 @@ A new lens lands beside the editor, not inside it.
 
 | Directory | Holds |
 |---|---|
-| `lens/document-editor/` | `ProseMirrorEditor` + `NoteEditor` + the entire PM world: `interaction-policy.js` (`DEFAULT_POLICY`, see `docs/editor-interaction-contract.md`), `context-menu.js` (`EditorContextMenu`: what a right-click in the editor offers, registered on the app's `ContextMenu` for the `editor` context), `summary-edit-dialog.js` (`SummaryEditDialog`, the one-line summary a held file's reference wears) and `surfaces/` |
+| `lens/document-editor/` | `ProseMirrorEditor` + `NoteEditor` + the entire PM world: `interaction-policy.js` (`DEFAULT_POLICY`, see `docs/editor-interaction-contract.md`), `context-menu.js` (`EditorContextMenu`: what a right-click in the editor offers, registered on the app's `ContextMenu` for the `editor` context), `summary-edit-dialog.js` (`SummaryEditDialog`, the one-line summary a held file's reference wears), `insert-dialogs.js` (`InsertDialogs`, the URL dialogs behind a document lens's `insertWebClip` / `insertLinkCard`) and `surfaces/` |
 | `lens/document-editor/surfaces/` | THE PM package, the quarantine: wysiwyg/markdown surfaces, `node-views/`, `sieve-block-extension.js`, prose machinery, `code-format-action.js` |
 | `lens/document-editor/composer/` | `ComposerEditor` |
 | `lens/prompt/` | `PromptEditor` |
@@ -572,14 +584,16 @@ lenses and the chat lens draw it in the toolbar.
   are not given it, and a page drawn there shows its image; it `adopt`s each mount's provider, `drop`s it before
   the mount closes, and tells it of a deleted container. It builds the one `WorkspaceLensHost`
   (`shell/workspace-lens-host.js`) and hands it as `lensHost` to each lens it mounts and to the Ask
-  panel's composer; the command popup draws with none. Its `requestOpen` is `openAddress`, which
+  panel's composer; the command popup draws with none. Its `desktop.open` is `openAddress`, which
   hands the address to the bound desktop's `Open`: Go decides what it names and opens it (a web
   page in the browser, an asset's file with the system's handler, else the container's tab, whose
   leaf the answer names), and when it answers a tab the workspace presents it and its lens reveals
-  the leaf. A lens's `open-file` and `open-url` intents go the same way. `requestReveal` and
-  `requestExport` are the desktop's `RevealAsset` and `ExportAsset`; the toolbar verbs are the
-  workspace's spelling, insert dialogs and Ask panel, and `requestHelp` the shortcuts dialog the
-  menu shows (`MenuCommands.showDialog`). The redraw signal fires when the `settings` topic goes
+  the leaf. A lens's `open-container` intent names a uuid only. `desktop.reveal` and
+  `desktop.export` are the desktop's `RevealAsset` and `ExportAsset`; `desktop.pickFile` is the
+  bound `PickFile`, Go's native chooser, which reads the chosen file as a paste's content entry
+  under the person's attachment ceiling: a refusal is told in an alert and answered as null.
+  `ask.open` opens the Ask panel and `help.show` the shortcuts dialog the menu shows
+  (`MenuCommands.showDialog`). The look's redraw signal fires when the `settings` topic goes
   stale (the theme is a setting).
 - `LensTable` (`shell/lens-table.js`): which lens and provider a container gets, keyed by the kind
   the server states (`data-kind`), never read off a uuid. A `Mounting` with `pinsAskPanel` pins
@@ -697,8 +711,6 @@ lenses and the chat lens draw it in the toolbar.
   (note, folder, prompt, notebook, the Live view, Chats, a chat), each action a bound call or a
   `Workspace` verb; the rename and delete dialogs are fragments Go renders. It registers on the
   workspace's `ContextMenu`.
-- `SpellControl` (`shell/spell-control.js`): the bound editor's `IgnoreWord` / `LearnWord` verbs
-  plus the `SetWorkspaceFeature` toggle.
 
 ### The workspace toolbar
 
@@ -717,7 +729,7 @@ Every word the page and Go share is a generated bindings enum: a `Topic`, a `Con
 command `Word` and its `Status`, and the `AssetRoute` prefix. JS speaks them only through the generated models, never a string literal.
 What the page reads once at boot of the settings and the commands is the bound `PageSettings`;
 `Workspace.bootSettings` hands each value to its owner (`CommandService.setCommands`,
-`SpellControl.enabled`, `Workspace.maxAttachmentBytes`).
+`DocumentService.spelling.enabled`).
 
 `frontend/src/static/generated/bindings/` is generated by `wails3 generate bindings` from the Go
 services `main` binds, through `go generate .` (`docs/how-to-build-and-release.md` §2), one folder

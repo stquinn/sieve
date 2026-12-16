@@ -17,23 +17,21 @@
 // there under its own id while it is drawn.
 //
 // A renderer that offers an open intent (`onOpen`, reporting a target that
-// carries the address it opens, whether that names a FILE, and optionally
-// `seek`, the text looked for there) has it forwarded to a callback this view
-// was handed: a file's address to `openFile`, any other address to `open` with
-// its text. The view knows no kind that offers one.
+// carries the address it opens and optionally `seek`, the text looked for
+// there) has it handed to the desktop of the LensHost this view was handed,
+// whatever the address names. The view knows no kind that offers one.
 
 import { SieveBlock } from '../contract/sieve-block.js'
 import { getBlockRenderer } from './block-renderers.js'
 import { documentAssetUrl } from './asset-urls.js'
 import { getLowlight, hastToHtml } from './highlighting.js'
 import { RetryControl } from './retry-control.js'
+import { INERT_LENS_HOST } from '../contract/lens-host.js'
 
 /**
- * What a record view is told: where a block's open intents go, the DrawnBlocks,
- * the InkPagePort, the BlockRetryPort and the LensHost every renderer it draws
- * with is handed.
- * @typedef {{open?: (uri: string, seek?: string) => void, openFile?: (uri: string) => void,
- *   drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null,
+ * What a record view is told: the DrawnBlocks, the InkPagePort, the
+ * BlockRetryPort and the LensHost every renderer it draws with is handed.
+ * @typedef {{drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null,
  *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null,
  *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null,
  *   lensHost?: import('../contract/lens-host.js').LensHost|null}} RecordOptions
@@ -41,32 +39,25 @@ import { RetryControl } from './retry-control.js'
 
 export class BlockRecordView {
   /** @type {string} */ #container
-  /** @type {((uri: string, seek?: string) => void)|null} */ #open
-  /** @type {((uri: string) => void)|null} */ #openFile
   /** @type {import('./drawn-blocks.js').DrawnBlocks|null} */ #drawnBlocks
   /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */ #inkPages
   /** @type {import('../contract/container-provider.js').BlockRetryPort|null} */ #blockRetry
-  /** @type {import('../contract/lens-host.js').LensHost|null} */ #lensHost
+  /** @type {import('../contract/lens-host.js').LensHost} */ #lensHost
   /** @type {import('./block-renderer.js').BlockRenderer|null} */ #renderer = null
 
   /**
    * @param {string} [container] the uuid of the container the block lives in
    * @param {RecordOptions} [options]
-   *   `open` is told the address a drawn block asks to open, and the text it
-   *   seeks there when it names one; `openFile` is told the address of a file
-   *   a drawn block asks to open. Without the one a target needs, that
-   *   open is not heard. `drawnBlocks`, `inkPages`, `blockRetry` and `lensHost` are handed
-   *   to every renderer this view draws with; without `blockRetry` no Retry is
-   *   placed.
+   *   `drawnBlocks`, `inkPages`, `blockRetry` and `lensHost` are handed to every
+   *   renderer this view draws with; without `blockRetry` no Retry is placed,
+   *   and without `lensHost` what a drawn block asks to open opens nothing.
    */
   constructor(container, options = {}) {
     this.#container = String(container || '')
-    this.#open = typeof options.open === 'function' ? options.open : null
-    this.#openFile = typeof options.openFile === 'function' ? options.openFile : null
     this.#drawnBlocks = options.drawnBlocks || null
     this.#inkPages = options.inkPages || null
     this.#blockRetry = options.blockRetry || null
-    this.#lensHost = options.lensHost || null
+    this.#lensHost = options.lensHost || INERT_LENS_HOST
   }
 
   /**
@@ -102,16 +93,14 @@ export class BlockRecordView {
 
   /** @param {any} renderer */
   #forwardOpen(renderer) {
-    const open = this.#open, openFile = this.#openFile
-    if ((!open && !openFile) || typeof renderer.onOpen !== 'function') return
-    renderer.onOpen((/** @type {{uri?: string, seek?: string, file?: boolean}} */ target) => {
+    if (typeof renderer.onOpen !== 'function') return
+    const desktop = this.#lensHost.desktop
+    renderer.onOpen((/** @type {{uri?: string, seek?: string}} */ target) => {
       const uri = String((target && target.uri) || '')
       const seek = String((target && target.seek) || '')
       if (!uri) return
-      if (target.file) { if (openFile) openFile(uri); return }
-      if (!open) return
-      if (seek) open(uri, seek)
-      else open(uri)
+      if (seek) desktop.open(uri, seek)
+      else desktop.open(uri)
     })
   }
 

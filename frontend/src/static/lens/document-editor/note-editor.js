@@ -19,6 +19,8 @@ import { getSieveIcon } from '../../renderers/block-kinds.js'
 import { WysiwygSurface } from './surfaces/wysiwyg-surface.js'
 import { MarkdownSurface } from './surfaces/markdown-surface.js'
 import { SieveIcons } from '../../base/icons.js'
+import { LensCapability } from '../../contract/lens-capabilities.js'
+import { InsertDialogs } from './insert-dialogs.js'
 
 /**
  * @typedef {object} NoteEditorOptions
@@ -39,6 +41,9 @@ const MODE_TOGGLE = Object.freeze({
 })
 
 export class NoteEditor extends ProseMirrorEditor {
+  /** @type {InsertDialogs} the dialogs that ask for a URL to insert at the caret */
+  #dialogs = new InsertDialogs(this)
+
   /**
    * @param {string}           uuid
    * @param {NoteEditorOptions} [options]
@@ -53,6 +58,7 @@ export class NoteEditor extends ProseMirrorEditor {
   /** @override — the table toolbar goes with the editor whose caret opened it. */
   destroy() {
     this.#showTableToolbar(false)
+    this.#dialogs.destroy()
     super.destroy()
   }
 
@@ -62,14 +68,13 @@ export class NoteEditor extends ProseMirrorEditor {
    * @returns {ButtonGroup[]}
    */
   _toolbarGroups() {
-    const host = this.lensHost
-    // Spelling is a WORKSPACE-wide setting, not this document's: the button
-    // reads and writes the one the host holds, and repaints itself the moment it
-    // is pressed rather than waiting for the editor's next event.
+    const provider = /** @type {import('../../contract/container-provider.js').BlockContainerProvider} */ (this.provider)
+    // Spelling is checked in every document or none; the button repaints the
+    // moment it is pressed rather than waiting for the editor's next event.
     const spellButton = new ToolbarButton({
       id: 'tb-spellcheck-btn', iconHtml: NoteEditor.#icon('spellcheck'), title: 'Spell check',
-      active: () => host.getSpelling(),
-      onClick: () => { host.requestToggleSpelling(); spellButton.refresh() },
+      active: () => provider.isSpellChecked(),
+      onClick: () => { provider.requestSpellCheck(!provider.isSpellChecked()); spellButton.refresh() },
     })
     const modeGroup = new ButtonGroup([/** @type {ToolbarButton} */ (this.modeToggle()), spellButton])
 
@@ -84,33 +89,105 @@ export class NoteEditor extends ProseMirrorEditor {
       }),
       new ToolbarButton({
         id: 'tb-clip-btn', iconHtml: getSieveIcon('web-clip') || '', title: 'Insert web clip',
-        onClick: () => host.requestWebClip(),
+        onClick: () => this.insertWebClip(),
       }),
       new ToolbarButton({
         id: 'tb-attach-btn', iconHtml: NoteEditor.#icon('paperclip'), title: 'Attach a file',
-        onClick: () => host.requestAttach(),
+        onClick: () => { this.attachFile() },
       }),
     ])
 
     const aiGroup = new ButtonGroup([
       new ToolbarButton({
         id: 'tb-explain-btn', iconHtml: NoteEditor.#icon('explain'), title: 'Explain',
-        onClick: () => host.requestExplain(),
+        onClick: () => { this.explain() },
       }),
       new ToolbarButton({
         id: 'tb-ask-btn', iconHtml: NoteEditor.#icon('ask'), title: 'Ask',
-        onClick: () => host.requestAsk(),
+        onClick: () => this.ask(),
       }),
     ], { className: 'tb-ai-query' })
 
     const helpGroup = new ButtonGroup([
       new ToolbarButton({
         id: 'tb-help-btn', iconHtml: NoteEditor.#icon('help'), title: 'Help',
-        onClick: () => host.requestHelp(),
+        onClick: () => this.lensHost.help.show(),
       }),
     ], { className: 'tb-help' })
 
     return [modeGroup, insertGroup, aiGroup, helpGroup]
+  }
+
+  /**
+   * @override — a web clip and an attached file, each through this lens's own
+   * verb at its caret.
+   * @returns {ReadonlyArray<import('./prosemirror-editor.js').InsertVerb>}
+   */
+  get insertVerbs() {
+    return Object.freeze([
+      Object.freeze({
+        label: 'Web Clip', name: 'web-clip', description: 'Capture a page from a URL',
+        icon: getSieveIcon('web-clip') || '', requires: LensCapability.BLOCKS,
+        run: () => this.insertWebClip(),
+      }),
+      Object.freeze({
+        label: 'Attach File', name: 'image', description: 'A file — the paste pipeline decides its block',
+        icon: NoteEditor.#icon('paperclip'), requires: LensCapability.BLOCKS,
+        run: () => { this.attachFile() },
+      }),
+    ])
+  }
+
+  /**
+   * Asks for a URL, and puts what the person chooses of its page at the caret:
+   * a link, a card, or a web clip of the page summarised or fetched whole.
+   * Nothing is asked of a lens that cannot make blocks.
+   * @param {string} [url] what the dialog's URL starts as
+   */
+  insertWebClip(url) {
+    if (this.canEditBlocks) this.#dialogs.openWebClip(url)
+  }
+
+  /**
+   * Asks for a URL, and puts a card of its page at the caret. Nothing is asked
+   * of a lens that cannot make blocks.
+   * @param {string} [url] what the dialog's URL starts as
+   */
+  insertLinkCard(url) {
+    if (this.canEditBlocks) this.#dialogs.openUrlCard(url)
+  }
+
+  /**
+   * Asks the host for a file and pastes it after the block the caret is in;
+   * which block it becomes is the container's paste to decide. The anchor is
+   * read before the host is asked, since its picker takes the caret away, and
+   * a picker that is cancelled leaves the document as it was. Settles once the
+   * paste is answered, or at once when the lens cannot make blocks or nothing
+   * was picked.
+   * @returns {Promise<void>}
+   */
+  attachFile() {
+    if (!this.canEditBlocks) return Promise.resolve()
+    const provider = /** @type {import('../../contract/container-provider.js').BlockContainerProvider} */ (this.provider)
+    const afterBlockId = /** @type {string|null} */ (this.captureImageInsert())
+    return this.lensHost.desktop.pickFile()
+      .then((file) => file ? provider.paste({ kind: 'smart', entries: [file] }, afterBlockId) : null)
+      .then(() => {}, (err) => { console.error('[note-editor] attach failed', err) })
+  }
+
+  /**
+   * Explains what is at the caret: an Explain answer is put after it. Markdown
+   * mode has no caret target, so nothing is explained there.
+   * @returns {Promise<void>}
+   */
+  explain() {
+    return this.askAi({ type: 'explain', context: this.getSelectionContext() })
+  }
+
+  /** Opens the host's Ask panel over this document: a question written there is
+   *  asked of what this lens's selection names (askAi). */
+  ask() {
+    this.lensHost.ask.open()
   }
 
   /** @override @protected @param {string} mode

@@ -25,6 +25,7 @@ import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { providerRig, change, marksFound, settle } from './helpers/service-rig.js'
 import { ChatShowcase } from './helpers/chat-showcase.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 const CHAT = '0198c1a0-0000-7000-8000-0000000000c1'
 const X1 = '0198c1a0-0000-7000-8000-0000000000e1'
@@ -39,7 +40,8 @@ const exchange = (id, status, question, answer = [], times = { createdAt: '2026-
 /** A ChatLens presented over a chat holding `blocks`. @param {any[]} blocks */
 async function presented(blocks) {
   const rig = providerRig({ uuid: CHAT, kind: 'chat', Adapter: ChatProviderAdapter, blocks })
-  const lens = new ChatLens(CHAT, { provider: rig.provider })
+  const lensHost = new FakeLensHost()
+  const lens = new ChatLens(CHAT, { provider: rig.provider, lensHost })
   const root = document.createElement('div')
   document.body.appendChild(root)
   await lens.presentMode('wysiwyg', root)
@@ -54,7 +56,7 @@ async function presented(blocks) {
     /** @param {any} found */
     marks: (found) => model.applyMarks(found),
   }
-  return Object.assign(rig, { lens, root, thread, go, chat: /** @type {ChatProviderAdapter} */ (rig.provider) })
+  return Object.assign(rig, { lens, lensHost, root, thread, go, chat: /** @type {ChatProviderAdapter} */ (rig.provider) })
 }
 
 /** @param {Element} root @returns {HTMLElement[]} the thread's messages, in order */
@@ -806,37 +808,30 @@ describe('ChatLens — its selection and its ask', () => {
       /** @type {HTMLElement} */ (el.querySelector('.chat-message__body .reference-block__body'))
         .dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
     }, 'sieve://0198c1a0-0002-7000-8000-0000000000f1/0198c1a0-0002-7000-8000-0000000000f2'],
-  ])('%s asks the host to open its address', async (_name, side, gesture, uri) => {
+  ])('%s asks the lens host\'s desktop to open its address', async (_name, side, gesture, uri) => {
     const rich = ChatShowcase.exchange(ChatShowcase.PART.RICH)
-    const { lens, root } = await presented([rich])
-    /** @type {any[]} */ const intents = []
-    lens.onEvent((e) => { if (e.type === SurfaceIntent.OPEN_CONTAINER) intents.push(e) })
+    const { lensHost, root } = await presented([rich])
     gesture(message(root, rich.id, /** @type {any} */ (side)))
-    expect(intents).toEqual([{ type: SurfaceIntent.OPEN_CONTAINER, uri }])
-    expect('seek' in intents[0]).toBe(false)
+    expect(lensHost.desktop.open.mock.calls).toEqual([[uri]])
   })
 
-  it('a file an answer holds, double-clicked, asks the host to open that file', async () => {
+  it('a file an answer holds, double-clicked, asks the lens host\'s desktop to open its address', async () => {
     const uri = 'sieve://' + CHAT + '/hello-world.rs'
     const held = { kind: 'reference', attrs: { uri, cache: { title: 'hello-world.rs', mime: 'text/x-rust' } } }
-    const { lens, root } = await presented([exchange(X1, 'COMPLETE', 'a file?', [held])])
-    /** @type {any[]} */ const intents = []
-    lens.onEvent((e) => { if (e.type === SurfaceIntent.OPEN_FILE || e.type === SurfaceIntent.OPEN_CONTAINER) intents.push(e) })
+    const { lensHost, root } = await presented([exchange(X1, 'COMPLETE', 'a file?', [held])])
     const chip = /** @type {HTMLElement} */ (message(root, X1, 'answer').querySelector('.reference-block__body'))
     chip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(intents).toEqual([{ type: SurfaceIntent.OPEN_FILE, uri }])
+    expect(lensHost.desktop.open.mock.calls).toEqual([[uri]])
   })
 
-  it('a quote in a question, double-clicked, asks the host to open its address and seek there the text it quotes', async () => {
+  it('a quote in a question, double-clicked, asks the lens host\'s desktop to open its address and seek there the text it quotes', async () => {
     const uri = 'sieve://' + CHAT + '/' + X1
     const quote = { kind: 'reference', attrs: { uri, rel: 'target', displayAs: 'quote', cache: { quote: 'one' } } }
     const asked = { id: X2, kind: 'ai-block', attrs: { status: 'COMPLETE', question: [quote, prose('why?')], answer: [], createdAt: '2026-11-27T13:58:09Z' } }
-    const { lens, root } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')]), asked])
-    /** @type {any[]} */ const intents = []
-    lens.onEvent((e) => { if (e.type === SurfaceIntent.OPEN_CONTAINER) intents.push(e) })
+    const { lensHost, root } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')]), asked])
     const drawn = /** @type {HTMLElement} */ (message(root, X2, 'question').querySelector('.reference-block__quote'))
     drawn.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(intents).toEqual([{ type: SurfaceIntent.OPEN_CONTAINER, uri, seek: 'one' }])
+    expect(lensHost.desktop.open.mock.calls).toEqual([[uri, 'one']])
   })
 })
 

@@ -979,22 +979,26 @@ class NodeViewRegistry {
                 }
               }
 
-              // Ask AI + Explain — universal for every sieve block. The intent
-              // enters the SELECTION stream: setNodeSelection(getPos()) makes THIS
-              // block the resolved AI target, so the handlers pull it live.
-              items = items.concat([
-                { type: 'divider' },
-                { icon: IC.sparkle, label: 'Ask AI…', action: function () {
-                  if (typeof getPos === 'function') editorPane.chain().focus().setNodeSelection(getPos()).run()
-                  else editorPane.commands.focus()
-                  document.dispatchEvent(new CustomEvent('sieve:ai-ask'))
-                }},
-                { icon: IC.info,    label: 'Explain',  action: function () {
-                  if (typeof getPos === 'function') editorPane.chain().focus().setNodeSelection(getPos()).run()
-                  else editorPane.commands.focus()
-                  document.dispatchEvent(new CustomEvent('sieve:ai-explain'))
-                }},
-              ])
+              // Ask AI + Explain — universal for every sieve block, each the
+              // lens's own verb. The block is SELECTED first:
+              // setNodeSelection(getPos()) makes THIS block what the lens's
+              // selection names, which is what both act on.
+              var lens = editorPane.sieveHost || null
+              if (lens && typeof lens.ask === 'function') {
+                items = items.concat([
+                  { type: 'divider' },
+                  { icon: IC.sparkle, label: 'Ask AI…', action: function () {
+                    if (typeof getPos === 'function') editorPane.chain().focus().setNodeSelection(getPos()).run()
+                    else editorPane.commands.focus()
+                    lens.ask()
+                  }},
+                  { icon: IC.info,    label: 'Explain',  action: function () {
+                    if (typeof getPos === 'function') editorPane.chain().focus().setNodeSelection(getPos()).run()
+                    else editorPane.commands.focus()
+                    lens.explain()
+                  }},
+                ])
+              }
 
               items = items.concat([
                 { type: 'divider' },

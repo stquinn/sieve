@@ -579,15 +579,6 @@ export class PageSettings {
              */
             this["spellcheckEnabled"] = false;
         }
-        if (!("maxAttachmentBytes" in $$source)) {
-            /**
-             * MaxAttachmentBytes is the largest file the page attaches, the default
-             * applied: it refuses a larger one before it reads it.
-             * @member
-             * @type {number}
-             */
-            this["maxAttachmentBytes"] = 0;
-        }
         if (!("commands" in $$source)) {
             /**
              * Commands is every slash command registered, in registration order; empty
@@ -616,10 +607,10 @@ export class PageSettings {
      * @returns {PageSettings}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType13;
+        const $$createField1_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("commands" in $$parsedSource) {
-            $$parsedSource["commands"] = $$createField2_0($$parsedSource["commands"]);
+            $$parsedSource["commands"] = $$createField1_0($$parsedSource["commands"]);
         }
         return new PageSettings(/** @type {Partial<PageSettings>} */($$parsedSource));
     }

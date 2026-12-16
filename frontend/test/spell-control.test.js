@@ -1,8 +1,8 @@
 // @ts-check
-// spell-control.test.js — the workspace's spelling verbs and its share of the
-// text-service lifecycle, through the bound editor.
+// spell-control.test.js — whether spelling is checked, and the spelling verbs,
+// through the bound editor.
 import { describe, it, expect, beforeEach } from 'vitest'
-import { SpellControl } from '../src/static/shell/spell-control.js'
+import { SpellControl } from '../src/static/container/spell-control.js'
 import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { fakeServices } from './helpers/service-rig.js'
 
@@ -18,14 +18,15 @@ describe('SpellControl', () => {
     expect(spell.enabled).toBe(false)
   })
 
-  // The toggle is the SHARED feature switch naming spelling, not a spelling
+  // The switch is the SHARED feature switch naming spelling, not a spelling
   // verb: it carries the feature word, the state it was put into, and the empty
   // parameter bag every feature has room for.
-  it('toggle switches the feature to the state it flipped INTO, and reads back as that state at once', () => {
+  it('check switches the feature to the state asked, and reads back as that state at once', () => {
     const spell = new SpellControl(/** @type {any} */ (editor))
-    expect(spell.toggle()).toBe(false)
+    spell.check(false)
     expect(spell.enabled).toBe(false)
-    expect(spell.toggle()).toBe(true)
+    spell.check(true)
+    expect(spell.enabled).toBe(true)
     expect(editor.SetWorkspaceFeature.mock.calls).toEqual([
       [Feature.FeatureSpellCheck, false, {}],
       [Feature.FeatureSpellCheck, true, {}],

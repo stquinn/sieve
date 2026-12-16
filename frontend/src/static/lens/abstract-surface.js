@@ -9,7 +9,7 @@
  * An editor-domain event a surface REPORTS OUTWARD via the host editor's
  * `onSurfaceEvent` handler — producer-named plain data, never a consumer name: a
  * surface must not know an Ask panel or toolbar exists.
- * @typedef {{type: string, feature?: string, uuid?: string, uri?: string, seek?: string, blockId?: string, text?: string, x?: number, y?: number,
+ * @typedef {{type: string, feature?: string, uuid?: string, blockId?: string, text?: string, x?: number, y?: number,
  *   items?: ReadonlyArray<import('../renderers/action-list.js').ContextMenuItem>}} SurfaceEventMsg
  */
 /**
@@ -56,15 +56,9 @@ export const SurfaceEvent = Object.freeze({
  * The `type` of each surface event that asks the host for something rather than
  * reporting what happened. Each carries what the host needs to answer it:
  *
- *   open-container   uuid OR uri, and optionally seek — open what it names in
- *                    a tab of its own: a container's uuid the lens was handed,
- *                    or an address the lens was handed, passed on as it was
- *                    given. `seek`, beside a `uri`, is the text the opener is
- *                    looking for at that address, handed on to the lens that
- *                    reveals it (Lens.reveal) and read by nothing between
- *   open-file        uri — open the file a block names at this address with
- *                    the system's own application for it
- *   open-url         uri — open this web address in the system's browser
+ *   open-container   uuid — open in a tab of its own the container whose uuid
+ *                    the lens was handed. An ADDRESS is opened through the
+ *                    lens host's desktop (contract/lens-host.js), never raised
  *   context-menu     x, y, items — show the app's context menu of `items` at
  *                    that client point. A surface raises it with no items; the
  *                    lens it reports to supplies them.
@@ -78,8 +72,6 @@ export const SurfaceEvent = Object.freeze({
  */
 export const SurfaceIntent = Object.freeze({
   OPEN_CONTAINER: 'open-container',
-  OPEN_FILE: 'open-file',
-  OPEN_URL: 'open-url',
   CONTEXT_MENU: 'context-menu',
   QUOTE: 'quote',
 })

@@ -140,11 +140,12 @@ first keystroke, and it recognises the block's arrival by the plain id it chose.
 - `selection-listener.js` — the one channel that flows the other way: a
   lens's selection/focus/caret advertisement, host-consumed.
 - `lens-host.js` — `LensHost`, what a host hands every lens it mounts and the
-  lens every renderer it draws: the host's own verbs (`requestOpen`,
-  `requestReveal`, `requestExport` of an opaque address; spelling, web clip,
-  attach, Explain, Ask, Help) and its look (`getLookVersion` and the
-  `subscribeRedraw` / `unsubscribeRedraw` signal that what was drawn from it is
-  stale). `INERT_LENS_HOST` is the host of what is mounted with none.
+  lens every renderer it draws: only what any lens may need, as four frozen
+  services. `desktop` opens, reveals and exports an opaque address and picks a
+  file (`pickFile`, a paste's content entry or null); `look` is the version of
+  the host's look and the `subscribe` / `unsubscribe` signal that what was
+  drawn from it is stale; `ask` opens the host's Ask panel; `help` shows its
+  shortcuts. `INERT_LENS_HOST` is the host of what is mounted with none.
 - `lens-capabilities.js` — the words a lens publishes about itself and an
   offerable entry names as its requirement: `markdown`, `mentions`,
   `commands`, `blocks`, and `ask` (the lens can be asked: `askAi` puts a

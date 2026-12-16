@@ -541,31 +541,6 @@ describe('AskPanel — the draft marks the @Titles it has attached (#118 item 5)
   })
 })
 
-describe('AskPanel — transitional sieve:ai-* consumers (moved OUT of editor.js)', () => {
-  it('sieve:ai-ask opens the panel', () => {
-    const el = mountPanelDom()
-    build(fakeWorkspace(fakeEditor()))
-    document.dispatchEvent(new window.CustomEvent('sieve:ai-ask'))
-    expect(el.classList.contains('is-open')).toBe(true)
-  })
-
-  it('sieve:ai-explain asks with type explain + the current context (no target-prep step)', () => {
-    mountPanelDom()
-    const editor = fakeEditor({ kind: 'selection', ref: 'pr-1', label: 'Paragraph' }, 'wysiwyg')
-    build(fakeWorkspace(editor))
-    document.dispatchEvent(new window.CustomEvent('sieve:ai-explain'))
-    expect(editor.askAi).toHaveBeenCalledWith({ type: 'explain', context: editor._context })
-  })
-
-  it('sieve:ai-explain STILL calls askAi in markdown — the editor owns the abort, not the panel', () => {
-    mountPanelDom()
-    const editor = fakeEditor({ kind: 'document', ref: '', label: 'Document' }, 'markdown')
-    build(fakeWorkspace(editor))
-    document.dispatchEvent(new window.CustomEvent('sieve:ai-explain'))
-    expect(editor.askAi).toHaveBeenCalledWith({ type: 'explain', context: editor._context })
-  })
-})
-
 describe('AskPanel — GLOW DROPPED (P4.B)', () => {
   it('a selection-update while the draft is focused does NOT paint a glow', () => {
     mountPanelDom({ open: true })

@@ -64,7 +64,7 @@ describe('contract/ is a leaf package', () => {
     expect(containerUpdateListener).toBeTypeOf('object')
     expect(lensCapabilities.LensCapability.BLOCKS).toBe('blocks')
     expect(lensCapabilities.LensCapability.ASK).toBe('ask')
-    expect(Object.isFrozen(lensHost.INERT_LENS_HOST)).toBe(true)
+    expect(Object.values(lensHost.INERT_LENS_HOST).concat([lensHost.INERT_LENS_HOST]).every(Object.isFrozen)).toBe(true)
     expect(selectionListener).toBeTypeOf('object')
     expect(sieveBlock.SieveBlock).toBeTypeOf('function')
   })

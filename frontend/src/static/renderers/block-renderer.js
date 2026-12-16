@@ -27,10 +27,11 @@
 //                        handed by the view composing it: the one outbound
 //                        verb of a block drawn without a provider.
 //                        `lensHost` is the LensHost of the lens drawing the
-//                        block (contract/lens-host.js): opening an address, and
-//                        the signal to draw again what was drawn from the
-//                        host's look. A renderer handed none has the inert one;
-//                        a renderer that draws child blocks hands it on.
+//                        block (contract/lens-host.js): its desktop, which
+//                        opens an address, and its look, whose change says to
+//                        draw again what was drawn from it. A renderer handed
+//                        none has the inert one; a renderer that draws child
+//                        blocks hands it on.
 //
 //   READ-ONLY is a FRAMEWORK CONCEPT, not a lens's private arrangement. A block
 //   is drawn read-only when it is a RECORD of something rather than a live thing

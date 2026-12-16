@@ -152,13 +152,13 @@ func TestEditorService_PageSettingsAreThePersistedSettingsAndTheCommands(t *test
 		want     PageSettings
 	}{
 		{name: "no state and no commands",
-			want: PageSettings{SpellcheckEnabled: true, MaxAttachmentBytes: domain.DefaultMaxAttachmentBytes, Commands: []command.Info{}, AssetURLPrefix: domain.AssetURLPrefix}},
+			want: PageSettings{SpellcheckEnabled: true, Commands: []command.Info{}, AssetURLPrefix: domain.AssetURLPrefix}},
 		{name: "settings never said", state: settingsHeld{}, commands: true,
-			want: PageSettings{SpellcheckEnabled: true, MaxAttachmentBytes: domain.DefaultMaxAttachmentBytes,
+			want: PageSettings{SpellcheckEnabled: true,
 				Commands:       []command.Info{{Name: "gated", Description: "a command that waits for its gate", Family: command.FamilyAI, ResultKind: "ai-block"}},
 				AssetURLPrefix: domain.AssetURLPrefix}},
-		{name: "settings said", state: settingsHeld{settings: domain.Settings{Spellcheck: &off, MaxAttachmentBytes: 1024}},
-			want: PageSettings{SpellcheckEnabled: false, MaxAttachmentBytes: 1024, Commands: []command.Info{}, AssetURLPrefix: domain.AssetURLPrefix}},
+		{name: "settings said", state: settingsHeld{settings: domain.Settings{Spellcheck: &off}},
+			want: PageSettings{SpellcheckEnabled: false, Commands: []command.Info{}, AssetURLPrefix: domain.AssetURLPrefix}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := newTestRegistry()

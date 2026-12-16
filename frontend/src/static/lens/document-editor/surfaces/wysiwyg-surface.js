@@ -613,7 +613,11 @@ export class WysiwygSurface extends AbstractSurface {
         T.Markdown.configure({ html: true, transformPastedText: true }),
         AiShortcuts.configure({
           // ASK (Mod+Shift+A) is owned by the Ask panel's document listener.
-          onExplain: function () { document.dispatchEvent(new CustomEvent('sieve:ai-explain')) },
+          // EXPLAIN is the lens's own verb, where the lens has one.
+          onExplain: () => {
+            const lens = /** @type {any} */ (this.#host)
+            if (typeof lens.explain === 'function') lens.explain()
+          },
         }),
       ]),
       // Seed one empty native paragraph. renderBlocksIntoEditor replaces it for a
@@ -994,23 +998,32 @@ export class WysiwygSurface extends AbstractSurface {
 
   /**
    * The `{` picker's entries for ONE mount: everything the host's catalog offers,
-   * then this surface's presets bound to `pane`, keeping only what the mounted
-   * lens supports.
+   * then the lens's own insert verbs, then this surface's presets bound to
+   * `pane`, keeping only what the mounted lens supports.
    *
-   * ONE RULE FOR BOTH HALVES. A catalog entry and a preset alike name the
-   * capability they require, and the lens's published spec answers — so the same
-   * catalog serves every mount and no entry ever names one.
+   * ONE RULE FOR EVERY PART. A catalog entry, a lens verb and a preset alike
+   * name the capability they require, and the lens's published spec answers — so
+   * the same catalog serves every mount and no entry ever names one.
    *
    * COMPOSING IS NOT REGISTERING. The presets are read afresh and minted here, so
    * a second mount produces a second list rather than a longer one.
    * @param {{list: () => import('../../../shell/trigger-providers.js').Macro[]}|null} catalog
    * @param {any} pane  the live TipTap editor a preset acts on
    * @param {Readonly<Record<string, boolean>>} caps  the mounted lens's published capabilities
+   * @param {ReadonlyArray<import('../prosemirror-editor.js').InsertVerb>} [verbs]  the lens's own insert verbs
    * @returns {import('../../../shell/trigger-providers.js').Macro[]}
    */
-  static macrosFor(catalog, pane, caps) {
+  static macrosFor(catalog, pane, caps, verbs = []) {
     const icons = SieveIcons
-    return (catalog ? catalog.list() : []).concat(WysiwygSurface.#PRESETS.map((preset) => new ActionMacro({
+    const own = verbs.map((verb) => new ActionMacro({
+      label: verb.label,
+      name: verb.name,
+      description: verb.description,
+      icon: verb.icon,
+      requires: verb.requires,
+      action: (/** @type {string|undefined} */ arg) => verb.run(arg),
+    }))
+    return (catalog ? catalog.list() : []).concat(own, WysiwygSurface.#PRESETS.map((preset) => new ActionMacro({
       label: preset.label,
       name: preset.name,
       description: preset.description,
@@ -1048,7 +1061,7 @@ export class WysiwygSurface extends AbstractSurface {
     if (!editorPane) return
     const host = /** @type {any} */ (this.#host)
     const caps = host.getCapabilities()
-    const macros = WysiwygSurface.macrosFor(host.macroCatalog || null, editorPane, caps)
+    const macros = WysiwygSurface.macrosFor(host.macroCatalog || null, editorPane, caps, host.insertVerbs || [])
     const port = new CaretTriggerPort(editorPane, this.#host, () => this.flushPending())
     /** @type {import('../../../shell/trigger-providers.js').TriggerProvider[]} */
     const providers = [new BlockInsertProvider({ list: () => macros }), new EmojiProvider()]

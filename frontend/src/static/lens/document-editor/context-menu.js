@@ -166,7 +166,7 @@ export class EditorContextMenu {
 
     // The menu and the `{` picker read one catalog, filtered by one rule.
     const inserts = (lens && typeof lens.getCapabilities === 'function')
-      ? WysiwygSurface.macrosFor(lens.macroCatalog || null, pane, lens.getCapabilities()) : []
+      ? WysiwygSurface.macrosFor(lens.macroCatalog || null, pane, lens.getCapabilities(), lens.insertVerbs || []) : []
     if (inserts.length) {
       items.push({ type: 'divider' })
       for (const macro of inserts) {
@@ -186,8 +186,8 @@ export class EditorContextMenu {
     // Ask and Explain answer into the document, so only a mount holding blocks offers them.
     if (holdsBlocks) {
       items.push({ type: 'divider' })
-      items.push({ icon: IC.sparkle, label: 'Ask AI...', action: () => document.dispatchEvent(new CustomEvent('sieve:ai-ask')) })
-      items.push({ icon: IC.info, label: 'Explain', action: () => document.dispatchEvent(new CustomEvent('sieve:ai-explain')) })
+      items.push({ icon: IC.sparkle, label: 'Ask AI...', action: () => lens.ask() })
+      items.push({ icon: IC.info, label: 'Explain', action: () => { lens.explain() } })
     }
 
     // A code block or table named by the click, not one the caret is inside.

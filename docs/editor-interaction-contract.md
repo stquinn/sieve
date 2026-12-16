@@ -329,6 +329,13 @@ never a toolbar button. Both drawings are made from that list each time they are
 action added to it appears in the menu, and in the toolbar unless it is menu-only. The ink lenses
 are drawn this way; view controls (a pager, a scale) are the toolbar's alone.
 
+**A button is the lens's verb.** The workspace draws the toolbar; the lens fills it with its own
+closures, and no toolbar verb lives on the workspace. A note's buttons reach the same verbs its
+slash menu, context menu and the native menu reach: `insertWebClip`, `attachFile`, `explain`,
+`ask`. Spell check reads and turns the document provider's spelling (`isSpellChecked` /
+`requestSpellCheck`), which is on in every document or in none. Ask and Help are the only buttons
+that reach the host, through the lens host's `ask.open()` and `help.show()`.
+
 **The mode toggle** is one button, `#tb-toggle-mode-btn`, offered by every lens with two or more
 modes, which steps to the lens's next mode exactly as Toggle Editor Mode (`Mod+Alt+M`) does; it is
 drawn with the face the lens gives the mode in force, saying what pressing it shows. A note shows
@@ -970,13 +977,14 @@ outline already marks one.
    because a reference the question names is either an attachment, which the
    footer shows, or a target, which is pointing and has no entry of its own.
    What opening means is decided by ONE rule, off the block's single address:
-   - points (`uri`) → the lens host's `requestOpen` (the workspace's
-     `openAddress` → the bound desktop's `Open`, which resolves it through the
-     Router) — the same path ai-block chips take.
-   - holds (`src`) → the `sieve:attachment-open-asset` INTENT on `document`,
-     answered on desktop by revealing the document directory in the OS file
-     manager. The renderer names no mechanism, so a hosted build answers the
-     same gesture differently without the block changing.
+   whether the block points at something or holds a file, its address goes to
+   the lens host's `desktop.open` (the workspace's `openAddress` → the bound
+   desktop's `Open`, which resolves it through the Router and decides what
+   opening it is: a container's tab, a held file with the system's handler, a
+   web page in the browser) — the same path ai-block chips take. The renderer
+   names no mechanism and the lens never parses the address. A held file's
+   context menu also offers Show in Files and Export, the desktop's `reveal`
+   and `export`.
 
    The chevron ON the chip is not an open gesture: it reveals `summary` in
    place, and it swallows the double click that lands on it. Reading the asset
@@ -1393,7 +1401,7 @@ Editor-owned caret chords (NOT in the menu, and NOT visible to
 
 | Chord | Action | Bound in |
 |---|---|---|
-| Mod+Shift+X | Explain block (generate tier) | `lens/extensions.js` (`AiShortcuts`) |
+| Mod+Shift+X | Explain block (generate tier): the mounted lens's `explain`; a lens without one (the composer) explains nothing | `lens/extensions.js` (`AiShortcuts`) |
 | Mod+K | edit/create a link | `lens/document-editor/interaction-policy.js` |
 | Mod+Alt+E | expand the block into the lightbox (appearance tier) | `interaction-policy.js`, plus a render-mode diagram's own listener |
 | Mod+A | select the caret's scope, escalating (see *Key matrix*) | `interaction-policy.js`, called pre-core from `wysiwyg-surface.js`; the document rung is PM's own `baseKeymap` |
@@ -2019,8 +2027,8 @@ The picker offers three kinds of entry, each declared where its capability lives
 | Entry | Declared by | Accepting it |
 |---|---|---|
 | Code, Diagram, Log | the renderer class, as `static insertSpec()` | the token is deleted and the server creates an empty block of that kind |
-| Web Clip | the workspace, which owns the URL dialog | the token is deleted, then the dialog opens |
-| Attach File | the workspace, fronting the toolbar's own attach flow | the token is deleted, then the anchor is captured and the OS file picker opens — the paste pipeline decides the block, exactly as it does for the toolbar button |
+| Web Clip | the document lens (`NoteEditor.insertVerbs`), its own `insertWebClip`, which owns the URL dialog | the token is deleted, then the dialog opens |
+| Attach File | the document lens (`NoteEditor.insertVerbs`), its own `attachFile` — the verb its toolbar button runs | the token is deleted, then the anchor is captured and the host's `desktop.pickFile` opens the native file chooser; the chosen file is pasted through the lens's provider after the anchor, and the paste pipeline decides the block |
 | Table, Quote, Divider | the WYSIWYG surface, as class-level presets — the toolbar's native insert group, offered through a second door | the token is deleted, then the surface runs the toolbar's own command (`insertTable`, `toggleBlockquote`, `setHorizontalRule`) |
 | Slide marker | the WYSIWYG surface, a class-level preset (`{slide`) | the token is deleted, then the surface inserts a `slideMarker` node at the caret |
 | Fence | the WYSIWYG surface, as a class-level preset — a NATIVE code block, distinct from the Sieve Code block above it | the token is deleted, then the surface runs `setCodeBlock`, tagged with the token's argument as `language` when one was typed (`{fence=go`), untagged otherwise |

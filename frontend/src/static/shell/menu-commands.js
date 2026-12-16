@@ -16,9 +16,9 @@ import * as AppEvent from '../generated/bindings/events/index.js'
  * @property {() => void} findInNotes
  * @property {() => Promise<boolean>} togglePresentation
  * @property {(verb: 'file'|'metadata'|'keep-and-file') => Promise<void>} fileContainer
- * @property {() => void} openWebClipDialog
- * @property {() => void} openUrlCardDialog
  * @property {{toggleMode: () => any, toggleAiBlocks: () => any, createBlock: (kind: string, attrs: object) => any}|null} activeEditor
+ * @property {() => ({insertWebClip: () => void, insertLinkCard: () => void}|null)} activeBlockEditor
+ *   the active lens when it makes blocks, whose own insert verbs the Insert menu runs
  */
 
 /**
@@ -105,8 +105,8 @@ export class MenuCommands {
       case MenuVerb.MenuSmartMetadata: return ws.fileContainer('metadata')
       case MenuVerb.MenuSmartFile: return ws.fileContainer('file')
       case MenuVerb.MenuKeepAndSmartFile: return ws.fileContainer('keep-and-file')
-      case MenuVerb.MenuInsertWebClip: return ws.openWebClipDialog()
-      case MenuVerb.MenuInsertURLCard: return ws.openUrlCardDialog()
+      case MenuVerb.MenuInsertWebClip: return ws.activeBlockEditor()?.insertWebClip()
+      case MenuVerb.MenuInsertURLCard: return ws.activeBlockEditor()?.insertLinkCard()
       case MenuVerb.MenuInsertDiagram: return ws.activeEditor?.createBlock('diagram', {})
     }
     return MenuCommands.showDialog(command.verb)

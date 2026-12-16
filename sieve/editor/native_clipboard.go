@@ -55,7 +55,7 @@ func (es *editorService) pasteClipboard(uuid string, index int) Pasted {
 // readClipboard reads the OS clipboard as what it holds: the files a copied file
 // list names, or else the views of the one thing copied. Both are empty when no
 // clipboard is wired, it cannot be read, or it holds nothing usable.
-func (es *editorService) readClipboard(container string) (files []droppedFile, entries []block.ContentEntry) {
+func (es *editorService) readClipboard(container string) (files []LocalFile, entries []block.ContentEntry) {
 	es.mu.RLock()
 	clip := es.clipboard
 	es.mu.RUnlock()
@@ -118,9 +118,12 @@ func (es *editorService) nativeItems(container string) [][]block.ContentEntry {
 	ceiling := es.attachmentCeiling()
 	var items [][]block.ContentEntry
 	for _, f := range files {
-		if entry, ok := f.entry(ceiling); ok {
-			items = append(items, []block.ContentEntry{entry})
+		entry, err := f.Entry(ceiling)
+		if err != nil {
+			logger.Warn("native-clipboard: file skipped", "container", container, "path", string(f), "err", err)
+			continue
 		}
+		items = append(items, []block.ContentEntry{entry})
 	}
 	return items
 }

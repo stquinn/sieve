@@ -132,7 +132,6 @@ export class AskPanel {
     this.#wireDom()
     this.#wirePinToggle()
     this.#wireGlobalHotkey()
-    this.#wireAiEvents()
     // The workspace republishes only the active tab and synthesizes on
     // tab-switch, so the target chip refreshes on caret move, focus change AND
     // tab change.
@@ -274,14 +273,6 @@ export class AskPanel {
     } else {
       this.open()
     }
-  }
-
-  /** Run an explain job over the active editor's CURRENT selection context.
-   *  Explain is caret-contextual, so "what is at the caret now" IS the target
-   *  and no target chip is involved. The editor owns the markdown abort. */
-  explainActive() {
-    const ed = this.#ws.activeBlockEditor()
-    if (ed) ed.askAi({ type: 'explain', context: ed.getSelectionContext() })
   }
 
   /**
@@ -438,15 +429,6 @@ export class AskPanel {
       e.preventDefault()
       this.toggle()
     })
-  }
-
-  /** TRANSITIONAL: the sieve:ai-ask / sieve:ai-explain events still ride from the
-   *  producers that lack a clean handle to reach this child directly. Their
-   *  consumers live HERE, so the single business seam is relocated rather than
-   *  split. */
-  #wireAiEvents() {
-    document.addEventListener('sieve:ai-ask', () => this.open())
-    document.addEventListener('sieve:ai-explain', () => this.explainActive())
   }
 
   /**

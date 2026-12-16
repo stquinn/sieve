@@ -10,11 +10,11 @@ const win = /** @type {any} */ (window)
 
 /** A workspace and a library whose every verb a command may ask is a spy. */
 function fakes() {
-  const editor = { toggleMode: vi.fn(), toggleAiBlocks: vi.fn(), createBlock: vi.fn() }
+  const editor = { toggleMode: vi.fn(), toggleAiBlocks: vi.fn(), createBlock: vi.fn(), insertWebClip: vi.fn(), insertLinkCard: vi.fn() }
   const workspace = {
     newNote: vi.fn(), newChat: vi.fn(), flushSave: vi.fn(), closeActiveTab: vi.fn(), copyDocumentAs: vi.fn(),
     toggleFind: vi.fn(), findNext: vi.fn(), findPrev: vi.fn(), findInNotes: vi.fn(), togglePresentation: vi.fn(),
-    fileContainer: vi.fn(), openWebClipDialog: vi.fn(), openUrlCardDialog: vi.fn(), activeEditor: editor,
+    fileContainer: vi.fn(), activeEditor: editor, activeBlockEditor: () => editor,
   }
   const library = { open: vi.fn(), create: vi.fn(), openAt: vi.fn() }
   return { workspace, editor, library }
@@ -45,8 +45,8 @@ describe('MenuCommands — does what a menu item asks of the page', () => {
     [MenuVerb.MenuSmartMetadata, 'workspace', 'fileContainer', ['metadata']],
     [MenuVerb.MenuSmartFile, 'workspace', 'fileContainer', ['file']],
     [MenuVerb.MenuKeepAndSmartFile, 'workspace', 'fileContainer', ['keep-and-file']],
-    [MenuVerb.MenuInsertWebClip, 'workspace', 'openWebClipDialog', []],
-    [MenuVerb.MenuInsertURLCard, 'workspace', 'openUrlCardDialog', []],
+    [MenuVerb.MenuInsertWebClip, 'editor', 'insertWebClip', []],
+    [MenuVerb.MenuInsertURLCard, 'editor', 'insertLinkCard', []],
     [MenuVerb.MenuInsertDiagram, 'editor', 'createBlock', ['diagram', {}]],
   ])('%s asks the %s for %s', (verb, owner, method, args) => {
     const f = fakes()
@@ -81,8 +81,9 @@ describe('MenuCommands — does what a menu item asks of the page', () => {
 
   it('with no active editor, an editor verb does nothing; a recent library with no path opens nothing', () => {
     const f = fakes()
-    const commands = new MenuCommands(fakeServices(), { ...f.workspace, activeEditor: null }, f.library)
+    const commands = new MenuCommands(fakeServices(), { ...f.workspace, activeEditor: null, activeBlockEditor: () => null }, f.library)
     expect(() => commands.run({ verb: MenuVerb.MenuToggleEditorMode, path: '' })).not.toThrow()
+    expect(() => commands.run({ verb: MenuVerb.MenuInsertWebClip, path: '' })).not.toThrow()
     commands.run({ verb: MenuVerb.MenuOpenRecent, path: '' })
     expect(f.library.openAt).not.toHaveBeenCalled()
   })

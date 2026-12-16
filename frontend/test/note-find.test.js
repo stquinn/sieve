@@ -29,7 +29,7 @@ import { Frames, NotebookWire, begin, drag, expectWindow, layOut, layer, pen, po
 import { InkPageRenderer } from '../src/static/renderers/ink-page-renderer.js'
 import { documentAssetUrl } from '../src/static/renderers/asset-urls.js'
 import { ClipboardSlice } from '../src/static/lens/document-editor/clipboard-slice.js'
-import { SurfaceIntent } from '../src/static/lens/abstract-surface.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 
 const { mark } = FakeHighlights
 
@@ -114,6 +114,7 @@ let order = ORDER
 const pushed = vi.fn() // every attr a renderer asked the host to set
 const retried = vi.fn() // every block whose job a renderer asked the host to run again
 const raised = vi.fn() // every event the surface raised to its host
+/** @type {FakeLensHost} the lens host its renderers are handed */ let lensHost
 /** every ask of which kinds a block could become; answers none unless a test says otherwise */
 const offered = vi.fn((/** @type {string} */ _kind, /** @type {any[]} */ _entries) => Promise.resolve(/** @type {any[]} */ ([])))
 
@@ -133,6 +134,7 @@ beforeEach(() => {
   pushed.mockClear()
   retried.mockClear()
   raised.mockClear()
+  lensHost = new FakeLensHost()
   offered.mockClear()
   fake = new FakeHighlights().install()
   scrolled = vi.fn()
@@ -154,8 +156,8 @@ afterEach(async () => {
  *  @param {any} [inkPages] */
 async function mounted(inkPages = null) {
   const host = {
-    uuid: 'doc-1', provider: provider, placeholder: '', inkPages,
-    claimKey: () => false, onSurfaceEvent: raised, flushSave() {}, consumeInsertAnchor() {},
+    uuid: 'doc-1', provider: provider, placeholder: '', inkPages, lensHost,
+    claimKey: () => false, onSurfaceEvent: raised, flushSave() {}, consumeInsertAnchor() {}, ask() {}, explain() {},
     getCapabilities: () => ({ markdown: true, mentions: false, commands: false, blocks: true }),
   }
   surface = new WysiwygSurface(/** @type {any} */ (host))
@@ -590,7 +592,7 @@ describe('a page in a note', () => {
     expect(JSON.parse(whole[0].content)).toEqual(expect.objectContaining({ id: 'p1', image }))
   })
 
-  it('naming its origin, is titled as its notebook places it, and offers Open in notebook in its header and its menu, each asking the host to open its address', async () => {
+  it('naming its origin, is titled as its notebook places it, and offers Open in notebook in its header and its menu, each asking the lens host\'s desktop to open its address', async () => {
     const wire = new NotebookWire(['np0', 'np1'])
     wire.notebook.name = 'Untitled 04/12'
     const { transcript, transcript_key } = BLOCKS.p1.attrs
@@ -605,8 +607,7 @@ describe('a page in a note', () => {
     items.find((it) => it.label === InkPageRenderer.Words.OPEN_IN_NOTEBOOK).action()
     const open = /** @type {HTMLElement} */ (page.querySelector(`.ink-page-block__control[title="${InkPageRenderer.Words.OPEN_IN_NOTEBOOK}"]`))
     open.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }))
-    const opened = { type: SurfaceIntent.OPEN_CONTAINER, uri: wire.origin('np1') }
-    expect(raised.mock.calls.filter(([e]) => e.type === SurfaceIntent.OPEN_CONTAINER)).toEqual([[opened], [opened]])
+    expect(lensHost.desktop.open.mock.calls).toEqual([[wire.origin('np1')], [wire.origin('np1')]])
   })
 
   it('naming its origin, shows its notebook\'s transcript and job, caches the transcript in the note, which find then matches, and its block menu\'s Try again asks the notebook', async () => {

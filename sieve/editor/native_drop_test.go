@@ -32,27 +32,27 @@ func TestUriList_FilesReadsOnlyLocalPaths(t *testing.T) {
 	cases := []struct {
 		name string
 		list string
-		want []droppedFile
+		want []LocalFile
 	}{
 		{
 			name: "one file, CRLF terminated as the format requires",
 			list: "file:///home/u/notes.md\r\n",
-			want: []droppedFile{"/home/u/notes.md"},
+			want: []LocalFile{"/home/u/notes.md"},
 		},
 		{
 			name: "several files keep drag order",
 			list: "file:///a.png\r\nfile:///b.pdf\r\nfile:///c.txt\r\n",
-			want: []droppedFile{"/a.png", "/b.pdf", "/c.txt"},
+			want: []LocalFile{"/a.png", "/b.pdf", "/c.txt"},
 		},
 		{
 			name: "percent escapes are decoded — the path is what the file is called",
 			list: "file:///home/u/a%20file%20%231.pdf\r\n",
-			want: []droppedFile{"/home/u/a file #1.pdf"},
+			want: []LocalFile{"/home/u/a file #1.pdf"},
 		},
 		{
 			name: "comment and blank lines are not paths (RFC 2483 §5)",
 			list: "# a comment\r\n\r\nfile:///a.png\r\n",
-			want: []droppedFile{"/a.png"},
+			want: []LocalFile{"/a.png"},
 		},
 		{
 			name: "a dragged link is not a file",
@@ -62,7 +62,7 @@ func TestUriList_FilesReadsOnlyLocalPaths(t *testing.T) {
 		{
 			name: "localhost is this machine; another host is a share we cannot read",
 			list: "file://localhost/a.png\r\nfile://fileserver/share/b.png\r\n",
-			want: []droppedFile{"/a.png"},
+			want: []LocalFile{"/a.png"},
 		},
 		{
 			name: "a bare path with no scheme names nothing — the format is URIs",
@@ -88,7 +88,7 @@ func TestUriList_FilesReadsOnlyLocalPaths(t *testing.T) {
 // The entry a dropped file becomes feeds the ordinary paste registry: a data URI
 // carrying the bytes, and the ORIGINAL filename in Context, which the reference
 // kind refuses a file without.
-func TestDroppedFile_EntryCarriesTheBytesAndTheFilename(t *testing.T) {
+func TestLocalFile_EntryCarriesTheBytesAndTheFilename(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "swagger.yml")
 	body := "openapi: 3.0.0\n"
@@ -96,8 +96,8 @@ func TestDroppedFile_EntryCarriesTheBytesAndTheFilename(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	entry, ok := droppedFile(path).entry(domain.DefaultMaxAttachmentBytes)
-	if !ok {
+	entry, err := LocalFile(path).Entry(domain.DefaultMaxAttachmentBytes)
+	if err != nil {
 		t.Fatal("a readable regular file must produce an entry")
 	}
 	if !strings.HasPrefix(entry.Content, "data:") {
@@ -118,7 +118,7 @@ func TestDroppedFile_EntryCarriesTheBytesAndTheFilename(t *testing.T) {
 // smart-image claims a paste only when BOTH the entry's type and its data URI say
 // image/*, so an image that came back text/plain would silently become a
 // reference instead.
-func TestDroppedFile_EntryTypesAnImageBothWays(t *testing.T) {
+func TestLocalFile_EntryTypesAnImageBothWays(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "shot.png")
 	png, _ := base64.StdEncoding.DecodeString(
@@ -127,8 +127,8 @@ func TestDroppedFile_EntryTypesAnImageBothWays(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	entry, ok := droppedFile(path).entry(domain.DefaultMaxAttachmentBytes)
-	if !ok {
+	entry, err := LocalFile(path).Entry(domain.DefaultMaxAttachmentBytes)
+	if err != nil {
 		t.Fatal("a readable png must produce an entry")
 	}
 	if entry.MIMEType != "image/png" {
@@ -141,15 +141,15 @@ func TestDroppedFile_EntryTypesAnImageBothWays(t *testing.T) {
 
 // A file with no extension is typed from its bytes, because there is nothing else
 // to ask — and the OS hands over plenty of them (CHANGELOG, LICENSE, Makefile).
-func TestDroppedFile_ExtensionlessFileIsTypedFromItsBytes(t *testing.T) {
+func TestLocalFile_ExtensionlessFileIsTypedFromItsBytes(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "CHANGELOG")
 	if err := os.WriteFile(path, []byte("## 1.0.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	entry, ok := droppedFile(path).entry(domain.DefaultMaxAttachmentBytes)
-	if !ok {
+	entry, err := LocalFile(path).Entry(domain.DefaultMaxAttachmentBytes)
+	if err != nil {
 		t.Fatal("an extensionless file must still produce an entry")
 	}
 	if entry.MIMEType != "text/plain" {
@@ -164,8 +164,8 @@ func TestDroppedFile_ExtensionlessFileIsTypedFromItsBytes(t *testing.T) {
 //
 // Both files here are SPARSE (truncate, never written), so the ceiling is
 // exercised at full size for the cost of an inode.
-func TestDroppedFile_OverTheCeilingIsSkippedWithoutBeingRead(t *testing.T) {
-	sparse := func(name string, size int64) droppedFile {
+func TestLocalFile_OverTheCeilingIsSkippedWithoutBeingRead(t *testing.T) {
+	sparse := func(name string, size int64) LocalFile {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), name)
 		f, err := os.Create(path)
@@ -178,29 +178,30 @@ func TestDroppedFile_OverTheCeilingIsSkippedWithoutBeingRead(t *testing.T) {
 		if err := f.Close(); err != nil {
 			t.Fatal(err)
 		}
-		return droppedFile(path)
+		return LocalFile(path)
 	}
 
-	if _, ok := sparse("huge.pdf", domain.DefaultMaxAttachmentBytes+1).entry(domain.DefaultMaxAttachmentBytes); ok {
-		t.Error("a file over the ceiling must produce no entry")
+	_, err := sparse("huge.pdf", domain.DefaultMaxAttachmentBytes+1).Entry(domain.DefaultMaxAttachmentBytes)
+	if err == nil || !strings.Contains(err.Error(), `"huge.pdf"`) || !strings.Contains(err.Error(), "limit") {
+		t.Errorf("a file over the ceiling must produce no entry, refused naming the file and the limit; got %v", err)
 	}
 	// The ceiling is a >, not a >=, and this is the pair to the backstop's own
 	// boundary test: a file of exactly the limit is within it.
-	if _, ok := sparse("big.pdf", domain.DefaultMaxAttachmentBytes).entry(domain.DefaultMaxAttachmentBytes); !ok {
+	if _, err := sparse("big.pdf", domain.DefaultMaxAttachmentBytes).Entry(domain.DefaultMaxAttachmentBytes); err != nil {
 		t.Error("a file of exactly the ceiling must still produce an entry")
 	}
 }
 
 // A path the drop named but the filesystem does not have is SKIPPED, not fatal:
 // the file may have been moved between the drag starting and the drop landing.
-func TestDroppedFile_UnreadablePathsProduceNoEntry(t *testing.T) {
+func TestLocalFile_UnreadablePathsProduceNoEntry(t *testing.T) {
 	dir := t.TempDir()
-	if _, ok := droppedFile(filepath.Join(dir, "gone.pdf")).entry(domain.DefaultMaxAttachmentBytes); ok {
+	if _, err := LocalFile(filepath.Join(dir, "gone.pdf")).Entry(domain.DefaultMaxAttachmentBytes); err == nil {
 		t.Error("a missing file must produce no entry")
 	}
 	// A directory is a path the OS will happily put on a drag, and reading one is
 	// not an error on every platform.
-	if _, ok := droppedFile(dir).entry(domain.DefaultMaxAttachmentBytes); ok {
+	if _, err := LocalFile(dir).Entry(domain.DefaultMaxAttachmentBytes); err == nil {
 		t.Error("a directory must produce no entry")
 	}
 }

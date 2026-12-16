@@ -22,9 +22,13 @@
 //
 // FAILURE. Every call rejects when Go's call fails, except replaceText, which
 // resolves its failure as an outcome word.
+//
+// SPELLING is checked in every document or in none, so the one switch of it
+// (`spelling`) is this service's, shared by every document's provider.
 
 import { ContractViolation } from '../contract/sieve-block.js'
 import { CallChain } from './call-chain.js'
+import { SpellControl } from './spell-control.js'
 
 /** @typedef {import('../shell/service-context.js').EditorBindings} EditorBindings */
 /** @typedef {import('./container-model.js').BlockChange} BlockChange */
@@ -58,6 +62,7 @@ export class DocumentService {
   /** @type {Pick<import('../shell/service-context.js').ServiceContext, 'editor'>} */ #services
   /** @type {import('./container-model-feed.js').ContainerModelFeed} */ #feed
   /** @type {CallChain} */ #chain = new CallChain()
+  /** @type {SpellControl} */ #spelling
 
   /**
    * @param {Pick<import('../shell/service-context.js').ServiceContext, 'editor'>} services
@@ -69,7 +74,11 @@ export class DocumentService {
     if (!feed || typeof feed.get !== 'function') throw new ContractViolation('DocumentService: construct over the ContainerModelFeed')
     this.#services = services
     this.#feed = feed
+    this.#spelling = new SpellControl(services.editor)
   }
+
+  /** @returns {SpellControl} whether spelling is checked in every document, and its verbs */
+  get spelling() { return this.#spelling }
 
   /**
    * Makes `call` on container `uuid` once every call queued before on it has

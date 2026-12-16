@@ -26,10 +26,8 @@
 // the chat. Quote on a message reports the `quote` intent carrying the
 // message's exchange and the quoted text, every press, and changes nothing
 // about the selection.
-// An attachment chip or a block that asks to open an address reports the
-// `open-container` intent with that address, and with the text the block seeks
-// there when it names one; a block opening a file reports `open-file`
-// with the file's address.
+// What an attachment chip or a block asks to open goes to the desktop of its
+// lens's LensHost, which every message is handed.
 
 import { AbstractSurface, SurfaceEvent, SurfaceIntent } from '../abstract-surface.js'
 import { ChatMessage } from '../../renderers/chat-message.js'
@@ -59,9 +57,8 @@ import { FIND_FEATURE } from '../../contract/container-update-listener.js'
  * @property {(text: string, blocks: ReadonlyArray<import('../../renderers/question-list.js').QuestionElement>) => unknown} copy
  * @property {(event: import('../abstract-surface.js').SurfaceEventMsg) => void} onSurfaceEvent
  *   told when the thread holds a different number of exchanges, when the
- *   selection it feeds changes, when a message is quoted, when a message asks
- *   to open an address, and when the scroll it reports may have moved: after
- *   every repaint, and once the reader's scrolling has settled
+ *   selection it feeds changes, when a message is quoted, and when the scroll
+ *   it reports may have moved: after every repaint, and once the reader's scrolling has settled
  */
 
 export class ChatThreadSurface extends AbstractSurface {
@@ -645,9 +642,6 @@ export class ChatThreadSurface extends AbstractSurface {
       copy: (/** @type {string} */ text, /** @type {ReadonlyArray<import('../../renderers/question-list.js').QuestionElement>} */ blocks) => { this.#host.copy(text, blocks) },
       quote: (/** @type {MessageQuote} */ quote) => this.#host.onSurfaceEvent({ type: SurfaceIntent.QUOTE, blockId: quote.exchangeId, text: quote.text }),
       retry: (/** @type {string} */ exchangeId) => this.#host.retry(exchangeId),
-      open: (/** @type {string} */ uri, /** @type {string|undefined} */ seek) => this.#host.onSurfaceEvent(
-        seek ? { type: SurfaceIntent.OPEN_CONTAINER, uri: uri, seek: seek } : { type: SurfaceIntent.OPEN_CONTAINER, uri: uri }),
-      openFile: (/** @type {string} */ uri) => this.#host.onSurfaceEvent({ type: SurfaceIntent.OPEN_FILE, uri: uri }),
     }
     return {
       question: new ChatMessage(ChatMessage.Side.QUESTION, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages, lensHost: this.#host.lensHost }),

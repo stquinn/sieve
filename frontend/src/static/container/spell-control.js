@@ -1,25 +1,22 @@
 // @ts-check
-// spell-control.js — SpellControl: the workspace's spelling verbs, through the
-// bound editor. Accepting a word for now (IgnoreWord) or for good (LearnWord)
-// is a judgement about that word; the toggle switches the feature itself
-// (SetWorkspaceFeature, the one switch every text-service producer shares,
-// naming spelling as its subject). It holds the one piece of state the client
-// keeps about spelling: whether the toggle is on.
+// spell-control.js — SpellControl: whether spelling is checked, and the
+// spelling verbs, through the bound editor. Accepting a word for now
+// (IgnoreWord) or for good (LearnWord) is a judgement about that word; the
+// switch turns the feature itself on or off (SetWorkspaceFeature, the one
+// switch every text-service producer shares, naming spelling as its subject).
 //
-// None of the three answers anything the page draws: what a client sees of any
-// of them is the marks that follow, which the lens already draws without
-// knowing why they changed.
-//
-// The toggle's state is a persisted GLOBAL. The page reads it at boot and the
-// server owns it thereafter, so this holds the last value it sent rather than
-// asking: the button has to repaint the instant it is pressed.
+// Spelling is checked in every document or in none: Go keeps the switch in the
+// person's settings and applies it to every open document at once. This holds
+// the last value the page read at boot or sent, since a switch has to repaint
+// the instant it is pressed. None of the verbs answers anything a page draws:
+// what a client sees of any of them is the marks that follow.
 
 import { Feature } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /**
  * What SpellControl needs of the bound editor.
  * @typedef {object} SpellEditor
- * @property {import('./service-context.js').EditorBindings['SetWorkspaceFeature']} SetWorkspaceFeature
+ * @property {import('../shell/service-context.js').EditorBindings['SetWorkspaceFeature']} SetWorkspaceFeature
  * @property {(word: string) => Promise<void>} IgnoreWord
  * @property {(word: string) => Promise<void>} LearnWord
  */
@@ -40,16 +37,15 @@ export class SpellControl {
   set enabled(enabled) { this.#enabled = enabled }
 
   /**
-   * Flips the toggle and tells the server, which persists it and either clears
-   * every mark or re-checks every open document. Spelling takes no parameters:
-   * it is on or off.
-   * @returns {boolean} the state flipped INTO
+   * Turns checking on or off, and tells the server, which persists it and
+   * either clears every mark or re-checks every open document. Spelling takes no
+   * parameters: it is on or off.
+   * @param {boolean} enabled
    */
-  toggle() {
-    this.#enabled = !this.#enabled
+  check(enabled) {
+    this.#enabled = !!enabled
     this.#editor.SetWorkspaceFeature(Feature.FeatureSpellCheck, this.#enabled, {})
-      .catch((err) => console.warn('[spell] toggle', err))
-    return this.#enabled
+      .catch((err) => console.warn('[spell] switch', err))
   }
 
   /**

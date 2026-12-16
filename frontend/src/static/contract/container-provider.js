@@ -117,6 +117,10 @@
  * corrected block arrives as an ordinary `onChanged`, and a run that no longer
  * resolves arrives as nothing.
  *
+ * Spelling is checked in every document or in none: `isSpellChecked` says
+ * which, and `requestSpellCheck` turns it on or off for them all. What it found
+ * arrives as the marks of the spelling feature.
+ *
  * @typedef {ContainerProvider & {
  *   requestAddBlock: (kind: string, attrs: Record<string, any>, afterBlockId?: string|null) => void,
  *   requestSetBlock: (blockId: string, patch: Record<string, any>) => void,
@@ -128,6 +132,8 @@
  *   requestRetryHeld: (holderId: string, blockId: string) => void,
  *   requestReplaceText: (blockId: string, anchor: Readonly<import('./container-update-listener.js').SieveTextMark>, replacement: string) => void,
  *   requestPersist: () => void,
+ *   isSpellChecked: () => boolean,
+ *   requestSpellCheck: (checked: boolean) => void,
  *   paste: (payload: PastePayload, afterBlockId: string|null) => Promise<PasteDecision>,
  *   detectExtractions: (sourceKind: string, entries: ContentEntry[]) => Promise<ExtractionOffer[]>,
  *   flush: (blockId: string, text: string) => void,

@@ -165,7 +165,7 @@ export function fakeServices() {
       Mentions: () => Promise.resolve([]),
       Resolve: (/** @type {string} */ uri) => Promise.resolve({ uri, uuid: '', blockId: '', kind: '', title: '' }),
       RunCommand: (/** @type {string} */ id, /** @type {any} */ inv) => Promise.resolve({ id, cmd: inv.cmd, status: 'PENDING' }),
-      PageSettings: () => Promise.resolve({ spellcheckEnabled: true, maxAttachmentBytes: 25 * 1024 * 1024, commands: [], assetUrlPrefix: '/ui/assets/' }),
+      PageSettings: () => Promise.resolve({ spellcheckEnabled: true, commands: [], assetUrlPrefix: '/ui/assets/' }),
     })),
     session: /** @type {any} */ (fakeBinding(Session, {})),
     prompts: /** @type {any} */ (fakeBinding(Prompts, { Addendum: () => Promise.resolve('') })),

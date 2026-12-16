@@ -13,6 +13,7 @@ import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { ChatShowcase } from './helpers/chat-showcase.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
+import { FakeLensHost } from './helpers/fake-lens-host.js'
 import { closeLightbox } from '../src/static/ui/media-lightbox.js'
 import { getStroke } from 'perfect-freehand'
 import { FakeInkProvider, exportPage, inkPagesOver, noteAttrs, pen, settle, strokeEls } from './helpers/ink-lens-rig.js'
@@ -42,18 +43,20 @@ const ASKED = '2026-11-27T13:58:09Z'
 const COMPLETED = '2026-11-27T13:58:40Z'
 
 function intents() {
-  return { copy: vi.fn(), quote: vi.fn(), retry: vi.fn(), open: vi.fn() }
+  return { copy: vi.fn(), quote: vi.fn(), retry: vi.fn() }
 }
 
-/** Draws one side of one exchange, placed in the page.
+/** Draws one side of one exchange, placed in the page, under a FakeLensHost
+ *  unless `options` names its own.
  *  @param {'question'|'answer'} side @param {Record<string, any>} attrs
- *  @param {{drawnBlocks?: DrawnBlocks|null, inkPages?: any, blockRetry?: any}} [options] */
+ *  @param {{drawnBlocks?: DrawnBlocks|null, inkPages?: any, blockRetry?: any, lensHost?: any}} [options] */
 function drawn(side, attrs, options = {}) {
   const spies = intents()
-  const message = new ChatMessage(side, CHAT, spies, options)
+  const lensHost = new FakeLensHost()
+  const message = new ChatMessage(side, CHAT, spies, Object.assign({ lensHost }, options))
   message.draw({ id: EXCHANGE, attrs: Object.assign({ question: QUESTION, createdAt: ASKED }, attrs) })
   document.body.appendChild(message.element)
-  return { message, spies, el: message.element }
+  return { message, spies, lensHost, el: message.element }
 }
 
 /** @param {Element} el */
@@ -84,8 +87,6 @@ describe('ChatMessage — the two sides', () => {
     ['a question without quote', Q, { quote: undefined }, true],
     ['a question without retry', Q, { retry: undefined }, false],
     ['an answer without retry', A, { retry: undefined }, true],
-    ['an answer with an open that is no function', A, { open: 'x' }, true],
-    ['an answer without open', A, { open: undefined }, false],
     ['a side that is neither', 'both', {}, true],
   ])('constructed as %s, it throws: %s', (_name, side, change, throws) => {
     const make = () => new ChatMessage(/** @type {any} */ (side), CHAT, /** @type {any} */ (Object.assign(intents(), change)))
@@ -552,27 +553,27 @@ describe('ChatMessage — its actions', () => {
     for (const [name, spy] of Object.entries(spies)) if (name !== 'retry') expect(spy).not.toHaveBeenCalled()
   })
 
-  it('an attachment chip reports open with its address', () => {
-    const { el, spies } = drawn(Q, {})
+  it('an attachment chip opens its address through the lens host\'s desktop', () => {
+    const { el, lensHost } = drawn(Q, {})
     const chip = /** @type {HTMLElement} */ (el.querySelector('.chat-message__attachments .sieve-reference-chip'))
     chip.click()
-    expect(spies.open.mock.calls).toEqual([['sieve://0198c1a0-0000-7000-8000-00000000d0c1']])
+    expect(lensHost.desktop.open.mock.calls).toEqual([['sieve://0198c1a0-0000-7000-8000-00000000d0c1']])
   })
 
   it.each([
-    ['a reference, with an open intent, reports open with its address', A, { cache: { title: 'scanner.go' } }, true, [[CITED]]],
-    ['a reference, without one, reports nothing', A, { cache: { title: 'scanner.go' } }, false, []],
-    ['a quote, with an open intent, reports open with its address and the text it seeks there', A, { displayAs: 'quote', cache: { quote: 'classify the line' } }, true, [[CITED, 'classify the line']]],
-    ['a quote in my question reports the same', Q, { displayAs: 'quote', cache: { quote: 'classify the line' } }, true, [[CITED, 'classify the line']]],
-  ])('a double-click on %s', (_name, side, attrs, withOpen, calls) => {
-    const spies = intents()
-    const message = new ChatMessage(side, CHAT, withOpen ? spies : { copy: spies.copy, quote: spies.quote, retry: spies.retry })
+    ['a reference opens its address through the lens host\'s desktop', A, { cache: { title: 'scanner.go' } }, true, [[CITED]]],
+    ['a reference, drawn with no lens host, opens nothing', A, { cache: { title: 'scanner.go' } }, false, []],
+    ['a quote opens its address, and the text it seeks there, through the lens host\'s desktop', A, { displayAs: 'quote', cache: { quote: 'classify the line' } }, true, [[CITED, 'classify the line']]],
+    ['a quote in my question does the same', Q, { displayAs: 'quote', cache: { quote: 'classify the line' } }, true, [[CITED, 'classify the line']]],
+  ])('a double-click on %s', (_name, side, attrs, withHost, calls) => {
+    const lensHost = new FakeLensHost()
+    const message = new ChatMessage(side, CHAT, intents(), withHost ? { lensHost } : {})
     const blocks = [prose('See'), { kind: 'reference', attrs: Object.assign({ uri: CITED }, attrs) }]
     message.draw({ id: EXCHANGE, attrs: { question: side === Q ? blocks : QUESTION, status: 'COMPLETE', answer: side === A ? blocks : ANSWER } })
     document.body.appendChild(message.element)
     const body = /** @type {HTMLElement} */ (message.element.querySelector('.chat-message__body .reference-block__body'))
     body.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(spies.open.mock.calls).toEqual(calls)
+    expect(lensHost.desktop.open.mock.calls).toEqual(calls)
   })
 
   it('Quote is a plain action: every press reports, and nothing about the message is pressed or toggled', () => {

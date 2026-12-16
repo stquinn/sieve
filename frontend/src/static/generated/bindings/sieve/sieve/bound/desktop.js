@@ -13,6 +13,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as block$0 from "../block/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as domain$0 from "../domain/models.js";
 
 /**
@@ -95,6 +98,21 @@ export function OpenURL(url) {
 }
 
 /**
+ * PickFile asks for one file with the native chooser and answers it read
+ * as the one content view a paste matches on: its bytes as a data URI,
+ * its media type and, in the context, its filename. Nil when the chooser
+ * was cancelled. A file that cannot be read, or is larger than the
+ * person's attachment ceiling, is refused, with an error saying which;
+ * the bytes of a file over the ceiling are never read.
+ * @returns {$CancellablePromise<block$0.ContentEntry | null>}
+ */
+export function PickFile() {
+    return $Call.ByID(2394475810).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType2($result);
+    }));
+}
+
+/**
  * Quit ends the application, once, whoever asks first: every edit the
  * editors hold is written, then it quits.
  * @returns {$CancellablePromise<void>}
@@ -125,3 +143,5 @@ export function ShowInFiles(id) {
 
 // Private type creation functions
 const $$createType0 = domain$0.Opened.createFrom;
+const $$createType1 = block$0.ContentEntry.createFrom;
+const $$createType2 = $Create.Nullable($$createType1);

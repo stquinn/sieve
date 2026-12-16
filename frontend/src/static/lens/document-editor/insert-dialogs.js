@@ -1,14 +1,14 @@
 // @ts-check
-// insert-dialogs.js — the URL-derived insert dialogs as a Workspace child.
+// insert-dialogs.js — the URL-derived insert dialogs of one document lens.
 // Holds BOTH URL dialogs — the smart-card one ("Insert Link Card") and the
 // four-rung ladder ("Insert from URL") — as two lazily-built <dialog> elements,
 // because the ladder's "Card" rung routes to the SAME smart-card create path.
 //
 // TWO insert paths, because there are genuinely two kinds of outcome:
-//   • Card / Summarise / Fetch MAKE BLOCKS → NoteEditor.createBlock(kind, attrs)
-//     via workspace.activeBlockEditor(), which derives the caret anchor itself.
-//   • Link is an INLINE MARK at the caret, which has no block to create →
-//     NoteEditor.insertLink(url), the Go paste round-trip that fetches the title.
+//   • Card / Summarise / Fetch MAKE BLOCKS → the lens's createBlock(kind, attrs),
+//     which derives the caret anchor itself.
+//   • Link is an INLINE MARK at the caret, which has no block to create → the
+//     lens's insertLink(url), the Go paste round-trip that fetches the title.
 
 // Dialog copy that more than one rung needs.
 const MSG = Object.freeze({
@@ -16,18 +16,33 @@ const MSG = Object.freeze({
   linkNeedsRichText: 'A link needs the rich-text editor — in markdown mode, type [text](url).',
 })
 
+/**
+ * What the dialogs insert through: the lens that owns them.
+ * @typedef {object} InsertingLens
+ * @property {string} mode the mode its surface shows
+ * @property {(kind: string, attrs: Record<string, any>) => void} createBlock
+ * @property {(url: string) => unknown} insertLink
+ */
+
 export class InsertDialogs {
-  /** @type {import('./workspace.js').SieveWorkspace} */
-  #ws
+  /** @type {InsertingLens} */
+  #lens
   /** @type {HTMLDialogElement|null} lazily created smart-card <dialog> */
   #cardDialog = null
   /** @type {HTMLDialogElement|null} lazily created web-clip <dialog> */
   #clipDialog = null
 
-  /** @param {import('./workspace.js').SieveWorkspace} ws */
-  constructor(ws) {
+  /** @param {InsertingLens} lens */
+  constructor(lens) {
     // NO DOM in the constructor (vitest-safe): built lazily on first open.
-    this.#ws = ws
+    this.#lens = lens
+  }
+
+  /** Removes whichever dialogs were built. */
+  destroy() {
+    for (const dialog of [this.#cardDialog, this.#clipDialog]) dialog?.remove()
+    this.#cardDialog = null
+    this.#clipDialog = null
   }
 
   /** @param {string} [prefillUrl] */
@@ -175,13 +190,11 @@ export class InsertDialogs {
   }
 
   /**
-   * Inserts a smart-card block at the caret of the active block editor.
+   * Inserts a smart-card block at the lens's caret.
    * @param {string} href
    */
   #createCard(href) {
-    const ed = this.#ws.activeBlockEditor()
-    if (!ed) return
-    ed.createBlock('smart-card', { href })
+    this.#lens.createBlock('smart-card', { href })
   }
 
   /**
@@ -196,21 +209,18 @@ export class InsertDialogs {
    * @returns {boolean} whether the insert was dispatched
    */
   #insertLink(href) {
-    const ed = this.#ws.activeBlockEditor()
-    if (!ed || ed.mode === 'markdown') return false
-    ed.insertLink(href)
+    if (this.#lens.mode === 'markdown') return false
+    this.#lens.insertLink(href)
     return true
   }
 
   /**
-   * Inserts a web-clip block at the caret of the active block editor.
+   * Inserts a web-clip block at the lens's caret.
    * @param {string} source
    * @param {string} mode
    */
   #internalize(source, mode) {
-    const ed = this.#ws.activeBlockEditor()
-    if (!ed) return
-    ed.createBlock('web-clip', { source, mode })
+    this.#lens.createBlock('web-clip', { source, mode })
   }
 
   /**

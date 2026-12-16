@@ -20,7 +20,23 @@ import { emptyParagraphAnchor, blockIndexForInsert } from './surfaces/block-posi
  * @property {boolean} [native]
  */
 
+/**
+ * An entry a lens's own verb adds to its `{` picker and its context menu,
+ * beside the host's catalog.
+ * @typedef {object} InsertVerb
+ * @property {string} label
+ * @property {string} name what the picker matches a typed token against
+ * @property {string} description
+ * @property {string} icon SVG markup
+ * @property {string} requires the capability the lens must publish to offer it
+ * @property {(arg?: string) => void} run does the verb at the lens's caret
+ */
+
 export class ProseMirrorEditor extends AbstractEditor {
+  /** @returns {ReadonlyArray<InsertVerb>} the entries this lens's own verbs add
+   *  to its `{` picker and its context menu: none, unless a kind declares them */
+  get insertVerbs() { return Object.freeze([]) }
+
   /** @override
    *  @returns {any} the mounted surface's TipTap Editor (the vendor bundle is
    *  untyped); null when no surface is mounted or the surface has none. */

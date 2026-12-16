@@ -40,6 +40,7 @@ func TestDesktopVerbs_RequireAttachedApp(t *testing.T) {
 		call func(*App) error
 	}{
 		{"ChooseDirectory", func(a *App) error { _, err := a.ChooseDirectory("Pick"); return err }},
+		{"PickFile", func(a *App) error { _, err := a.PickFile(); return err }},
 		{"OpenURL", func(a *App) error { return a.OpenURL("https://example.com") }},
 		{"CopyText", func(a *App) error { return a.CopyText("text") }},
 		{"ExportAsset", func(a *App) error { return a.ExportAsset(held) }},

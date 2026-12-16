@@ -514,7 +514,7 @@ describe('element mode: what the seam takes away, and from whom', () => {
         { id: AI_ID, kind: 'ai-block', status: 'COMPLETE', answer: [], question: opts.question || [] }, [element])])
       const pane = fakePane(EditorState.create({ schema, doc }), opts.provider)
       const extract = vi.fn()
-      pane.sieveHost = { provider: { detectExtractions: opts.detect || detectExtractions }, extract }
+      pane.sieveHost = { provider: { detectExtractions: opts.detect || detectExtractions }, extract, ask: vi.fn(), explain: vi.fn() }
       const host = nodeViewAt('sieve-ai-block', pane, 0)
       pane.view.dom.appendChild(host.dom)
       const sieve = element.type.name.indexOf('sieve-') === 0

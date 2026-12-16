@@ -139,7 +139,7 @@ export class DiagramRenderer extends BlockRenderer {
   // The theme is an INPUT to a rendered diagram under BOTH engines — mermaid
   // bakes it into the SVG, plantuml renders it into the persisted asset — but it
   // lives in CSS custom properties, not in a block's attrs. The host's look
-  // version (LensHost.getLookVersion) is the theme's identity for
+  // version (LensHost.look.getVersion) is the theme's identity for
   // render-signature purposes: it moves exactly when the theme does, which is
   // what makes a signature comparison honest. This is the look the SVG cache
   // and mermaid's theme were last brought to.
@@ -363,7 +363,7 @@ export class DiagramRenderer extends BlockRenderer {
     this.#renderBody = this.#buildRenderBodyShell()
     surfaces.appendChild(this.#editBody)
     surfaces.appendChild(this.#renderBody)
-    this._lensHost.subscribeRedraw(this.#redraw)
+    this._lensHost.look.subscribe(this.#redraw)
     this.#applyMode(/** @type {DiagramAttrs} */ (this.block.payload))
     return surfaces
   }
@@ -448,7 +448,7 @@ export class DiagramRenderer extends BlockRenderer {
     this.#highlights.clear()
     super.destroy()
     if (this.#panzoomCleanup) { this.#panzoomCleanup(); this.#panzoomCleanup = null }
-    this._lensHost.unsubscribeRedraw(this.#redraw)
+    this._lensHost.look.unsubscribe(this.#redraw)
   }
 
   // Presentational hook for the adapter's live-typing sync, OUTSIDE the render/update lifecycle.
@@ -561,7 +561,7 @@ export class DiagramRenderer extends BlockRenderer {
    */
   #renderSignature(attrs) {
     const engine = attrs.diagramType || 'mermaid'
-    const parts = [engine, String(this._lensHost.getLookVersion()), attrs.source || '']
+    const parts = [engine, String(this._lensHost.look.getVersion()), attrs.source || '']
     if (engine === 'plantuml') {
       parts.push(
         StatusBadge.classify(attrs.status, attrs.createdAt, attrs.id),
@@ -578,7 +578,7 @@ export class DiagramRenderer extends BlockRenderer {
    *  @param {DiagramAttrs} attrs */
   #renderInto(attrs) {
     if (!this.#renderBody) return
-    DiagramRenderer.#adoptLook(this._lensHost.getLookVersion())
+    DiagramRenderer.#adoptLook(this._lensHost.look.getVersion())
     const signature = this.#renderSignature(attrs)
     if (signature === this.#renderedSignature) return
     this.#renderedSignature = signature
