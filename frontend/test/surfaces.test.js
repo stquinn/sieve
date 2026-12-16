@@ -1603,16 +1603,18 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
   // unreadable clipboard; everything else, a multi-block slice among it, is the
   // native paste it always was.
   describe('no paste provider: a paste into a draft (#297)', () => {
+    /** A draft's host, and `offered`: the payload of the paste it is next offered. */
     function draftHost(took = true) {
-      const host = wyHost({ takesDraftPaste: true, pasteIntoDraft: vi.fn(() => Promise.resolve(took)) })
+      /** @type {(payload: any) => void} */ let heard = () => {}
+      const offered = new Promise((resolve) => { heard = resolve })
+      const host = wyHost({ takesDraftPaste: true, pasteIntoDraft: vi.fn((payload) => { heard(payload); return Promise.resolve(took) }) })
       delete host.paste
-      return host
+      return Object.assign(host, { offered })
     }
     const imageItem = () => ({
       kind: 'file', type: 'image/png',
       getAsFile: () => new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' }),
     })
-    const settle = () => new Promise((r) => setTimeout(r, 20))
 
     it('each image is offered to the lens as an item of its own, a data-URI view, and the gesture is claimed', async () => {
       const host = draftHost()
@@ -1620,8 +1622,7 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       const event = { clipboardData: clip({ items: [imageItem(), imageItem()] }), target: {}, preventDefault: vi.fn() }
       expect(props.handlePaste({}, event)).toBe(true)
       expect(event.preventDefault).toHaveBeenCalled()
-      await settle()
-      const payload = host.pasteIntoDraft.mock.calls[0][0]
+      const payload = await host.offered
       expect(payload.items).toHaveLength(2)
       expect(payload.items[0]).toHaveLength(1)
       expect(payload.items[0][0].mimeType).toBe('image/png')
@@ -1635,17 +1636,16 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       const { props } = mountPaste(host)
       const event = { clipboardData: { getData: () => '', types: [], items: [], files: [] }, target: {}, preventDefault: vi.fn() }
       expect(props.handlePaste({}, event)).toBe(true)
-      await settle()
-      expect(host.pasteIntoDraft).toHaveBeenCalledWith({ native: true })
+      expect(await host.offered).toEqual({ native: true })
     })
 
     it('an image the lens declines pastes the text beside it natively', async () => {
       const host = draftHost(false)
       const { props, ed } = mountPaste(host)
       const event = { clipboardData: clip({ text: 'caption', items: [imageItem()] }), target: {}, preventDefault: vi.fn() }
+      const pasted = new Promise((resolve) => { ed.view.pasteText.mockImplementation(resolve) })
       expect(props.handlePaste({}, event)).toBe(true)
-      await settle()
-      expect(ed.view.pasteText).toHaveBeenCalledWith('caption')
+      expect(await pasted).toBe('caption')
     })
 
     it.each([
