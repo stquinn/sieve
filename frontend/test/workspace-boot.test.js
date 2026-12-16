@@ -62,17 +62,16 @@ describe('the page boots', () => {
     // it is installed by bootEditorLifecycle, which must run BEFORE the app is
     // told, because what the app tells again is published to the views' listeners.
     let sessionSubscribed = false
-    const add = document.addEventListener.bind(document)
-    vi.spyOn(document, 'addEventListener').mockImplementation((t, f, o) => {
-      if (t === 'sieve:session-updated') sessionSubscribed = true
-      return add(t, f, o)
-    })
     // @ts-ignore — the boots reach for htmx; a stub keeps the load quiet.
     window.htmx = { ajax: vi.fn(() => Promise.resolve()) }
     vi.spyOn(console, 'error').mockImplementation(() => {})
 
     vi.resetModules()
     const runtime = /** @type {any} */ (await import('@wailsio/runtime'))
+    runtime.Events.On.mockImplementation((/** @type {string} */ name) => {
+      if (name === 'session:updated') sessionSubscribed = true
+      return () => {}
+    })
     /** @type {boolean[]} */ const subscribedAtListening = []
     /** @type {string[]} */ const calls = []
     const session = (/** @type {string[]} */ ids) => ({

@@ -17,8 +17,8 @@ import { ContractViolation } from '../contract/sieve-block.js'
  * The bound services a chat is asked, retried and named through, as the host's
  * service context offers them.
  * @typedef {object} ChatServices
- * @property {Pick<import('../shell/service-context.js').EditorBindings, 'AppendExchange' | 'RetryBlockJob'>} editor
- * @property {Pick<import('../shell/service-context.js').WorkspaceBindings, 'Rename' | 'NameNow'>} workspace
+ * @property {Pick<typeof import('../generated/bindings/sieve/sieve/bound/editor.js'), 'AppendExchange' | 'RetryBlockJob'>} editor
+ * @property {Pick<typeof import('../generated/bindings/sieve/sieve/bound/workspace.js'), 'Rename' | 'NameNow'>} workspace
  */
 
 export class ChatProviderAdapter extends ProviderAdapter {

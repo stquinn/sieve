@@ -8,8 +8,6 @@
 /**
  * What a container action asks of the workspace's tabs.
  * @typedef {object} ActionTabs
- * @property {(uuid: string) => Promise<unknown>} closeIfOpen closes the
- *   container's tab when one is open, and resolves once the strip has settled
  * @property {(uuid: string, version: number) => Promise<unknown>} restore makes
  *   a stored version of the document its content again and shows it as loaded
  */
@@ -21,8 +19,8 @@
  *
  *  - `form[data-action="rename"][data-uuid]`, submitted: the container is renamed
  *    to the form's `name` field.
- *  - `form[data-action="delete"][data-uuid]`, submitted: the container's tab is
- *    closed when one is open, and then the container is deleted.
+ *  - `form[data-action="delete"][data-uuid]`, submitted: the container is
+ *    deleted; its tab, when one is open, is closed by the workspace that holds it.
  *  - `form[data-action="restore"][data-uuid][data-version]`, submitted: the
  *    document's stored version `data-version` is made its content again.
  *  - `[data-action="name-now"][data-uuid]`, clicked: the container is named now.
@@ -98,13 +96,8 @@ export class ContainerActions {
   }
 
   /** @param {string} uuid @returns {Promise<void>} */
-  async #delete(uuid) {
-    try {
-      await this.#tabs.closeIfOpen(uuid)
-      await this.#workspace.Delete(uuid)
-    } catch (err) {
-      this.#say(this.#words(err), true)
-    }
+  #delete(uuid) {
+    return this.#workspace.Delete(uuid).catch((err) => this.#say(this.#words(err), true))
   }
 
   /** @param {Event} e */

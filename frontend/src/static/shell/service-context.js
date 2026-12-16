@@ -33,9 +33,9 @@ export { ContainerChange, SessionPart, Topic } from '../generated/bindings/sieve
  * `bound.Notebooks` and `bound.Desktop`, the page's half of
  * the allow-list whose Go half is package `bound`). `events` is what the desktop app tells the page.
  *
- * It is the only importer of the Wails runtime and of the bindings generated
- * over it, which load with it: a page the desktop app does not host fails to
- * load this module, and so builds no context.
+ * It is the only importer of the runtime's calls and events and of the
+ * generated service modules, which load with it: a page the desktop app does
+ * not host fails to load this module, and so builds no context.
  */
 export class ServiceContext {
   /** @type {Readonly<ServiceRuntime>} */

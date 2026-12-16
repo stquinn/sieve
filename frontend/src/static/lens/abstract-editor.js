@@ -158,9 +158,6 @@ export class AbstractEditor extends Lens {
    *  through being reset; the repaint at the end answers both. */
   #reloadInProgress = false
 
-  /** @type {(e: Event) => void} the `sieve:document-save-state` subscription, kept so destroy() can drop it. */
-  #onEdited
-
   /**
    * @param {string}                uuid    — document uuid; the editor's fixed identity
    * @param {AbstractEditorOptions} [options]
@@ -187,13 +184,6 @@ export class AbstractEditor extends Lens {
     this.#fileDropsArriveNatively = options.fileDropsArriveNatively || (() => false)
     this.#viewState = options.viewState ?? null
     this.#capabilities = this.#deriveCapabilities()
-
-    this.#onEdited = (e) => {
-      const detail = /** @type {CustomEvent} */ (e).detail
-      if (!detail || detail.uuid !== this.#uuid) return
-      if (this.#handedTimer) this._setHoldsEdits(false)
-    }
-    document.addEventListener('sieve:document-save-state', this.#onEdited)
   }
 
   /**
@@ -433,11 +423,19 @@ export class AbstractEditor extends Lens {
 
   /**
    * Whether the lens holds an edit it has not handed to the container. It says
-   * nothing of whether the container has been saved: that is the host's to say,
-   * and the workspace's `container-updated` carries it.
+   * nothing of whether the container has been saved: that is the host's to say.
    * @returns {boolean}
    */
   get holdsEdits() { return this.#holdsEdits }
+
+  /**
+   * The host has said whether the container is saved. An edit this lens has
+   * handed over is the host's to answer for from now on, so the lens lets go
+   * of it; an edit it still holds stays held.
+   */
+  saveStateHeard() {
+    if (this.#handedTimer) this._setHoldsEdits(false)
+  }
 
   /**
    * Records whether the lens holds an edit it has not handed over, and tells the
@@ -449,12 +447,12 @@ export class AbstractEditor extends Lens {
     if (this.#handedTimer) { clearTimeout(this.#handedTimer); this.#handedTimer = null }
     if (this.#holdsEdits === held) return
     this.#holdsEdits = held
-    this.#emitEvent(/** @type {any} */ ({ type: 'held-edits', held: held }))
+    this.#emitEvent({ type: 'held-edits', held: held })
   }
 
   /**
    * The surface handed over what it held. The lens goes on answering that it
-   * holds the edit until the host is heard on this container, so that nothing
+   * holds the edit until the host is heard on this container (saveStateHeard), so that nothing
    * reads "no edit anywhere" in the gap between the two; an edit the host says
    * nothing of is let go after HANDED_GRACE_MS. A lens whose container is not
    * saved by being handed the edit overrides this to keep holding it.
@@ -602,10 +600,9 @@ export class AbstractEditor extends Lens {
    * states the shape the reader left the container in, and a lens with fewer
    * shapes has only its own to offer.
    *
-   * A markdown projection that never arrives leaves the buffer unpresentable. A
-   * container with a block tree is then presented as blocks — the shape it can
-   * always be read in — and one without has nothing else to be, so the failure
-   * reaches the caller.
+   * A markdown projection that never arrives leaves the buffer unpresentable,
+   * and the container is then presented as blocks, the shape it can always be
+   * read in. Only a lens with a block mode has a verbatim mode to fail.
    * @param {string} mode
    * @param {HTMLElement} rootEl — the editor's root
    * @returns {Promise<AbstractSurface>} the mounted surface
@@ -616,7 +613,6 @@ export class AbstractEditor extends Lens {
     try {
       seed = await this.#seedFor(shape)
     } catch (err) {
-      if (!this.canEditBlocks) throw err
       console.error('[editor] the container did not project its text; presenting its blocks instead', err)
       return this.presentSurface(/** @type {string} */ (this._blockMode), rootEl, null)
     }
@@ -1173,7 +1169,6 @@ export class AbstractEditor extends Lens {
     // A lens hands back only what it took: the surface, the subscription, the
     // element.
     this.unmount()
-    document.removeEventListener('sieve:document-save-state', this.#onEdited)
     if (this.#handedTimer) { clearTimeout(this.#handedTimer); this.#handedTimer = null }
     this.setSelectionListener(null)
   }

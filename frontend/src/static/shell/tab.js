@@ -127,7 +127,7 @@ export class SieveTab {
     if (this.#mount) ed.setSelectionListener(this.#mount)
     this.#unsubEditor = ed.onEvent((e) => {
       if (e.type === 'stats') this.#notifyStatsListeners(e)
-      else if (/** @type {any} */ (e).type === 'held-edits') this.#notifyHeldEdits()
+      else if (e.type === 'held-edits') this.#notifyHeldEdits()
     })
   }
 
@@ -137,6 +137,10 @@ export class SieveTab {
    * @returns {boolean}
    */
   get holdsEdits() { return !!this.#editor && this.#editor.holdsEdits }
+
+  /** Tells the attached editor the host has said whether the container is
+   *  saved (AbstractEditor.saveStateHeard); nothing with no editor attached. */
+  saveStateHeard() { this.#editor?.saveStateHeard() }
 
   /**
    * Registers a listener called with holdsEdits each time it may have changed.

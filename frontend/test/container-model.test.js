@@ -394,6 +394,13 @@ describe('ContainerModel.applyBlockChanged', () => {
         m.applyChange(answered('a1'))
       },
       { a1: 'PENDING' }],
+    ['a replacement waiting for a block removed goes with it',
+      (/** @type {ContainerModel} */ m) => {
+        m.applyBlockChanged(changedTo('d1', 'COMPLETE', 'n1'))
+        m.applyChange(change.removed('n1'))
+        m.applyChange(answered('n1'))
+      },
+      { n1: 'PENDING', d1: null }],
   ])('%s', (_, steps, statuses) => {
     const model = seeded()
     steps(model)

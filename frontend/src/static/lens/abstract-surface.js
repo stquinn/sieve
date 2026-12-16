@@ -11,8 +11,9 @@ import { PasteOutcome } from '../generated/bindings/sieve/sieve/block/models.js'
  * An editor-domain event a surface REPORTS OUTWARD via the host editor's
  * `onSurfaceEvent` handler — producer-named plain data, never a consumer name: a
  * surface must not know an Ask panel or toolbar exists.
+ * `held` is carried by the editor's own `held-edits`: whether it holds an edit.
  * @typedef {{type: string, feature?: string, uuid?: string, blockId?: string, text?: string, x?: number, y?: number,
- *   items?: ReadonlyArray<import('../renderers/action-list.js').ContextMenuItem>}} SurfaceEventMsg
+ *   held?: boolean, items?: ReadonlyArray<import('../renderers/action-list.js').ContextMenuItem>}} SurfaceEventMsg
  */
 /**
  * What a surface measures of what it shows, for the status bar. When `readout`

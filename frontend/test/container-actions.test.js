@@ -1,6 +1,6 @@
 // @ts-check
 // container-actions.test.js — what a dialog's form or a menu item Go rendered declares done to a
-// container is done through the bound workspace: renamed, deleted after its tab is closed, named now,
+// container is done through the bound workspace: renamed, deleted, named now,
 // or restored to a version through the workspace, with what came of it shown beside the element or
 // said in the status bar.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -25,7 +25,6 @@ describe('ContainerActions', () => {
       NameNow: vi.fn((uuid) => { order.push('name now ' + uuid); return Promise.resolve() }),
     }
     tabs = {
-      closeIfOpen: vi.fn((uuid) => { order.push('close ' + uuid); return Promise.resolve() }),
       restore: vi.fn((uuid, version) => { order.push('restore ' + uuid + ' ' + version); return Promise.resolve() }),
     }
     actions = new ContainerActions(document, editor, tabs).attach()
@@ -56,7 +55,7 @@ describe('ContainerActions', () => {
   it.each([
     ['rename', `<form data-action="rename" data-uuid="${UUID}"><input name="name" value="  Trips  "></form>`, ['rename ' + UUID + '   Trips  ']],
     ['rename to blank', `<form data-action="rename" data-uuid="${UUID}"><input name="name" value=""></form>`, ['rename ' + UUID + ' ']],
-    ['delete', `<form data-action="delete" data-uuid="${UUID}"></form>`, ['close ' + UUID, 'delete ' + UUID]],
+    ['delete', `<form data-action="delete" data-uuid="${UUID}"></form>`, ['delete ' + UUID]],
     ['restore', `<form data-action="restore" data-uuid="${UUID}" data-version="3"></form>`, ['restore ' + UUID + ' 3']],
   ])('a %s form submitted closes its dialog and asks the editor, posting nothing', async (_name, form, want) => {
     const { dialog, submitted } = submit(form)
@@ -65,14 +64,6 @@ describe('ContainerActions', () => {
     expect(dialog.close).toHaveBeenCalled()
     expect(order).toEqual(want)
     expect(said).toEqual([])
-  })
-
-  it('a delete asks nothing of the editor once closing the tab fails, and says why', async () => {
-    tabs.closeIfOpen.mockImplementation(() => Promise.reject(new Error('the strip could not be fetched')))
-    submit(`<form data-action="delete" data-uuid="${UUID}"></form>`)
-    await settled()
-    expect(editor.Delete).not.toHaveBeenCalled()
-    expect(said).toEqual([{ text: 'the strip could not be fetched', error: true }])
   })
 
   it.each([

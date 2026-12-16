@@ -2,6 +2,7 @@
 import { MenuVerb } from './service-context.js'
 import * as AppEvent from '../generated/bindings/events/index.js'
 import { ExportFormat } from '../generated/bindings/sieve/sieve/domain/models.js'
+import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
 
 /**
  * What a menu command asks of the workspace.
@@ -16,7 +17,7 @@ import { ExportFormat } from '../generated/bindings/sieve/sieve/domain/models.js
  * @property {() => void} findPrev
  * @property {() => void} findInNotes
  * @property {() => Promise<boolean>} togglePresentation
- * @property {(verb: 'file'|'metadata'|'keep-and-file') => Promise<void>} fileContainer
+ * @property {(verb: Word) => Promise<void>} fileContainer
  * @property {{toggleMode: () => any, toggleAiBlocks: () => any, createBlock: (kind: string, attrs: object) => any}|null} activeEditor
  * @property {() => ({insertWebClip: () => void, insertLinkCard: () => void}|null)} activeBlockEditor
  *   the active lens when it makes blocks, whose own insert verbs the Insert menu runs
@@ -103,9 +104,9 @@ export class MenuCommands {
       case MenuVerb.MenuToggleEditorMode: return ws.activeEditor?.toggleMode()
       case MenuVerb.MenuToggleAIBlocks: return ws.activeEditor?.toggleAiBlocks()
       case MenuVerb.MenuPresentation: return ws.togglePresentation()
-      case MenuVerb.MenuSmartMetadata: return ws.fileContainer('metadata')
-      case MenuVerb.MenuSmartFile: return ws.fileContainer('file')
-      case MenuVerb.MenuKeepAndSmartFile: return ws.fileContainer('keep-and-file')
+      case MenuVerb.MenuSmartMetadata: return ws.fileContainer(Word.WordMetadata)
+      case MenuVerb.MenuSmartFile: return ws.fileContainer(Word.WordFile)
+      case MenuVerb.MenuKeepAndSmartFile: return ws.fileContainer(Word.WordKeepAndFile)
       case MenuVerb.MenuInsertWebClip: return ws.activeBlockEditor()?.insertWebClip()
       case MenuVerb.MenuInsertURLCard: return ws.activeBlockEditor()?.insertLinkCard()
       case MenuVerb.MenuInsertDiagram: return ws.activeEditor?.createBlock('diagram', {})

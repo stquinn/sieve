@@ -10,7 +10,7 @@ import { SieveIcons } from '../base/icons.js'
 
 /**
  * What the strip asks of the workspace it was constructed with.
- * @typedef {{open: (id: string) => any, close: (id: string) => any, newNote: () => any}} StripVerbs
+ * @typedef {{open: (id: string) => Promise<any>, close: (id: string) => Promise<any>, newNote: () => Promise<any>}} StripVerbs
  */
 
 /**

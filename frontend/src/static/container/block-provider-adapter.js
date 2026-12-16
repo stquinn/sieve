@@ -1,8 +1,11 @@
 // @ts-check
-// BlockProviderAdapter: the host's implementation of the WRITE half of the wall,
-// contract/container-provider.js's BlockContainerProvider.
+// BlockProviderAdapter: the host's provider for a DOCUMENT, the BlockContainerProvider
+// and WholeContentProvider of contract/container-provider.js over one container.
+// Its text is the document's markdown mode: getContents enters it, setContents
+// leaves it. Possession of a provider is authorization for exactly ONE container:
+// the uuid every verb names is the model's.
 //
-// Three properties hold across every verb here:
+// Three properties hold across every block verb here:
 //
 //   NO LOCAL WRITE — not one method touches the model. Go leads, the model follows,
 //     and a verb's effect reaches the lens as the change Go returned, folded by
@@ -15,8 +18,14 @@
 //     round trip, so an anchor it has not seen yet is one Go can still honour.
 
 import { ContractViolation } from '../contract/sieve-block.js'
-import { WholeContentAdapter } from './whole-content-adapter.js'
+import { ProviderAdapter } from './provider-adapter.js'
 import { OpType, PasteOutcome } from '../generated/bindings/sieve/sieve/block/models.js'
+
+/**
+ * The bound editor a document is edited through.
+ * @typedef {object} DocumentBindings
+ * @property {typeof import('../generated/bindings/sieve/sieve/bound/editor.js')} editor
+ */
 
 // The paste kinds a PastePayload names (contract/container-provider.js).
 const PASTE_SMART = 'smart'
@@ -31,19 +40,57 @@ const PASTE_NATIVE_DROP = 'native-drop'
 /** @type {Readonly<Record<string, string>>} */
 export const CONTENT_ATTR = Object.freeze({ code: 'source', diagram: 'source', log: 'source' })
 
-export class BlockProviderAdapter extends WholeContentAdapter {
+export class BlockProviderAdapter extends ProviderAdapter {
   /** @type {import('./container-model.js').ContainerModel} */ #model
+  /** @type {import('./document-service.js').DocumentService} */ #documents
+  /** @type {DocumentBindings} */ #services
 
   /**
    * @param {import('./container-model.js').ContainerModel} model
-   * @param {import('./document-service.js').DocumentService} documentService
-   * @param {import('../shell/service-context.js').ServiceContext} services
+   * @param {import('./document-service.js').DocumentService} documentService the queue every call on the container goes through
+   * @param {DocumentBindings} services
    */
   constructor(model, documentService, services) {
-    super(model, documentService, services)
-    // The base keeps its own #private copy for the reads; this one is what the
-    // verbs check a named block against before speaking.
+    super(model)
+    if (!documentService || typeof documentService.call !== 'function') {
+      throw new ContractViolation('BlockProviderAdapter: construct over the DocumentService')
+    }
+    if (!services || !services.editor) throw new ContractViolation('BlockProviderAdapter: construct over the bound services')
     this.#model = model
+    this.#documents = documentService
+    this.#services = services
+  }
+
+  /**
+   * Shows the document as markdown and answers its body, which is from then the
+   * truth until `setContents` hands it back. Rejects when Go refuses, which is
+   * what keeps a mode flip where it is.
+   * @returns {Promise<string>}
+   */
+  getContents() {
+    const uuid = this.getUuid()
+    return this.#documents.call(uuid, () => this.#services.editor.EnterMarkdown(uuid)).catch((e) => {
+      console.warn('[block-provider] getContents did not answer', e)
+      throw e
+    })
+  }
+
+  /**
+   * The one whole-content member that answers: the mode flip must not unmount
+   * anything until Go has taken the buffer, and stays where it is when it rejects.
+   * @param {string} text @returns {Promise<void>}
+   */
+  setContents(text) { return this.#documents.setContents(this.getUuid(), text || '') }
+
+  /**
+   * The in-flight whole-document handoff: Go keeps this text and does NOT
+   * re-parse it.
+   * @param {string} text
+   */
+  flushContents(text) {
+    const uuid = this.getUuid()
+    this.#documents.call(uuid, () => this.#services.editor.UpdateMarkdown(uuid, text || ''))
+      .catch((err) => console.warn('[block-provider] flushContents failed', uuid, err))
   }
 
   /**
@@ -124,7 +171,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
   requestTransform(blockId, targetKind, operation, entries) {
     if (!this.#model.getBlock(blockId)) return this.#drop('requestTransform', blockId)
     const uuid = this.getUuid()
-    this.#settle(this._documents.apply(uuid, () => this._services.editor.Extract(uuid, targetKind, entries || [], /** @type {any} */ (operation), blockId)), 'requestTransform')
+    this.#settle(this.#documents.apply(uuid, () => this.#services.editor.Extract(uuid, targetKind, entries || [], /** @type {any} */ (operation), blockId)), 'requestTransform')
   }
 
   /**
@@ -165,15 +212,15 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   requestReplaceText(blockId, anchor, replacement) {
     if (!this.#model.getBlock(blockId)) return this.#drop('requestReplaceText', blockId)
-    this._documents.replaceText(this.getUuid(), Object.assign({}, anchor, { blockId: blockId }), replacement)
+    this.#documents.replaceText(this.getUuid(), Object.assign({}, anchor, { blockId: blockId }), replacement)
   }
 
   /** @returns {boolean} whether spelling is checked, in this document and every other */
-  isSpellChecked() { return this._documents.spelling.enabled }
+  isSpellChecked() { return this.#documents.spelling.enabled }
 
   /** Checks spelling, or stops, in this document and every other.
    *  @param {boolean} checked */
-  requestSpellCheck(checked) { this._documents.spelling.check(checked) }
+  requestSpellCheck(checked) { this.#documents.spelling.check(checked) }
 
   /**
    * Asks the container to reach disk NOW rather than on its own debounce. It is not
@@ -183,7 +230,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   requestPersist() {
     const uuid = this.getUuid()
-    this.#settle(this._documents.call(uuid, () => this._services.editor.Flush(uuid)), 'requestPersist')
+    this.#settle(this.#documents.call(uuid, () => this.#services.editor.Flush(uuid)), 'requestPersist')
   }
 
   /**
@@ -228,18 +275,18 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   #pasted(p, anchor) {
     const uuid = this.getUuid()
-    const editor = this._services.editor
+    const editor = this.#services.editor
     switch (p.kind || PASTE_SMART) {
       case PASTE_SLICE:
-        return this._documents.apply(uuid, () => editor.PasteSlice(uuid, anchor, p.slice || [])).then(() => ({ outcome: PasteOutcome.OutcomeBlock }))
+        return this.#documents.apply(uuid, () => editor.PasteSlice(uuid, anchor, p.slice || [])).then(() => ({ outcome: PasteOutcome.OutcomeBlock }))
       case PASTE_PLACE:
-        return this._documents.applyPasted(uuid, () => editor.Place(uuid, anchor, p.entries || []))
+        return this.#documents.applyPasted(uuid, () => editor.Place(uuid, anchor, p.entries || []))
       case PASTE_NATIVE_CLIPBOARD:
-        return this._documents.applyPasted(uuid, () => editor.Paste(uuid, anchor, []))
+        return this.#documents.applyPasted(uuid, () => editor.Paste(uuid, anchor, []))
       case PASTE_NATIVE_DROP:
-        return this._documents.applyPasted(uuid, () => editor.Drop(uuid, anchor, p.entries || []))
+        return this.#documents.applyPasted(uuid, () => editor.Drop(uuid, anchor, p.entries || []))
       default:
-        return this._documents.applyPasted(uuid, () => editor.Paste(uuid, anchor, p.entries || []))
+        return this.#documents.applyPasted(uuid, () => editor.Paste(uuid, anchor, p.entries || []))
     }
   }
 
@@ -251,7 +298,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    * @returns {Promise<Array<import('../contract/container-provider.js').ExtractionOffer>>}
    */
   detectExtractions(sourceKind, entries) {
-    return this._services.editor.DetectExtractions(this.getUuid(), sourceKind, entries || [])
+    return this.#services.editor.DetectExtractions(this.getUuid(), sourceKind, entries || [])
       .then((offers) => offers || [], (e) => {
         console.warn('[block-provider] detectExtractions did not answer', e)
         return []
@@ -312,14 +359,14 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    */
   #applyOp(op) {
     const uuid = this.getUuid()
-    return this._documents.apply(uuid, () => this._services.editor.ApplyOp(uuid, /** @type {any} */ (op)))
+    return this.#documents.apply(uuid, () => this.#services.editor.ApplyOp(uuid, /** @type {any} */ (op)))
   }
 
   /** Re-runs a block's job; its progress arrives as the block changing.
    *  @param {string} blockId */
   #retry(blockId) {
     const uuid = this.getUuid()
-    this.#settle(this._documents.call(uuid, () => this._services.editor.RetryBlockJob(uuid, blockId)), 'requestRetry')
+    this.#settle(this.#documents.call(uuid, () => this.#services.editor.RetryBlockJob(uuid, blockId)), 'requestRetry')
   }
 
   /**

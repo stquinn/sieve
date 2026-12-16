@@ -33,15 +33,15 @@ describe('SieveWorkspace.openAddress — Go decides what an address opens', () =
   }
 
   it.each([
-    ['a container address: its tab, the session read', 'sieve://' + UUID, { tab: UUID, leaf: '' }, 1],
-    ['a block address: its container\'s tab, the session read', 'sieve://' + UUID + '/b7', { tab: UUID, leaf: 'b7' }, 1],
-    ['a file or a web page, which the desktop opened: nothing read', 'https://example.com/a', { tab: '', leaf: '' }, 0],
-  ])('hands Go %s', async (_name, address, opened, reads) => {
+    ['a container address: its tab', 'sieve://' + UUID, { tab: UUID, leaf: '' }],
+    ['a block address: its container\'s tab', 'sieve://' + UUID + '/b7', { tab: UUID, leaf: 'b7' }],
+    ['a file or a web page, which the desktop opened', 'https://example.com/a', { tab: '', leaf: '' }],
+  ])('hands Go %s, and reads no session: Go tells the one its open made', async (_name, address, opened) => {
     const { ws, services } = workspace()
     services.desktop.Open.mockResolvedValueOnce(opened)
     expect(await ws.openAddress(address)).toBe(true)
     expect(services.desktop.Open.mock.calls).toEqual([[address]])
-    expect(services.workspace.Session).toHaveBeenCalledTimes(reads)
+    expect(services.workspace.Session).not.toHaveBeenCalled()
     expect(services.workspace.OpenTab).not.toHaveBeenCalled()
   })
 

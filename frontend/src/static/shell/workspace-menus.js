@@ -8,6 +8,7 @@
 import { SieveIcons as IC } from '../base/icons.js'
 import { UserIntent } from '../generated/bindings/sieve/sieve/domain/models.js'
 import { OpenOutcome } from '../generated/bindings/sieve/sieve/ink/models.js'
+import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
 
 /** @typedef {import('../renderers/context-menu.js').MenuItem} MenuItem */
 /** @typedef {import('../renderers/context-menu.js').MenuOffer} MenuOffer */
@@ -40,7 +41,7 @@ import { OpenOutcome } from '../generated/bindings/sieve/sieve/ink/models.js'
  * @property {(uuid: string) => Promise<any>} closeOthers
  * @property {() => Promise<any>} closeAll
  * @property {() => Promise<any>} newChat
- * @property {(verb: string, uuid: string) => any} fileContainer
+ * @property {(verb: import('../generated/bindings/sieve/sieve/command/models.js').Word, uuid: string) => any} fileContainer
  */
 
 export class WorkspaceMenus {
@@ -86,8 +87,8 @@ export class WorkspaceMenus {
     }
     return [
       ...this.#header(ctx),
-      { icon: IC.smartFile, label: 'Smart File', action: () => this.#workspace.fileContainer('file', id) },
-      { icon: IC.smartMeta, label: 'Smart Metadata', action: () => this.#workspace.fileContainer('metadata', id) },
+      { icon: IC.smartFile, label: 'Smart File', action: () => this.#workspace.fileContainer(Word.WordFile, id) },
+      { icon: IC.smartMeta, label: 'Smart Metadata', action: () => this.#workspace.fileContainer(Word.WordMetadata, id) },
       { type: 'divider' },
       { icon: IC.keep, label: 'Mark as Keep', cls: 'ctx-item--keep' + (intent === UserIntent.IntentKeep ? ' ctx-item--active' : ''), action: declare(UserIntent.IntentKeep) },
       { icon: IC.markTrash, label: 'Mark as Trash', cls: 'ctx-item--trash' + (intent === UserIntent.IntentTrash ? ' ctx-item--active' : ''), action: declare(UserIntent.IntentTrash) },

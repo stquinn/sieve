@@ -17,9 +17,10 @@
 // suite, and a coupling that gets fixed fails it too — so DO NOT add to it to
 // make a change pass.
 //
-// Statement-form imports are what is policed. JSDoc `import('…')` type
-// references live inside comments, which are stripped before matching: a type
-// reference is not a module dependency.
+// Statement-form imports are what the lens closure polices. JSDoc `import('…')`
+// type references are no module dependency, but a package's types obey the same
+// DAG: the host's packages may name a bound service's module as a type, and
+// nothing else they may not import.
 
 import { describe, it, expect } from 'vitest'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -145,6 +146,12 @@ class ImportGraph {
 
   /** The import specifiers of one file. @param {string} file @returns {string[]} */
   static specifiersOf(file) { return new ImportGraph([]).#specifiersOf(readFileSync(file, 'utf8')) }
+
+  /** The specifiers one file's JSDoc `import('…')` type references name.
+   *  @param {string} file @returns {string[]} */
+  static typeSpecifiersOf(file) {
+    return [...readFileSync(file, 'utf8').matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1])
+  }
 
   /**
    * Import specifiers in one source, comments removed first: JSDoc type
@@ -303,21 +310,57 @@ describe('each package imports only what the package DAG allows it', () => {
   /** The one file that imports the modules that call Go. */
   const SERVICE_CONTEXT = path.join('shell', 'service-context.js')
 
-  /** @param {string} file @returns {string[]} `file → package` for each relative import */
-  const edges = (file) => ImportGraph.specifiersOf(file)
+  /** The packages that may name a bound service's module as a type. */
+  const BINDING_TYPES = Object.freeze(['contract', 'container', 'shell'])
+  // The type references still made across the DAG: the lens's into the shell's
+  // trigger family and mention service, and a renderer's into the lightbox, the
+  // couplings QUARANTINE names seen from their types. A ratchet like QUARANTINE:
+  // asserted exactly.
+  const TYPE_QUARANTINE = Object.freeze([
+    'lens/abstract-editor.js → ../shell/mention-service.js',
+    'lens/abstract-editor.js → ../shell/trigger-host.js',
+    'lens/document-editor/context-menu.js → ../../shell/trigger-host.js',
+    'lens/document-editor/context-menu.js → ../../shell/trigger-providers.js',
+    'lens/document-editor/surfaces/wysiwyg-surface.js → ../../../shell/trigger-providers.js',
+    'renderers/block-renderer.js → ../ui/media-lightbox.js',
+  ])
+
+  /**
+   * @param {string} file @param {(file: string) => string[]} [specifiersOf]
+   * @returns {string[]} `file → package` for each relative specifier
+   */
+  const edges = (file, specifiersOf = ImportGraph.specifiersOf) => specifiersOf(file)
     .filter((specifier) => specifier.startsWith('.'))
     .map((specifier) => `${path.relative(STATIC, file)} → ${specifier} ⇒ ${packageOf(path.relative(STATIC, path.resolve(path.dirname(file), specifier)))}`)
 
   it.each(PACKAGE_DAG)('%s/ imports only %j, bar the quarantine', (pkg, allowed) => {
     const files = ImportGraph.sources(path.join(STATIC, pkg))
     expect(files.length).toBeGreaterThan(0)
-    const outside = files.flatMap(edges).filter((edge) => {
+    const outside = files.flatMap((file) => edges(file)).filter((edge) => {
       const [pair, target] = edge.split(' ⇒ ')
       if (QUARANTINE.includes(pair)) return false
       if (target === 'bindings' && pair.startsWith(SERVICE_CONTEXT + ' ')) return false
       return !allowed.includes(target)
     })
     expect(outside).toEqual([])
+  })
+
+  /** @param {string} pkg @returns {string[]} `file → specifier` of each type reference outside pkg's row */
+  const typesOutside = (pkg) => {
+    const allowed = /** @type {string[]} */ (PACKAGE_DAG.find(([name]) => name === pkg)?.[1])
+    const named = [...allowed, ...(BINDING_TYPES.includes(pkg) ? ['bindings'] : [])]
+    return ImportGraph.sources(path.join(STATIC, pkg))
+      .flatMap((file) => edges(file, ImportGraph.typeSpecifiersOf))
+      .filter((edge) => !named.includes(edge.split(' ⇒ ')[1]))
+      .map((edge) => edge.split(' ⇒ ')[0])
+  }
+
+  it.each(PACKAGE_DAG)('%s/ names in its types only %j, bar the type quarantine', (pkg) => {
+    expect(typesOutside(pkg).filter((pair) => !TYPE_QUARANTINE.includes(pair))).toEqual([])
+  })
+
+  it('the type quarantine lists exactly the type references still made outside the DAG', () => {
+    expect([...new Set(PACKAGE_DAG.flatMap(([pkg]) => typesOutside(/** @type {string} */ (pkg))))].sort()).toEqual([...TYPE_QUARANTINE].sort())
   })
 
   it('only ServiceContext imports a module that calls Go', () => {

@@ -16,7 +16,7 @@ import { Feature } from '../generated/bindings/sieve/sieve/domain/models.js'
 /**
  * What SpellControl needs of the bound workspace.
  * @typedef {object} SpellWorkspace
- * @property {import('../shell/service-context.js').WorkspaceBindings['SetWorkspaceFeature']} SetWorkspaceFeature
+ * @property {typeof import('../generated/bindings/sieve/sieve/bound/workspace.js').SetWorkspaceFeature} SetWorkspaceFeature
  * @property {(word: string) => Promise<void>} IgnoreWord
  * @property {(word: string) => Promise<void>} LearnWord
  */

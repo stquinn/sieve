@@ -1,21 +1,27 @@
 // @ts-check
 // JobsStatus — the AI jobs the app runs, as the status bar's jobs slot draws
 // them and each tab whose document a job works on shows them, from the jobs
-// snapshot the page hears as `sieve:jobs-changed`.
+// snapshot the app tells (`jobs:changed`).
+
+import * as AppEvent from '../generated/bindings/events/index.js'
 
 /** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').JobInfo} ReportedJob */
-/** @typedef {import('../generated/bindings/sieve/sieve/services/models.js').JobsSnapshot} JobsSnapshot */
 
 /** @typedef {{label: string, docId: string, spinTab: boolean, done: number, total: number}} RunningJob */
 
 export class JobsStatus {
   /** @type {Document} */ #doc
+  /** @type {Pick<import('./desktop-bridge.js').DesktopBridge, 'on'>} */ #events
   /** @type {RunningJob[]} */ #active = []
   /** @type {ReportedJob[]} */ #queued = []
 
-  /** @param {Document} doc the page the status bar and the tabs are in */
-  constructor(doc) {
+  /**
+   * @param {Document} doc the page the status bar and the tabs are in
+   * @param {Pick<import('./desktop-bridge.js').DesktopBridge, 'on'>} events what the desktop app tells the page
+   */
+  constructor(doc, events) {
     this.#doc = doc
+    this.#events = events
   }
 
   /** How many jobs run now. @returns {number} */
@@ -23,9 +29,8 @@ export class JobsStatus {
 
   /** Starts hearing the snapshots. @returns {this} */
   attach() {
-    this.#doc.addEventListener('sieve:jobs-changed', (e) => {
-      const snapshot = /** @type {CustomEvent<JobsSnapshot>} */ (e).detail
-      this.#apply(snapshot.active, snapshot.queued)
+    this.#events.on(AppEvent.JobsChanged, (snapshot) => {
+      this.#apply(snapshot?.active || [], snapshot?.queued || [])
     })
     return this
   }

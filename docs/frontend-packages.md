@@ -109,14 +109,14 @@ It imports nothing but the generated models. What each package may import is one
   block removed takes what waited for it with it.
 - `ContainerModelFeed` holds a model from the `open` of whoever shows its container (a mount, a
   notebook's connection) to its `close`: a model's lifetime is its mount's.
-- `ProviderAdapter` / `BlockProviderAdapter` / `WholeContentAdapter` /
-  `InkProviderAdapter` / `ChatProviderAdapter` are the wall: guards and settling over (model,
+- `ProviderAdapter` / `BlockProviderAdapter` / `InkProviderAdapter` / `ChatProviderAdapter`
+  are the wall: guards and settling over (model,
   `DocumentService`, the bound services), computing nothing; each makes its own bound calls, through
   the chain by the rule above. `BlockProviderAdapter` maps the contract's paste kinds onto
   the bound calls (`smart`, `native-clipboard` → `Paste`; `native-drop` → `Drop`; `place` → `Place`;
   `slice` → `PasteSlice`) and answers spelling from `DocumentService.spelling`. `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
-  which of its events (a notebook's `notebook:ink`) become feed events. `WholeContentAdapter` is the
-  text half `BlockProviderAdapter` extends. `InMemoryContainerProvider`'s `requestRetry` and
+  which of its events (a notebook's `notebook:ink`) become feed events. `BlockProviderAdapter` is a
+  document's provider, the block verbs and the container-as-text trio both. `InMemoryContainerProvider`'s `requestRetry` and
   `requestRetryHeld` do nothing: a draft runs no job.
 - `SpellControl` (`container/spell-control.js`, owned by `DocumentService` as `spelling`): spelling
   is checked in every document or in none, so its one switch (`enabled`, `check(enabled)`, the
@@ -658,7 +658,7 @@ lenses and the chat lens draw it in the toolbar.
   container, not the surface.
 - `CommandService` (`shell/command-service.js`): slash-command dispatch and cancellation through
   the bound workspace's `RunCommand` and `CancelCommand`. Go names each run: the call answers the
-  first step (PENDING, carrying the run's id, or a refusal, which rejects), and each later step
+  first step (PENDING, carrying the run's id; a refusal rejects it), and each later step
   arrives as the `editor:command-result` event (heard through `DesktopBridge.on`) under that id. A
   step heard before the call answers is kept, the latest per run, and supersedes the answer. A
   `DispatchHandle` cancelled before the answer cancels the run by its id once the answer names it.
@@ -674,26 +674,34 @@ lenses and the chat lens draw it in the toolbar.
   `document:save-state`) as `sieve:{its name, ':' as '-'}` (`InvalidationService.domName`) with the
   event's data as the detail (for a container update `uuid`, `kind`, the container's `name` and
   `meta`, `change` and `created`), which an `hx-trigger` filters on
-  (`[detail.kind=='chat']`). A new event a view hears is its generated
-  name in that table and the view's listener. `SaveStates` holds the `dirty` each
-  `sieve:document-save-state` last said (only a document is ever dirty), which the status bar, the Meta dot and the tab strip's
-  edited marks paint from; a lens holding an edit it handed over lets it go when that event names
-  its container. Once the page's views listen (`Workspace.bootEvents`, called last at
-  boot) its `resync` declares each topic stale, publishes a session update of every part and
+  (`[detail.kind=='chat']`). The DOM events are for markup (`hx-trigger`) and the page's inline
+  scripts; a module hears an app event through `ServiceContext.events` (`DesktopBridge.on`) by
+  its generated name. A new event a view hears is its generated
+  name in that table and the view's listener. `SaveStates` hears `document:save-state` and holds the
+  `dirty` each last said (only a document is ever dirty), and forgets a container `container:deleted`
+  names; the status bar, the Meta dot and the tab strip's edited marks paint from it, and a tab
+  whose lens holds an edit it handed over is edited until then (`SaveStates.edited`). When it
+  changes for a container, `Workspace` tells that tab (`SieveTab.saveStateHeard`), whose lens lets
+  the held edit go. Once the page's views listen (`Workspace.bootEvents`, called last at
+  boot) `SaveStates` forgets every container and the `resync` declares each topic stale, publishes a session update of every part and
   `InvalidationService.CONTAINERS_RESYNC` (`sieve:containers-resync`) for a view that refetches on
   container events and no topic, then calls the bound `Desktop.Listening`, which has the app tell
   the job snapshot and every edited container again. Topic, `SessionPart` and `ContainerChange` are
-  the generated bindings' enums, re-exported by `ServiceContext`. `Workspace` hands a `sieve:container-updated` to the model mounted
-  for its uuid (`ContainerModel.applyContainerUpdate`) and, when the session holds the uuid and the
-  update is a `meta` or `location` change or a new name, reads the session again. A `content` update for a mount whose last load's traits say
+  the generated bindings' enums, re-exported by `ServiceContext`. `Workspace` takes each session
+  `session:updated` carries that is newer than its own, and reads the session itself only at boot:
+  a tab's name, mode, presenting and scroll are the session's `PageTab`, which Go tells again when
+  a write changes them. It hands a `container:updated` to the model mounted
+  for its uuid (`ContainerModel.applyContainerUpdate`) and lets go of a tab whose container
+  `container:deleted` names. A `content` update for a mount whose last load's traits say
   `reloadOnContentChange` (a notebook, a node) has the mount load again, into its model as a load;
   it is decided by those traits, never by kind, and no other update touches the editor. A version
   restore (`Workspace.restore`, from the Meta panel's restore form through `ContainerActions`) is
   the bound `Restore`, its answer loaded into the model and the lens showing it repainted from it (`AbstractEditor.reload` handed that load). Which view refetches on what: `docs/how-the-sidebar-works.md`.
 - `ServiceContext` (`shell/service-context.js`): the page's one way to the Go services hosting it,
-  and the only code that imports Wails: the runtime (`/wails/runtime.js`, imported as
-  `@wailsio/runtime` through `index.html`'s import map) and the generated bindings, as its own
-  static imports, so they load with the page. Each bound Go service is a member, and **the member is
+  and the only code that imports the Wails runtime's calls and events: the runtime
+  (`/wails/runtime.js`, imported as `@wailsio/runtime` through `index.html`'s import map) and the
+  generated service modules, as its own static imports, so they load with the page. The generated
+  models and events, which any package may import, load the runtime's model helpers too. Each bound Go service is a member, and **the member is
   the generated binding module itself**, unwrapped: `editor` (`bound.Editor`: an open
   container's content by its uuid: loading it and every edit of it, its features, its jobs),
   `workspace` (`bound.Workspace`: the workspace by container uuid or kind: making, renaming,
@@ -706,7 +714,7 @@ lenses and the chat lens draw it in the toolbar.
   `Listening`). A call site speaks the Go method's own name and is checked against the generated
   JSDoc, so a method added to a page interface needs no JS beside its caller. What these offer is
   the page's half of the allow-list whose Go half is `bound.Services`. Its last member, `events`,
-  is a `DesktopBridge`. Its constructor takes an object of the same shape (the six bindings and
+  is a `DesktopBridge`. Its constructor takes an object of the same shape (the five bindings and
   `events`' runtime), which is how a test builds one; `test/helpers/service-rig.js`
   `fakeServices()` is a whole fake of it.
 - The page's entry (`shell/main.js`, the module `index.html` loads) builds the `ServiceContext`,
@@ -720,12 +728,12 @@ lenses and the chat lens draw it in the toolbar.
   test imports it and builds a `Workspace` over a fake context.
 - `ContainerActions` (`shell/container-actions.js`): does what a fragment Go rendered declares done
   to a container, so the fragment carries data and no script. A form `data-action="rename"` or
-  `"delete"` with `data-uuid`, submitted, closes its dialog and calls `editor.Rename` (its `name`
-  field) or closes the container's tab (`Workspace.closeIfOpen`) and calls `editor.Delete`; an
-  element `data-action="name-now"`, clicked, calls `editor.NameNow` and shows what came of it in the
+  `"delete"` with `data-uuid`, submitted, closes its dialog and calls the bound workspace's `Rename`
+  (its `name` field) or `Delete`, whose removal Go tells and whose tab Go closes; an
+  element `data-action="name-now"`, clicked, calls `NameNow` and shows what came of it in the
   `[data-action-status]` beside it, or the status bar when there is none. It listens on `document`
   by delegation, a click in the capture phase so a context-menu item, which stops its click, still
-  acts. `Workspace.bootChrome` builds it with the context's `editor` and the workspace. Today the
+  acts. `Workspace.bootChrome` builds it with the context's `workspace` and the workspace, whose `restore` a restore form calls. Today the
   chat's rename and delete dialogs, its Meta-panel Name now and its context menu's Name now declare
   their action; other kinds' forms still post through htmx.
 - `DesktopBridge` (`shell/desktop-bridge.js`): `ServiceContext.events`, what the desktop app tells
@@ -742,8 +750,8 @@ lenses and the chat lens draw it in the toolbar.
   the bound call that opens the library is the last the page makes. Once it answers the page
   reloads whole: over the library opened, or, after saying the refusal, over the library still
   open. `shell/main.js` builds it.
-- `JobsStatus` (`shell/jobs-status.js`): the AI jobs running and queued, from each `sieve:jobs-changed`
-  snapshot: it draws the status bar's jobs slot and spins the tab of a document a job works on, and
+- `JobsStatus` (`shell/jobs-status.js`): the AI jobs running and queued, from each `jobs:changed`
+  snapshot it hears through `ServiceContext.events`: it draws the status bar's jobs slot and spins the tab of a document a job works on, and
   `running` counts them. The `Workspace` builds it (`Workspace.jobs`).
 - `RunningJobs` (`shell/running-jobs.js`): waits for a `JobsStatus`'s `running` to reach 0, showing
   `#pending-close-overlay` while it does; the library switch and the window's close wait on it.

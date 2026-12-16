@@ -126,7 +126,7 @@ function hostMount(uuid = 'u', kind = 'note') {
 function fakeMounts(answer = {}) {
   vi.spyOn(NoteEditor.prototype, '_createSurface').mockImplementation((mode) => /** @type {any} */ (new FakeSurface(mode)))
   return vi.spyOn(MountBinding.prototype, 'load')
-    .mockResolvedValue(/** @type {any} */ (Object.assign({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, presenting: false }, answer)))
+    .mockResolvedValue(/** @type {any} */ (Object.assign({ body: '' }, answer)))
 }
 
 /**
@@ -395,8 +395,8 @@ describe('SieveWorkspace', () => {
     const services = fakeServices()
     newWorkspace(services)
     const heard = services.events.on.mock.calls.map((c) => c[0])
-    for (const name of ['notebook:draw-page', 'workspace:invalidate', 'jobs:changed', 'container:updated', 'container:deleted', 'session:updated']) {
-      expect(heard.filter((n) => n === name)).toHaveLength(1)
+    for (const name of ['notebook:draw-page', 'workspace:invalidate', 'jobs:changed', 'container:updated', 'container:deleted', 'session:updated', 'document:save-state']) {
+      expect(heard).toContain(name)
     }
   })
 
@@ -562,32 +562,28 @@ describe('AbstractEditor surface events + domain API (P2.B / P4.F)', () => {
   })
 
   it('holds an edit from a doc-changed until its surface has handed it over and the host is heard on it, and says so once each way', () => {
-    // Whether the container is SAVED is not this lens's to say: the editor's
-    // document-save-state carries that. The lens says only that it holds an edit
-    // the container has not been handed, which is what the chrome shows before
-    // the wire has heard of it.
+    // Whether the container is SAVED is not this lens's to say: the host's
+    // save state carries that. The lens says only that it holds an edit the
+    // container has not been handed, which is what the chrome shows before the
+    // host has heard of it.
     vi.useFakeTimers()
     try {
       const ed = new FakeSurfaceEditor('held-edits-own-uuid', { provider: fakeProvider() })
       ed.presentSurface('markdown', document.createElement('div'), 'x')
       const held = []
       ed.onEvent((ev) => { if (ev.type === 'held-edits') held.push(ev.held) })
-      const heard = (uuid) => document.dispatchEvent(new CustomEvent('sieve:document-save-state', {
-        detail: { uuid, dirty: true },
-      }))
       expect(ed.holdsEdits).toBe(false)
 
       ed.onSurfaceEvent({ type: 'doc-changed' })
       ed.onSurfaceEvent({ type: 'doc-changed' })
       expect(held).toEqual([true])
 
-      // Handed over, the edit is in flight: the wire has not said it yet, and
+      // Handed over, the edit is in flight: the host has not said it yet, and
       // answering "no edit" now would show a saved document for that gap.
-      heard('held-edits-own-uuid') // a word heard BEFORE the handover is not about it
+      ed.saveStateHeard() // a word heard BEFORE the handover is not about it
       ed.onSurfaceEvent({ type: 'edits-handed' })
-      heard('someone-else')
       expect(ed.holdsEdits).toBe(true)
-      heard('held-edits-own-uuid')
+      ed.saveStateHeard()
       expect(held).toEqual([true, false])
 
       // An edit the host says nothing of is let go.
@@ -966,13 +962,6 @@ describe('AbstractEditor.presentMode — the host names a mode, the lens fetches
     expect(made[0].mode).toBe('wysiwyg')
     expect(ed.mode).toBe('wysiwyg')
     expect(errors).toHaveBeenCalled()
-  })
-
-  it('a whole-content container has no blocks to fall back to, so the failure reaches the host', async () => {
-    const ed = new FakeSurfaceEditor('text-1', { provider: wholeContentProvider() })
-    ed.provider.getContents.mockRejectedValue(new Error('refused'))
-    await expect(ed.presentMode('markdown', document.createElement('div'))).rejects.toThrow('refused')
-    expect(ed.made).toHaveLength(0)
   })
 })
 
@@ -1368,7 +1357,7 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
 
   // A Workspace whose containers' models are logged as they are opened and
   // discarded, by uuid.
-  function loggingWorkspace(log) {
+  function loggingWorkspace(log, services = fakeServices()) {
     vi.spyOn(ContainerModelFeed.prototype, 'open').mockImplementation(function (uuid, kind) {
       if (!this.get(uuid)) log.push('open:' + uuid)
       return OPEN.call(this, uuid, kind)
@@ -1377,7 +1366,7 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
       if (this.get(uuid)) log.push('close:' + uuid)
       CLOSE.call(this, uuid)
     })
-    return newWorkspace()
+    return newWorkspace(services)
   }
   const edOpts = {}
 
@@ -1407,7 +1396,9 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
   it("tab switch: the outgoing tab's scroll is kept through the bound workspace, as a whole offset", async () => {
     const services = fakeServices()
     const w = newWorkspace(services)
+    w.bootEditorLifecycle()
     const tabA = w.activateDocument('doc-a', edOpts)
+    services.events.emit('session:updated', { parts: ['tabs'], session: pageSession(['doc-a', 'doc-b'], 'doc-a') })
     vi.spyOn(tabA.editor, 'getSelectionContext').mockReturnValue(/** @type {any} */ ({ scroll: 420.6 }))
     w.activateDocument('doc-b', edOpts)
     await settle()
@@ -1419,14 +1410,23 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
   // the one shown already — and only there.
   describe('openAddress reveals the leaf the address names', () => {
     /**
-     * Opens `uuid` at `blockId` with Go answering the session `after`.
-     * @param {SieveWorkspace} w @param {string} uuid @param {string} blockId @param {string|undefined} seek @param {any} after
+     * Opens `uuid` at `blockId`, Go then telling the session `after`.
+     * @param {ReturnType<typeof fakeServices>} services @param {SieveWorkspace} w
+     * @param {string} uuid @param {string} blockId @param {string|undefined} seek @param {any} after
      */
-    const openAt = async (w, uuid, blockId, seek, after) => {
-      vi.mocked(w.desktop.Open).mockResolvedValue(/** @type {any} */ ({ tab: uuid, leaf: blockId }))
-      vi.mocked(w.workspace.Session).mockResolvedValueOnce(after)
+    const openAt = async (services, w, uuid, blockId, seek, after) => {
+      services.desktop.Open.mockResolvedValue(/** @type {any} */ ({ tab: uuid, leaf: blockId }))
       expect(await w.openAddress('sieve://' + uuid + (blockId ? '/' + blockId : ''), seek)).toBe(true)
+      services.events.emit('session:updated', { parts: ['tabs'], session: after })
       await drain()
+      expect(services.workspace.Session).not.toHaveBeenCalled()
+    }
+    /** A workspace hearing the sessions Go tells. */
+    const hearing = () => {
+      const services = fakeServices()
+      const w = loggingWorkspace([], services)
+      w.bootEditorLifecycle()
+      return { services, w }
     }
     beforeEach(() => { fakeMounts() })
 
@@ -1437,7 +1437,7 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
       ['a leaf and the text sought there, as given', [], 'doc-a', 'b7', ' the quoted words…', [['doc-a', 'b7', ' the quoted words…']]],
       ['a whole container', [], 'doc-a', '', 'the quoted words', []],
     ])('%s', async (_name, before, uuid, blockId, seek, want) => {
-      const w = loggingWorkspace([])
+      const { services, w } = hearing()
       if (before.length) {
         vi.mocked(w.workspace.OpenTab).mockResolvedValueOnce(/** @type {any} */ (pageSession(before)))
         await w.open(before[before.length - 1])
@@ -1445,17 +1445,17 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
       }
       /** @type {Array<[string, string, string|undefined]>} */ const revealed = []
       vi.spyOn(Lens.prototype, 'reveal').mockImplementation(function (leaf, sought) { revealed.push([this.uuid, leaf, sought]) })
-      await openAt(w, uuid, blockId, seek, pageSession([...new Set([...before, uuid])], uuid))
+      await openAt(services, w, uuid, blockId, seek, pageSession([...new Set([...before, uuid])], uuid))
       expect(revealed).toEqual(want)
       w.activateDocument(uuid, edOpts)
       expect(revealed).toEqual(want)
     })
 
     it('a session showing another container first discards it', async () => {
-      const w = loggingWorkspace([])
+      const { services, w } = hearing()
       /** @type {string[]} */ const revealed = []
       vi.spyOn(Lens.prototype, 'reveal').mockImplementation((leaf) => { revealed.push(leaf) })
-      await openAt(w, 'doc-a', 'b7', undefined, pageSession(['doc-a', 'doc-b'], 'doc-b'))
+      await openAt(services, w, 'doc-a', 'b7', undefined, pageSession(['doc-a', 'doc-b'], 'doc-b'))
       w.activateDocument('doc-a', edOpts)
       expect(revealed).toEqual([])
     })
@@ -1519,9 +1519,10 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
         '<div class="ask-handle"></div><div class="ask-popup__input"></div>' +
         '<div class="ask-popup__footer"><button class="ask-popup__send">Send</button></div></div></div>'
       vi.spyOn(ComposerEditor.prototype, 'presentSurface').mockImplementation(() => /** @type {any} */ (null))
-      const w = loggingWorkspace([])
+      const services = fakeServices()
+      const w = loggingWorkspace([], services)
       w.bootChrome()
-      return { w, el: /** @type {HTMLElement} */ (document.getElementById('ask-panel')) }
+      return { w, services, el: /** @type {HTMLElement} */ (document.getElementById('ask-panel')) }
     }
     afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); vi.useRealTimers() })
 
@@ -1569,17 +1570,17 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
         vi.mocked(w.workspace.CloseTabs).mockResolvedValueOnce(/** @type {any} */ (pageSession(['doc-a'])))
         await w.close('doc-chat')
       }],
-      ['it is deleted', (/** @type {SieveWorkspace} */ w) => {
+      ['it is deleted', (/** @type {SieveWorkspace} */ w, /** @type {ReturnType<typeof fakeServices>} */ services) => {
         w.bootEditorLifecycle()
-        document.dispatchEvent(new CustomEvent('sieve:container-deleted', { detail: { uuid: 'doc-chat' } }))
+        services.events.emit('container:deleted', { uuid: 'doc-chat', kind: 'chat' })
       }],
     ])('a chat\'s draft goes when %s', async (_name, gone) => {
-      const { w } = withPanel()
+      const { w, services } = withPanel()
       const panel = w.askPanel
       w.activateDocument('doc-chat', edOpts, 'chat')
       const chatDraft = panel?.composer?.provider
       w.activateDocument('doc-a', edOpts)
-      await gone(w)
+      await gone(w, services)
       w.activateDocument('doc-chat', edOpts, 'chat')
       expect(panel?.composer?.provider).not.toBe(chatDraft)
     })
@@ -1687,12 +1688,10 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
   })
 })
 
-// ── P4.F: the editor.js BOOT/LIFECYCLE half moved onto SieveWorkspace ────────────
-// activeEditor / initEditor / #syncShell / onEditorModeEvent /
-// flushSave were editor.js free functions + module vars; they are now Workspace
-// methods (editor.js is DELETED). These pin the load-bearing invariants the move
-// had to preserve: the initEditor staleness guard and onEditorModeEvent attach-once.
-describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () => {
+// ── The workspace's editor lifecycle ─────────────────────────────────────────
+// activeEditor, initEditor, #syncShell, onEditorModeEvent and flushSave, among
+// them the initEditor staleness guard and onEditorModeEvent attaching once.
+describe('SieveWorkspace editor lifecycle', () => {
   let origFetch
   beforeEach(() => { origFetch = global.fetch })
   afterEach(() => { global.fetch = origFetch; vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.classList.remove('markdown-mode', 'presenting') })
@@ -1701,10 +1700,18 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
    *  initEditor runs its whole load path; `activated` and `restoreScroll` are
    *  spied on every editor.
    *  @param {object} answer the load answer's typed shape */
-  function loadRig(answer) {
+  /**
+   * A workspace whose session holds doc-a and doc-b, neither active yet, each
+   * tab carrying `view` (its scroll, its presenting), and whose mounts load
+   * with no Go.
+   * @param {Record<string, any>} [view]
+   */
+  function loadRig(view = {}) {
     const services = fakeServices()
     const w = newWorkspace(services)
-    const load = fakeMounts(answer)
+    w.bootEditorLifecycle()
+    services.events.emit('session:updated', { parts: ['tabs'], session: pageSession(['doc-a', 'doc-b'], '', view) })
+    const load = fakeMounts()
     const activated = vi.spyOn(AbstractEditor.prototype, 'activated')
     const restoreScroll = vi.spyOn(AbstractEditor.prototype, 'restoreScroll')
     return { w, services, load, activated, restoreScroll, el: document.createElement('div') }
@@ -1737,7 +1744,6 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
 
   it('initEditor on background reload (same uuid / reloadChannelless) calls restoreScroll without calling activated', async () => {
     const { w, activated, restoreScroll, el } = loadRig({ scroll: 120 })
-    w.bootEditorLifecycle()
     w.initEditor(el, 'doc-a', 'markdown')
     await settle()
     expect(activated).toHaveBeenCalledTimes(1)
@@ -1940,11 +1946,11 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it.each([
-    ['markdown-mode from the load answer', { meta: { mode: 'markdown' } }, 'markdown-mode'],
-    ['presenting from the load answer', { presenting: true }, 'presenting'],
-  ])('initEditor mirrors %s onto body', async (_name, answer, cls) => {
-    const { w, el } = loadRig(answer)
-    w.initEditor(el, 'doc-a')
+    ['markdown-mode from the mode the session\'s tab is in', {}, 'markdown', 'markdown-mode'],
+    ['presenting from the session\'s tab', { presenting: true }, undefined, 'presenting'],
+  ])('initEditor mirrors %s onto body', async (_name, view, mode, cls) => {
+    const { w, el } = loadRig(view)
+    w.initEditor(el, 'doc-a', mode)
     await settle()
     expect(document.body.classList.contains(cls)).toBe(true)
     if (cls === 'presenting') expect(w.activeEditor?.presenting).toBe(true)
@@ -1956,7 +1962,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     vi.spyOn(ProviderAdapter.prototype, 'getAbilities').mockImplementation(() => abilities)
     load.mockImplementation(async () => {
       abilities = { find: true }
-      return /** @type {any} */ ({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, presenting: false })
+      return /** @type {any} */ ({ body: '' })
     })
     const sent = vi.spyOn(MountBinding.prototype, 'setFeature').mockImplementation(() => {})
     const opening = vi.spyOn(FindDialog.prototype, 'open')
@@ -2145,60 +2151,59 @@ describe('SieveWorkspace and the session (shell/workspace.js bootEditorLifecycle
     await drain()
     return { w, services }
   }
-  const fire = (/** @type {string} */ name, /** @type {any} */ detail) => document.dispatchEvent(new CustomEvent(name, { detail }))
   const painted = () => [...document.querySelectorAll('#tabs-area [data-tab-id]')].map((el) => /** @type {HTMLElement} */ (el).dataset.tabId)
 
-  // A tab shows its container's name, filed state and intent, which the
-  // session carries as the store holds them when it is read.
-  it('reads the session again on a container-updated of a container a tab shows that changes what a tab shows, and on nothing else', async () => {
+  // What a tab shows is the session's, which Go tells whenever it changes.
+  it('reads the session again on no container event and on no notes:changed', async () => {
     const { services } = await shown()
     const read = services.workspace.Session
     read.mockClear()
-    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'meta' })
-    fire('sieve:container-updated', { uuid: 'doc-b', kind: 'note', name: 'Plans', change: 'location' })
-    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Renamed', change: 'content' })
-    await settle()
-    expect(read).toHaveBeenCalledTimes(3)
-    read.mockClear()
-    fire('sieve:container-updated', { uuid: 'doc-elsewhere', kind: 'note', name: 'x', change: 'meta' })
-    fire('sieve:container-updated', {})
-    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'content' })
-    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'state' })
-    fire('sieve:invalidate-notes')
-    fire('sieve:session-updated', { parts: ['tabs'] })
+    services.events.emit('container:updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'meta' })
+    services.events.emit('container:updated', { uuid: 'doc-b', kind: 'note', name: 'Plans', change: 'location' })
+    services.events.emit('container:updated', { uuid: 'doc-a', kind: 'buffer', name: 'Renamed', change: 'content' })
+    document.body.dispatchEvent(new CustomEvent('notes:changed', { bubbles: true }))
+    services.events.emit('session:updated', { parts: ['tabs'] })
     await settle()
     expect(read).not.toHaveBeenCalled()
   })
 
   it('takes each session the app tells whole: the strip painted from it and the lens of its active tab mounted', async () => {
-    const { w } = await shown()
+    const { w, services } = await shown()
     expect([painted(), w.activeTab?.uuid]).toEqual([['doc-a', 'doc-b'], 'doc-a'])
-    fire('sieve:session-updated', { parts: ['tabs'], session: pageSession(['doc-b', 'doc-c'], 'doc-c') })
+    services.events.emit('session:updated', { parts: ['tabs'], session: pageSession(['doc-b', 'doc-c'], 'doc-c') })
     await drain()
     expect([painted(), w.activeTab?.uuid, w.getTab('doc-a')]).toEqual([['doc-b', 'doc-c'], 'doc-c', null])
   })
 
   it('leaves a session numbered no later than the one it holds', async () => {
-    const { w } = await shown()
+    const { w, services } = await shown()
     const stale = pageSession(['doc-c'])
     const held = pageSession(['doc-b', 'doc-a'], 'doc-a')
-    fire('sieve:session-updated', { parts: ['tabs'], session: held })
-    fire('sieve:session-updated', { parts: ['tabs'], session: stale })
-    fire('sieve:session-updated', { parts: ['tabs'], session: { ...pageSession(['doc-c']), revision: held.revision } })
+    services.events.emit('session:updated', { parts: ['tabs'], session: held })
+    services.events.emit('session:updated', { parts: ['tabs'], session: stale })
+    services.events.emit('session:updated', { parts: ['tabs'], session: { ...pageSession(['doc-c']), revision: held.revision } })
     await drain()
     expect([painted(), w.activeTab?.uuid, w.session.revision]).toEqual([['doc-b', 'doc-a'], 'doc-a', held.revision])
   })
 
+  it('lets go of a deleted container\'s tab as the app tells it, and nothing of any other', async () => {
+    const { w, services } = await shown()
+    w.activateDocument('doc-b', {})
+    services.events.emit('container:deleted', { uuid: 'doc-b', kind: 'note' })
+    services.events.emit('container:deleted', {})
+    expect([w.getTab('doc-b'), w.getTab('doc-a')?.uuid]).toEqual([null, 'doc-a'])
+  })
+
   const marked = () => [...document.querySelectorAll('#tabs-area [data-tab-id]')]
     .filter((el) => !(/** @type {HTMLElement} */ (el.querySelector('[data-tab-edited]'))).hidden).map((el) => /** @type {HTMLElement} */ (el).dataset.tabId)
-  const tell = (/** @type {string} */ uuid, /** @type {boolean} */ edited) => fire('sieve:document-save-state', { uuid, dirty: edited })
 
   it('marks a tab from what the wire last said of its container, and again each time the strip is painted', async () => {
-    const { w } = await shown()
+    const { w, services } = await shown()
+    const tell = (/** @type {string} */ uuid, /** @type {boolean} */ edited) => services.events.emit('document:save-state', { uuid, dirty: edited })
     expect(marked()).toEqual([])
     tell('doc-b', true)
     expect(marked()).toEqual(['doc-b'])
-    fire('sieve:session-updated', { parts: ['tabs'], session: pageSession(['doc-b', 'doc-a'], 'doc-a', { name: 'Plans' }) })
+    services.events.emit('session:updated', { parts: ['tabs'], session: pageSession(['doc-b', 'doc-a'], 'doc-a', { name: 'Plans' }) })
     expect([painted(), marked()]).toEqual([['doc-b', 'doc-a'], ['doc-b']])
     tell('doc-b', false)
     expect(marked()).toEqual([])
@@ -2206,7 +2211,8 @@ describe('SieveWorkspace and the session (shell/workspace.js bootEditorLifecycle
   })
 
   it('marks the shown tab while its lens holds an edit the wire has not heard of', async () => {
-    const { w } = await shown()
+    const { w, services } = await shown()
+    const tell = (/** @type {string} */ uuid, /** @type {boolean} */ edited) => services.events.emit('document:save-state', { uuid, dirty: edited })
     const editor = /** @type {any} */ (w.activeEditor)
     editor.onSurfaceEvent({ type: 'doc-changed' })
     expect(marked()).toEqual(['doc-a'])
@@ -2285,9 +2291,7 @@ describe('SieveWorkspace — a whole container changed from outside the page', (
     services.editor.Load.mockClear()
     return { services, w, tab }
   }
-  const tell = (uuid, change) => document.dispatchEvent(new CustomEvent('sieve:container-updated', {
-    detail: { uuid, kind: 'digital-note', name: 'x', change },
-  }))
+  const tell = (services, uuid, change) => services.events.emit('container:updated', { uuid, kind: 'digital-note', name: 'x', change })
 
   it.each([
     ['its content changed', true, 'doc-a', 'content', 1],
@@ -2297,7 +2301,7 @@ describe('SieveWorkspace — a whole container changed from outside the page', (
     ['its content changed, and its traits do not say to', false, 'doc-a', 'content', 0],
   ])('a mount is loaded again, into its model as a load, by its traits alone: %s', async (_name, reloads, uuid, change, loads) => {
     const { services, tab } = await mounted({ reloadOnContentChange: reloads })
-    tell(uuid, change)
+    tell(services, uuid, change)
     await settle()
     expect(services.editor.Load).toHaveBeenCalledTimes(loads)
     expect(tab.mount.provider.getOrder()).toEqual(loads ? ['p2'] : ['p1'])
@@ -2328,7 +2332,8 @@ describe('SieveWorkspace — a whole container changed from outside the page', (
 // is shown next is the session's. Nothing here performs a deletion, so the
 // handler must be idempotent and must tolerate a tab whose lens is already gone.
 describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bootEditorLifecycle)', () => {
-  beforeEach(() => { fakeMounts() })
+  /** @type {ReturnType<typeof fakeServices>} */ let services
+  beforeEach(() => { fakeMounts(); services = fakeServices() })
   afterEach(() => vi.restoreAllMocks())
 
   /**
@@ -2344,11 +2349,10 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
     const destroy = vi.spyOn(tab.editor, 'destroy')
     return { tab, editor: tab.editor, destroy, close }
   }
-  const deleted = (/** @type {string|undefined} */ uuid) =>
-    document.dispatchEvent(new CustomEvent('sieve:container-deleted', { detail: { uuid } }))
+  const deleted = (/** @type {string|undefined} */ uuid) => services.events.emit('container:deleted', { uuid })
 
   it('drops the named document: its lens is destroyed, its mount closed, its tab gone', () => {
-    const w = newWorkspace()
+    const w = newWorkspace(services)
     w.bootEditorLifecycle()
     const { destroy, close } = withEditor(w, 'doc-a')
     deleted('doc-a')
@@ -2358,7 +2362,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
   })
 
   it('leaves every other document alone', () => {
-    const w = newWorkspace()
+    const w = newWorkspace(services)
     w.bootEditorLifecycle()
     withEditor(w, 'doc-gone')
     const survivor = withEditor(w, 'doc-keep')
@@ -2369,7 +2373,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
   })
 
   it('is idempotent: an unknown uuid, a repeat, and a uuid-less event are all no-ops', () => {
-    const w = newWorkspace()
+    const w = newWorkspace(services)
     w.bootEditorLifecycle()
     withEditor(w, 'doc-gone')
     const { destroy } = withEditor(w, 'doc-a')
@@ -2377,7 +2381,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
     deleted('doc-gone')
     deleted('never-opened')
     deleted(undefined)
-    document.dispatchEvent(new CustomEvent('sieve:container-deleted'))
+    services.events.emit('container:deleted')
     expect(destroy).not.toHaveBeenCalled()
     expect(w.activeTab?.uuid).toBe('doc-a')
     deleted('doc-a')
@@ -2388,7 +2392,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
   // The deleted note's lens is normally still MOUNTED and shown when the news
   // arrives. Nothing may throw and the surface must actually come down.
   it('tears down the SHOWN note while its surface is still mounted', () => {
-    const w = newWorkspace()
+    const w = newWorkspace(services)
     w.bootEditorLifecycle()
     const { editor, close } = withEditor(w, 'doc-active')
     const surface = editor.presentSurface('wysiwyg', document.createElement('div'), null)
@@ -2401,7 +2405,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
   })
 
   it('tolerates the SHOWN note whose lens is already destroyed', () => {
-    const w = newWorkspace()
+    const w = newWorkspace(services)
     w.bootEditorLifecycle()
     const { tab, editor } = withEditor(w, 'doc-active')
     editor.destroy()
@@ -2411,12 +2415,12 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
   })
 
   it('shows next the tab the session Go then tells makes active', async () => {
-    const w = newWorkspace()
+    const w = newWorkspace(services)
     w.bootEditorLifecycle()
     withEditor(w, 'doc-gone')
     deleted('doc-gone')
     expect(w.activeTab).toBeNull()
-    document.dispatchEvent(new CustomEvent('sieve:session-updated', { detail: { parts: ['tabs'], session: pageSession(['doc-next']) } }))
+    services.events.emit('session:updated', { parts: ['tabs'], session: pageSession(['doc-next']) })
     expect(w.activeTab?.uuid).toBe('doc-next')
     await drain()
   })
@@ -2620,7 +2624,7 @@ describe('AbstractEditor.toggleAiBlocks (P2.C)', () => {
     expect(b.root.classList.contains('hide-ai-blocks')).toBe(false)
   })
 
-  it('presentSurface clears a stale hide-ai-blocks class a previous editor left on the mount root (P2.C.2)', () => {
+  it('presentSurface clears a stale hide-ai-blocks class a previous editor left on the mount root', () => {
     const root = document.createElement('div')
     root.classList.add('hide-ai-blocks') // stale — THIS editor never toggled
     const ed = new FakeSurfaceEditor('u', { provider: fakeProvider() })
@@ -3494,12 +3498,20 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     expect(ajaxCalls).toEqual([])
   })
 
-  it('open says in the status bar why the editor refused, takes nothing, and rejects', async () => {
-    services.workspace.OpenTab.mockImplementation(() => Promise.reject(new Error('nothing is named ghost')))
+  it.each([
+    ['open', (/** @type {SieveWorkspace} */ w) => w.open('ghost'), false],
+    ['openSought', (/** @type {SieveWorkspace} */ w) => w.openSought('ghost', 'words'), false],
+    ['reorder', (/** @type {SieveWorkspace} */ w) => w.reorder(0, 1), undefined],
+    ['newNote', (/** @type {SieveWorkspace} */ w) => w.newNote(), false],
+  ])('%s says once in the status bar why the editor refused, takes nothing, and resolves', async (_verb, gesture, settles) => {
+    const refused = () => Promise.reject(new Error('nothing is named ghost'))
+    services.workspace.OpenTab.mockImplementation(refused)
+    services.workspace.MoveTab.mockImplementation(refused)
+    services.workspace.NewContainer.mockResolvedValueOnce(/** @type {any} */ ({ uuid: 'ghost' }))
     /** @type {any[]} */ const said = []
     const hear = (/** @type {any} */ e) => said.push(e.detail)
     document.addEventListener('sieve:status-message', hear)
-    await expect(ws.open('ghost')).rejects.toThrow('nothing is named ghost')
+    await expect(gesture(ws)).resolves.toBe(settles)
     document.removeEventListener('sieve:status-message', hear)
     expect(said).toEqual([{ text: 'nothing is named ghost', error: true }])
     expect(ws.activeTab).toBeNull()
@@ -3564,7 +3576,7 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     services.desktop.Quit.mockImplementation(() => { order.push('quit'); return Promise.resolve() })
     vi.spyOn(ws, 'stop').mockImplementation(() => { order.push('stop'); return stopped.promise.then(() => { order.push('stopped') }) })
     ws.bootEditorLifecycle()
-    const jobs = (/** @type {any[]} */ active) => document.dispatchEvent(new CustomEvent('sieve:jobs-changed', { detail: { active, queued: [] } }))
+    const jobs = (/** @type {any[]} */ active) => services.events.emit('jobs:changed', { active, queued: [] })
     jobs([{ jobId: 'j1' }])
     close()
     await vi.advanceTimersByTimeAsync(2000)
@@ -3644,15 +3656,6 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     expect(ajaxCalls).toEqual([])
   })
 
-  it.each([
-    ['open in a tab, closes it', ['chat-1'], ['close chat-1']],
-    ['in no tab, closes nothing', ['doc-a'], []],
-  ])('closeIfOpen of a container %s', async (_name, open, want) => {
-    await opened(open)
-    await ws.closeIfOpen('chat-1')
-    expect(services.workspace.CloseTabs.mock.calls.map((c) => 'close ' + c[0].join(','))).toEqual(want)
-  })
-
   it('reorder moves the tab through the bound workspace and resolves once the session it answers is taken', async () => {
     await opened(['doc-a', 'doc-b', 'doc-c'], 'doc-a')
     services.workspace.MoveTab.mockResolvedValueOnce(pageSession(['doc-c', 'doc-a', 'doc-b'], 'doc-a'))
@@ -3699,6 +3702,22 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     applied.resolve([])
     await closed
     expect(calls).toEqual(['apply doc-a', 'flush doc-a', 'close doc-a'])
+  })
+
+  it('close of the shown tab saves it once, before the close, and asks nothing of it once Go has closed it', async () => {
+    await opened(['doc-a'])
+    await drain()
+    const shown = /** @type {any} */ (ws.activeEditor)
+    expect(shown?.surface).toBeTruthy()
+    vi.spyOn(shown, 'getSelectionContext').mockReturnValue(/** @type {any} */ ({ scroll: 40 }))
+    services.workspace.SetScroll.mockClear()
+    /** @type {string[]} */ const calls = []
+    services.editor.Flush.mockImplementation((/** @type {string} */ uuid) => { calls.push('flush ' + uuid); return Promise.resolve() })
+    services.workspace.CloseTabs.mockImplementation((/** @type {string[]} */ ids) => { calls.push('close ' + ids.join(',')); return Promise.resolve(pageSession(['doc-b'])) })
+    await ws.close('doc-a')
+    await drain()
+    expect(calls).toEqual(['flush doc-a', 'close doc-a'])
+    expect(services.workspace.SetScroll).not.toHaveBeenCalled()
   })
 
   it('close of a tab that is not active saves nothing first', async () => {

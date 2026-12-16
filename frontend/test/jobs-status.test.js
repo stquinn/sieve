@@ -4,12 +4,14 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { JobsStatus } from '../src/static/shell/jobs-status.js'
+import { FakeEvents } from './helpers/service-rig.js'
 
-const jobs = new JobsStatus(document).attach()
+const events = new FakeEvents()
+const jobs = new JobsStatus(document, events).attach()
 
 describe('JobsStatus draws the jobs slot from each snapshot', () => {
   const pushSnapshot = (/** @type {any} */ detail) => {
-    document.dispatchEvent(new CustomEvent('sieve:jobs-changed', { detail }))
+    events.emit('jobs:changed', detail)
   }
 
   beforeEach(() => {

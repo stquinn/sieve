@@ -31,7 +31,12 @@ import { CallChain } from './call-chain.js'
 import { SpellControl } from './spell-control.js'
 import { Refusal } from '../generated/bindings/sieve/sieve/domain/models.js'
 
-/** @typedef {import('../shell/service-context.js').EditorBindings} EditorBindings */
+/**
+ * The bound services a document's calls are made on.
+ * @typedef {object} DocumentBindings
+ * @property {typeof import('../generated/bindings/sieve/sieve/bound/editor.js')} editor
+ * @property {typeof import('../generated/bindings/sieve/sieve/bound/workspace.js')} workspace
+ */
 /** @typedef {import('./container-model.js').BlockChange} BlockChange */
 /** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').Content} Content */
 
@@ -46,9 +51,6 @@ import { Refusal } from '../generated/bindings/sieve/sieve/domain/models.js'
  * What the host acts on when it shows a container.
  * @typedef {object} Loaded
  * @property {string} body  the serialized form, the markdown surface's seed
- * @property {{mode: string}} meta  the mode the container is shown in
- * @property {number} scroll  the tab's saved offset
- * @property {boolean} presenting  whether the tab was left in Presentation Mode
  * @property {Readonly<ContainerTraits>} traits  what the container is, as its kind declares it
  */
 
@@ -59,13 +61,13 @@ export class DocumentService {
    *  the text it was read against, or it could not be made. */
   static TextReplaceOutcome = Object.freeze({ OK: 'ok', STALE: Refusal.RefusalStale, ERROR: 'error' })
 
-  /** @type {Pick<import('../shell/service-context.js').ServiceContext, 'editor' | 'workspace'>} */ #services
+  /** @type {DocumentBindings} */ #services
   /** @type {import('./container-model-feed.js').ContainerModelFeed} */ #feed
   /** @type {CallChain} */ #chain = new CallChain()
   /** @type {SpellControl} */ #spelling
 
   /**
-   * @param {Pick<import('../shell/service-context.js').ServiceContext, 'editor' | 'workspace'>} services
+   * @param {DocumentBindings} services
    * @param {import('./container-model-feed.js').ContainerModelFeed} feed the
    *   models a call's result is folded into
    */
@@ -201,13 +203,7 @@ export class DocumentService {
    *  @param {string} uuid @param {Content} content @returns {Loaded} */
   #loaded(uuid, content) {
     this.#reset(uuid, content)
-    return {
-      body: content.body,
-      meta: { mode: content.mode },
-      scroll: content.tab.scroll || 0,
-      presenting: !!content.tab.presenting,
-      traits: Object.freeze(content.traits),
-    }
+    return { body: content.body, traits: Object.freeze(content.traits) }
   }
 
   /** Resets the container's model to the content Go served.

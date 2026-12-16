@@ -94,8 +94,12 @@ describe('CommandService', () => {
     expect(results).toEqual([{ id: '', cmd: 'nope', status: 'ERROR', error: 'unknown command "nope"' }])
   })
 
-  it('ignores a step of a command it never ran', () => {
-    expect(() => services.events.emit('editor:command-result', { id: 'run-never-mine', cmd: 'btw', status: 'COMPLETE' })).not.toThrow()
+  it('tells no run of a step of a command it never ran', async () => {
+    const results = []
+    service.dispatch('btw', 'hello', {}, (res) => { results.push(res) })
+    await settle()
+    services.events.emit('editor:command-result', { id: 'run-never-mine', cmd: 'btw', status: 'COMPLETE' })
+    expect(results.map((r) => [r.id, r.status])).toEqual([['run-btw', 'PENDING']])
   })
 
   it.each([

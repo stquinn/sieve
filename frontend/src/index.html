@@ -230,7 +230,7 @@
     });
 
     // The save dot and the status bar's save slot are painted by the Workspace's
-    // StatusBar child (shell/status-bar.js), from what container-updated says.
+    // StatusBar child (shell/status-bar.js), from what document:save-state says.
 
     // Measure real tabbar height and expose as --tabbar-h for the gutter separator.
     // The active-tab -mb-[2px] trick makes the visual bottom slightly lower than
@@ -281,12 +281,6 @@
         }
     });
 
-
-    // P4.D: the editor:stats + editor:blockhover consumers (status-bar __stats /
-    // __blockid slots) moved into the Workspace's StatusBar child. The stats
-    // PRODUCER is now the editor's `stats` stream event (the StatusBar subscribes
-    // to the active editor's onEvent); the blockhover producer (editor.js
-    // mouseover) stays a DOM CustomEvent until P4.F.
 
     // Re-trigger layout parameters on sidebar changes
     document.addEventListener('htmx:afterSettle', function(e) {

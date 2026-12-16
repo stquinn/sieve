@@ -67,11 +67,9 @@ frame, four kinds". The empty-`DataTransfer` screenshot case is
 | `setContents(text)` | handoff (async) | this text is the container now — re-parse it |
 | `flushContents(text)` | handoff | here is my buffer as it stands; keep it, do not re-parse |
 
-A PROMPT's provider is exactly this and nothing more, and it legally never
-cues: nothing but its own lens ever mutates a prompt, so a silent `onChanged`
-is the contract holding rather than a hole in it. A DOCUMENT's provider carries
-this extension AND the block one — the mode flip is one lens speaking both
-vocabularies about one container.
+A DOCUMENT's provider carries this extension AND the block one: the mode flip
+is one lens speaking both vocabularies about one container. No other
+container's provider carries it.
 
 ## Birth identity
 

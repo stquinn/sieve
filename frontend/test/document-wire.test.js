@@ -47,8 +47,7 @@ describe('DocumentService.load and restore — the host facts, and the container
       traits: { readOnly: true, reloadOnContentChange: true },
     }))
     await expect(ask(rig.documentService)).resolves.toEqual({
-      body: 'B', meta: { mode: 'markdown' }, scroll: 120, presenting: true,
-      traits: { holdsText: true, readOnly: true, reloadOnContentChange: true },
+      body: 'B', traits: { holdsText: true, readOnly: true, reloadOnContentChange: true },
     })
     expect(rig.services.editor[method]).toHaveBeenCalledWith(...args)
   })

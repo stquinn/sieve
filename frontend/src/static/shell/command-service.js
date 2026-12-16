@@ -178,8 +178,9 @@ export class CommandService {
 
   /**
    * Runs a command. Go names the run: its first step, the PENDING answer
-   * carrying the run's id, or the refusal, is what `RunCommand` answers; each
-   * later step is told by the desktop's events under that id.
+   * carrying the run's id, is what `RunCommand` answers, and each later step is
+   * told by the desktop's events under that id. A refusal rejects the call, and
+   * reaches `onResult` as an ERROR result saying why.
    * @param {string} commandName
    * @param {string} text
    *   — the message after the verb as the caller's raw text/plain. `text` and
@@ -228,7 +229,7 @@ export class CommandService {
    * A named verb rather than a raw dispatch because `docUuid` travels inside the
    * lens-authored context, where an omission is a refusal the caller never sees:
    * filing produces no result block, so nothing appears either way.
-   * @param {'file'|'metadata'|'keep-and-file'} verb
+   * @param {Word} verb  one of Word.WordFile, Word.WordMetadata, Word.WordKeepAndFile
    * @param {string} docUuid  the document to file
    * @param {(res: CommandResult) => void} [onResult]
    * @returns {DispatchHandle}

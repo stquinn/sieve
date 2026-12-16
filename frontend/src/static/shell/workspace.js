@@ -179,12 +179,13 @@ export class SieveWorkspace {
     this.#draftPaste = new DraftPaste(services.editor)
     this.#codeFormattingService = new CodeFormattingService([new PrettierFormatter()])
     this.#invalidationService = new InvalidationService(services.events, services.desktop)
+    this.#saveStates = new SaveStates(services.events)
     this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
     this.#lensHost = new WorkspaceLensHost(this, services.desktop, typeof document !== 'undefined' ? document : null)
     this.#macroCatalog = new MacroCatalog()
     this.#toolbar = new WorkspaceToolbar(typeof document !== 'undefined' ? document.getElementById('editor-toolbar') : null)
     if (typeof document !== 'undefined') {
-      this.#jobs = new JobsStatus(document).attach()
+      this.#jobs = new JobsStatus(document, services.events).attach()
       this.#dwell = new FocusDwell(document, (uuid) => {
         this.#services.workspace.Focus(uuid).catch((err) => console.warn('[workspace] focus failed', uuid, err))
       })
@@ -256,6 +257,10 @@ export class SieveWorkspace {
     }
     this.#askPanel?.dropDraft(uuid)
   }
+
+  /** Whether the session the page holds has a tab of container uuid.
+   *  @param {string} uuid @returns {boolean} */
+  #holds(uuid) { return this.#session.tabs.some((tab) => tab.id === uuid) }
 
   /** @returns {SieveTab|null} the tab whose lens is mounted: the session's active one once it is shown */
   get activeTab() { return this.#shown }
@@ -365,32 +370,31 @@ export class SieveWorkspace {
       .then(() => undefined, (err) => console.warn('[workspace] the tab shown was not stated', uuid, err))
   }
 
-  // Each tab verb asks Go, and the page paints the session Go answers.
+  // Each tab verb asks Go, and the page paints the session Go answers. A verb
+  // says its own failure in the status bar and never rejects, so a gesture
+  // calls one and is done.
 
   /**
    * Opens (or focuses) the container for a uuid through the bound workspace, which
    * decides what the uuid is, and takes the session it answers. A refusal is
-   * said in the status bar and rejects.
-   * @param {string} uuid @returns {Promise<any>}
+   * said in the status bar.
+   * @param {string} uuid @returns {Promise<boolean>} whether Go opened it; never rejects
    */
   open(uuid) {
     return this.#ask(() => this.#services.workspace.OpenTab(uuid))
-      .catch((err) => { this.#sayFailure(err); throw err })
+      .then((session) => !!session, (err) => { this.#sayFailure(err); return false })
   }
 
   /**
    * Opens the container for a uuid and, once it is presented, finds `text` in it
    * and brings the first match into view. One that holds no match, or does not
    * offer find, opens as `open` opens it.
-   * @param {string} uuid @param {string} text @returns {Promise<any>}
+   * @param {string} uuid @param {string} text @returns {Promise<boolean>} whether Go opened it; never rejects
    */
   openSought(uuid, text) {
     const pending = { uuid: uuid, text: text }
     this.#pendingSought = pending
-    return this.open(uuid).catch((/** @type {unknown} */ err) => {
-      if (this.#pendingSought === pending) this.#pendingSought = null
-      throw err
-    })
+    return this.open(uuid).then((opened) => this.#sought(pending, opened))
   }
 
   /**
@@ -398,17 +402,21 @@ export class SieveWorkspace {
    * found in it, as openAddress opens it with `text` sought there, and, once it
    * is presented, finds `text` in it as openSought does. When `at` opens
    * nothing the container itself is opened, with `text` still found.
-   * @param {string} uuid @param {string} at @param {string} text @returns {Promise<any>}
+   * @param {string} uuid @param {string} at @param {string} text @returns {Promise<boolean>} whether Go opened anything; never rejects
    */
   async openSoughtAt(uuid, at, text) {
     const pending = { uuid: uuid, text: text }
     this.#pendingSought = pending
-    try {
-      return (await this.openAddress(at, text)) || (await this.open(uuid))
-    } catch (err) {
-      if (this.#pendingSought === pending) this.#pendingSought = null
-      throw err
-    }
+    return this.#sought(pending, (await this.openAddress(at, text)) || (await this.open(uuid)))
+  }
+
+  /**
+   * Lets go of the text `pending` seeks when what was to show it did not open.
+   * @param {{uuid: string, text: string}} pending @param {boolean} opened @returns {boolean} opened
+   */
+  #sought(pending, opened) {
+    if (!opened && this.#pendingSought === pending) this.#pendingSought = null
+    return opened
   }
 
   /**
@@ -416,8 +424,9 @@ export class SieveWorkspace {
    * reference or a link — through the bound desktop's `Open`, which decides what
    * that is: a container's tab, a file handed to the system, a web page in the
    * browser. `uri` is OPAQUE to every line of this file. When Go answers a tab,
-   * the session is read again, and the tab's lens reveals the leaf Go answered,
-   * handed `seek`, the text the opener is looking for there, unread.
+   * that tab's lens reveals the leaf Go answered, handed `seek`, the text the
+   * opener is looking for there, unread: at once when it is the tab shown, else
+   * once the session Go tells shows it.
    * @param {string} uri @param {string} [seek]
    * @returns {Promise<boolean>} whether Go opened anything
    */
@@ -432,7 +441,7 @@ export class SieveWorkspace {
     }
     if (!opened.tab) return true
     this.#pendingReveal = opened.leaf ? { uuid: opened.tab, leaf: opened.leaf, seek: seek } : null
-    await this.#refresh()
+    if (this.#shown?.uuid === opened.tab && this.#session.active === opened.tab) this.#presentPending(opened.tab)
     return true
   }
 
@@ -458,12 +467,6 @@ export class SieveWorkspace {
 
   /** @param {string} uuid @returns {Promise<any>} */
   close(uuid) { return this.#closeTabs([uuid]) }
-
-  /** Closes the tab of `uuid` when one is open, as `close` closes it.
-   *  @param {string} uuid @returns {Promise<any>} */
-  closeIfOpen(uuid) {
-    return this.#openTabIds().includes(uuid) ? this.close(uuid) : Promise.resolve()
-  }
 
   /**
    * Makes the stored version `version` of document `uuid` its content again.
@@ -517,19 +520,21 @@ export class SieveWorkspace {
 
   /**
    * Moves the tab at `fromIdx` to insertion position `toPos` through the bound
-   * workspace and resolves once the session it answers is taken.
+   * workspace and resolves once the session it answers is taken. A refusal is
+   * said in the status bar.
    * @param {number} fromIdx — source tab index
    * @param {number} toPos — target insertion position
-   * @returns {Promise<any>}
+   * @returns {Promise<void>} never rejects
    */
   reorder(fromIdx, toPos) {
     return this.#ask(() => this.#services.workspace.MoveTab(fromIdx, toPos))
+      .then(() => undefined, (err) => this.#sayFailure(err))
   }
 
-  /** Whether container uuid is edited: what the wire last said of it, or that
-   *  its lens still holds an edit. @param {string} uuid @returns {boolean} */
+  /** Whether container uuid is edited, as SaveStates says of it and its tab's
+   *  lens. @param {string} uuid @returns {boolean} */
   #edited(uuid) {
-    return !!this.getTab(uuid)?.holdsEdits || this.#saveStates.edited(uuid) === true
+    return this.#saveStates.edited(uuid, !!this.getTab(uuid)?.holdsEdits) === true
   }
 
   /**
@@ -682,23 +687,24 @@ export class SieveWorkspace {
    * Mounts the lens of container uuid in `mountEl`, as the session's active
    * tab is mounted: the shown tab's lens, new or kept, is stated to Go
    * (#activate), and once that has settled the container is loaded and the
-   * surface presented in `mode`, or in the mode the load says the container was
-   * left in, with its presenting and scroll. A lens kept restores its scroll; a
+   * surface presented in `mode`, with the presenting and scroll the session's
+   * tab of uuid holds (none and 0 when it holds no such tab). A lens kept restores its scroll; a
    * new one is handed the view the last lens over the container left. A later
    * mount, or a stop, supersedes the load. A falsy mountEl or uuid tears the
    * shown lens down.
    * @param {HTMLElement|null} mountEl
    * @param {string} uuid
-   * @param {string} [mode]
+   * @param {string} [mode] the session's mode of the tab
    * @param {string} [kind] the container's kind, as the session states it
    */
   initEditor(mountEl, uuid, mode, kind) {
     const sought = this.#pendingSought && this.#pendingSought.uuid === uuid ? this.#pendingSought.text : ''
     if (sought) this.#pendingSought = null
     // Flush the previous editor while it is still attached, so its edits are
-    // queued on ITS container before any teardown.
+    // queued on ITS container before any teardown. A tab Go has closed was
+    // saved before Go was asked to close it, and has nothing to save into now.
     const prev = this.activeEditor
-    if (prev && prev.surface) this.flushSave()
+    if (prev && prev.surface && this.#holds(prev.uuid)) this.flushSave()
 
     if (!mountEl || !uuid) {
       this.#syncShell('')
@@ -721,17 +727,18 @@ export class SieveWorkspace {
         if (!data || !current()) return
         const ed = tab.editor
         if (!ed) return
-        const isMarkdown = mode === EditorMode.ModeMarkdown || data.meta.mode === EditorMode.ModeMarkdown
+        const isMarkdown = mode === EditorMode.ModeMarkdown
+        const view = this.#session.tabs.find((t) => t.id === uuid)
         // The MODE is the host's to choose and the seed is the lens's to fetch:
         // presentMode unmounts any previous surface, then subscribes — and the
         // subscription's first cue is what paints.
         return ed.presentMode(isMarkdown ? EditorMode.ModeMarkdown : EditorMode.ModeWysiwyg, mountEl).then(() => {
           if (!current()) return
           document.body.classList.toggle('markdown-mode', ed.mode === EditorMode.ModeMarkdown)
-          return ed.setPresenting(data.presenting).then(() => {
+          return ed.setPresenting(!!view?.presenting).then(() => {
             if (!current()) return
             this.#mirrorPresenting()
-            const scroll = data.scroll || 0
+            const scroll = view?.scroll || 0
             if (kept) {
               ed.restoreScroll(scroll)
             } else {
@@ -837,7 +844,7 @@ export class SieveWorkspace {
    * its save has been written (flushSave): filing reads what is on disk, and
    * the verb's call is not ordered with the save's.
    * Nothing is filed when there is no container.
-   * @param {'file'|'metadata'|'keep-and-file'} verb @param {string} [uuid]
+   * @param {import('../generated/bindings/sieve/sieve/command/models.js').Word} verb a filing verb @param {string} [uuid]
    * @returns {Promise<void>}
    */
   fileContainer(verb, uuid) {
@@ -891,42 +898,29 @@ export class SieveWorkspace {
 
   /** Registers the app-level editor DOM listeners. Called once at module load. */
   bootEditorLifecycle() {
-    // The session as the app tells it whenever it is written; a session
-    // update naming no session (the page asking what it missed, or no library
-    // open) carries nothing to take.
-    document.addEventListener('sieve:session-updated', (e) => {
-      const session = /** @type {CustomEvent} */ (e).detail?.session
-      if (session) this.#take(session)
+    // The session as the app tells it whenever it is written.
+    this.#services.events.on(AppEvent.SessionUpdated, (updated) => {
+      if (updated?.session) this.#take(updated.session)
     })
-
-    document.addEventListener('notes:changed', () => { this.#refresh() })
 
     // RECONCILIATION, not an operation: the app tells that a container is
     // already gone, and everything this workspace still holds for it goes too.
     // Which tab is shown next is the session's, which Go writes and tells.
     // Tearing down a MOUNTED editor here does NOT flush the scroll coordinate:
     // there is no document left to restore it into.
-    document.addEventListener('sieve:container-deleted', (e) => {
-      const uuid = /** @type {CustomEvent} */ (e).detail?.uuid
+    this.#services.events.on(AppEvent.ContainerDeleted, (deleted) => {
+      const uuid = deleted?.uuid
       if (!uuid) return
       this.#forget(uuid)
       this.#inkConnections.deleted(uuid)
     })
 
-    // A tab shows its container's name, filed state and intent, which the
-    // session carries as the store holds them when it is read: it is read again
-    // when an update says the .meta or the location of a container a tab shows
-    // changed, or names it anew.
-    document.addEventListener('sieve:container-updated', (e) => {
-      const update = /** @type {CustomEvent<import('../container/container-model.js').ContainerUpdate>} */ (e).detail
+    // What a container now is reaches its mounted model; a content write loads
+    // it again when its traits say so.
+    this.#services.events.on(AppEvent.ContainerUpdated, (update) => {
       if (!update?.uuid) return
       this.#feed.get(update.uuid)?.applyContainerUpdate(update)
       this.#reloadOnContentChange(update)
-      const tab = this.#session.tabs.find((t) => t.id === update.uuid)
-      if (tab && (update.change === ContainerChange.ChangeMeta || update.change === ContainerChange.ChangeLocation ||
-          (update.name && update.name !== tab.name))) {
-        this.#refresh()
-      }
     })
 
     // What a job changed of a block, and what inspection found, reach the model
@@ -937,7 +931,10 @@ export class SieveWorkspace {
     // A tab is marked edited from the same two words the status bar reads: what
     // the wire last said of its container, and that its lens still holds an edit
     // (#tabFor hears each tab say so).
-    this.#saveStates.onChanged((uuid) => this.#strip?.markEdited(uuid))
+    this.#saveStates.onChanged((uuid) => {
+      this.getTab(uuid)?.saveStateHeard()
+      this.#strip?.markEdited(uuid)
+    })
 
     // A file dropped on the page is told by the desktop app, not by the DOM:
     // the active editor places it where it landed.
@@ -1131,7 +1128,7 @@ export class SieveWorkspace {
     if (this.#scrollPersistTimer) { clearTimeout(this.#scrollPersistTimer); this.#scrollPersistTimer = null }
     const ctx = tab.editor ? tab.editor.getSelectionContext() : null
     if (!ctx || ctx.scroll == null) return
-    if (!tab.uuid) return
+    if (!tab.uuid || !this.#holds(tab.uuid)) return
     const offset = Math.round(ctx.scroll)
     this.#ask(() => this.#services.workspace.SetScroll(tab.uuid, offset))
       .catch((err) => console.warn('[workspace] scroll', tab.uuid, err))
@@ -1151,7 +1148,7 @@ export class SieveWorkspace {
   #statusBar = null
 
   /** @type {SaveStates} whether each container is edited, as the app last said */
-  #saveStates = new SaveStates()
+  #saveStates
 
   /** @type {SidebarView|null} keeps the sidebar's tree/search mode across invalidations */
   #sidebarView = null
@@ -1206,14 +1203,17 @@ export class SieveWorkspace {
   }
 
   /**
-   * Tells every view what it may have missed before it listened
-   * (InvalidationService.resync), then reads the session and takes it, which
+   * Forgets every save state said before (SaveStates.forgetAll: the app says
+   * each again once the page listens), tells every view what it may have
+   * missed before it listened (InvalidationService.resync), then reads the
+   * session and takes it, which
    * mounts its active tab and states it shown: until the page states the tab
    * it shows, the app tells it nothing of a container's blocks or marks.
    * Called once, after the boots that install the views' DOM listeners.
    * @returns {Promise<void>} never rejects
    */
   bootEvents() {
+    this.#saveStates.forgetAll()
     return this.#invalidationService.resync().then(() => this.#refresh())
   }
 

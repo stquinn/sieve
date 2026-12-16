@@ -5,6 +5,7 @@
 
 import { MenuCommands } from './menu-commands.js'
 import { MenuVerb, Topic } from './service-context.js'
+import { InvalidationService } from './invalidation-service.js'
 
 /** @typedef {import('../contract/lens-host.js').RedrawListener} RedrawListener */
 
@@ -32,7 +33,7 @@ class WorkspaceLook {
   constructor(invalidations) {
     if (!invalidations) return
     for (const topic of WorkspaceLook.#REDRAW_TOPICS) {
-      invalidations.addEventListener('sieve:invalidate-' + topic, () => this.#redraw())
+      invalidations.addEventListener(InvalidationService.invalidationName(topic), () => this.#redraw())
     }
   }
 

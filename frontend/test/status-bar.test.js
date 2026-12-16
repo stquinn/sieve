@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { StatusBar } from '../src/static/shell/status-bar.js'
 import { SaveStates } from '../src/static/shell/save-states.js'
-import { InvalidationService } from '../src/static/shell/invalidation-service.js'
+import { FakeEvents } from './helpers/service-rig.js'
 
 
 /** The Meta panel as the server renders it: its dot always clean. */
@@ -26,12 +26,14 @@ describe('StatusBar save state', () => {
       `<div class="status-bar__save"></div><div id="htmx-meta-panel">${PANEL}</div>`
     held = false
     heldListeners = []
-    const ws = { get activeTab() { return active }, onActiveTabChanged: () => {} }
-    // A target of its own: `document` outlives a test, and so would a listener on it.
-    const wire = new EventTarget()
-    tell = (uuid, edited) => wire.dispatchEvent(new CustomEvent('sieve:document-save-state', { detail: { uuid, dirty: edited } }))
-    resync = () => wire.dispatchEvent(new CustomEvent(InvalidationService.CONTAINERS_RESYNC))
-    new StatusBar(/** @type {any} */ (ws), new SaveStates(wire))
+    switched = []
+    const ws = { get activeTab() { return active }, onActiveTabChanged: (/** @type {(tab: any) => void} */ fn) => { switched.push(fn) } }
+    const events = new FakeEvents()
+    const states = new SaveStates(events)
+    tell = (uuid, edited) => events.emit('document:save-state', { uuid, dirty: edited })
+    resync = () => states.forgetAll()
+    deleted = (uuid) => events.emit('container:deleted', { uuid, kind: 'note' })
+    new StatusBar(/** @type {any} */ (ws), states)
   })
 
   /** The editor tells whether container uuid is edited.
@@ -39,6 +41,9 @@ describe('StatusBar save state', () => {
   let tell
   /** The page listens again, and is told everything anew. @type {() => void} */
   let resync
+  /** The app tells that container uuid is gone. @type {(uuid: string) => void} */
+  let deleted
+  /** @type {Array<(tab: any) => void>} who hears the active tab change */ let switched = []
 
   /** The active tab's lens takes or hands over an edit. @param {boolean} holds */
   const hold = (holds) => {
@@ -92,6 +97,18 @@ describe('StatusBar save state', () => {
     tell('note-1', true)
     expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
   })
+
+  it('forgets what the app said of a container it tells is gone', () => {
+    tell('note-1', true)
+    deleted('note-1')
+    expect(shown().bar).toBe('')
+  })
+
+  it('shows no save state once no tab is shown', () => {
+    tell('note-1', true)
+    switched.forEach((fn) => fn(null))
+    expect(shown().bar).toBe('')
+  })
 })
 
 describe('StatusBar hovered block', () => {
@@ -102,7 +119,7 @@ describe('StatusBar hovered block', () => {
     document.body.innerHTML = '<div class="status-bar__blockid"></div>'
     switched = []
     const ws = { activeTab: tab('note-1'), onActiveTabChanged: (/** @type {(tab: any) => void} */ fn) => { switched.push(fn) } }
-    new StatusBar(/** @type {any} */ (ws), new SaveStates(new EventTarget()))
+    new StatusBar(/** @type {any} */ (ws), new SaveStates(new FakeEvents()))
   })
 
   const slot = () => /** @type {HTMLElement} */ (document.querySelector('.status-bar__blockid'))

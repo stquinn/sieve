@@ -51,6 +51,13 @@ export class InvalidationService {
    */
   static domName(appEvent) { return 'sieve:' + appEvent.replace(':', '-') }
 
+  /**
+   * The DOM event the invalidation of `topic` is published as.
+   * @param {string} topic
+   * @returns {string}
+   */
+  static invalidationName(topic) { return 'sieve:invalidate-' + topic }
+
   /** @type {ListeningDesktop} */ #desktop
   /** @type {EventTarget} */ #target
 
@@ -106,7 +113,7 @@ export class InvalidationService {
    * @param {string} topic
    */
   #publishInvalidation(topic) {
-    this.#target.dispatchEvent(new CustomEvent('sieve:invalidate-' + topic, { bubbles: true }))
+    this.#target.dispatchEvent(new CustomEvent(InvalidationService.invalidationName(topic), { bubbles: true }))
   }
 
   /**

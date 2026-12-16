@@ -15,8 +15,12 @@ import * as AppEvent from '../generated/bindings/events/index.js'
 
 /**
  * The bound services a notebook's pages, ink and naming are reached through,
- * as the host's service context offers them.
- * @typedef {Pick<import('../shell/service-context.js').ServiceContext, 'editor' | 'workspace' | 'notebooks' | 'events'>} InkServices
+ * and what the app tells of a notebook's ink.
+ * @typedef {object} InkServices
+ * @property {typeof import('../generated/bindings/sieve/sieve/bound/editor.js')} editor
+ * @property {typeof import('../generated/bindings/sieve/sieve/bound/workspace.js')} workspace
+ * @property {typeof import('../generated/bindings/sieve/sieve/bound/notebooks.js')} notebooks
+ * @property {{on: (name: typeof AppEvent.NotebookInk, handler: (ink: import('../generated/bindings/sieve/sieve/notebook/models.js').InkEvent) => void) => () => void}} events
  */
 
 export class InkProviderAdapter extends ProviderAdapter {

@@ -4,13 +4,12 @@
 // editor. It owns the three JS-written slots of the static .status-bar DOM:
 // __save (+ the #meta-dirty-dot), __blockid, __stats, and REFLECTS the active
 // editor by subscribing to its `stats` stream, re-pointing on
-// ws.onActiveTabChanged. It is also the sole consumer of two DOM CustomEvents
-// whose producers are not migrated: editor:blockhover and sieve:status-message,
-// which it says in its __message slot for StatusBar.MESSAGE_MS.
+// ws.onActiveTabChanged. It also hears two DOM CustomEvents: editor:blockhover,
+// the hovered block it shows in __blockid, and sieve:status-message, which it
+// says in its __message slot for StatusBar.MESSAGE_MS.
 //
-// The save indicator says whether the active tab's container is edited: what
-// the app last said of it (SaveStates), and before the app has said it is
-// edited, that the tab's lens still holds an edit.
+// The save indicator says whether the active tab's container is edited, as
+// SaveStates says of it and the tab's lens.
 //
 // The META panel (#htmx-meta-panel) stays HTMX-owned: the server renders its dot
 // clean, so the bar paints the dot again each time the panel settles.
@@ -71,7 +70,7 @@ export class StatusBar {
     if (this.#unsubEditor) { this.#unsubEditor(); this.#unsubEditor = null }
     if (this.#unsubHeld) { this.#unsubHeld(); this.#unsubHeld = null }
     this.#clearBlockId()
-    if (!tab) return
+    if (!tab) { this.#paintSave(undefined); return }
     this.#paintSave(this.#edited(tab))
     this.#unsubHeld = tab.onHeldEdits(() => this.#paintSave(this.#edited(tab)))
     // Subscribe at the TAB level, not the editor: the tab-identity forward
@@ -130,15 +129,14 @@ export class StatusBar {
   }
 
   /**
-   * Whether tab's container is edited: true while its lens holds an edit it has
-   * not handed over, else what the app last said, and undefined when
-   * it has said nothing — a container nobody saves, or one not yet heard of.
+   * Whether tab's container is edited (SaveStates.edited); undefined when
+   * nothing has been said of it — a container nobody saves, or one not yet
+   * heard of.
    * @param {import('./tab.js').SieveTab|null} tab
    * @returns {boolean|undefined}
    */
   #edited(tab) {
-    if (!tab) return undefined
-    return tab.holdsEdits ? true : this.#saveStates.edited(tab.uuid)
+    return tab ? this.#saveStates.edited(tab.uuid, tab.holdsEdits) : undefined
   }
 
   /**
