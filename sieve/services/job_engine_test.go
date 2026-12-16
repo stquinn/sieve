@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -164,6 +165,42 @@ func TestJobEngine_AJobHeldInOneCategoryDelaysNoOther(t *testing.T) {
 		synctest.Wait()
 		if !finished {
 			t.Error("a job of another category did not finish while one was held")
+		}
+	})
+}
+
+// A job whose run ends while it waits for a worker never runs: its OnError is given the run's
+// error and the tracker no longer shows it. A job whose run ends while it runs is not interrupted by
+// the engine: it ends as its Work returns.
+func TestJobEngine_AJobWhoseRunEndsWhileQueuedNeverRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tracker := NewJobTracker(nil)
+		eng := newTestEngine(t, nil, 1, tracker)
+		release := make(chan struct{})
+		running, runningEnds := context.WithCancel(context.Background())
+		queued, queuedEnds := context.WithCancel(context.Background())
+		var ahead, behind stopOutcome
+		job := func(id string, ctx context.Context, o *stopOutcome) JobDescriptor {
+			d := o.record(id, func() { <-release })
+			d.Ctx = ctx
+			return d
+		}
+		eng.Submit(job("ahead", running, &ahead))
+		eng.Submit(job("behind", queued, &behind))
+		synctest.Wait()
+		runningEnds()
+		queuedEnds()
+		close(release)
+		synctest.Wait()
+
+		if !ahead.ran || !ahead.finished || ahead.err != nil {
+			t.Errorf("the running job: %+v, want it run and finished", ahead)
+		}
+		if behind.ran || behind.finished || !errors.Is(behind.err, context.Canceled) {
+			t.Errorf("the queued job: %+v, want never run and its OnError given context.Canceled", behind)
+		}
+		if snap := tracker.Snapshot(); len(snap.Active)+len(snap.Queued) != 0 {
+			t.Errorf("the tracker still shows %+v", snap)
 		}
 	})
 }

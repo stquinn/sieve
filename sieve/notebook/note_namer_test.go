@@ -36,7 +36,7 @@ func (d *fakeDescriber) Tier() domain.Tier {
 	return d.tier
 }
 
-func (d *fakeDescriber) DescribeNote(_ string, pages []domain.Address) (domain.NoteMetadata, error) {
+func (d *fakeDescriber) DescribeNote(_ context.Context, _ string, pages []domain.Address) (domain.NoteMetadata, error) {
 	d.mu.Lock()
 	d.shown = append(d.shown, pages)
 	hold, answer, err := d.hold, d.answer, d.err

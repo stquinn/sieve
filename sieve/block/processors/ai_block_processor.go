@@ -660,18 +660,19 @@ func (p *AIBlockProcessor) DescribeJob(jctx block.JobContext) *block.ProcessorJo
 	blockType, _ := blk.Attrs["type"].(string)
 	e := p.assemble(blk, jctx.Doc)
 	ex := domain.Exchange{Container: jctx.UUID, Block: blk.ID}
+	ctx := jctx.Ctx
 
 	var work func() (any, error)
 	if e.conversation {
 		data := e.chatData()
-		work = func() (any, error) { return p.svc.AI.RunChat(data, ex) }
+		work = func() (any, error) { return p.svc.AI.RunChat(ctx, data, ex) }
 	} else {
 		history := block.ContextSeries(e.thread).Turns()
 		work = func() (any, error) {
 			if blockType == "EXPLAIN" {
-				return p.svc.AI.RunExplain(e.target, history, e.question, ex)
+				return p.svc.AI.RunExplain(ctx, e.target, history, e.question, ex)
 			}
-			return p.svc.AI.RunAsk(e.target, history, e.question, ex)
+			return p.svc.AI.RunAsk(ctx, e.target, history, e.question, ex)
 		}
 	}
 	return &block.ProcessorJob{

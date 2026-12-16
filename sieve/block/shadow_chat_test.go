@@ -203,6 +203,31 @@ func TestShadowChat_NextQueued(t *testing.T) {
 	}
 }
 
+// An exchange is run again when its job failed, timed out, was stopped or never ran; one answered,
+// being answered or answered with a later question is refused.
+func TestShadowChat_AdmitRetry(t *testing.T) {
+	for _, tc := range []struct {
+		status   string
+		admitted bool
+	}{
+		{BlockStatusError, true},
+		{BlockStatusTimeout, true},
+		{BlockStatusStopped, true},
+		{BlockStatusPending, true},
+		{BlockStatusComplete, false},
+		{BlockStatusDispatched, false},
+		{BlockStatusFolded, false},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			exchange := queuedExchange("Which is longest?", tc.status)
+			chat := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c6", []domain.SieveBlock{exchange}, NewRegistry())
+			if err := chat.AdmitRetry(exchange.ID); (err == nil) != tc.admitted {
+				t.Errorf("AdmitRetry = %v, want admitted %v", err, tc.admitted)
+			}
+		})
+	}
+}
+
 // A settled batch reads back from its pointers: the batch is the folded
 // exchanges then the last, the conversation before it stops short of them, and
 // a folded exchange cannot be retried on its own.

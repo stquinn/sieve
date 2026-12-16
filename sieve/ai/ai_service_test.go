@@ -1,11 +1,15 @@
 package ai
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
@@ -92,7 +96,7 @@ func TestAIService_DescribeImage_resolvesTheSrcThroughTheResolver(t *testing.T) 
 			resolver := &stubNodeResolver{node: tc.node}
 			svc.nodes = resolver
 
-			desc, err := svc.DescribeImage(here, tc.src, "blk-1")
+			desc, err := svc.DescribeImage(context.Background(), here, tc.src, "blk-1")
 			if !resolver.asked.Equal(tc.wantAsked) {
 				t.Errorf("resolver asked about %v, want %v", resolver.asked, tc.wantAsked)
 			}
@@ -123,7 +127,9 @@ func TestAIService_DescribeImage_resolvesTheSrcThroughTheResolver(t *testing.T) 
 // the last exchange it was asked for, whether that run may write, and the runs
 // ended.
 // written is how many answer elements EndRun reports for the last token issued.
+// A run may be ended from another goroutine than the one that issued it.
 type fakeDocMCPEndpoint struct {
+	mu         sync.Mutex
 	url        string
 	lastDoc    string
 	lastEx     domain.Exchange
@@ -133,6 +139,8 @@ type fakeDocMCPEndpoint struct {
 }
 
 func (f *fakeDocMCPEndpoint) EndpointFor(ex domain.Exchange, writes bool) (string, string, []string, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lastDoc, f.lastEx, f.lastWrites = ex.Container, ex, writes
 	verbs := []string{"search"}
 	if writes {
@@ -142,6 +150,8 @@ func (f *fakeDocMCPEndpoint) EndpointFor(ex domain.Exchange, writes bool) (strin
 }
 
 func (f *fakeDocMCPEndpoint) EndRun(token string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.ended = append(f.ended, token)
 	if token != "tok-doc-"+f.lastDoc {
 		return 0
@@ -165,17 +175,21 @@ func TestAIService_AnsweringRuns_BindTheExchangeAndReportAWrittenAnswer(t *testi
 		noted   string
 		ex      domain.Exchange
 	}{
-		{"ask, never written", func(s *AIService) (Answer, error) { return s.RunAsk("c", "", "q", ex) }, 0, nil, "", ex},
-		{"ask, written", func(s *AIService) (Answer, error) { return s.RunAsk("c", "", "q", ex) }, 2, nil,
+		{"ask, never written", func(s *AIService) (Answer, error) { return s.RunAsk(context.Background(), "c", "", "q", ex) }, 0, nil, "", ex},
+		{"ask, written", func(s *AIService) (Answer, error) { return s.RunAsk(context.Background(), "c", "", "q", ex) }, 2, nil,
 			"discarded: the answer was written with add_to_answer (2 blocks)", ex},
-		{"explain, written", func(s *AIService) (Answer, error) { return s.RunExplain("c", "", "q", ex) }, 1, nil,
+		{"explain, written", func(s *AIService) (Answer, error) { return s.RunExplain(context.Background(), "c", "", "q", ex) }, 1, nil,
 			"discarded: the answer was written with add_to_answer (1 block)", ex},
-		{"chat, written", func(s *AIService) (Answer, error) { return s.RunChat(ChatData{Question: "q"}, ex) }, 2, nil,
+		{"chat, written", func(s *AIService) (Answer, error) {
+			return s.RunChat(context.Background(), ChatData{Question: "q"}, ex)
+		}, 2, nil,
 			"discarded: the answer was written with add_to_answer (2 blocks)", ex},
-		{"chat, never written", func(s *AIService) (Answer, error) { return s.RunChat(ChatData{Question: "q"}, ex) }, 0, nil, "", ex},
-		{"ask, the CLI fails", func(s *AIService) (Answer, error) { return s.RunAsk("c", "", "q", ex) }, 1, errors.New("cli timeout after 60 seconds"), "", ex},
-		{"a popup command, never written", func(s *AIService) (Answer, error) { return s.RunBtw("q", "", "", "", "", held) }, 0, nil, "", held},
-		{"a popup command, written", func(s *AIService) (Answer, error) { return s.RunBtw("q", "", "", "", "", held) }, 3, nil,
+		{"chat, never written", func(s *AIService) (Answer, error) {
+			return s.RunChat(context.Background(), ChatData{Question: "q"}, ex)
+		}, 0, nil, "", ex},
+		{"ask, the CLI fails", func(s *AIService) (Answer, error) { return s.RunAsk(context.Background(), "c", "", "q", ex) }, 1, errors.New("cli timeout after 60 seconds"), "", ex},
+		{"a popup command, never written", func(s *AIService) (Answer, error) { return s.RunBtw(context.Background(), "q", "", "", "", "", held) }, 0, nil, "", held},
+		{"a popup command, written", func(s *AIService) (Answer, error) { return s.RunBtw(context.Background(), "q", "", "", "", "", held) }, 3, nil,
 			"discarded: the answer was written with add_to_answer (3 blocks)", held},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -232,24 +246,42 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 		run   func(*AIService) error
 		bound domain.Exchange
 	}{
-		{"ask", func(s *AIService) error { _, err := s.RunAsk("c", "", "q", ex); return err }, ex},
-		{"chat", func(s *AIService) error { _, err := s.RunChat(ChatData{Question: "q"}, ex); return err }, ex},
-		{"btw", func(s *AIService) error { _, err := s.RunBtw("q", "", "", "", "", ex); return err }, ex},
-		{"image", func(s *AIService) error { _, err := s.DescribeImage(doc, page.String(), "b"); return err }, domain.Exchange{Container: doc}},
-		{"note-meta", func(s *AIService) error { _, err := s.DescribeNote(doc, []domain.Address{page}); return err }, domain.Exchange{Container: doc}},
-		{"chat-meta", func(s *AIService) error { _, err := s.DescribeChat(doc, []string{"q\n\n**ANSWER:** a"}); return err }, domain.Exchange{Container: doc}},
-		{"page-transcript", func(s *AIService) error { _, err := s.TranscribePage(doc, page); return err }, domain.Exchange{Container: doc}},
-		{"refine", func(s *AIService) error { _, err := s.RefineLanguage("x := 1", "", ""); return err }, domain.Exchange{}},
+		{"ask", func(s *AIService) error { _, err := s.RunAsk(context.Background(), "c", "", "q", ex); return err }, ex},
+		{"chat", func(s *AIService) error {
+			_, err := s.RunChat(context.Background(), ChatData{Question: "q"}, ex)
+			return err
+		}, ex},
+		{"btw", func(s *AIService) error {
+			_, err := s.RunBtw(context.Background(), "q", "", "", "", "", ex)
+			return err
+		}, ex},
+		{"image", func(s *AIService) error {
+			_, err := s.DescribeImage(context.Background(), doc, page.String(), "b")
+			return err
+		}, domain.Exchange{Container: doc}},
+		{"note-meta", func(s *AIService) error {
+			_, err := s.DescribeNote(context.Background(), doc, []domain.Address{page})
+			return err
+		}, domain.Exchange{Container: doc}},
+		{"chat-meta", func(s *AIService) error {
+			_, err := s.DescribeChat(context.Background(), doc, []string{"q\n\n**ANSWER:** a"})
+			return err
+		}, domain.Exchange{Container: doc}},
+		{"page-transcript", func(s *AIService) error { _, err := s.TranscribePage(context.Background(), doc, page); return err }, domain.Exchange{Container: doc}},
+		{"refine", func(s *AIService) error {
+			_, err := s.RefineLanguage(context.Background(), "x := 1", "", "")
+			return err
+		}, domain.Exchange{}},
 		{"file", func(s *AIService) error {
 			note, err := s.documents.New(domain.KindBuffer)
 			if err != nil {
 				return err
 			}
-			_, err = s.EvaluateBuffer(note.Meta(), []byte("body"))
+			_, err = s.EvaluateBuffer(context.Background(), note.Meta(), []byte("body"))
 			return err
 		}, domain.Exchange{}},
 		{"web-clip-fetch", func(s *AIService) error {
-			_, _, err := s.RunWebClip(doc, "w", "https://example.com", "fetch", "")
+			_, _, err := s.RunWebClip(context.Background(), doc, "w", "https://example.com", "fetch", "")
 			return err
 		}, domain.Exchange{Container: doc}},
 	} {
@@ -300,6 +332,59 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 	}
 }
 
+// endedRuns is the tokens of the runs ended so far, in order.
+func (f *fakeDocMCPEndpoint) endedRuns() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ended)
+}
+
+// heldRunner is a CLIRunner whose run waits until release is closed, whatever becomes of its
+// context, as a CLI slow to die does, and then fails with the context's error.
+type heldRunner struct {
+	release chan struct{}
+}
+
+func (r heldRunner) Run(ctx context.Context, _ Run, _ ResponseNote) (string, error) {
+	<-r.release
+	return "", fmt.Errorf("cli stopped: %w", ctx.Err())
+}
+
+// A run whose context is done while its CLI runs has its token ended at once, before the CLI has
+// returned, and once; the run fails with the context's error.
+func TestAIService_AStoppedRunEndsItsTokenAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ex := domain.Exchange{Container: "0197b1f4-5a5a-7000-8000-00000000f101", Block: "0197b1f4-5a5a-7000-8000-00000000f102"}
+		svc := newSmartTestService(t, &captureRunner{})
+		release := make(chan struct{})
+		svc.SetRunner(heldRunner{release: release})
+		mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
+		svc.SetMCPEndpoint(mcpEp)
+		ctx, stop := context.WithCancel(context.Background())
+		failed := make(chan error, 1)
+		go func() {
+			_, err := svc.RunChat(ctx, ChatData{Question: "q"}, ex)
+			failed <- err
+		}()
+		synctest.Wait()
+		if ended := mcpEp.endedRuns(); len(ended) != 0 {
+			t.Fatalf("runs ended before the stop: %q", ended)
+		}
+		stop()
+		synctest.Wait()
+		if ended, want := mcpEp.endedRuns(), []string{"tok-doc-" + ex.Container}; fmt.Sprint(ended) != fmt.Sprint(want) {
+			t.Errorf("runs ended while the CLI still ran = %q, want %q", ended, want)
+		}
+		close(release)
+		if err := <-failed; !errors.Is(err, context.Canceled) {
+			t.Errorf("the stopped run = %v, want context.Canceled", err)
+		}
+		if ended := mcpEp.endedRuns(); len(ended) != 1 {
+			t.Errorf("runs ended = %q, want the one run, once", ended)
+		}
+	})
+}
+
 // newFilingTestService is a Smart-tier AIService whose documents are a real
 // DocumentService over the service's own store, so a filing run can be
 // observed on disk.
@@ -332,7 +417,7 @@ func TestAIService_EvaluateAndFileDoc_RunsOnItsDocument(t *testing.T) {
 	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save doc: %v", err)
 	}
-	if _, err := svc.EvaluateAndFileDoc(doc.UUID(), false, false); err != nil {
+	if _, err := svc.EvaluateAndFileDoc(context.Background(), doc.UUID(), false, false); err != nil {
 		t.Fatalf("EvaluateAndFileDoc: %v", err)
 	}
 	if cap.run.Task.Name != "file" || mcpEp.lastEx != (domain.Exchange{Container: doc.UUID()}) {
@@ -397,7 +482,7 @@ func TestAIService_EvaluateAndFileDoc_HonoursKeepVerdict(t *testing.T) {
 			}
 			version := doc.Meta().Version()
 
-			out, err := svc.EvaluateAndFileDoc(doc.UUID(), tc.path.fileAfter, tc.path.allowDiscard)
+			out, err := svc.EvaluateAndFileDoc(context.Background(), doc.UUID(), tc.path.fileAfter, tc.path.allowDiscard)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("EvaluateAndFileDoc err = %v, want error: %v", err, tc.wantErr)
 			}
@@ -464,7 +549,7 @@ func TestAIService_RunWebClip_PromptAssemblyAndDocScopedProfile(t *testing.T) {
 
 	for _, mode := range []string{"fetch", "summarise"} {
 		t.Run(mode, func(t *testing.T) {
-			title, content, err := svc.RunWebClip(uuid, "wc-1", sourceURL, mode, "# My Trip Notes")
+			title, content, err := svc.RunWebClip(context.Background(), uuid, "wc-1", sourceURL, mode, "# My Trip Notes")
 			if err != nil {
 				t.Fatalf("RunWebClip(%s): %v", mode, err)
 			}
@@ -550,7 +635,7 @@ func TestAIService_DescribeNote_ShowsThePagesAndReadsTheAnswer(t *testing.T) {
 			mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
 			svc.SetMCPEndpoint(mcpEp)
 
-			got, err := svc.DescribeNote(note, tc.pages)
+			got, err := svc.DescribeNote(context.Background(), note, tc.pages)
 			if tc.wantErr {
 				if err == nil || cap.run.Task.Name != "" {
 					t.Fatalf("DescribeNote = %+v, %v; the CLI ran %q", got, err, cap.run.Task.Name)
@@ -617,7 +702,7 @@ func TestAIService_DescribeChat_ShowsTheThreadAndReadsTheAnswer(t *testing.T) {
 			svc.SetMCPEndpoint(mcpEp)
 			svc.nodes = rootResolver{"sieve://" + chat: "chats/" + chat}
 
-			got, err := svc.DescribeChat(chat, tc.turns)
+			got, err := svc.DescribeChat(context.Background(), chat, tc.turns)
 			if tc.wantErr {
 				if err == nil || cap.run.Task.Name != "" {
 					t.Fatalf("DescribeChat = %+v, %v; the CLI ran %q", got, err, cap.run.Task.Name)
@@ -681,7 +766,7 @@ func TestAIService_TranscribePage_ShowsThePageAndParsesItsParts(t *testing.T) {
 			mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
 			svc.SetMCPEndpoint(mcpEp)
 
-			got, err := svc.TranscribePage(note, tc.page)
+			got, err := svc.TranscribePage(context.Background(), note, tc.page)
 			if tc.wantErr {
 				if err == nil || cap.run.Task.Name != "" {
 					t.Fatalf("TranscribePage = %+v, %v; the CLI ran %q", got, err, cap.run.Task.Name)

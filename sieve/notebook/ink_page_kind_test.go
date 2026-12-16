@@ -72,6 +72,7 @@ func TestInkPageKind_StatusDueAndMarkDue(t *testing.T) {
 		{"failed, transcribed before", block.BlockStatusError, transcribed, block.BlockStatusError, false, block.BlockStatusPending},
 		{"failed, never transcribed", block.BlockStatusError, nil, block.BlockStatusError, false, ""},
 		{"timed out", block.BlockStatusTimeout, transcribed, block.BlockStatusTimeout, false, block.BlockStatusPending},
+		{"stopped", block.BlockStatusStopped, transcribed, block.BlockStatusStopped, false, block.BlockStatusPending},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			kind := newTestPageKind()

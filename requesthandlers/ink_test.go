@@ -202,7 +202,7 @@ func (pngDrawer) DrawPage(_ context.Context, page notebook.PageDrawing) ([]byte,
 type namingDescriber struct{}
 
 func (namingDescriber) Tier() domain.Tier { return domain.TierSmart }
-func (namingDescriber) DescribeNote(string, []domain.Address) (domain.NoteMetadata, error) {
+func (namingDescriber) DescribeNote(context.Context, string, []domain.Address) (domain.NoteMetadata, error) {
 	return domain.NoteMetadata{Title: "Kitchen extension planning", Keywords: []string{"budget, rough"}}, nil
 }
 

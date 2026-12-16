@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -16,7 +17,7 @@ type countingFiler struct {
 	seen map[string]int
 }
 
-func (c *countingFiler) EvaluateAndFileDoc(id string, fileAfter, allowDiscard bool) (ai.FilingOutcome, error) {
+func (c *countingFiler) EvaluateAndFileDoc(_ context.Context, id string, fileAfter, allowDiscard bool) (ai.FilingOutcome, error) {
 	c.mu.Lock()
 	c.seen[id]++
 	c.mu.Unlock()

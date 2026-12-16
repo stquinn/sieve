@@ -369,7 +369,7 @@ any image. A copy of a notebook's page is not offered it: its image is its noteb
 The page's job status is the state of its transcription (`InkPageKind`): `COMPLETE` with no job, a page
 with no `status` included, whether or not it has a transcript; `PENDING` waiting to be transcribed,
 never or again, its transcript kept until the new one lands; `DISPATCHED` being transcribed; `ERROR` or
-`TIMEOUT` failed. `domain.NotebookMigrator.Pages` reads a page stored with `transcript_status` and
+`TIMEOUT` failed; `STOPPED` stopped by a person (`EditorService.StopBlockJob`). `domain.NotebookMigrator.Pages` reads a page stored with `transcript_status` and
 `transcript_error` this way on load (`running` is `DISPATCHED`, `ready` `COMPLETE`, `stale` `PENDING`,
 `failed` `ERROR`), and `NotebookService.MigrateStored` rewrites it at start-up.
 

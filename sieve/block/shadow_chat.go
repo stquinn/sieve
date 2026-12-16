@@ -144,7 +144,7 @@ func (s *ShadowChat) Batch(id string) []string {
 // AdmitRetry reports why the job of block id may not be run again: id names an
 // exchange of the chat that has an answer, is being answered, or was answered
 // with a later question (FOLDED). Only an exchange whose job ended in error or
-// timeout, or never ran, is run again; running the last of a batch again runs
+// timeout, was stopped, or never ran, is run again; running the last of a batch again runs
 // the whole batch, since the batch is read from AnsweredByAttr. A block that is
 // not an exchange, an element of an answer, is not the chat's to refuse.
 func (s *ShadowChat) AdmitRetry(id string) error {
@@ -153,7 +153,7 @@ func (s *ShadowChat) AdmitRetry(id string) error {
 	}
 	exchange, _ := s.SnapshotBlock(id)
 	switch status := exchange.Status(); status {
-	case BlockStatusError, BlockStatusTimeout, BlockStatusPending:
+	case BlockStatusError, BlockStatusTimeout, BlockStatusStopped, BlockStatusPending:
 		return nil
 	case BlockStatusFolded:
 		return fmt.Errorf("chat %s: exchange %q was answered with a later question", s.UUID, id)

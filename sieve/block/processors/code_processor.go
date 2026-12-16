@@ -295,7 +295,7 @@ func (p *CodeBlockProcessor) DescribeJob(jctx block.JobContext) *block.Processor
 			if p.svc.AI == nil {
 				return nil, fmt.Errorf("AI detection failed: AI service unavailable")
 			}
-			lang, err := p.svc.AI.RefineLanguage(source, currentLang, method)
+			lang, err := p.svc.AI.RefineLanguage(jctx.Ctx, source, currentLang, method)
 			if err != nil {
 				return nil, fmt.Errorf("AI detection failed: %w", err)
 			}

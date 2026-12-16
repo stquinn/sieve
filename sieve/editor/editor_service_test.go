@@ -1523,7 +1523,7 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 	}
 
 	// Call RunJob
-	es.RunJob(context.Background(), uuid, blockID)
+	es.RunJob(uuid, blockID, nil)
 
 	// Check final attributes in shadow
 	shadow := es.shadowFor(uuid)
@@ -1621,7 +1621,7 @@ func TestEditorService_AppendToAnswer_WritesWhileTheJobRuns(t *testing.T) {
 				t.Fatalf("creating a block: %v", err)
 			}
 
-			es.RunJob(context.Background(), uuid, blockID)
+			es.RunJob(uuid, blockID, nil)
 
 			blk, _ := es.shadowFor(uuid).SnapshotBlock(blockID)
 			var got []string
@@ -1742,7 +1742,7 @@ func (describedImage) DescribeJob(block.JobContext) *block.ProcessorJob {
 // cannedCLI is a CLI runner answering every run with its text.
 type cannedCLI string
 
-func (c cannedCLI) Run(_ ai.Run, _ ai.ResponseNote) (string, error) {
+func (c cannedCLI) Run(_ context.Context, _ ai.Run, _ ai.ResponseNote) (string, error) {
 	return string(c), nil
 }
 
@@ -2085,7 +2085,7 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 			chats, notebooks, ds, fs := newTestChats(t, reg)
 			es := newTestEditorOver(fs, reg, ds, chats, notebooks, 0)
 			t.Cleanup(es.Stop)
-			answeredBy(t, reg, fs, ds, func(domain.Exchange, string) (string, error) { return "Counted.", nil })
+			answeredBy(t, reg, fs, ds, func(context.Context, domain.Exchange, string) (string, error) { return "Counted.", nil })
 			reg.Register(&testRunJobProcessor{
 				FencedDeserializer: block.FencedDeserializer{Kind: "tally"},
 				describe: func(jctx block.JobContext) *block.ProcessorJob {
@@ -2163,7 +2163,7 @@ func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 		t.Fatalf("creating a block failed: %v", err)
 	}
 
-	es.RunJob(context.Background(), uuid, blockID)
+	es.RunJob(uuid, blockID, nil)
 
 	// Ensure the NEW shadow has the COMPLETE state
 	shadow := es.shadowFor(uuid)

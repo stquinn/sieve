@@ -25,7 +25,8 @@ type PageTranscriber interface {
 	// Tier is the AI's tier now; nothing is transcribed while it is domain.TierDumb.
 	Tier() domain.Tier
 	// TranscribePage transcribes the page of the note in container uuid whose image is the asset at page.
-	TranscribePage(uuid string, page domain.Address) (domain.PageTranscript, error)
+	// It gives up once ctx is done.
+	TranscribePage(ctx context.Context, uuid string, page domain.Address) (domain.PageTranscript, error)
 }
 
 // DiagramDrawer draws a diagram's source as an SVG. services.PlantumlService implements it.
@@ -312,10 +313,10 @@ type pageTranscript struct {
 // (InkPageKind.MarkDue) when it was written on while it was transcribed. A page in a container that
 // holds no notebook and names no origin is transcribed from its image (imageJob); one naming an origin is
 // a notebook's page, whatever a failed load of its notebook said.
-func (r *PageTranscripts) job(uuid string, page domain.SieveBlock) *block.ProcessorJob {
+func (r *PageTranscripts) job(ctx context.Context, uuid string, page domain.SieveBlock) *block.ProcessorJob {
 	_, err := r.notes.Load(uuid)
 	if errors.Is(err, domain.ErrNotNotebook) && strings.TrimSpace(page.StringAttr(AttrPageOrigin)) == "" {
-		return r.imageJob(uuid, page)
+		return r.imageJob(ctx, uuid, page)
 	}
 	id, err := link.ParseID(page.ID)
 	if err != nil {
@@ -331,7 +332,7 @@ func (r *PageTranscripts) job(uuid string, page domain.SieveBlock) *block.Proces
 		Category: block.CategoryAI,
 		Label:    label,
 		Work: func() (any, error) {
-			found, err := r.transcribe(uuid, id)
+			found, err := r.transcribe(ctx, uuid, id)
 			if found.key != "" {
 				drawn = found.key
 			}
@@ -355,7 +356,7 @@ func (r *PageTranscripts) job(uuid string, page domain.SieveBlock) *block.Proces
 // transcribe is the work of the job of page of uuid: the page is drawn, transcribed and made blocks,
 // whatever transcript it holds, since a job is only run when asked for (ask holds back a page whose
 // transcript is current). What it found names the key the page was drawn at, "" when it was not drawn.
-func (r *PageTranscripts) transcribe(uuid string, page link.ID) (pageTranscript, error) {
+func (r *PageTranscripts) transcribe(ctx context.Context, uuid string, page link.ID) (pageTranscript, error) {
 	index, _, err := r.page(uuid, page)
 	if err != nil {
 		return pageTranscript{}, err
@@ -363,12 +364,12 @@ func (r *PageTranscripts) transcribe(uuid string, page link.ID) (pageTranscript,
 	if err := r.admit(); err != nil {
 		return pageTranscript{}, err
 	}
-	img, err := r.images.Image(context.Background(), uuid, index)
+	img, err := r.images.Image(ctx, uuid, index)
 	if err != nil {
 		return pageTranscript{}, err
 	}
 	found := pageTranscript{key: img.Key}
-	transcript, err := r.transcriber.TranscribePage(uuid, img.Address)
+	transcript, err := r.transcriber.TranscribePage(ctx, uuid, img.Address)
 	if err != nil {
 		return found, err
 	}
@@ -384,7 +385,7 @@ func (r *PageTranscripts) transcribe(uuid string, page link.ID) (pageTranscript,
 // no block of the container holds now (heldInDocument). It touches nothing of a notebook. A page
 // with no image, or one whose image is no address, has a job that changes nothing and fails with
 // TranscriptNothingToRead.
-func (r *PageTranscripts) imageJob(uuid string, page domain.SieveBlock) *block.ProcessorJob {
+func (r *PageTranscripts) imageJob(ctx context.Context, uuid string, page domain.SieveBlock) *block.ProcessorJob {
 	const label = "Transcribing an image"
 	image := strings.TrimSpace(page.StringAttr(AttrPageImage))
 	addr, err := domain.ResolveAssetReference(image, domain.NewContainerAddress(uuid))
@@ -404,7 +405,7 @@ func (r *PageTranscripts) imageJob(uuid string, page domain.SieveBlock) *block.P
 			if err := r.admit(); err != nil {
 				return nil, err
 			}
-			transcript, err := r.transcriber.TranscribePage(uuid, addr)
+			transcript, err := r.transcriber.TranscribePage(ctx, uuid, addr)
 			if err == nil {
 				var blocks []domain.SieveBlock
 				if blocks, err = r.blocks(uuid, transcript, r.documentSVGs(uuid, page.ID, key)); err == nil {

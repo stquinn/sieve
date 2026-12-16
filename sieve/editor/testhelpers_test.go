@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -378,21 +379,22 @@ func (e *answerEndpoint) write(es *editorService, text string) error {
 }
 
 // modelCLI is a CLI runner standing in for a model: each run is the function,
-// handed the exchange it answers, and its result the run's final message.
+// handed the run's context and the exchange it answers, and its result the
+// run's final message.
 type modelCLI struct {
 	endpoint *answerEndpoint
-	answer   func(ex domain.Exchange, input string) (string, error)
+	answer   func(ctx context.Context, ex domain.Exchange, input string) (string, error)
 }
 
-func (m modelCLI) Run(run ai.Run, _ ai.ResponseNote) (string, error) {
-	return m.answer(m.endpoint.exchange(), run.Prompt.Input())
+func (m modelCLI) Run(ctx context.Context, run ai.Run, _ ai.ResponseNote) (string, error) {
+	return m.answer(ctx, m.endpoint.exchange(), run.Prompt.Input())
 }
 
 // newChatEditor builds an editor that opens chats, wired as the composition root
 // wires it, over one new chat it answers the uuid of. An exchange's job runs the
 // real ai-block processor and AIService in the smart tier, its CLI run being
 // answer, handed the exchange and the prompt's input; with no engine wired, WaitForJobs waits for the run.
-func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (string, error)) (*editorService, *services.ChatService, *answerEndpoint, string) {
+func newChatEditor(t *testing.T, answer func(ctx context.Context, ex domain.Exchange, input string) (string, error)) (*editorService, *services.ChatService, *answerEndpoint, string) {
 	t.Helper()
 	reg := newTestRegistry()
 	chats, notebooks, ds, fs := newTestChats(t, reg)
@@ -410,7 +412,7 @@ func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (
 // answeredBy registers the real ai-block processor and AIService, in the smart tier over st and
 // ds, as the composition root wires them: an exchange's CLI run is answer, handed the exchange and
 // the prompt's input. It returns the stand-in for the Sieve MCP each run is handed.
-func answeredBy(t *testing.T, reg *block.Registry, st store.Store, ds *services.DocumentService, answer func(ex domain.Exchange, input string) (string, error)) *answerEndpoint {
+func answeredBy(t *testing.T, reg *block.Registry, st store.Store, ds *services.DocumentService, answer func(ctx context.Context, ex domain.Exchange, input string) (string, error)) *answerEndpoint {
 	t.Helper()
 	state, err := services.NewStateService(st, "", nil, nil)
 	if err != nil {
@@ -598,8 +600,8 @@ func waitingOrDone(es *editorService, uuid string, done <-chan struct{}) {
 }
 
 // heldJobs is a container of one kind, stored and closed, holding two blocks whose jobs each wait,
-// once run, until the test opens the block's gate. Its editor runs every job in the goroutine that
-// dispatched it.
+// once run, until the test opens the block's gate, whatever becomes of the run's context. Its editor
+// runs every job in the goroutine that dispatched it.
 type heldJobs struct {
 	es    *editorService
 	saves *gatedSaves
@@ -613,6 +615,8 @@ type heldJobs struct {
 	mu    sync.Mutex
 	gates map[string]chan struct{}
 	runs  map[string]int
+	// ctxs is the context of each block's latest run.
+	ctxs map[string]context.Context
 }
 
 // heldJobKinds are the kinds of container whose blocks have jobs, each built as a heldJobs.
@@ -634,7 +638,7 @@ func newHeldJobs(t *testing.T) (*heldJobs, *services.DocumentService, *services.
 	ds, chats, notebooks := newTestServices(t, reg, saves)
 	es := newTestEditorOver(saves, reg, ds, chats, notebooks, 0)
 	t.Cleanup(es.Stop)
-	hj := &heldJobs{es: es, saves: saves, writes: &saves.gates, gates: map[string]chan struct{}{}, runs: map[string]int{}}
+	hj := &heldJobs{es: es, saves: saves, writes: &saves.gates, gates: map[string]chan struct{}{}, runs: map[string]int{}, ctxs: map[string]context.Context{}}
 	t.Cleanup(func() {
 		for _, id := range hj.ids {
 			hj.open(id)
@@ -651,13 +655,22 @@ func (hj *heldJobs) gated(uuid string, ids [2]string) {
 	}
 }
 
-// wait is a run of block id's job: it is counted, then waits for the block's gate.
-func (hj *heldJobs) wait(id string) {
+// wait is a run of block id's job under ctx: it is counted and its context kept, then waits for the
+// block's gate.
+func (hj *heldJobs) wait(ctx context.Context, id string) {
 	hj.mu.Lock()
 	hj.runs[id]++
+	hj.ctxs[id] = ctx
 	gate := hj.gates[id]
 	hj.mu.Unlock()
 	<-gate
+}
+
+// runContext is the context of the latest run of block id's job; nil when it has not run.
+func (hj *heldJobs) runContext(id string) context.Context {
+	hj.mu.Lock()
+	defer hj.mu.Unlock()
+	return hj.ctxs[id]
 }
 
 // open lets every run of block id's job, now and later, go on.
@@ -731,7 +744,7 @@ func heldDocumentJobs(t *testing.T) *heldJobs {
 			id := jctx.Block.ID
 			return &block.ProcessorJob{
 				Label: "Waiting…",
-				Work:  func() (any, error) { hj.wait(id); return nil, nil },
+				Work:  func() (any, error) { hj.wait(jctx.Ctx, id); return nil, nil },
 				Apply: func(_ any, b *domain.SieveBlock) {
 					b.Attrs["status"], b.Attrs["result"] = block.BlockStatusComplete, "landed"
 				},
@@ -763,8 +776,8 @@ func heldDocumentJobs(t *testing.T) *heldJobs {
 func heldChatJobs(t *testing.T) *heldJobs {
 	t.Helper()
 	hj, ds, chats, _ := newHeldJobs(t)
-	answeredBy(t, hj.es.registry, hj.saves, ds, func(ex domain.Exchange, _ string) (string, error) {
-		hj.wait(ex.Block)
+	answeredBy(t, hj.es.registry, hj.saves, ds, func(ctx context.Context, ex domain.Exchange, _ string) (string, error) {
+		hj.wait(ctx, ex.Block)
 		return "landed", nil
 	})
 	c := newChat(t, chats)

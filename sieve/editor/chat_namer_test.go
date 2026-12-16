@@ -38,7 +38,7 @@ func (d *fakeChatDescriber) Tier() domain.Tier {
 	return d.tier
 }
 
-func (d *fakeChatDescriber) DescribeChat(_ string, turns []string) (domain.NoteMetadata, error) {
+func (d *fakeChatDescriber) DescribeChat(_ context.Context, _ string, turns []string) (domain.NoteMetadata, error) {
 	d.mu.Lock()
 	d.shown = append(d.shown, turns)
 	hold, answer, err := d.hold, d.answer, d.err

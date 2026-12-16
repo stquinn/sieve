@@ -335,6 +335,23 @@ export function SetFeature(uuid, feature, enabled, parameters) {
 }
 
 /**
+ * StopBlockJob stops the job of block id in container uuid while it is
+ * queued or running: a queued job never runs, a running one has its CLI
+ * ended and its MCP token revoked, and the block settles
+ * block.BlockStatusStopped at once, keeping whatever the run wrote before,
+ * told as its change; what the run does after the stop is not written. In a
+ * chat the exchange next in line then runs. A block whose job this process
+ * is not running (none, one waiting its turn, one already settled) is
+ * refused with ErrNoJobRunning, changing nothing.
+ * @param {string} uuid
+ * @param {string} id
+ * @returns {$CancellablePromise<void>}
+ */
+export function StopBlockJob(uuid, id) {
+    return $Call.ByID(562070012, uuid, id);
+}
+
+/**
  * UpdateMarkdown stores the whole markdown the page holds as the open document
  * uuid's content and resets its autosave debounce. A uuid no document is open
  * under is refused.
