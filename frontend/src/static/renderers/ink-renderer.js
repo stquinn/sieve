@@ -69,11 +69,11 @@ export const INK_RULES = Object.freeze({
   }),
   tone: Object.freeze({
     /**
-     * A chunk at pressure p covers `1 − (1 − p)^(1/gamma)` of its area. The tablet covers p;
-     * gamma above 1 covers less, because a screen showing the page smaller than its grid
-     * blends grains into a grey darker than the same grains read on the tablet.
+     * A chunk at pressure p covers `1 − (1 − p)^(1/gamma)` of its area with grains of colour
+     * `grain`. The tablet covers p with black; a screen's black on white is a harder contrast
+     * than the tablet's, so the grain is a grey and gamma above 1 covers a little less.
      */
-    gamma: 1.85,
+    gamma: 1.3, grain: '#4d4d4d',
     /** fraction of a band's area its grains cover, lightest first; a chunk takes the band nearest its coverage */
     keep: Object.freeze([0.04, 0.1, 0.17, 0.25, 0.35, 0.47, 0.6, 0.73, 0.87, 1]),
     /** grain pattern: tile side in grid units (a grain is one unit square), PRNG seed of the grain field */
@@ -96,7 +96,7 @@ export class InkRenderer {
    * version's. It moves with every change to the rendering rules or the document
    * they are written as (docs/ink-contract.md §8).
    */
-  static VERSION = '8'
+  static VERSION = '9'
 
   /** @type {OutlineFn|undefined} */ #outline
   /** @type {string|undefined} */ #defs
@@ -462,7 +462,7 @@ export class InkRenderer {
    */
   #patternDefs() {
     if (this.#defs !== undefined) return this.#defs
-    const { keep, tile, seed } = INK_RULES.tone
+    const { keep, tile, seed, grain } = INK_RULES.tone
     const next = InkRenderer.#mulberry32(seed)
     const field = Float64Array.from({ length: tile * tile }, next)
     this.#defs = keep.map((fraction, i) => {
@@ -477,7 +477,7 @@ export class InkRenderer {
           end = x += run
         }
       }
-      return `<pattern id="ink-b${i}" patternUnits="userSpaceOnUse" width="${tile}" height="${tile}"><path stroke="#000" stroke-width="1" d="${d}"/></pattern>`
+      return `<pattern id="ink-b${i}" patternUnits="userSpaceOnUse" width="${tile}" height="${tile}"><path stroke="${grain}" stroke-width="1" d="${d}"/></pattern>`
     }).join('')
     return this.#defs
   }

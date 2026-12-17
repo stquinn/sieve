@@ -593,8 +593,8 @@ one outline: `size` = the pencil width in grid units,
 
 **Tone** is grain density: a pencil's pressure changes how much of its width is covered, never
 the width. The tablet covers a fraction p̄ of a chunk with one-pixel black grains. Sieve covers
-`1 − (1 − p̄)^(1/1.85)`: a screen showing the page smaller than its grid blends grains into a
-grey darker than the same grains read on the tablet. A chunk's band is the one of the keep
+`1 − (1 − p̄)^(1/1.3)` with grains of `#4d4d4d`: a screen's black on white is a harder contrast
+than the tablet's, so black grains read darker and coarser there than the same grains on the tablet. A chunk's band is the one of the keep
 fractions `0.04, 0.1, 0.17, 0.25, 0.35, 0.47, 0.6, 0.73, 0.87, 1` nearest that coverage (the
 lighter of two as near). Each band is one group filled with one pattern, and all its chunks
 are one path: a renderer pays for every element a pattern fills, so the cost of a page must
@@ -603,7 +603,7 @@ the display's pixel size, so its grain changes with zoom, while a pattern scales
 
 ```
 <pattern id="ink-b{i}" patternUnits="userSpaceOnUse" width="96" height="96">
-  <path stroke="#000" stroke-width="1" d="M{x} {y}.5h{n}m{gap} 0h{n}…M{x} {y}.5h{n}…"/>
+  <path stroke="#4d4d4d" stroke-width="1" d="M{x} {y}.5h{n}m{gap} 0h{n}…M{x} {y}.5h{n}…"/>
 </pattern>
 ```
 

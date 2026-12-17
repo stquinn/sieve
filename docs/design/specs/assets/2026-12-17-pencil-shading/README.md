@@ -28,6 +28,7 @@ counted by pressure:
 ## The rules this gives (`docs/ink-contract.md` §8)
 
 Constant pencil width; one-unit grains from one field shared by every band, a darker band holding every grain of a
-lighter; coverage `1 − (1 − p)^(1/1.85)`. The exponent is the one departure from the tablet: at 1 the renderer
-matches the screenshot pixel for pixel in coverage, but a monitor showing the page smaller than its grid blends the
-grains into a darker grey than the tablet reads, and 1.85 was chosen by eye beside the tablet.
+lighter; coverage `1 − (1 − p)^(1/1.3)`, grains of `#4d4d4d`. The exponent and the grain colour are the departures
+from the tablet: at exponent 1 with black grains the renderer matches the screenshot pixel for pixel in coverage, but
+a monitor's black on white is a harder contrast than the tablet's, so the same grains read darker and coarser there.
+Both values were chosen by eye beside the tablet.

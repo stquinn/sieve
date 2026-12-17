@@ -72,7 +72,7 @@ describe('InkRenderer tone band patterns', () => {
   /** @param {string} svg @param {number} band @returns {Set<number>} the cells of the tile the band's pattern paints, as `y * tile + x` */
   const cellsOf = (svg, band) => {
     const inner = svg.match(new RegExp(`<pattern id="ink-b${band}" patternUnits="userSpaceOnUse" width="96" height="96">([^]*?)</pattern>`))?.[1] ?? ''
-    const d = inner.match(/^<path stroke="#000" stroke-width="1" d="([^"]+)"\/>$/)?.[1] ?? ''
+    const d = inner.match(new RegExp(`^<path stroke="${INK_RULES.tone.grain}" stroke-width="1" d="([^"]+)"/>$`))?.[1] ?? ''
     const cells = new Set()
     for (const row of d.split('M').filter(Boolean)) {
       const [, x0, y, runs] = /** @type {RegExpMatchArray} */ (row.match(/^(\d+) (\d+)\.5(.*)$/))
