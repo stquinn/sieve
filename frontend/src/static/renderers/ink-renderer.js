@@ -95,7 +95,7 @@ export class InkRenderer {
    * version's. It moves with every change to the rendering rules or the document
    * they are written as (docs/ink-contract.md §8).
    */
-  static VERSION = '3'
+  static VERSION = '4'
 
   /** @type {OutlineFn|undefined} */ #outline
   /** @type {string|undefined} */ #defs
@@ -451,8 +451,9 @@ export class InkRenderer {
   /**
    * The seven tone-band patterns, built once: band i tiles a square of round
    * dots of radius `dotRadius` at positions drawn from a PRNG seeded `seed + i`,
-   * as many as cover the band's keep fraction of the tile; a band at `solid` or
-   * above is a filled tile. Each dot is a zero-length subpath under a round cap,
+   * covering the band's keep fraction of the tile and stroked in black at
+   * `stroke-opacity` equal to that fraction; a band at `solid` or above is an
+   * opaque filled tile. Each dot is a zero-length subpath under a round cap,
    * which every SVG renderer draws as a disc of the stroke's width.
    * @returns {string}
    */
@@ -466,7 +467,7 @@ export class InkRenderer {
       const next = InkRenderer.#mulberry32(seed + i)
       let d = ''
       for (let k = 0; k < count; k++) d += `M${(next() * tile).toFixed(1)} ${(next() * tile).toFixed(1)}h0`
-      return `${open}<path stroke="#000" stroke-width="${2 * dotRadius}" stroke-linecap="round" d="${d}"/></pattern>`
+      return `${open}<path stroke="#000" stroke-opacity="${fraction}" stroke-width="${2 * dotRadius}" stroke-linecap="round" d="${d}"/></pattern>`
     }).join('')
     return this.#defs
   }

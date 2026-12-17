@@ -67,6 +67,28 @@ describe('InkRenderer renders the conformance set', () => {
   })
 })
 
+describe('InkRenderer tone band patterns', () => {
+  it('strokes each non-solid band at stroke-opacity equal to its keep fraction and keeps solid bands opaque', () => {
+    const svg = renderer.renderPage({ note: { pageAspect: AIR2_ASPECT }, strokes: [] })
+    const { keep, solid, tile, dotRadius } = INK_RULES.tone
+    const strokeWidth = 2 * dotRadius
+    for (let i = 0; i < keep.length; i++) {
+      const fraction = keep[i]
+      const match = svg.match(new RegExp(`<pattern id="ink-b${i}"[^>]*>([^]*?)</pattern>`))
+      expect(match, `pattern ink-b${i}`).not.toBeNull()
+      const inner = match?.[1] ?? ''
+      if (fraction >= solid) {
+        expect(inner).toBe(`<rect width="${tile}" height="${tile}"/>`)
+        expect(inner).not.toContain('stroke-opacity')
+      } else {
+        expect(inner).toMatch(new RegExp(
+          `^<path stroke="#000" stroke-opacity="${fraction}" stroke-width="${strokeWidth}" stroke-linecap="round" d="[^"]+"/>$`
+        ))
+      }
+    }
+  })
+})
+
 describe('InkRenderer heads a diary page', () => {
   const HEADING = '<text x="196.6" y="56.2" font-size="38.6" font-family="sans-serif" fill="#000000">Saturday 21 November 2026</text>'
   /** @param {string} svg @returns {string} the ruling group, whole */

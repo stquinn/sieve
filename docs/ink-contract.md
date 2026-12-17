@@ -591,17 +591,18 @@ one outline at the chunk's mean pressure p̄: `size` = the pencil width at p̄ i
 `thinning 0, smoothing 0.5, streamline 0.2, simulatePressure false, last true`, start and end
 `{taper: 0, cap: true}`. Filled with its band's tone.
 
-**Tone** is dot density. A chunk's darkness is `min(1, 0.10 + 0.95·p̄^1.3)`; its band is
+**Tone** is dot density and dot opacity. A chunk's darkness is `min(1, 0.10 + 0.95·p̄^1.3)`; its band is
 the first of the keep fractions `0.12, 0.22, 0.34, 0.48, 0.64, 0.82, 0.96` that is ≥ the
 darkness (the last band otherwise). Each band is one group filled with one pattern of round
-black dots covering that fraction of its area, and all its chunks are one path: a renderer
+black dots covering that fraction of its area, stroked at `stroke-opacity="{k}"` for bands with
+`k < 0.96`, and all its chunks are one path: a renderer
 pays for every element a pattern fills, so the cost of a page must not follow its chunk count. The tone is geometry, never a filter: a filter
 is rasterised at the display's pixel size, so its stipple changes with zoom, while a dot
 pattern scales with the page.
 
 ```
 <pattern id="ink-b{i}" patternUnits="userSpaceOnUse" width="96" height="96">
-  <path stroke="#000" stroke-width="1.9" stroke-linecap="round" d="M{x} {y}h0M{x} {y}h0…"/>
+  <path stroke="#000" stroke-opacity="{k}" stroke-width="1.9" stroke-linecap="round" d="M{x} {y}h0M{x} {y}h0…"/>
 </pattern>
 ```
 
