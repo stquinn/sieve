@@ -10,7 +10,7 @@
 
 import { vi, expect } from 'vitest'
 import { getStroke } from 'perfect-freehand'
-import { InkRenderer } from '../../src/static/renderers/ink-renderer.js'
+import { InkRenderer, INK_RULES } from '../../src/static/renderers/ink-renderer.js'
 import { InkNoteSyncing } from '../../src/static/contract/ink-container-provider.js'
 import { ImageClipboard } from '../../src/static/renderers/copy-image.js'
 import { WorkspaceToolbar } from '../../src/static/shell/workspace-toolbar.js'
@@ -456,7 +456,7 @@ export const headingOf = (root) => root.querySelector('g[data-ink="ruling"] > te
 /** @param {HTMLElement} root @param {string} id */
 export const strokeEls = (root, id) => [...root.querySelectorAll('[data-stroke]')].filter((el) => el.getAttribute('data-stroke') === id)
 /** @param {ParentNode} root @returns {string[]} the path data of each tone band's layer, lightest first; '' for a band that draws nothing */
-export const bandData = (root) => [0, 1, 2, 3, 4, 5, 6].map((i) => {
+export const bandData = (root) => INK_RULES.tone.keep.map((_, i) => {
   const paths = root.querySelectorAll(`g[data-ink="b${i}"] > *`)
   expect(paths.length).toBeLessThanOrEqual(1)
   return paths.length ? String(paths[0].getAttribute('d')) : ''

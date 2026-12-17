@@ -68,24 +68,32 @@ describe('InkRenderer renders the conformance set', () => {
 })
 
 describe('InkRenderer tone band patterns', () => {
-  it('strokes each non-solid band at stroke-opacity equal to its keep fraction and keeps solid bands opaque', () => {
-    const svg = renderer.renderPage({ note: { pageAspect: AIR2_ASPECT }, strokes: [] })
-    const { keep, solid, tile, dotRadius } = INK_RULES.tone
-    const strokeWidth = 2 * dotRadius
-    for (let i = 0; i < keep.length; i++) {
-      const fraction = keep[i]
-      const match = svg.match(new RegExp(`<pattern id="ink-b${i}"[^>]*>([^]*?)</pattern>`))
-      expect(match, `pattern ink-b${i}`).not.toBeNull()
-      const inner = match?.[1] ?? ''
-      if (fraction >= solid) {
-        expect(inner).toBe(`<rect width="${tile}" height="${tile}"/>`)
-        expect(inner).not.toContain('stroke-opacity')
-      } else {
-        expect(inner).toMatch(new RegExp(
-          `^<path stroke="#000" stroke-opacity="${fraction}" stroke-width="${strokeWidth}" stroke-linecap="round" d="[^"]+"/>$`
-        ))
+  /** @param {string} svg @param {number} band @returns {Set<number>} the cells of the tile the band's pattern paints, as `y * tile + x` */
+  const cellsOf = (svg, band) => {
+    const inner = svg.match(new RegExp(`<pattern id="ink-b${band}" patternUnits="userSpaceOnUse" width="96" height="96">([^]*?)</pattern>`))?.[1] ?? ''
+    const d = inner.match(/^<path stroke="#000" stroke-width="1" d="([^"]+)"\/>$/)?.[1] ?? ''
+    const cells = new Set()
+    for (const row of d.split('M').filter(Boolean)) {
+      const [, x0, y, runs] = /** @type {RegExpMatchArray} */ (row.match(/^(\d+) (\d+)\.5(.*)$/))
+      let x = Number(x0)
+      for (const [, gap, run] of runs.matchAll(/(?:m(\d+) 0)?h(\d+)/g)) {
+        x += Number(gap ?? 0)
+        for (let k = 0; k < Number(run); k++) cells.add(Number(y) * 96 + x + k)
+        x += Number(run)
       }
     }
+    return cells
+  }
+
+  it('paints each band its keep fraction of one grain field, a darker band holding every grain of a lighter', () => {
+    const svg = renderer.renderPage({ note: { pageAspect: AIR2_ASPECT }, strokes: [] })
+    const { keep, tile } = INK_RULES.tone
+    const bands = keep.map((_, i) => cellsOf(svg, i))
+    bands.forEach((cells, i) => {
+      expect(Math.abs(cells.size / (tile * tile) - keep[i]), `band ${i} coverage`).toBeLessThan(0.01)
+      if (i > 0) expect([...bands[i - 1]].every((cell) => cells.has(cell)), `band ${i} holds band ${i - 1}`).toBe(true)
+    })
+    expect(bands[keep.length - 1].size).toBe(tile * tile)
   })
 })
 
@@ -145,7 +153,7 @@ describe('InkRenderer.renderPage through a window', () => {
     const ink = (svg) => svg.match(/<g data-ink="(pen|b\d)"[^>]*>[^]*?<\/g>/g) ?? []
     const fixed = ink(renderer.renderPage(page()))
     const windowed = ink(renderer.renderPage(page(), WINDOW))
-    expect(windowed).toHaveLength(8)
+    expect(windowed).toHaveLength(1 + INK_RULES.tone.keep.length)
     expect(windowed.filter((group) => group.includes('<path ')).length).toBeGreaterThan(2)
     expect(windowed).toEqual(fixed)
   })
@@ -165,18 +173,18 @@ describe('InkRenderer.widthFor', () => {
     ['pencil', 1, 0.98, 6.0],
     ['pencil', 2, 0.98, 8.0],
     ['pencil', 3, 0.98, 11.0],
-    ['pencil', 2, 0.23, 2.0],
-    ['pencil', 2, 0.50, 6.0],
+    ['pencil', 2, 0.23, 8.0],
+    ['pencil', 2, 0.50, 8.0],
     ['pencil', 2, 0.83, 8.0],
     ['pencil', 2, 0.97, 8.0],
   ])('%s class %i at p=%f is %fpx wide', (tool, widthClass, pressure, px) => {
     expect(Math.abs(renderer.widthFor(/** @type {any} */ (tool), widthClass, pressure) - px * PX)).toBeLessThan(PX)
   })
 
-  // The rules themselves: affine in the nominal class width, pencil saturating at p=0.8.
+  // The rules themselves: affine in the nominal class width, a pencil as wide at every pressure.
   it.each([
     ['pen', 0.95, 0.76],
-    ['pencil', 0.8, 1.09],
+    ['pencil', 0.1, 1.09],
     ['pencil', 1, 1.09],
   ])('%s at p=%f is 4.2px + %f x nominal', (tool, pressure, slope) => {
     for (const widthClass of /** @type {const} */ ([1, 2, 3])) {
