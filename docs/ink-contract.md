@@ -577,7 +577,7 @@ has no effect on any rule.
 | tool | drawn width at pressure p |
 |---|---|
 | pen | `(0.002991 + 0.76·n) · (0.5 − 0.75·(0.5 − p)) / 0.8375` — so `0.002991 + 0.76·n` at p = 0.95 |
-| pencil | `(0.002991 + 1.09·n) · min(1, p/0.8)^0.8` |
+| pencil | `0.002991 + 1.09·n` at every pressure |
 
 (0.002991 is 4.2 grid units.)
 
@@ -587,28 +587,29 @@ has no effect on any rule.
 
 **Pencil.** The stroke is cut into chunks: for i = 0, 10, 20, … the points
 `max(0, i−1) .. i+10` (inclusive), skipping a chunk of fewer than two points. Each chunk is
-one outline at the chunk's mean pressure p̄: `size` = the pencil width at p̄ in grid units,
+one outline: `size` = the pencil width in grid units,
 `thinning 0, smoothing 0.5, streamline 0.2, simulatePressure false, last true`, start and end
-`{taper: 0, cap: true}`. Filled with its band's tone.
+`{taper: 0, cap: true}`. Filled with the tone of its mean pressure p̄.
 
-**Tone** is dot density. A chunk's darkness is `min(1, 0.10 + 0.95·p̄^1.3)`; its band is
-the first of the keep fractions `0.12, 0.22, 0.34, 0.48, 0.64, 0.82, 0.96` that is ≥ the
-darkness (the last band otherwise). Each band is one group filled with one pattern of round
-black dots covering that fraction of its area, and all its chunks are one path: a renderer
-pays for every element a pattern fills, so the cost of a page must not follow its chunk count. The tone is geometry, never a filter: a filter
-is rasterised at the display's pixel size, so its stipple changes with zoom, while a dot
-pattern scales with the page.
+**Tone** is grain density: a pencil's pressure changes how much of its width is covered, never
+the width. The tablet covers a fraction p̄ of a chunk with one-pixel black grains. Sieve covers
+`1 − (1 − p̄)^(1/1.3)` with grains of `#4d4d4d`: a screen's black on white is a harder contrast
+than the tablet's, so black grains read darker and coarser there than the same grains on the tablet. A chunk's band is the one of the keep
+fractions `0.04, 0.1, 0.17, 0.25, 0.35, 0.47, 0.6, 0.73, 0.87, 1` nearest that coverage (the
+lighter of two as near). Each band is one group filled with one pattern, and all its chunks
+are one path: a renderer pays for every element a pattern fills, so the cost of a page must
+not follow its chunk count. The tone is geometry, never a filter: a filter is rasterised at
+the display's pixel size, so its grain changes with zoom, while a pattern scales with the page.
 
 ```
 <pattern id="ink-b{i}" patternUnits="userSpaceOnUse" width="96" height="96">
-  <path stroke="#000" stroke-width="1.9" stroke-linecap="round" d="M{x} {y}h0M{x} {y}h0…"/>
+  <path stroke="#4d4d4d" stroke-width="1" d="M{x} {y}.5h{n}m{gap} 0h{n}…M{x} {y}.5h{n}…"/>
 </pattern>
 ```
 
-The tile is 96 grid units square; each dot is a zero-length subpath under a round cap, a disc
-of radius 0.95 grid units. Band i (keep fraction k) holds `round(k · 96² / (π · 0.95²) · 1.15)`
-dots — the 1.15 makes up the area lost where random dots overlap. Dot positions are drawn in
-order, x then y, each `rnd() · 96` written with one decimal, from mulberry32 with state t starting at the seed `1000 + i`:
+The tile is 96 grid units square and a grain is one unit cell of it. One grain field serves
+every band: a value for each cell, row by row (x within y), from mulberry32 with state t
+starting at the seed `1000`:
 
 ```
 t = (t + 0x6D2B79F5) mod 2³²
@@ -617,13 +618,17 @@ z ^= z + imul(z ^ (z >>> 7), 61 | z)
 rnd = ((z ^ (z >>> 14)) >>> 0) / 2³²
 ```
 
-A band whose keep fraction is ≥ 0.96 (the last) is a solid tile:
-`<pattern …><rect width="96" height="96"/></pattern>`.
+Band i (keep fraction k) paints the cells whose value is under k, so a darker band holds every
+grain of a lighter one, and passes laid over each other show the darkest of them, not their
+sum. Its path is stroked one unit wide along each row's centre line: for each row holding a
+painted cell, `M{x} {y}.5h{n}` for its first run of n painted cells starting at x, then
+`m{gap} 0h{n}` for each later run, gap being the unpainted cells before it. The last band
+(k = 1) paints every cell.
 
 **Document.** In paint order: a white background; group `ruling`, `<g data-ink="ruling">`, holding the
 page's template marks (§6) and then, when the page has one, its heading (§6) as
 `<text x y font-size font-family="sans-serif" fill="#000000">`, its position and size in grid units to
-one decimal; group `pen`; groups `b0`…`b6`, each filled
+one decimal; group `pen`; groups `b0`…`b9`, each filled
 with pattern `ink-b{i}`; group `live`. Each group is `<g data-ink="{name}">`; `pen` carries
 `fill="#000"` and `b{i}` carries `fill="url(#ink-b{i})"`, which every path in it inherits. A
 pen stroke is `<path data-stroke="{id}">`. A band's group holds one `<path>` and no more: its
@@ -664,7 +669,8 @@ same.
 | `boox-tablet-render.png` | what the tablet drew; the look-and-feel reference, judged by eye, never diffed |
 
 Current set: `2026-10-31-boox-test-page`, `2026-11-02-live-page`,
-`2026-11-02-width-tilt-pressure-ladder`, and `2026-11-21-diary-page`, a diary page named by a date on
+`2026-11-02-width-tilt-pressure-ladder`, `2026-12-17-pencil-shading`, the page the pencil's width and
+tone are fitted to, and `2026-11-21-diary-page`, a diary page named by a date on
 the default ruled template, whose SVG carries its heading; it was assembled rather than written, so
 has no tablet render. `frontend/test/ink-renderer.test.js` pins every SVG. A change that alters any
 fixture's SVG is a contract change and lands with this document and the regenerated SVGs in the same

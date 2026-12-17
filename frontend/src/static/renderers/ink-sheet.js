@@ -128,7 +128,7 @@ const KEPT_BASE = ''
 /** The elements a kept drawing may hold, and the attributes they may carry. */
 const KEPT_ELEMENTS = Object.freeze(new Set(['svg', 'defs', 'pattern', 'rect', 'g', 'path', 'text']))
 const KEPT_ATTRIBUTES = Object.freeze(new Set([
-  'xmlns', 'width', 'height', 'viewbox', 'x', 'y', 'fill', 'd', 'id', 'patternunits', 'stroke', 'stroke-width', 'stroke-linecap',
+  'xmlns', 'width', 'height', 'viewbox', 'x', 'y', 'fill', 'd', 'id', 'patternunits', 'stroke', 'stroke-width',
   'font-size', 'font-family',
   'data-ink', 'data-stroke', 'data-ink-template', 'data-ink-key', 'data-ink-renderer', 'data-ink-strokes', 'data-ink-newest',
 ]))

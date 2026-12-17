@@ -16,7 +16,7 @@ import { InkPageRenderer } from '../src/static/renderers/ink-page-renderer.js'
 import { SurfaceIntent } from '../src/static/lens/abstract-surface.js'
 import { ActionStatus } from '../src/static/renderers/action-status.js'
 import { ImageClipboard } from '../src/static/renderers/copy-image.js'
-import { InkRenderer } from '../src/static/renderers/ink-renderer.js'
+import { InkRenderer, INK_RULES } from '../src/static/renderers/ink-renderer.js'
 import { InkChange } from '../src/static/generated/bindings/sieve/sieve/notebook/models.js'
 import { OpenOutcome } from '../src/static/generated/bindings/sieve/sieve/ink/models.js'
 import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
@@ -355,7 +355,7 @@ describe('DigitalNoteLens', () => {
     const stroke = { ...pencil('s7'), points: pencil('s7').points.slice(0, 36) }
     const records = stroke.points.map((q) => ({ record: 'point', stroke: 7, tool: null, widthClass: 0, ...q }))
     /** @param {Element} scope @returns {string[]} the path data drawn in each band's tone, lightest first */
-    const toned = (scope) => [0, 1, 2, 3, 4, 5, 6].map((i) => [...scope.querySelectorAll(`path[fill="url(#ink-b${i})"]`)].map((el) => el.getAttribute('d')).join(''))
+    const toned = (scope) => INK_RULES.tone.keep.map((_, i) => [...scope.querySelectorAll(`path[fill="url(#ink-b${i})"]`)].map((el) => el.getAttribute('d')).join(''))
     provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' })
     provider.emit({ change: InkChange.InkLive, records: [{ ...begin(7, 'pencil'), widthClass: stroke.widthClass }, ...records.slice(0, 12)] })
     frames.run()
@@ -1463,7 +1463,7 @@ describe('DigitalNoteLens', () => {
       expect([doc.getAttribute('width'), doc.getAttribute('height'), doc.getAttribute('viewBox')])
         .toEqual([String(GRID), String(Math.round(GRID / ASPECT)), `0 0 ${GRID} ${Math.round(GRID / ASPECT)}`])
       expect(doc.hasAttribute('style')).toBe(false)
-      expect(doc.querySelectorAll('defs pattern').length).toBe(7)
+      expect(doc.querySelectorAll('defs pattern').length).toBe(INK_RULES.tone.keep.length)
       expect(doc.querySelector('g[data-ink="ruling"]')?.children.length).toBeGreaterThan(0)
       expect(doc.querySelectorAll('[data-stroke="s1"]')).toHaveLength(1)
       expect(bandData(doc)).toEqual(renderer.renderStroke(/** @type {any} */ (pencil('t1'))).bands)

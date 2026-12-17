@@ -54,7 +54,7 @@ import { PageHeading } from './page-heading.js'
 /**
  * The rendering rules. Widths and the nominal class widths are in page units
  * (page width = 1); `grid` is the SVG user-space width of a page, and the
- * tone pattern's sizes are in grid units.
+ * tone pattern's tile is in grid units.
  */
 export const INK_RULES = Object.freeze({
   grid: 1404,
@@ -64,19 +64,20 @@ export const INK_RULES = Object.freeze({
     thinning: 0.75, smoothing: 0.5, streamline: 0.3,
   }),
   pencil: Object.freeze({
-    floor: 0.002991, slope: 1.09, saturation: 0.8, exponent: 0.8,
+    floor: 0.002991, slope: 1.09,
     chunk: 10, smoothing: 0.5, streamline: 0.2,
   }),
   tone: Object.freeze({
-    floor: 0.10, gain: 0.95, exponent: 1.3,
-    /** fraction of a band's area its dots cover, lightest first */
-    keep: Object.freeze([0.12, 0.22, 0.34, 0.48, 0.64, 0.82, 0.96]),
-    /** a band whose keep fraction reaches this is filled solid */
-    solid: 0.96,
-    /** dot pattern: tile side and dot radius in grid units, PRNG seed of band 0 */
-    tile: 96, dotRadius: 0.95, seed: 1000,
-    /** dot count multiplier making up the area lost where random dots overlap */
-    overlap: 1.15,
+    /**
+     * A chunk at pressure p covers `1 − (1 − p)^(1/gamma)` of its area with grains of colour
+     * `grain`. The tablet covers p with black; a screen's black on white is a harder contrast
+     * than the tablet's, so the grain is a grey and gamma above 1 covers a little less.
+     */
+    gamma: 1.3, grain: '#4d4d4d',
+    /** fraction of a band's area its grains cover, lightest first; a chunk takes the band nearest its coverage */
+    keep: Object.freeze([0.04, 0.1, 0.17, 0.25, 0.35, 0.47, 0.6, 0.73, 0.87, 1]),
+    /** grain pattern: tile side in grid units (a grain is one unit square), PRNG seed of the grain field */
+    tile: 96, seed: 1000,
   }),
   /** template marks: colour, line width and dot radius, in grid units */
   ruling: Object.freeze({ color: '#888888', line: 1, dotRadius: 3 }),
@@ -84,7 +85,7 @@ export const INK_RULES = Object.freeze({
   simplify: 0.25,
 })
 
-/** Layer names, in paint order: the ruling, the pen layer, the seven tone bands, the live layer. */
+/** Layer names, in paint order: the ruling, the pen layer, the tone bands, the live layer. */
 export const INK_LAYERS = Object.freeze([
   'ruling', 'pen', ...INK_RULES.tone.keep.map((_, i) => `b${i}`), 'live',
 ])
@@ -95,7 +96,7 @@ export class InkRenderer {
    * version's. It moves with every change to the rendering rules or the document
    * they are written as (docs/ink-contract.md §8).
    */
-  static VERSION = '3'
+  static VERSION = '9'
 
   /** @type {OutlineFn|undefined} */ #outline
   /** @type {string|undefined} */ #defs
@@ -109,7 +110,8 @@ export class InkRenderer {
   }
 
   /**
-   * The drawn width, in page units, of a stroke at a pressure.
+   * The drawn width, in page units, of a stroke at a pressure. A pencil is as
+   * wide at every pressure: pressure is its tone.
    * @param {'pen'|'pencil'} tool
    * @param {number} widthClass 1, 2 or 3
    * @param {number} pressure 0..1, clamped
@@ -124,8 +126,8 @@ export class InkRenderer {
       return (floor + slope * nominal) * InkRenderer.#thinned(thinning, p) / InkRenderer.#thinned(thinning, referencePressure)
     }
     if (tool === 'pencil') {
-      const { floor, slope, saturation, exponent } = INK_RULES.pencil
-      return (floor + slope * nominal) * Math.pow(Math.min(1, p / saturation), exponent)
+      const { floor, slope } = INK_RULES.pencil
+      return floor + slope * nominal
     }
     throw new ContractViolation(`ink: unknown tool ${tool}`)
   }
@@ -449,24 +451,33 @@ export class InkRenderer {
   }
 
   /**
-   * The seven tone-band patterns, built once: band i tiles a square of round
-   * dots of radius `dotRadius` at positions drawn from a PRNG seeded `seed + i`,
-   * as many as cover the band's keep fraction of the tile; a band at `solid` or
-   * above is a filled tile. Each dot is a zero-length subpath under a round cap,
-   * which every SVG renderer draws as a disc of the stroke's width.
+   * The tone-band patterns, built once. One grain field covers the tile: a value
+   * for each unit cell, row by row, from a PRNG seeded `seed`. Band i paints the
+   * cells whose value is under its keep fraction, so a darker band holds every
+   * grain of a lighter one and bands laid over each other show the darkest, not
+   * their sum. A band is one path stroked one unit wide: each row's runs of
+   * painted cells along the row's centre line, the first by an absolute move and
+   * the rest by relative ones.
    * @returns {string}
    */
   #patternDefs() {
     if (this.#defs !== undefined) return this.#defs
-    const { keep, solid, tile, dotRadius, seed, overlap } = INK_RULES.tone
+    const { keep, tile, seed, grain } = INK_RULES.tone
+    const next = InkRenderer.#mulberry32(seed)
+    const field = Float64Array.from({ length: tile * tile }, next)
     this.#defs = keep.map((fraction, i) => {
-      const open = `<pattern id="ink-b${i}" patternUnits="userSpaceOnUse" width="${tile}" height="${tile}">`
-      if (fraction >= solid) return `${open}<rect width="${tile}" height="${tile}"/></pattern>`
-      const count = Math.round(fraction * tile * tile / (Math.PI * dotRadius * dotRadius) * overlap)
-      const next = InkRenderer.#mulberry32(seed + i)
       let d = ''
-      for (let k = 0; k < count; k++) d += `M${(next() * tile).toFixed(1)} ${(next() * tile).toFixed(1)}h0`
-      return `${open}<path stroke="#000" stroke-width="${2 * dotRadius}" stroke-linecap="round" d="${d}"/></pattern>`
+      for (let y = 0; y < tile; y++) {
+        let end = -1
+        for (let x = 0; x < tile; x++) {
+          if (!(field[y * tile + x] < fraction)) continue
+          let run = 1
+          while (x + run < tile && field[y * tile + x + run] < fraction) run++
+          d += (end < 0 ? `M${x} ${y}.5` : `m${x - end} 0`) + `h${run}`
+          end = x += run
+        }
+      }
+      return `<pattern id="ink-b${i}" patternUnits="userSpaceOnUse" width="${tile}" height="${tile}"><path stroke="${grain}" stroke-width="1" d="${d}"/></pattern>`
     }).join('')
     return this.#defs
   }
@@ -485,12 +496,12 @@ export class InkRenderer {
   /** @param {number} thinning @param {number} p @returns {number} perfect-freehand's radius factor */
   static #thinned(thinning, p) { return 0.5 - thinning * (0.5 - p) }
 
-  /** @param {number} pressure @returns {number} the tone band for a pressure */
+  /** @param {number} pressure @returns {number} the band whose keep fraction is nearest the pressure's coverage, the lighter of two as near */
   static #band(pressure) {
-    const { floor, gain, exponent, keep } = INK_RULES.tone
-    const dark = Math.min(1, floor + gain * Math.pow(pressure, exponent))
+    const { keep, gamma } = INK_RULES.tone
+    const coverage = 1 - Math.pow(1 - Math.min(1, Math.max(0, pressure)), 1 / gamma)
     let band = 0
-    while (band < keep.length - 1 && dark > keep[band]) band++
+    while (band < keep.length - 1 && coverage > (keep[band] + keep[band + 1]) / 2) band++
     return band
   }
 
