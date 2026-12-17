@@ -16,6 +16,7 @@ const HEADLESS = Object.freeze([
   '2026-10-31-boox-test-page',
   '2026-11-02-live-page',
   '2026-11-02-width-tilt-pressure-ladder',
+  '2026-12-17-pencil-shading',
 ])
 const DIARY = '2026-11-21-diary-page'
 const FIXTURES = Object.freeze([...HEADLESS, DIARY])

@@ -1,5 +1,11 @@
 # Boox Note Air 2 width / tilt / pressure ladder, 2026-11-02 (#204 phase 1 fixture)
 
+> **Pencil rules superseded 2026-12-17 (#385).** The pencil width and tone rules derived below are no longer the
+> renderer's. Measured again on `../2026-12-17-pencil-shading/`, the tablet draws a pencil the same width at every
+> pressure and covers a fraction of it equal to the pressure; the "2 px at p = 0.23" below measured dark-pixel runs,
+> not the stroke's footprint. The pen rules, the class widths at full pressure and "tilt has no effect" stand.
+> `perfect-freehand-render.png` shows the superseded rules. The current rules are `docs/ink-contract.md` §8.
+
 The calibration page: the same marks at every width class and tool, five pencil strokes from upright to flat, five from light to hard. Measured on the tablet's own PNG (dark-pixel run perpendicular to each stroke, median over ~25 samples), not judged by eye.
 
 | File | What |

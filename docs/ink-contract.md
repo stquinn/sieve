@@ -669,7 +669,8 @@ same.
 | `boox-tablet-render.png` | what the tablet drew; the look-and-feel reference, judged by eye, never diffed |
 
 Current set: `2026-10-31-boox-test-page`, `2026-11-02-live-page`,
-`2026-11-02-width-tilt-pressure-ladder`, and `2026-11-21-diary-page`, a diary page named by a date on
+`2026-11-02-width-tilt-pressure-ladder`, `2026-12-17-pencil-shading`, the page the pencil's width and
+tone are fitted to, and `2026-11-21-diary-page`, a diary page named by a date on
 the default ruled template, whose SVG carries its heading; it was assembled rather than written, so
 has no tablet render. `frontend/test/ink-renderer.test.js` pins every SVG. A change that alters any
 fixture's SVG is a contract change and lands with this document and the regenerated SVGs in the same
