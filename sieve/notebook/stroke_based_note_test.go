@@ -343,7 +343,8 @@ func TestReadStopsAtTheFirstLineThatDoesNotFollow(t *testing.T) {
 
 // The export page has the fixtures' keys and nesting, plus the device, the note's properties and
 // the page where a fixture has none of them, which are written whether or not the note and page have
-// properties. A properties object's keys are its data, so are not compared.
+// properties. The keys of a properties object and of a template's params are its data, so are not
+// compared.
 func TestExportPageHasTheFixturesShape(t *testing.T) {
 	n := ReadStrokeBasedNote("c", jsonlOf(t, logOf(header("n"), pageAdd(page(1), 0, nil, link.BoundsUnbounded),
 		strokeAdd(page(1), stroke(1), aPoint, offSheet), pageAdd(page(2), 1, nil, link.BoundsUnbounded),
@@ -376,6 +377,8 @@ func TestExportPageHasTheFixturesShape(t *testing.T) {
 		}
 		delete(theirs, "note.properties")
 		delete(theirs, "page.properties")
+		delete(theirs, "note.template.params")
+		delete(theirs, "page.template.params")
 		for path, keys := range theirs {
 			if fmt.Sprint(ours[path]) != fmt.Sprint(keys) {
 				t.Errorf("%s: %s has %v, ours %v", f, path, keys, ours[path])
