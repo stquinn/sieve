@@ -264,7 +264,8 @@ its content file's `pages`, and `InkPageKind` (`ink_page_kind.go`) is a `BlockPa
 `transcript` elements, as `ai-block` answers its answer. A page is not a `TextBearer` or
 a `TextUpdater`: its text is its transcript's, which nobody edits. Its markdown, and a note's, is its
 transcripts'. It is a `block.TagBearer`: its `tags` are searched with its text and are no text of it,
-so find and spelling never read them.
+so find and spelling never read them. The notebook's Meta tab lists them, under each page's name; the
+page itself does not draw them.
 
 **What a page says to a model** (`InkPageKind.BuildContext`), headed by its own address as every
 block's is: its `name` when the tablet gave it one; for a copy of a notebook's page held elsewhere

@@ -6,7 +6,8 @@
 // the note's provider, handed the host's InkPagePort and given the whole
 // surface: in `page` its ink, which the renderer finds through the port by the
 // page's own address and draws, pans and zooms on a sheet of its own, and in
-// `transcript` its transcript. It changes mode without being replaced
+// `transcript` its transcript, beside its ink while the page has room for both
+// (InkPageRenderer.roomForBoth). It changes mode without being replaced
 // (showMode), and the page's renderer with it, so its sheet stays attached and
 // hearing the feed while the transcript is shown: a whiteboard's window, the
 // size and a stroke under the pen are where they were on the way back, because
@@ -122,10 +123,7 @@ export class NotebookSurface extends AbstractSurface {
 
   .ink-page .ink-page-block__body { overflow: visible; border-radius: 0; }
 
-  .ink-page .ink-transcript__page {
-    max-width: var(--theme-editorMeasure, 46rem);
-    padding: 20px 24px 48px;
-  }
+  .ink-page .ink-transcript { padding: 24px 24px 48px; }
 
   .ink-page > .ink-page-block,
   .ink-page .ink-page-block__body,
@@ -346,7 +344,13 @@ export class NotebookSurface extends AbstractSurface {
   get liveView() { return this.#liveView }
 
   /** @returns {boolean} whether the page shown is drawn through a window the reader can move */
-  get pannable() { return this.#mode === NotebookSurface.Mode.PAGE && !!this.#page && this.#page.pannable }
+  get pannable() { return !!this.#page && this.#page.pannable }
+
+  /** @returns {boolean} whether the ink is shown: in Page view, and beside the transcript (InkPageRenderer.sideBySide) */
+  get inkShown() { return this.#page ? this.#page.inkShown : this.#mode === NotebookSurface.Mode.PAGE }
+
+  /** @returns {boolean} whether the transcript, when shown, is shown beside the ink (InkPageRenderer.roomForBoth) */
+  get roomForBoth() { return !!this.#page && this.#page.roomForBoth }
 
   /** @returns {InkWindow|null} the part of the plane shown; null for a fixed page */
   get window() { return this.#page ? this.#page.window : null }
@@ -359,14 +363,13 @@ export class NotebookSurface extends AbstractSurface {
     return this.#pages.some((p) => typeof (/** @type {any} */ (p)).transcript_key === 'string' && (/** @type {any} */ (p)).transcript_key !== '')
   }
 
-  /** @returns {string} what the page shown is offered to be transcribed as; '' while it is not */
-  get transcribeLabel() { return this.#page ? this.#page.transcribeLabel : '' }
-
-  /** @returns {boolean} whether a document can be made from the transcript of the page shown */
-  get documentOffered() { return !!this.#page && this.#page.documentOffered }
-
-  /** @returns {boolean} whether a New document is under way */
-  get making() { return !!this.#page && this.#page.making }
+  /**
+   * The page shown's control `id` as it stands now (InkPageRenderer.control); null while no page is.
+   * The surface claims the page's header, so the lens draws Transcribe and New document from these.
+   * @param {string} id an InkPageRenderer.Control member
+   * @returns {import('../../renderers/ink-page-renderer.js').PageControl|null}
+   */
+  pageControl(id) { return this.#page ? this.#page.control(id) : null }
 
   /** @override @returns {Readonly<import('../document-editor/selection-model.js').RawSelectionDescriptor>} the page shown */
   feedSelection() {
@@ -410,9 +413,9 @@ export class NotebookSurface extends AbstractSurface {
 
   /**
    * What the surface offers the toolbar: at the start, the pager (but on a
-   * whiteboard of one page); in Page view also that the template is unknown,
-   * and in the middle the scale on a fixed page or the window on a whiteboard,
-   * then expand while the page offers it. The window's buttons and expand are the
+   * whiteboard of one page); while the ink is shown also that the template is
+   * unknown, and in the middle the scale on a fixed page or the window on a
+   * whiteboard, then expand while the page offers it. The window's buttons and expand are the
    * page renderer's controls (InkPageRenderer.control), drawn as toolbar buttons.
    * @returns {ButtonGroup[]}
    */
@@ -421,7 +424,7 @@ export class NotebookSurface extends AbstractSurface {
     /** @type {ButtonGroup[]} */
     const groups = []
     if (!(whiteboard && this.#pages.length === 1)) groups.push(this.#pager.group(this.#pages, this.#shown, this.#unseen))
-    if (this.#mode !== NotebookSurface.Mode.PAGE) return groups
+    if (!this.inkShown) return groups
     if (this.#page && this.#page.unknownTemplate) {
       groups.push(new ButtonGroup([new ToolbarLabel({ id: 'tb-ink-notice', className: 'tb-notice', text: () => 'Unknown template, drawn blank' })]))
     }
@@ -697,23 +700,9 @@ export class NotebookSurface extends AbstractSurface {
     }
   }
 
-  /** Asks for the page shown to be transcribed, as its Transcribe button does. */
-  transcribePage() {
-    if (this.#page) this.#page.retry()
-  }
-
   /** Has the page shown transcribed if it has never been. */
   transcribeIfUntranscribed() {
     if (this.#page && this.#page.status === '') this.#page.retry()
-  }
-
-  /**
-   * Makes a document from the transcript of the page shown, as its New document
-   * button does.
-   * @returns {Promise<void>}
-   */
-  newDocument() {
-    return this.#page ? this.#page.newDocument() : Promise.resolve()
   }
 
   /** Asks the host to open the Live view mirroring this note. Does nothing while
@@ -895,7 +884,8 @@ export class NotebookSurface extends AbstractSurface {
     return page
   }
 
-  /** Takes a page's header over and hides it: the toolbar holds what it would. The renderer's
+  /** Takes a page's header over and hides it: the toolbar holds what it would, and the transcript's
+   *  Transcribe and New document (pageControl). The renderer's
    *  handleBuild. @param {import('../../renderers/block-renderer.js').BlockRenderer} _renderer
    *  @param {string} region @param {HTMLElement} container @returns {boolean} */
   static #claimHeader(_renderer, region, container) {

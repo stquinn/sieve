@@ -339,7 +339,8 @@ that reach the host, through the lens host's `ask.open()` and `help.show()`.
 modes, which steps to the lens's next mode exactly as Toggle Editor Mode (`Mod+Alt+M`) does; it is
 drawn with the face the lens gives the mode in force, saying what pressing it shows. A note shows
 the Markdown icon (`View Markdown Source`) in WYSIWYG and the eye (`Return to WYSIWYG`) in Markdown;
-a Digital Note shows `Transcript` on the page and `Page` in its transcript. A block with no lens of
+a Digital Note shows `Transcript` on the page and `Page` in its transcript, and `Page only` in its
+transcript while that is shown beside the page (below). A block with no lens of
 its own and the Live view have one mode and offer no toggle.
 
 | Lens | Start | Middle | End |
@@ -347,12 +348,12 @@ its own and the Live view have one mode and offer no toggle.
 | Note / document (`NoteEditor`) | the WYSIWYG surface's formatting groups (none in Markdown), then the mode toggle and Spell check; insert code, diagram, web clip, attach; Explain, Ask; Help | | |
 | Block container whose kind has no lens (`BlockLens`) | nothing | | |
 | Digital Note, page | the pager (`‹`, the page drop-down, `›`, `n unseen`) and, for a template it cannot draw, its notice | the scale drop-down on a fixed page, or `−` `+` `100%` `Fit all` on a whiteboard; then `⤢` (Expand) while the page is drawn or has an image | what came of the last action, `Open on device`, `Copy page`, `Live ↗`; then the mode toggle, last |
-| Digital Note, transcript | the pager | | what came of the last action, `Open on device`, `New document` (once there is a transcript of the page as it is); then the mode toggle, last |
+| Digital Note, transcript | the pager | while it is shown beside the page, the page's sizing and `⤢` as on the page | what came of the last action, `Open on device`, then `Transcribe this page`, `Transcribe again` or `Try again`, or `New document`, whichever the page's transcript offers (below); then the mode toggle, last |
 | Live view (`LiveInkLens`) | `Open this note` | | what came of the last action, `Copy page` |
 
-A Digital Note's **Transcribe this page** (with its transcript's `Transcribe again` and `Try again`) and **Refresh
-name and summary** are menu-only: on the page the mode toggle beside the actions shows the transcript,
-and the transcript's own row transcribes the page.
+A Digital Note's **Transcribe this page** on the page, and its **Refresh name and summary**, are
+menu-only: on the page the mode toggle beside the actions shows the transcript. In the transcript,
+its Transcribe and New document are in the toolbar, and the page draws none of its own.
 
 ### The Digital Note lens
 
@@ -426,13 +427,13 @@ it.
   page**, **Go to Live** (while the note is being written on the tablet; `Live ↗` in the toolbar,
   led by a red dot, opening the Live view in its own tab) and **Refresh name and summary**. In the
   transcript: Open on device, the transcript's **Transcribe this page**, **Transcribe again** or **Try again**, or
-  **New document** (whichever the row above the transcript offers, below), and Refresh name and
+  **New document** (whichever the transcript offers, below), and Refresh name and
   summary. What came of the last action is said in the toolbar before the actions, briefly, cut
   short with an ellipsis past 18em (or sooner, when the strip has less room), and carries across a
   mode switch.
 - **Transcribe this page**, on the page, shows the transcript and, once the host says the page has no
   transcript (and something can transcribe it and it is not being transcribed), has it transcribed; a page that has one is
-  shown as it is. In the transcript it does what the row's button of the same name does.
+  shown as it is. In the transcript it is the toolbar's button of the same name.
 - **Refresh name and summary** asks the host to name and summarise the note again from its ink. While
   it asks, the toolbar says `Asking for a new name and summary…` and the action is disabled; then,
   briefly, `A new name and summary were asked for`, or the reason the host gives that it cannot (no
@@ -483,27 +484,39 @@ it.
 
 ### The transcript of a page
 
-In `transcript` the lens shows the transcript of the page the reader is on, on the editor's own background
-and at its text width, its blocks drawn read-only by each kind's own renderer (a PlantUML diagram
-that could not be drawn shows its error and, beneath it, its source). Above the blocks one row says
-what is known of the page's transcript, as the host tells it — the lens never decides whether a transcript
-is current:
+In `transcript` the lens shows the transcript of the page the reader is on, on a card a reading
+measure wide (`70ch`) centred on the editor's own background, its blocks drawn read-only by each
+kind's own renderer (a PlantUML diagram that could not be drawn shows its error and, beneath it, its
+source). The card is headed by what the page is: its name, a name that is a date (`2026-12-19`, as a
+diary's page is named) spelled as a long date in the reader's locale (`Saturday 19 December 2026`),
+and an unnamed page by its place as the pager words it (`Page 2 of 5`). The heading is no block of
+the transcript: find, copy and New document never read it. Above the blocks one row says what is
+known of the page's transcript, as the host tells it — the lens never decides whether a transcript
+is current — and the toolbar offers what can be done with it; a row with nothing to say is not
+drawn:
 
-| The page's transcript | The row |
-|---|---|
-| none | `This page has not been transcribed yet. …` and **Transcribe this page** |
-| under way | `Transcribing this page…`; no button (a stale transcript stays drawn beneath) |
-| of the page as it is | **New document** |
-| of the page before it changed | `This page has changed since it was transcribed.` and **Transcribe again**; the old transcript drawn, dimmed |
-| nothing can transcribe a page | why (no AI configured); no button |
-| the last transcribing failed | what went wrong, and **Try again** |
+| The page's transcript | The row | The toolbar |
+|---|---|---|
+| none | `This page has not been transcribed yet. …` | **Transcribe this page** |
+| under way | `Transcribing this page…` (a stale transcript stays drawn beneath) | nothing |
+| of the page as it is | nothing | **New document** |
+| of the page before it changed | `This page has changed since it was transcribed.`; the old transcript drawn, dimmed | **Transcribe again** |
+| nothing can transcribe a page | why (no AI configured) | nothing |
+| the last transcribing failed | what went wrong | **Try again** |
+
+**Side by side.** While the lens is at least 1080 CSS pixels across, `transcript` shows the page's ink
+on the left and the transcript's card on the right, at once; the ink half takes the page's wheel, drag
+and pinch (its arrow and `+`/`-` keys stay the page alone's) and the toolbar's sizing, `Fit` fitting the page to
+that half, and the mode toggle reads `Page only`, which shows the ink alone. Narrower, `transcript`
+shows the transcript alone, as above. The mode chosen holds across a change of width, and is the one
+carried to the next time the note is shown.
 
 A transcript of the page as it is offers no **Transcribe again**: a page is never transcribed twice at one key.
 Ink that lands on the page shown asks the host again, which is how a transcript becomes stale; ink on
 another page marks that page unseen. **New document** makes an ordinary untitled note named
 `{note} — page {n}` holding a copy of the transcript, linked to nothing, and opens it in its own tab,
 focused; while it is made the row says `Making a document…`, and `Could not make a document` if it
-fails. No key reads a page or makes a document.
+fails, in the row. No key reads a page or makes a document.
 
 ### A page drawn as a block
 
@@ -531,7 +544,9 @@ toggle, `Mod+Enter`, the menu) or a host (`setMode`) chooses, a page shows its t
 has one and its ink while it has none, so a page transcribed while it is on screen turns to its
 transcript; once chosen, the mode holds through every update. A host that sets the mode moves the
 toggle. `Page` shows the page's ink, its image, or `This page has not been drawn yet.` when it has
-neither; `Transcript` shows its transcript and the row above it. Copying the page copies its
+neither; `Transcript` shows its transcript's card (its heading, then the row, with the row's
+**Transcribe this page**, **Transcribe again**, **Try again** or **New document** button, then the
+blocks), never beside the ink. Copying the page copies its
 transcript as markdown, and nothing for a page with none. A notebook shows no such header: the
 lens draws the same controls in the workspace toolbar, as above, and holds the mode toggle itself.
 

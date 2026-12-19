@@ -17,12 +17,17 @@
 //                plainly. With no image either says the page has not been
 //                drawn. A link lost once the ink is drawn leaves it drawn and
 //                no longer followed.
-//   transcript — the page's transcript, its blocks drawn read-only through
-//                QuestionListView, under a bar that says what state its
-//                transcription is in (status) and offers Transcribe (retry(),
-//                the base's verb) and, when the host set onNewDocument, New
-//                document; beneath the blocks, the page's tags (`tags`), the
-//                words it is found by, while it has any.
+//   transcript — the page's transcript, on a card of a reading measure centred
+//                in the side: a heading saying what the page is (heading),
+//                then a bar that says what state its transcription is in
+//                (status) and what a New document under way came to, then the
+//                blocks, drawn read-only through QuestionListView. The heading
+//                is no block of the transcript.
+//
+// With the whole surface and room for both (SIDE_BY_SIDE_PX across the body),
+// a page showing its transcript shows its ink beside it (sideBySide), the ink
+// on the left; narrower, and without the whole surface, it shows one or the
+// other.
 //
 // A page drawn from a container other than its notebook is a copy of the page,
 // and has its link as its source once the link is ready. Its transcript, tags, name,
@@ -47,26 +52,31 @@
 // The header's title says what the page is (title): while the page's link
 // answers, its notebook's name and the page's place in it as the notebook's
 // pager words a place (PageNames.place), following the notebook as the link
-// tells it changed; otherwise the block's `name`.
+// tells it changed; otherwise the block's `name`. The transcript's heading says
+// it of the page alone: its name, a date name spelled as a long date
+// (PageNames.spelled), else its place while the link answers.
 //
 // Its controls are its own functions, described once (control(), Control):
-// zoom out, the zoom readout, zoom in, Fit, Page / Transcript, Open in notebook
-// and expand, each with what it says, whether it is offered, pressed or
-// disabled now, and what pressing it does. Where they are drawn is the host's:
-// a host that claims the header (handleBuild) draws them where it likes from
-// the same descriptions; otherwise the header draws them beside the title, zoom
-// and Fit only while the ink is shown and drawn, Open in notebook while the
-// page names its origin and a host hears its open (onOpen), expand while there
-// is ink drawn or an image. Opening the page in its notebook is the host's: the
-// renderer hands its open listeners the page's `origin`, unread.
+// zoom out, the zoom readout, zoom in, Fit, Page / Transcript, Open in notebook,
+// expand, Transcribe (retry(), the base's verb) and, when the host set
+// onNewDocument, New document, each with what it says, whether it is offered,
+// pressed or disabled now, and what pressing it does. Where they are drawn is
+// the host's: a host that claims the header (handleBuild) draws them, all of
+// them, where it likes from the same descriptions; otherwise the header draws
+// the first seven beside the title, zoom and Fit only while the ink is shown
+// and drawn, Open in notebook while the page names its origin and a host hears
+// its open (onOpen), expand while there is ink drawn or an image, and the
+// transcript's bar draws Transcribe and New document while they are offered.
+// Opening the page in its notebook is the host's: the renderer hands its open
+// listeners the page's `origin`, unread.
 //
 // The mode changes how the page is read and nothing of the page, so the toggle
 // is live on a read-only page too. Until a reader (the toggle) or a host
 // (setMode) chooses one, the page shows its transcript while it has one and its
 // ink otherwise, so a page transcribed while it is on screen turns to its
-// transcript; a chosen mode holds through every update. A find match revealed
-// in the transcript of a page showing its ink shows the transcript while it is
-// current.
+// transcript; a chosen mode holds through every update and every change of
+// width. A find match revealed in the transcript of a page showing its ink
+// shows the transcript while it is current.
 //
 // A page not given the whole surface keeps how it was left in its block's
 // `view` attr (PageView): the mode chosen, and a fixed page's scale and scroll
@@ -96,7 +106,7 @@
 // wheel, and a pinch, zoom a whiteboard about the pointer and step a fixed
 // page's scale (InkSheet.LEVELS) in either.
 
-import { BlockRenderer } from './block-renderer.js'
+import { BlockRenderer, REGION } from './block-renderer.js'
 import { BlockJob } from './block-job.js'
 import { QuestionListView } from './question-list-view.js'
 import { ActionStatus } from './action-status.js'
@@ -272,8 +282,15 @@ export class InkPageRenderer extends BlockRenderer {
    */
   static Status = Object.freeze({ READY: 'ready', STALE: 'stale', RUNNING: 'running', FAILED: 'failed' })
 
-  /** The page's controls (control()), in the order a header draws them. */
-  static Control = Object.freeze({ ZOOM_OUT: 'zoom-out', ZOOM: 'zoom', ZOOM_IN: 'zoom-in', FIT: 'fit', MODE: 'mode', OPEN: 'open', EXPAND: 'expand' })
+  /** The page's controls (control()): those a header draws, in its order, then the transcript's. */
+  static Control = Object.freeze({
+    ZOOM_OUT: 'zoom-out', ZOOM: 'zoom', ZOOM_IN: 'zoom-in', FIT: 'fit', MODE: 'mode', OPEN: 'open', EXPAND: 'expand',
+    TRANSCRIBE: 'transcribe', NEW_DOCUMENT: 'new-document',
+  })
+
+  /** The width of the body, in CSS pixels, from which a page given the whole surface shows its
+   *  transcript beside its ink: the ink at a usable width and the transcript's reading measure. */
+  static SIDE_BY_SIDE_PX = 1080
 
   /** What the transcript side says. */
   static Words = Object.freeze({
@@ -287,8 +304,10 @@ export class InkPageRenderer extends BlockRenderer {
     TRANSCRIBE: 'Transcribe this page',
     TRANSCRIBE_AGAIN: 'Transcribe again',
     TRY_AGAIN: 'Try again',
+    TRANSCRIBE_TITLE: 'Transcribe this page as text and diagrams',
     REPLAY: 'Replay',
     NEW_DOCUMENT: 'New document',
+    NEW_DOCUMENT_TITLE: 'Make an ordinary document from this transcript',
     MAKING: 'Making a document…',
     NOT_MADE: 'Could not make a document',
     ZOOM_OUT: 'Zoom out',
@@ -301,7 +320,6 @@ export class InkPageRenderer extends BlockRenderer {
     FIT_TITLE: 'Show the whole page',
     MODE_TITLE: 'Show the page as it was written, or its transcript',
     OPEN_IN_NOTEBOOK: 'Open in notebook',
-    TAGS: 'Tags this page is found by',
     EXPAND: 'Expand',
   })
 
@@ -420,12 +438,33 @@ export class InkPageRenderer extends BlockRenderer {
     color: var(--theme-textDim);
   }
 
-  .ink-transcript { background: var(--theme-bg); }
+  .ink-transcript {
+    box-sizing: border-box;
+    padding: 12px;
+    font-size: var(--doc-size, 16px);
+    background: var(--theme-bg);
+  }
 
   .ink-transcript__page {
     box-sizing: border-box;
-    padding: 12px 14px;
-    font-size: var(--doc-size, 16px);
+    max-width: 70ch;
+    margin: 0 auto;
+    padding: 14px 20px 20px;
+    border: 1px solid var(--theme-border2);
+    border-radius: 8px;
+    background: var(--theme-bgAlt);
+    box-shadow: 0 2px 12px color-mix(in srgb, var(--theme-bgDark) 40%, transparent);
+    color: var(--theme-text);
+  }
+
+  .ink-transcript__heading {
+    margin-bottom: 14px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--theme-border);
+    font-family: var(--theme-uiFont);
+    font-size: 1.1em;
+    font-weight: 600;
+    line-height: 1.3;
     color: var(--theme-text);
   }
 
@@ -434,7 +473,7 @@ export class InkPageRenderer extends BlockRenderer {
     flex-wrap: wrap;
     align-items: center;
     gap: 8px 12px;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
     font-family: var(--theme-uiFont);
     font-size: 0.85em;
     color: var(--theme-textDim);
@@ -456,7 +495,9 @@ export class InkPageRenderer extends BlockRenderer {
     cursor: pointer;
   }
 
-  .ink-transcript__bar button:hover { background: var(--theme-bgAlt); }
+  .ink-transcript__bar button:hover { background: var(--theme-bgLight); }
+
+  .ink-transcript__bar button:disabled { opacity: 0.5; cursor: default; }
 
   .ink-transcript__bar button:focus-visible {
     outline: 2px solid var(--theme-accentPrimary);
@@ -472,24 +513,14 @@ export class InkPageRenderer extends BlockRenderer {
 
   .ink-transcript__blocks[data-stale] { opacity: 0.75; }
 
-  .ink-transcript__tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    margin-top: 16px;
-    font-family: var(--theme-uiFont);
-  }
+  .ink-page-block[data-side-by-side] > .ink-page-block__body { display: flex; flex-direction: row; }
 
-  /* The chip the Meta panel draws a document's tags and a notebook's keywords as. */
-  .ink-transcript__tag {
-    background: var(--theme-bgAlt);
-    border: 1px solid var(--theme-border2);
-    border-radius: 3px;
-    color: var(--theme-accentPrimary);
-    font-size: 10px;
-    line-height: 1.5;
-    padding: 0.05rem 0.35rem;
-    white-space: nowrap;
+  .ink-page-block[data-side-by-side] .ink-page-block__ink { flex: 1 1 0; min-width: 0; }
+
+  .ink-page-block[data-side-by-side] .ink-transcript {
+    flex: 0 0 min(50%, calc(70ch + 24px));
+    min-width: 0;
+    border-left: 1px solid var(--theme-border);
   }
 `
 
@@ -502,7 +533,7 @@ export class InkPageRenderer extends BlockRenderer {
   /** @type {(() => Promise<void>)|null} */ #onNewDocument = null
   /** @type {(() => void)|null} */ #onMakingChanged = null
   /** @type {Promise<void>|null} the New document under way */ #making = null
-  /** @type {ActionStatus} what is under way, or came of the last New document */ #status = new ActionStatus()
+  /** @type {ActionStatus} what is under way, or came of the last New document */ #status = new ActionStatus(() => this.#fitBar())
   /** @type {QuestionListView|null} */ #list = null
   /** @type {HTMLElement|null} */ #inkSlot = null
   /** @type {HTMLImageElement|null} */ #image = null
@@ -537,11 +568,14 @@ export class InkPageRenderer extends BlockRenderer {
   /** @type {PageNames} */ #names = new PageNames()
   /** @type {Array<(target: PageOpenTarget) => void>} what hears the page asked opened in its notebook */ #openListeners = []
   /** @type {HTMLElement|null} */ #transcriptEl = null
+  /** @type {HTMLElement|null} */ #heading = null
+  /** @type {HTMLElement|null} */ #bar = null
   /** @type {HTMLElement|null} */ #notice = null
-  /** @type {HTMLElement|null} the page's tags, beneath its transcript's blocks */ #tags = null
-  /** @type {HTMLButtonElement|null} */ #transcribeButton = null
-  /** @type {HTMLButtonElement|null} */ #newDocumentButton = null
+  /** @type {HTMLButtonElement|null} the bar's Transcribe; null while a host draws the controls */ #transcribeButton = null
+  /** @type {HTMLButtonElement|null} the bar's New document; null while a host draws the controls */ #newDocumentButton = null
   /** @type {HTMLElement|null} */ #blocks = null
+  /** @type {boolean} whether the body is at least SIDE_BY_SIDE_PX across, as last measured */ #wide = false
+  /** @type {ResizeObserver|null} measures the body, from render() to destroy(), with the whole surface */ #sizes = null
 
   /**
    * @param {SieveBlock} block
@@ -745,22 +779,26 @@ export class InkPageRenderer extends BlockRenderer {
     this.#transcriptEl.className = 'ink-transcript'
     const page = document.createElement('div')
     page.className = 'ink-transcript__page'
-    const bar = document.createElement('div')
-    bar.className = 'ink-transcript__bar'
+    this.#heading = document.createElement('div')
+    this.#heading.className = 'ink-transcript__heading'
+    this.#heading.setAttribute('role', 'heading')
+    this.#heading.setAttribute('aria-level', '2')
+    this.#bar = document.createElement('div')
+    this.#bar.className = 'ink-transcript__bar'
     this.#notice = document.createElement('span')
     this.#notice.className = 'ink-transcript__notice'
-    this.#newDocumentButton = this.#button('new-document', InkPageRenderer.Words.NEW_DOCUMENT, 'Make an ordinary document from this transcript')
-    this.#newDocumentButton.addEventListener('click', () => { this.newDocument() })
-    this.#transcribeButton = this.#button('transcribe', '', '')
-    this.#transcribeButton.addEventListener('click', () => this.retry())
-    bar.append(this.#notice, this.#status.element, this.#newDocumentButton, this.#transcribeButton)
+    this.#bar.append(this.#notice, this.#status.element)
+    if (!this.externallyManaged(REGION.HEADER)) {
+      const C = InkPageRenderer.Control
+      this.#newDocumentButton = this.#button(C.NEW_DOCUMENT, InkPageRenderer.Words.NEW_DOCUMENT, InkPageRenderer.Words.NEW_DOCUMENT_TITLE)
+      this.#newDocumentButton.addEventListener('click', () => { this.newDocument() })
+      this.#transcribeButton = this.#button(C.TRANSCRIBE, '', '')
+      this.#transcribeButton.addEventListener('click', () => this.retry())
+      this.#bar.append(this.#newDocumentButton, this.#transcribeButton)
+    }
     this.#blocks = document.createElement('div')
     this.#blocks.className = 'ink-transcript__blocks'
-    this.#tags = document.createElement('div')
-    this.#tags.className = 'ink-transcript__tags'
-    this.#tags.setAttribute('role', 'list')
-    this.#tags.setAttribute('aria-label', InkPageRenderer.Words.TAGS)
-    page.append(bar, this.#blocks, this.#tags)
+    page.append(this.#heading, this.#bar, this.#blocks)
     this.#transcriptEl.append(page)
     if (this._drawnBlocks) {
       this.#transcriptDrawn = new DrawnBlocks()
@@ -769,6 +807,10 @@ export class InkPageRenderer extends BlockRenderer {
     this.#list = new QuestionListView(this._container, { drawnBlocks: this.#transcriptDrawn, lensHost: this._lensHost })
 
     body.append(this.#inkSlot, this.#transcriptEl)
+    if (this.#wholeSurface && typeof ResizeObserver === 'function') {
+      this.#sizes = new ResizeObserver((entries) => this.#measured(entries[entries.length - 1].contentRect.width))
+      this.#sizes.observe(body)
+    }
     this.#drawImage()
     this.#drawTranscript()
     this.#showMode()
@@ -827,13 +869,42 @@ export class InkPageRenderer extends BlockRenderer {
   get title() {
     const link = this.#link
     if (link && this.#hearing && link.pageId !== null) {
-      const pages = link.pages
-      const at = pages.findIndex((p) => p.id === link.pageId)
-      const title = [link.notebookName.trim(), at >= 0 ? this.#names.place(pages, at) : ''].filter(Boolean).join(' · ')
+      const title = [link.notebookName.trim(), this.#place].filter(Boolean).join(' · ')
       if (title) return title
     }
     return String(this.#shown.name || '').trim()
   }
+
+  /**
+   * What the transcript's heading calls the page: its name, a date name spelled
+   * as a long date (PageNames.spelled); with none, its place in its notebook
+   * while its link answers (PageNames.place); else ''.
+   * @returns {string}
+   */
+  get heading() {
+    const name = String(this.#shown.name || '').trim()
+    return name ? PageNames.spelled(name) : this.#place
+  }
+
+  /** @returns {string} the page's place among its link's pages (PageNames.place); '' while the link does
+   *  not answer or does not list the page */
+  get #place() {
+    const link = this.#link
+    if (!link || !this.#hearing || link.pageId === null) return ''
+    const pages = link.pages
+    const at = pages.findIndex((p) => p.id === link.pageId)
+    return at >= 0 ? this.#names.place(pages, at) : ''
+  }
+
+  /** @returns {boolean} whether the transcript, when shown, is shown beside the ink: with the whole surface,
+   *  while the body is at least SIDE_BY_SIDE_PX across */
+  get roomForBoth() { return this.#wholeSurface && this.#wide }
+
+  /** @returns {boolean} whether the transcript is shown beside the ink (roomForBoth) */
+  get sideBySide() { return this.roomForBoth && this.mode === InkPageRenderer.MODE.TRANSCRIPT }
+
+  /** @returns {boolean} whether the ink side is shown: in its own mode, or beside the transcript */
+  get inkShown() { return this.mode === InkPageRenderer.MODE.INK || this.sideBySide }
 
   /** The notebook's name, its pages or the page's attrs there changed, as the link tells it: the page
    *  is drawn again as its source now says. */
@@ -901,7 +972,7 @@ export class InkPageRenderer extends BlockRenderer {
   control(id) {
     const C = InkPageRenderer.Control, M = InkPageRenderer.MODE, W = InkPageRenderer.Words
     const sheet = this.#sheet
-    const zooming = !!sheet && this.mode === M.INK && this.inkDrawn
+    const zooming = !!sheet && this.inkShown && this.inkDrawn
     const board = this.#whiteboard
     const percent = sheet ? sheet.percent : 0
     const levels = InkSheet.LEVELS
@@ -932,6 +1003,15 @@ export class InkPageRenderer extends BlockRenderer {
       }
       case C.EXPAND:
         return Object.freeze({ id, label: '⤢', title: W.EXPAND, offered: this.expandable, pressed: false, disabled: false, act: () => this.expand() })
+      case C.TRANSCRIBE: {
+        const label = this.transcribeLabel
+        return Object.freeze({ id, label, title: W.TRANSCRIBE_TITLE, offered: label !== '', pressed: false, disabled: false, act: () => this.retry() })
+      }
+      case C.NEW_DOCUMENT:
+        return Object.freeze({
+          id, label: W.NEW_DOCUMENT, title: W.NEW_DOCUMENT_TITLE, offered: this.documentOffered, pressed: false, disabled: this.making,
+          act: () => { this.newDocument() },
+        })
     }
     throw new RangeError(`InkPageRenderer: no control ${id}`)
   }
@@ -988,7 +1068,7 @@ export class InkPageRenderer extends BlockRenderer {
   }
 
   /** @returns {boolean} whether the ink is shown and drawn through a window the reader can move */
-  get pannable() { return !!this.#sheet && this.mode === InkPageRenderer.MODE.INK && this.#sheet.pannable }
+  get pannable() { return !!this.#sheet && this.inkShown && this.#sheet.pannable }
 
   /** @returns {InkWindow|null} the part of the plane shown; null for a fixed page */
   get window() { return this.#sheet ? this.#sheet.window : null }
@@ -1020,7 +1100,7 @@ export class InkPageRenderer extends BlockRenderer {
     const sheet = this.#sheet
     const link = this.#link
     const pageId = link ? link.pageId : null
-    if (!sheet || !link || pageId === null || !this.#hearing || this.mode !== InkPageRenderer.MODE.INK) return
+    if (!sheet || !link || pageId === null || !this.#hearing || !this.inkShown) return
     sheet.setNote({ ...new NotebookFacts(link.facts).header(), pages: [{ ...this.block.payload, id: pageId }] })
     const drawnWith = sheet.drawnWith(pageId)
     if (this.#askedWith === drawnWith && sheet.shown === pageId && (sheet.drawn === pageId || sheet.loading)) return
@@ -1180,10 +1260,11 @@ export class InkPageRenderer extends BlockRenderer {
 
   /** The link said something changed: what the source says now is taken, and when it changed the copy's
    *  block is brought to it (#cache) and then the transcript side and the mode are drawn from it; else
-   *  the header is drawn again. */
+   *  the header and the transcript side, which say where the page is, are drawn again. */
   #heard() {
     if (!this.#takeSource()) {
       this.#drawHeader()
+      this.#drawTranscript()
       return
     }
     this.#cache()
@@ -1489,9 +1570,7 @@ export class InkPageRenderer extends BlockRenderer {
     if (this.#making) return this.#making
     const make = this.#onNewDocument
     if (!make || !this.documentOffered) return Promise.resolve()
-    const button = /** @type {HTMLButtonElement} */ (this.#newDocumentButton)
     this.#status.showPending(InkPageRenderer.Words.MAKING)
-    button.disabled = true
     this.#making = Promise.resolve()
       .then(make)
       .then(() => { this.#status.clear() }, (err) => {
@@ -1500,14 +1579,23 @@ export class InkPageRenderer extends BlockRenderer {
       })
       .finally(() => {
         this.#making = null
-        button.disabled = false
-        if (this.#onMakingChanged) this.#onMakingChanged()
+        this.#makingChanged()
       })
-    if (this.#onMakingChanged) this.#onMakingChanged()
+    this.#makingChanged()
     return this.#making
   }
 
+  /** Whether a New document is under way changed: the transcript side and the controls are drawn
+   *  again, and the host is told. */
+  #makingChanged() {
+    this.#drawTranscript()
+    this.#controlsChanged()
+    if (this.#onMakingChanged) this.#onMakingChanged()
+  }
+
   destroy() {
+    if (this.#sizes) this.#sizes.disconnect()
+    this.#sizes = null
     this.#dropSheet()
     if (this.#list) this.#list.destroy()
     if (this.#unwatch) this.#unwatch()
@@ -1520,12 +1608,27 @@ export class InkPageRenderer extends BlockRenderer {
   #showMode() {
     if (!this.#inkSlot || !this.#transcriptEl) return
     const mode = this.mode
-    const transcript = mode === InkPageRenderer.MODE.TRANSCRIPT
-    this.#inkSlot.hidden = transcript
-    this.#transcriptEl.hidden = !transcript
-    if (this.root) this.root.dataset.mode = mode
+    this.#inkSlot.hidden = !this.inkShown
+    this.#transcriptEl.hidden = mode !== InkPageRenderer.MODE.TRANSCRIPT
+    if (this.root) {
+      this.root.dataset.mode = mode
+      this.root.toggleAttribute('data-side-by-side', this.sideBySide)
+    }
     this.#drawHeader()
     this.showInk()
+  }
+
+  /**
+   * The body was measured `width` across: when that moves it across SIDE_BY_SIDE_PX, the page is
+   * shown again and the host told its sheet changed.
+   * @param {number} width
+   */
+  #measured(width) {
+    const wide = width >= InkPageRenderer.SIDE_BY_SIDE_PX
+    if (wide === this.#wide) return
+    this.#wide = wide
+    this.#showMode()
+    this.#sheetChanged()
   }
 
   #drawHeader() {
@@ -1601,7 +1704,7 @@ export class InkPageRenderer extends BlockRenderer {
   /** @returns {string} what the transcript side draws, the transcript's elements aside, as one comparable string */
   #transcriptKey() {
     const shown = this.#shown
-    return JSON.stringify([this.status, String(shown.error || ''), String(shown.transcript_key || ''), InkPageRenderer.tagsOf(shown), this.#transcribes,
+    return JSON.stringify([this.heading, this.status, String(shown.error || ''), String(shown.transcript_key || ''), this.#transcribes,
       this.transcribeLabel, this.documentOffered, this.making])
   }
 
@@ -1634,31 +1737,34 @@ export class InkPageRenderer extends BlockRenderer {
         text = this.#transcribes ? W.INVITE : W.NONE
     }
     if (status === S.RUNNING) this.#status.showPending(W.RUNNING)
-    else if (!this.#making) this.#status.clear()
+    else if (this.#status.text === W.RUNNING) this.#status.clear()
     notice.textContent = text
     notice.hidden = text === ''
     if (tone) notice.dataset.tone = tone
     else delete notice.dataset.tone
-    const label = this.transcribeLabel
-    const transcribe = /** @type {HTMLButtonElement} */ (this.#transcribeButton)
-    transcribe.textContent = label
-    transcribe.hidden = label === ''
-    const newDocument = /** @type {HTMLButtonElement} */ (this.#newDocumentButton)
-    newDocument.hidden = !this.documentOffered
+    const heading = /** @type {HTMLElement} */ (this.#heading)
+    heading.textContent = this.heading
+    heading.hidden = heading.textContent === ''
+    const C = InkPageRenderer.Control
+    for (const [button, id] of /** @type {const} */ ([[this.#transcribeButton, C.TRANSCRIBE], [this.#newDocumentButton, C.NEW_DOCUMENT]])) {
+      if (!button) continue
+      const control = this.control(id)
+      button.textContent = control.label
+      button.hidden = !control.offered
+      button.disabled = control.disabled
+    }
+    this.#fitBar()
     this.#list.fill(blocks, elements)
     this.#prune()
     blocks.hidden = elements.length === 0
-    const tags = /** @type {HTMLElement} */ (this.#tags)
-    tags.replaceChildren(...InkPageRenderer.tagsOf(this.#shown).map((tag) => {
-      const item = document.createElement('span')
-      item.className = 'ink-transcript__tag'
-      item.setAttribute('role', 'listitem')
-      item.textContent = tag
-      return item
-    }))
-    tags.hidden = tags.childElementCount === 0
     if (status === S.STALE) blocks.dataset.stale = ''
     else delete blocks.dataset.stale
+  }
+
+  /** Hides the transcript's bar while it shows nothing. */
+  #fitBar() {
+    const bar = this.#bar
+    if (bar) bar.hidden = [...bar.children].every((el) => /** @type {HTMLElement} */ (el).hidden)
   }
 
   /** @param {string} action @param {string} text @param {string} label @returns {HTMLButtonElement} */

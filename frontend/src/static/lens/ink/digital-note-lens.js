@@ -3,12 +3,16 @@
 // as the tablet drew it, the committed strokes and the stroke under the pen
 // arriving as they are written, and a whiteboard through a window the reader
 // moves and zooms. In `transcript`, the page the reader is on as text and
-// diagrams, which the reader asks for and can take away as a new document.
+// diagrams, which the reader asks for and can take away as a new document, beside
+// the page while the surface has room for both.
 // The reader is never moved: what is shown changes only by the reader's hand, and
 // the page and the marks carry from one mode to the other. What it can do — open
 // the page on the tablet, copy it, transcribe it, make a document of the transcript, go
 // to the Live view, have the note named and summarised again — is one list,
-// drawn as its context menu and, transcript and naming aside, in the toolbar.
+// drawn as its context menu and, transcribing from the page and naming aside, in
+// the toolbar; the page's Transcribe and New document are its renderer's controls
+// (InkPageRenderer.control), which the surface's claim of the page's header leaves
+// to the toolbar.
 // Transcribing and naming are offered only while the container's abilities say
 // `transcribe` and `describe`; without `transcribe` the transcript is offered
 // only when some page has one. Both modes are one NotebookSurface, which changes
@@ -18,6 +22,7 @@ import { InkLens } from './ink-lens.js'
 import { SurfaceEvent } from '../abstract-surface.js'
 import { ActionList } from '../../renderers/action-list.js'
 import { NotebookSurface } from './notebook-surface.js'
+import { InkPageRenderer } from '../../renderers/ink-page-renderer.js'
 import { TabletOpener } from './tablet-opener.js'
 
 const { PAGE, TRANSCRIPT } = NotebookSurface.Mode
@@ -25,10 +30,15 @@ const { PAGE, TRANSCRIPT } = NotebookSurface.Mode
 /** The modes a note is presented in; neither needs a seed. */
 const MODES = Object.freeze([PAGE, TRANSCRIPT])
 
-/** How the mode toggle is drawn in each mode: what pressing it shows. */
+/** How the mode toggle is drawn in each mode, alone and while the transcript is shown beside the
+ *  page (NotebookSurface.roomForBoth): what pressing it shows. */
 const MODE_TOGGLE = Object.freeze({
   [PAGE]: Object.freeze({ text: 'Transcript', title: 'Show the transcript of the page as text and diagrams' }),
   [TRANSCRIPT]: Object.freeze({ text: 'Page', title: 'Show the page as it was written' }),
+})
+const MODE_TOGGLE_BESIDE = Object.freeze({
+  [PAGE]: Object.freeze({ text: 'Transcript', title: 'Show the transcript beside the page' }),
+  [TRANSCRIPT]: Object.freeze({ text: 'Page only', title: 'Show the page alone, without its transcript' }),
 })
 
 const PAGE_ONLY = Object.freeze([PAGE])
@@ -105,6 +115,8 @@ export class DigitalNoteLens extends InkLens {
   _declareActions() {
     const page = () => (this.#notebook()?.mode === PAGE ? this.#notebook() : null)
     const transcript = () => (this.#notebook()?.mode === TRANSCRIPT ? this.#notebook() : null)
+    const control = (/** @type {string} */ id) => transcript()?.pageControl(id) ?? null
+    const C = InkPageRenderer.Control, W = InkPageRenderer.Words
     const opener = this.#opener
     return new ActionList([
       {
@@ -116,13 +128,18 @@ export class DigitalNoteLens extends InkLens {
         run: () => page()?.copyPage(),
       },
       {
-        id: 'transcribe-page', label: () => transcript()?.transcribeLabel || 'Transcribe this page', title: 'Transcribe this page as text and diagrams', modes: MODES,
-        applies: () => this.provider.canTranscribe() && (transcript() ? transcript()?.transcribeLabel !== '' : page()?.shownPage != null),
+        id: 'transcribe-page', label: W.TRANSCRIBE, title: W.TRANSCRIBE_TITLE, modes: PAGE_ONLY,
+        applies: () => this.provider.canTranscribe() && page()?.shownPage != null,
         menuOnly: true, run: () => this.transcribeThisPage(),
       },
       {
-        id: 'new-document', label: 'New document', title: 'Make an ordinary document from this transcript', modes: TRANSCRIPT_ONLY,
-        applies: () => !!transcript()?.documentOffered, enabled: () => !transcript()?.making, run: () => transcript()?.newDocument(),
+        id: 'transcribe', label: () => control(C.TRANSCRIBE)?.label || '', title: W.TRANSCRIBE_TITLE, modes: TRANSCRIPT_ONLY,
+        applies: () => !!control(C.TRANSCRIBE)?.offered, run: () => control(C.TRANSCRIBE)?.act(),
+      },
+      {
+        id: 'new-document', label: W.NEW_DOCUMENT, title: W.NEW_DOCUMENT_TITLE, modes: TRANSCRIPT_ONLY,
+        applies: () => !!control(C.NEW_DOCUMENT)?.offered, enabled: () => !control(C.NEW_DOCUMENT)?.disabled,
+        run: () => control(C.NEW_DOCUMENT)?.act(),
       },
       {
         id: 'open-live', label: 'Go to Live', short: 'Live', className: 'tb-live', modes: PAGE_ONLY,
@@ -163,7 +180,7 @@ export class DigitalNoteLens extends InkLens {
   }
 
   /**
-   * Transcribes the page the reader is on: in the transcript, as its transcribe button does;
+   * Transcribes the page the reader is on: in the transcript, as the page's Transcribe control does;
    * on the page, by showing the transcript, which has the page transcribed when it has
    * never been. Without the `transcribe` ability it does nothing.
    * @returns {Promise<void>}
@@ -172,7 +189,7 @@ export class DigitalNoteLens extends InkLens {
     if (!this.provider.canTranscribe()) return Promise.resolve()
     const notebook = this.#notebook()
     if (notebook && notebook.mode === TRANSCRIPT) {
-      notebook.transcribePage()
+      notebook.pageControl(InkPageRenderer.Control.TRANSCRIBE)?.act()
       return Promise.resolve()
     }
     return this.setMode(TRANSCRIPT).then((changed) => {
@@ -257,7 +274,8 @@ export class DigitalNoteLens extends InkLens {
   /** @override @protected @param {string} mode
    *  @returns {import('../abstract-editor.js').ModeToggleFace} */
   _modeToggleFace(mode) {
-    return mode === TRANSCRIPT ? MODE_TOGGLE[TRANSCRIPT] : MODE_TOGGLE[PAGE]
+    const faces = this.#notebook()?.roomForBoth ? MODE_TOGGLE_BESIDE : MODE_TOGGLE
+    return mode === TRANSCRIPT ? faces[TRANSCRIPT] : faces[PAGE]
   }
 
   /**

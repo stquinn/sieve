@@ -8,6 +8,7 @@ import { InkChange } from '../src/static/generated/bindings/sieve/sieve/notebook
 import { getBlockRenderer } from '../src/static/renderers/block-renderers.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
 import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
+import { PageNames } from '../src/static/renderers/page-names.js'
 import { documentAssetUrl } from '../src/static/renderers/asset-urls.js'
 import { closeLightbox } from '../src/static/ui/media-lightbox.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
@@ -59,7 +60,8 @@ function parts(dom) {
     image: () => /** @type {HTMLImageElement} */ (q('.ink-page-block__image')),
     transcript: () => q('.ink-transcript'),
     notice: () => q('.ink-transcript__notice'),
-    tags: () => q('.ink-transcript__tags'),
+    heading: () => q('.ink-transcript__heading'),
+    bar: () => q('.ink-transcript__bar'),
     transcribe: () => /** @type {HTMLButtonElement} */ (q('[data-ink-action="transcribe"]')),
     newDocument: () => /** @type {HTMLButtonElement} */ (q('[data-ink-action="new-document"]')),
     status: () => q('.action-status'),
@@ -182,15 +184,43 @@ describe('InkPageRenderer', () => {
     expect(m.dom.textContent).toContain('Buy milk')
   })
 
-  it('lists the tags a page is found by beneath its transcript, and nothing while it has none', () => {
-    const m = mount(page(TRANSCRIBED))
-    expect(m.tags().hidden).toBe(true)
-    m.renderer.update(page({ ...TRANSCRIBED, tags: ['kubernetes', 'infrastructure', '', 7] }))
-    expect(m.tags().hidden).toBe(false)
-    expect([...m.tags().children].map((tag) => tag.textContent)).toEqual(['kubernetes', 'infrastructure'])
-    m.renderer.update(page(TRANSCRIBED))
-    expect(m.tags().hidden).toBe(true)
-    expect(m.tags().childElementCount).toBe(0)
+  it.each([
+    ['never transcribed', {}, W.TRANSCRIBE, false, true],
+    ['failed', { status: 'ERROR', error: 'The model failed.' }, W.TRY_AGAIN, false, true],
+    ['changed since', { ...TRANSCRIBED, status: 'PENDING' }, W.TRANSCRIBE_AGAIN, false, true],
+    ['being transcribed', { status: 'DISPATCHED' }, '', false, true],
+    ['ready', { ...TRANSCRIBED, tags: ['kubernetes'] }, '', true, false],
+  ])('describes Transcribe and New document on a page %s, and a host claiming its header draws them in place of its bar', async (_name, attrs, transcribe, offered, barShown) => {
+    const C = InkPageRenderer.Control
+    const claimed = (/** @type {any} */ _r, /** @type {string} */ region) => region !== 'header'
+    const renderer = new InkPageRenderer(page(attrs), /** @type {any} */ (noteProvider()), claimed, { lensHost: new FakeLensHost() })
+    const p = parts(renderer.render())
+    /** @type {(v?: unknown) => void} */ let made = () => {}
+    renderer.onNewDocument = () => new Promise((resolve) => { made = resolve })
+    const described = () => [C.TRANSCRIBE, C.NEW_DOCUMENT].map((id) => {
+      const c = renderer.control(id)
+      return [c.offered, c.offered ? c.label : '', c.disabled]
+    })
+    expect(described()).toEqual([[transcribe !== '', transcribe, false], [offered, offered ? W.NEW_DOCUMENT : '', false]])
+    expect([p.transcribe(), p.newDocument(), p.bar().hidden]).toEqual([null, null, !barShown])
+    if (!offered) return
+    renderer.control(C.NEW_DOCUMENT).act()
+    expect([described()[1], p.status().textContent, p.bar().hidden]).toEqual([[true, W.NEW_DOCUMENT, true], W.MAKING, false])
+    await settle()
+    made()
+    await renderer.newDocument()
+    expect([described()[1], p.bar().hidden]).toEqual([[true, W.NEW_DOCUMENT, false], true])
+  })
+
+  it.each([
+    ['named, by its name', { name: ' Plans ' }, 'Plans'],
+    ['named by a date, by that date spelled', { name: '2026-12-19' }, PageNames.spelled('2026-12-19')],
+    ['unnamed, outside its notebook, by nothing', {}, ''],
+  ])('heads its transcript, a page %s, with no block of it', (_name, over, heading) => {
+    const drawnBlocks = new DrawnBlocks()
+    const m = mount(page({ ...TRANSCRIBED, ...over }), { drawnBlocks })
+    expect([m.renderer.heading, m.heading().hidden ? '' : m.heading().textContent]).toEqual([heading, heading])
+    expect([m.renderer.copyText(), m.heading().closest('.ink-transcript__blocks'), drawnBlocks.of('t1')?.markedText]).toEqual(['Buy milk', null, 'Buy milk'])
   })
 
   it('runs the page\'s job in its container when Transcribe is pressed', () => {
@@ -462,6 +492,52 @@ describe('InkPageRenderer', () => {
         .toEqual([said[2] ? [[provider.getUuid(), PAGE]] : [], [[PAGE, cached]]])
     })
 
+    it.each([
+      ['unnamed, by its place in its notebook', {}, 'Page 1 of 1'],
+      ['named, by its name', { name: 'Plans' }, 'Plans'],
+      ['named by a date, by that date spelled', { name: '2026-12-19' }, PageNames.spelled('2026-12-19')],
+    ])('with a ready link, heads its transcript, a page %s', async (_name, source, heading) => {
+      const { dom } = await inked({ mode: M.TRANSCRIPT }, 'fixed', {}, (p) => p.setPage(PAGE, { ...TRANSCRIBED, ...source }))
+      expect(parts(dom).heading().textContent).toBe(heading)
+    })
+
+    /** What a page shows: its ink, its transcript, whether side by side, and whether its ink is drawn and Fit offered.
+     *  @param {InkPageRenderer} renderer @param {HTMLElement} dom */
+    const shows = (renderer, dom) => [!parts(dom).ink().hidden, !parts(dom).transcript().hidden, dom.hasAttribute('data-side-by-side'),
+      renderer.inkDrawn, renderer.control(InkPageRenderer.Control.FIT).offered]
+    const WIDE = InkPageRenderer.SIDE_BY_SIDE_PX
+    it.each([
+      ['given the whole surface, wide enough, its transcript beside its ink', { wholeSurface: true }, M.TRANSCRIPT, WIDE, [true, true, true, true, true]],
+      ['given the whole surface, too narrow, its transcript alone', { wholeSurface: true }, M.TRANSCRIPT, WIDE - 1, [false, true, false, false, false]],
+      ['given the whole surface, wide enough, its ink alone in Page', { wholeSurface: true }, M.INK, WIDE, [true, false, false, true, true]],
+      ['among blocks, however wide, its transcript alone', {}, M.TRANSCRIPT, WIDE * 2, [false, true, false, false, false]],
+    ])('shows, %s', async (_name, options, mode, width, shown) => {
+      const sheetChanged = vi.fn()
+      const { renderer, dom, provider } = await inked({ mode, ...options, inkHost: { onSheetChanged: sheetChanged } }, 'fixed', {}, (p) => p.setPage(PAGE, TRANSCRIBED))
+      const body = /** @type {HTMLElement} */ (dom.querySelector('.ink-page-block__body'))
+      resizes.resize(body, width, 800)
+      await settle()
+      expect(shows(renderer, dom)).toEqual(shown)
+      expect(provider.calls.filter((c) => c.startsWith('loadPage'))).toEqual(shown[0] ? [`loadPage ${PAGE}`] : [])
+      expect(sheetChanged.mock.calls.length > 0).toBe(shown[0])
+    })
+
+    it('given the whole surface, follows its width: the ink beside the transcript from SIDE_BY_SIDE_PX, the transcript alone below, the mode held', async () => {
+      const { renderer, dom } = await inked({ mode: M.TRANSCRIPT, wholeSurface: true }, 'fixed', {}, (p) => p.setPage(PAGE, TRANSCRIBED))
+      const body = /** @type {HTMLElement} */ (dom.querySelector('.ink-page-block__body'))
+      const seen = () => [renderer.mode, renderer.roomForBoth, renderer.sideBySide, renderer.inkShown]
+      expect(seen()).toEqual([M.TRANSCRIPT, false, false, false])
+      resizes.resize(body, WIDE + 200, 800)
+      expect(seen()).toEqual([M.TRANSCRIPT, true, true, true])
+      renderer.setMode(M.INK)
+      expect(seen()).toEqual([M.INK, true, false, true])
+      renderer.setMode(M.TRANSCRIPT)
+      resizes.resize(body, WIDE - 200, 800)
+      expect(seen()).toEqual([M.TRANSCRIPT, false, false, false])
+      renderer.destroy()
+      expect(resizes.observing).toBe(0)
+    })
+
     const OLDER = Object.freeze({ transcript: [{ kind: 'prose', attrs: { id: 't0', content: 'Buy bread' } }], transcript_key: 'k0' })
     it.each([
       ['holding the key its notebook holds', {}, TRANSCRIBED, {}, false, null],
@@ -539,17 +615,27 @@ describe('InkPageRenderer', () => {
       expect([provider.loads, renderer.inkDrawn]).toEqual([1, true])
     })
 
+    /** How a page is held for a gesture: among blocks, given the whole surface, or showing its transcript beside its ink. */
+    const HELD = Object.freeze({
+      block: Object.freeze({}),
+      whole: Object.freeze({ wholeSurface: true }),
+      beside: Object.freeze({ wholeSurface: true, mode: M.TRANSCRIPT }),
+    })
     it.each([
-      ['in a block, a plain wheel leaves a whiteboard', false, 'unbounded', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: 120 }), false],
-      ['in a block, a plain drag leaves a whiteboard', false, 'unbounded', (/** @type {HTMLElement} */ d) => drag(d, [[400, 400], [300, 350]]), false],
-      ['in a block, a plain wheel leaves a fixed page', false, 'fixed', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: -100 }), false],
-      ['in a block, Ctrl and the wheel zoom a whiteboard', false, 'unbounded', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: -200, ctrlKey: true, clientX: 250, clientY: 300 }), true],
-      ['in a block, Ctrl and a drag move a whiteboard', false, 'unbounded', (/** @type {HTMLElement} */ d) => drag(d, [[400, 400], [300, 350]], { ctrlKey: true }), true],
-      ['in a block, Ctrl and the wheel step a fixed page', false, 'fixed', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: -100, ctrlKey: true }), true],
-      ['with the whole surface, a plain wheel moves a whiteboard', true, 'unbounded', (/** @type {HTMLElement} */ d) => wheel(d, { deltaX: 30, deltaY: 120 }), true],
-      ['with the whole surface, a plain drag moves a whiteboard', true, 'unbounded', (/** @type {HTMLElement} */ d) => drag(d, [[400, 400], [300, 350]]), true],
-    ])('%s', async (_name, wholeSurface, bounds, gesture, moves) => {
-      const { renderer, dom } = await inked({ wholeSurface }, bounds)
+      ['in a block, a plain wheel leaves a whiteboard', HELD.block, 'unbounded', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: 120 }), false],
+      ['in a block, a plain drag leaves a whiteboard', HELD.block, 'unbounded', (/** @type {HTMLElement} */ d) => drag(d, [[400, 400], [300, 350]]), false],
+      ['in a block, a plain wheel leaves a fixed page', HELD.block, 'fixed', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: -100 }), false],
+      ['in a block, Ctrl and the wheel zoom a whiteboard', HELD.block, 'unbounded', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: -200, ctrlKey: true, clientX: 250, clientY: 300 }), true],
+      ['in a block, Ctrl and a drag move a whiteboard', HELD.block, 'unbounded', (/** @type {HTMLElement} */ d) => drag(d, [[400, 400], [300, 350]], { ctrlKey: true }), true],
+      ['in a block, Ctrl and the wheel step a fixed page', HELD.block, 'fixed', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: -100, ctrlKey: true }), true],
+      ['with the whole surface, a plain wheel moves a whiteboard', HELD.whole, 'unbounded', (/** @type {HTMLElement} */ d) => wheel(d, { deltaX: 30, deltaY: 120 }), true],
+      ['with the whole surface, a plain drag moves a whiteboard', HELD.whole, 'unbounded', (/** @type {HTMLElement} */ d) => drag(d, [[400, 400], [300, 350]]), true],
+      ['beside its transcript, a plain wheel moves a whiteboard', HELD.beside, 'unbounded', (/** @type {HTMLElement} */ d) => wheel(d, { deltaX: 30, deltaY: 120 }), true],
+      ['beside its transcript, Ctrl and the wheel step a fixed page', HELD.beside, 'fixed', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: -100, ctrlKey: true }), true],
+    ])('%s', async (_name, held, bounds, gesture, moves) => {
+      if (held === HELD.beside) resizes.size = [InkPageRenderer.SIDE_BY_SIDE_PX, 800]
+      const { renderer, dom } = await inked(held, bounds)
+      expect(renderer.sideBySide).toBe(held === HELD.beside)
       const at = () => [bounds === 'unbounded' ? shownWindow(dom) : null, renderer.scale]
       const before = at()
       gesture(dom)

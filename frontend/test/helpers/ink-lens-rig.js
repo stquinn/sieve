@@ -544,8 +544,6 @@ export const placesOf = (bar) => Object.fromEntries([...bar.children].map((place
   String(place.className).replace('tb-place tb-place--', ''),
   [...place.querySelectorAll('[id], .tb-sep')].map((el) => (el.classList.contains('tb-sep') ? '|' : el.id)),
 ]))
-/** @param {HTMLElement} root @param {string} action */
-export const press = (root, action) => /** @type {HTMLButtonElement} */ (root.querySelector(`[data-ink-action="${action}"]`)).click()
 /** @param {HTMLElement} root @param {string} key @param {KeyboardEventInit} [mods] */
 export const key = (root, key, mods = {}) => {
   const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mods })
