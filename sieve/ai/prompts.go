@@ -436,12 +436,15 @@ The image may be a photograph of a whiteboard or of paper rather than a scan: re
 - A hand-drawn diagram (boxes and arrows, a flow, a sequence, a hierarchy) is a "diagram" part. Write it as a Mermaid diagram, with "language": "mermaid". Use PlantUML, with "language": "plantuml", only when Mermaid cannot express it. Keep the writer's labels as they are written.
 - A drawing that is not a diagram is a "text" part of one italic line saying what it shows.
 
+Then give the page's "tags": three to eight words or short phrases, in lower case, that a person would type to find this page again. Name what the page is about, the broader subject included when the page does not write it: a page that says only "K8S" is tagged "kubernetes" and "infrastructure". A blank page has none.
+
 Respond ONLY with raw JSON. DO NOT use markdown code fences (triple backticks). No preamble or explanation.
 {
   "parts": [
     {"type": "text", "markdown": "# Heading\n\nWhat was written."},
     {"type": "diagram", "language": "mermaid", "source": "flowchart TD\n  A --> B"}
-  ]
+  ],
+  "tags": ["kubernetes", "infrastructure"]
 }
 `
 

@@ -218,8 +218,10 @@ inspection engine reads the blocks it inspects through it. `Registry.TextPlaces`
 from the kinds alone (id, root, writability, no text read and no block copied): reading order for a
 whole result, and the lookup `ReplaceTextBatch` and replace-all make. `Registry.Holds` says whether
 a top-level block is or holds an id. `Registry.SearchTexts` is what a container's search matches as
-content: the `TextBearers` reading grouped by root, one `domain.BlockText` per top-level block that
-bears any (a document's block, a chat's exchange, a notebook's page).
+content: the `TextBearers` reading grouped by root, then the tags of every `TagBearer` under it (a
+kind whose block carries words it is found by that are no text of it: a page's `tags`), one
+`domain.BlockText` per top-level block that bears either (a document's block, a chat's exchange, a
+notebook's page).
 `Registry.Markdown` is the one reading of blocks as markdown text: each block its kind's
 `MarkdownRepresentation`, in order, the blank ones left out, joined by a blank line; with an
 `ExportGenerator`, asset routes become addresses and the generator renders each block. A document's

@@ -331,6 +331,7 @@ the tablet removes loses them:
 | `drawing` | `PageDrawings` | the absolute address of the SVG a view drew of the page, `drawing-{pageId}-{key}.svg` |
 | `transcript` | `PageTranscripts` | the transcript: `prose` and `diagram` blocks as elements, in the page's order, ids minted by `ident.New` |
 | `transcript_key` | `PageTranscripts` | the page key the transcript is of; a page that has it is transcribed, even when nothing was found on it |
+| `tags` | `PageTranscripts` | the words the page is found by, answered with its transcript: a list of lower-case strings, absent when it has none. Sieve's own; never sent to the tablet |
 | `status` | the page's job (its transcription); replication sets it due | `PENDING` waiting to be transcribed, `DISPATCHED` being transcribed, `COMPLETE` with no job, `ERROR` or `TIMEOUT` failed; absent is `COMPLETE` |
 | `error` | the page's job | what the last failure said |
 | `createdAt` | the page's job | when it was last asked for |

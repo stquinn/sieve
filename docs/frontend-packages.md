@@ -517,8 +517,8 @@ question's answer, which its `answeredBy` names) is not drawn, so the question's
   only Ctrl or Cmd with the wheel or a drag do, and the sheet is fitted to the block's width and
   capped at `60vh`. Its `transcript` side draws the `transcript` elements through `QuestionListView` and says
   what state its transcription is in (`InkPageRenderer.status`), with Transcribe (`retry()`) and New
-  document. A page drawn from a container other than its notebook is a copy, and takes its link as
-  its source once the link is ready: its `transcript`, `transcript_key`, `name`, `image` and
+  document, and lists the page's `tags` beneath the elements while it has any. A page drawn from a container other than its notebook is a copy, and takes its link as
+  its source once the link is ready: its `transcript`, `transcript_key`, `tags`, `name`, `image` and
   `drawing` (what the copy caches) and its `status` and `error` (the notebook's job, never kept in a
   copy) are the link's `attrs`, taken again each time the link says they changed, and everything
   reading them (the mode, `copyText()`, expand's title and image, the find reveal, the row's words)

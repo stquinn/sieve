@@ -588,6 +588,14 @@ func (fakeTextProc) NormalisedText(blk *domain.SieveBlock) []domain.TextSegment 
 
 type fakeWritableTextProc struct{ fakeTextProc }
 
+// fakeTaggedParentProc is a parent that carries tags of its own: its "tags" attr.
+type fakeTaggedParentProc struct{ fakeParentProc }
+
+func (fakeTaggedParentProc) SearchTags(blk *domain.SieveBlock) []string {
+	tags, _ := blk.Attrs["tags"].([]string)
+	return tags
+}
+
 func (fakeWritableTextProc) UpdateText(*domain.SieveBlock, []domain.TextEdit) error { return nil }
 
 // fakeWritableParentProc is a parent that hands text edits down to its children.
@@ -598,14 +606,21 @@ func (fakeWritableParentProc) UpdateText(*domain.SieveBlock, []domain.TextEdit) 
 // TextBearers walks every block that bears text, a parent before its children,
 // and a block's text can be written only when its kind and every parent above it
 // accept text edits. TextPlaces gives the same places in the same order, and
-// Holds finds each one in its root.
+// Holds finds each one in its root. A block's tags are searched after its text
+// and are no text of it: they are borne by nothing and have no place.
 func TestRegistry_TextBearers(t *testing.T) {
 	reg := newTestRegistry(
 		&fakeTextProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: "fk-text"}}},
 		&fakeWritableTextProc{fakeTextProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: "fk-writable"}}}},
 		newFakeParentProc("fk-parent"),
 		&fakeWritableParentProc{*newFakeParentProc("fk-writable-parent")},
+		&fakeTaggedParentProc{*newFakeParentProc("fk-tagged-parent")},
 	)
+	tagged := func(tags []string, elements ...interface{}) domain.SieveBlock {
+		b := parentBlock("fk-tagged-parent", elements...)
+		b.Attrs["tags"] = tags
+		return b
+	}
 	text := func(id, kind, content string) domain.SieveBlock {
 		return domain.SieveBlock{ID: id, Kind: kind, Attrs: map[string]interface{}{"id": id, "content": content}}
 	}
@@ -637,6 +652,15 @@ func TestRegistry_TextBearers(t *testing.T) {
 		{"a parent whose children's texts are empty", []domain.SieveBlock{parentBlock("fk-parent", child("q", "fk-text", ""), child("r", "fk-text", ""))},
 			[]bearing{{"q", "parent-1", "", false}, {"r", "parent-1", "", false}},
 			nil},
+		{"a tagged parent with children", []domain.SieveBlock{tagged([]string{"kubernetes", "infrastructure"}, child("q", "fk-text", "K8S upgrade"))},
+			[]bearing{{"q", "parent-1", "K8S upgrade", false}},
+			[]domain.BlockText{{Block: "parent-1", Text: "K8S upgrade\nkubernetes, infrastructure"}}},
+		{"a tagged parent with no text", []domain.SieveBlock{tagged([]string{"sketch"})},
+			nil,
+			[]domain.BlockText{{Block: "parent-1", Text: "sketch"}}},
+		{"a parent with no tags", []domain.SieveBlock{tagged(nil, child("q", "fk-text", "read"))},
+			[]bearing{{"q", "parent-1", "read", false}},
+			[]domain.BlockText{{Block: "parent-1", Text: "read"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

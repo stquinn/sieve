@@ -21,10 +21,11 @@
 //                QuestionListView, under a bar that says what state its
 //                transcription is in (status) and offers Transcribe (retry(),
 //                the base's verb) and, when the host set onNewDocument, New
-//                document.
+//                document; beneath the blocks, the page's tags (`tags`), the
+//                words it is found by, while it has any.
 //
 // A page drawn from a container other than its notebook is a copy of the page,
-// and has its link as its source once the link is ready. Its transcript, name,
+// and has its link as its source once the link is ready. Its transcript, tags, name,
 // image and drawing (CACHED) and its job's state and error (LIVE) are what the
 // notebook holds of the page, taken from the link when it is ready and each
 // time it tells them changed; Transcribe runs the page's job in the notebook the
@@ -300,11 +301,12 @@ export class InkPageRenderer extends BlockRenderer {
     FIT_TITLE: 'Show the whole page',
     MODE_TITLE: 'Show the page as it was written, or its transcript',
     OPEN_IN_NOTEBOOK: 'Open in notebook',
+    TAGS: 'Tags this page is found by',
     EXPAND: 'Expand',
   })
 
-  /** The attrs of a page its source says, which a copy's block caches: its transcript, name, image and drawing. */
-  static #CACHED = Object.freeze(['transcript', 'transcript_key', 'name', 'image', 'drawing'])
+  /** The attrs of a page its source says, which a copy's block caches: its transcript, tags, name, image and drawing. */
+  static #CACHED = Object.freeze(['transcript', 'transcript_key', 'tags', 'name', 'image', 'drawing'])
 
   /** The attrs of a page its source says, which no copy keeps: its job's state and error. */
   static #LIVE = Object.freeze(['status', 'error'])
@@ -469,6 +471,24 @@ export class InkPageRenderer extends BlockRenderer {
   .ink-transcript__blocks > .ai-block__element + .ai-block__element { margin-top: 0.75rem; }
 
   .ink-transcript__blocks[data-stale] { opacity: 0.75; }
+
+  .ink-transcript__tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 16px 0 0;
+    padding: 0;
+    list-style: none;
+    font-family: var(--theme-uiFont);
+    font-size: 0.8em;
+    color: var(--theme-textDim);
+  }
+
+  .ink-transcript__tags > li {
+    border: 1px solid var(--theme-border2);
+    border-radius: 999px;
+    padding: 1px 9px;
+  }
 `
 
   /** @type {string|null} the mode chosen, a MODE member; null until one is */ #mode = null
@@ -516,6 +536,7 @@ export class InkPageRenderer extends BlockRenderer {
   /** @type {Array<(target: PageOpenTarget) => void>} what hears the page asked opened in its notebook */ #openListeners = []
   /** @type {HTMLElement|null} */ #transcriptEl = null
   /** @type {HTMLElement|null} */ #notice = null
+  /** @type {HTMLElement|null} the page's tags, beneath its transcript's blocks */ #tags = null
   /** @type {HTMLButtonElement|null} */ #transcribeButton = null
   /** @type {HTMLButtonElement|null} */ #newDocumentButton = null
   /** @type {HTMLElement|null} */ #blocks = null
@@ -640,6 +661,15 @@ export class InkPageRenderer extends BlockRenderer {
   }
 
   /**
+   * The tags the page `payload` is are found by, in the order it holds them; none when it has none.
+   * @param {Readonly<Record<string, any>>|null|undefined} payload @returns {ReadonlyArray<string>}
+   */
+  static tagsOf(payload) {
+    const t = payload && payload.tags
+    return Array.isArray(t) ? t.filter((tag) => typeof tag === 'string' && tag !== '') : []
+  }
+
+  /**
    * What is copied of the page `payload` is: its transcript as markdown, each element as its kind
    * reads (AiBlockRenderer.answerMarkdown); '' for a page with none.
    * @param {Record<string, any>} payload @returns {string}
@@ -724,7 +754,10 @@ export class InkPageRenderer extends BlockRenderer {
     bar.append(this.#notice, this.#status.element, this.#newDocumentButton, this.#transcribeButton)
     this.#blocks = document.createElement('div')
     this.#blocks.className = 'ink-transcript__blocks'
-    page.append(bar, this.#blocks)
+    this.#tags = document.createElement('ul')
+    this.#tags.className = 'ink-transcript__tags'
+    this.#tags.setAttribute('aria-label', InkPageRenderer.Words.TAGS)
+    page.append(bar, this.#blocks, this.#tags)
     this.#transcriptEl.append(page)
     if (this._drawnBlocks) {
       this.#transcriptDrawn = new DrawnBlocks()
@@ -1106,7 +1139,9 @@ export class InkPageRenderer extends BlockRenderer {
     /** @type {Record<string, any>} */
     const source = {}
     for (const key of [...InkPageRenderer.#CACHED, ...InkPageRenderer.#LIVE]) {
-      source[key] = key === 'transcript' ? InkPageRenderer.transcriptOf(attrs) : String(attrs[key] || '')
+      if (key === 'transcript') source[key] = InkPageRenderer.transcriptOf(attrs)
+      else if (key === 'tags') source[key] = InkPageRenderer.tagsOf(attrs)
+      else source[key] = String(attrs[key] || '')
     }
     const key = JSON.stringify(source)
     if (key === this.#sourceKey) return false
@@ -1127,7 +1162,8 @@ export class InkPageRenderer extends BlockRenderer {
     if (!source) return
     const held = this.block.payload
     const text = (/** @type {unknown} */ v) => String(v || '')
-    const stale = InkPageRenderer.#CACHED.some((key) => key !== 'transcript' && text(held[key]) !== source[key]) ||
+    const stale = InkPageRenderer.#CACHED.some((key) => key !== 'transcript' && key !== 'tags' && text(held[key]) !== source[key]) ||
+      JSON.stringify(InkPageRenderer.tagsOf(held)) !== JSON.stringify(source.tags) ||
       (source.transcript.length === 0 && InkPageRenderer.transcriptOf(held).length > 0)
     const status = text(held.status)
     const jobHeld = (status !== '' && status !== BlockStatus.BlockStatusComplete) || text(held.error) !== ''
@@ -1562,7 +1598,7 @@ export class InkPageRenderer extends BlockRenderer {
   /** @returns {string} what the transcript side draws, the transcript's elements aside, as one comparable string */
   #transcriptKey() {
     const shown = this.#shown
-    return JSON.stringify([this.status, String(shown.error || ''), String(shown.transcript_key || ''), this.#transcribes,
+    return JSON.stringify([this.status, String(shown.error || ''), String(shown.transcript_key || ''), InkPageRenderer.tagsOf(shown), this.#transcribes,
       this.transcribeLabel, this.documentOffered, this.making])
   }
 
@@ -1609,6 +1645,13 @@ export class InkPageRenderer extends BlockRenderer {
     this.#list.fill(blocks, elements)
     this.#prune()
     blocks.hidden = elements.length === 0
+    const tags = /** @type {HTMLElement} */ (this.#tags)
+    tags.replaceChildren(...InkPageRenderer.tagsOf(this.#shown).map((tag) => {
+      const item = document.createElement('li')
+      item.textContent = tag
+      return item
+    }))
+    tags.hidden = tags.childElementCount === 0
     if (status === S.STALE) blocks.dataset.stale = ''
     else delete blocks.dataset.stale
   }

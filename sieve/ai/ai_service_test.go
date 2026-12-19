@@ -750,14 +750,14 @@ func TestAIService_TranscribePage_ShowsThePageAndParsesItsParts(t *testing.T) {
 	const note = "0197b1f4-5a5a-7000-8000-00000000d002"
 	answer := `{"parts": [{"type": "text", "markdown": "# Kitchen\n\n- tiles [?]"},` +
 		`{"type": "diagram", "language": "mermaid", "source": "flowchart TD\n  A --> B"},` +
-		`{"type": "diagram", "language": "plantuml", "source": "Alice -> Bob: hi"}]}`
+		`{"type": "diagram", "language": "plantuml", "source": "Alice -> Bob: hi"}], "tags": ["kitchen", "renovation"]}`
 	image := domain.NewLeafAddress(note, "page-p1-k1.png")
 	resolver := pathResolver{image.String(): "blocks/" + note + "/page-p1-k1.png"}
 	want := domain.PageTranscript{Parts: []domain.TranscriptPart{
 		{Type: domain.TranscriptPartText, Markdown: "# Kitchen\n\n- tiles [?]"},
 		{Type: domain.TranscriptPartDiagram, Language: "mermaid", Source: "flowchart TD\n  A --> B"},
 		{Type: domain.TranscriptPartDiagram, Language: "plantuml", Source: "Alice -> Bob: hi"},
-	}}
+	}, Tags: []string{"kitchen", "renovation"}}
 	for _, tc := range []struct {
 		name    string
 		reply   string

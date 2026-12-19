@@ -2014,7 +2014,7 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 // A page's address resolves to the page, its Body its transcript's markdown, empty
 // without one, and the note's to its pages' transcripts in order; a transcript block resolves to itself,
 // naming the page that holds it. A search that asks for content finds a notebook by a word in a page's transcript, ready or
-// stale, its Detail the page and the text around the match; not when content is not asked for, and
+// stale, or by a tag of the page that its transcript does not write, its Detail the page and the text around the match; not when content is not asked for, and
 // never by an attr name or a block id the stored transcript holds. A notebook holds its log, and each
 // page its image and its transcript's SVGs.
 func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
@@ -2026,7 +2026,7 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 	setPages(t, svc, uuid,
 		pageEntry(page(1).String(), nil),
 		pageEntry(page(2).String(), map[string]interface{}{"name": "Measurements", AttrTranscript: domain.Elements{measured},
-			AttrTranscriptKey: "k", "status": string(domain.BlockStatusComplete)}),
+			AttrTranscriptKey: "k", AttrPageTags: []interface{}{"renovation", "joinery"}, "status": string(domain.BlockStatusComplete)}),
 		pageEntry(page(3).String(), map[string]interface{}{AttrTranscript: domain.Elements{old}, AttrTranscriptKey: "k", "status": string(domain.BlockStatusPending)}),
 	)
 	source := newNotebooks(svc)
@@ -2075,7 +2075,8 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 		detail   string
 		at       byte
 	}{
-		{"a word in page 2", domain.SearchCriteria{Terms: "2400", Fields: content}, "Page 2 - Measurements · The worktop is 2400 by 600", 2},
+		{"a word in page 2", domain.SearchCriteria{Terms: "2400", Fields: content}, "Page 2 - Measurements · The worktop is 2400 by 600 renovation, joinery", 2},
+		{"a tag the page does not write", domain.SearchCriteria{Terms: "joinery", Fields: content}, "Page 2 - Measurements · ...op is 2400 by 600 renovation, joinery", 2},
 		{"a stale transcript", domain.SearchCriteria{Terms: "older reading", Fields: content}, "Page 3 · an older reading", 3},
 		{"content not asked for", domain.SearchCriteria{Terms: "2400", Fields: domain.SearchFields{domain.SearchName}}, "", 0},
 		{"an attr name", domain.SearchCriteria{Terms: AttrTranscriptKey, Fields: content}, "", 0},

@@ -272,6 +272,11 @@ func TestPromptService_DeclaresTheTasks(t *testing.T) {
 		{"web-clip-fetch", "Web Clip — Fetch", Data, DefaultWebClipFetchPrompt},
 		{"web-clip-summarise", "Web Clip — Summarise", Data, DefaultWebClipSummarisePrompt},
 	}
+	for _, says := range []string{`"tags"`, "the broader subject included when the page does not write it"} {
+		if !strings.Contains(DefaultPageTranscriptPrompt, says) {
+			t.Errorf("the page transcript brief does not say %q", says)
+		}
+	}
 	for _, says := range []string{"several questions asked in a row", "QUESTION may hold several questions", "answer them together as one turn"} {
 		if !strings.Contains(DefaultChatPrompt, says) {
 			t.Errorf("the chat brief does not say %q", says)

@@ -425,9 +425,10 @@ func (r *Registry) TextBearers(blocks []domain.SieveBlock) []TextBearing {
 }
 
 // SearchTexts is the searchable text of each of blocks: the segments of every
-// block TextBearers finds under it, joined by newlines, in the order of blocks.
-// An empty segment is skipped, and a block that bears no text, itself or
-// through its children, is left out.
+// block TextBearers finds under it, and then the tags of every TagBearer under
+// it as one line, joined by newlines, in the order of blocks. An empty segment
+// is skipped, and a block that bears neither text nor tags, itself or through
+// its children, is left out.
 func (r *Registry) SearchTexts(blocks []domain.SieveBlock) []domain.BlockText {
 	byRoot := map[string][]string{}
 	for _, bearing := range r.TextBearers(blocks) {
@@ -436,6 +437,16 @@ func (r *Registry) SearchTexts(blocks []domain.SieveBlock) []domain.BlockText {
 				continue
 			}
 			byRoot[bearing.Root] = append(byRoot[bearing.Root], seg.Text)
+		}
+	}
+	for b, holders := range r.Walk(blocks) {
+		tagged, ok := r.Get(b.Kind).(TagBearer)
+		if !ok {
+			continue
+		}
+		if tags := tagged.SearchTags(b); len(tags) > 0 {
+			root := r.root(b, holders)
+			byRoot[root] = append(byRoot[root], strings.Join(tags, ", "))
 		}
 	}
 	var out []domain.BlockText

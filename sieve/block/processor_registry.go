@@ -811,6 +811,13 @@ type TextBearer interface {
 	NormalisedText(blk *domain.SieveBlock) []domain.TextSegment
 }
 
+// TagBearer is a kind whose block carries tags: words it is found by that are no part of its
+// text. They are searched with the block's text (Registry.SearchTexts) and are never read as
+// text: nothing inspects them, and they have no place a match could be shown at.
+type TagBearer interface {
+	SearchTags(blk *domain.SieveBlock) []string
+}
+
 // TextBearerFor returns kind's processor as a TextBearer, or false when the kind
 // bears no readable text (an unregistered kind included). It is the whole
 // participation test — a caller that asks this never names a kind.

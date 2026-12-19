@@ -59,6 +59,7 @@ function parts(dom) {
     image: () => /** @type {HTMLImageElement} */ (q('.ink-page-block__image')),
     transcript: () => q('.ink-transcript'),
     notice: () => q('.ink-transcript__notice'),
+    tags: () => q('.ink-transcript__tags'),
     transcribe: () => /** @type {HTMLButtonElement} */ (q('[data-ink-action="transcribe"]')),
     newDocument: () => /** @type {HTMLButtonElement} */ (q('[data-ink-action="new-document"]')),
     status: () => q('.action-status'),
@@ -179,6 +180,17 @@ describe('InkPageRenderer', () => {
     m.renderer.update(page(TRANSCRIBED))
     expect(m.status().textContent).toBe('')
     expect(m.dom.textContent).toContain('Buy milk')
+  })
+
+  it('lists the tags a page is found by beneath its transcript, and nothing while it has none', () => {
+    const m = mount(page(TRANSCRIBED))
+    expect(m.tags().hidden).toBe(true)
+    m.renderer.update(page({ ...TRANSCRIBED, tags: ['kubernetes', 'infrastructure', '', 7] }))
+    expect(m.tags().hidden).toBe(false)
+    expect([...m.tags().children].map((li) => li.textContent)).toEqual(['kubernetes', 'infrastructure'])
+    m.renderer.update(page(TRANSCRIBED))
+    expect(m.tags().hidden).toBe(true)
+    expect(m.tags().childElementCount).toBe(0)
   })
 
   it('runs the page\'s job in its container when Transcribe is pressed', () => {
@@ -394,7 +406,8 @@ describe('InkPageRenderer', () => {
 
     /** What a copy's block caches of `attrs`, a page as its notebook holds it. @param {Record<string, any>} attrs */
     const cachedOf = (attrs) => ({
-      transcript: attrs.transcript || [], transcript_key: attrs.transcript_key || '', name: attrs.name || '', image: attrs.image || '', drawing: attrs.drawing || '',
+      transcript: attrs.transcript || [], transcript_key: attrs.transcript_key || '', tags: attrs.tags || [], name: attrs.name || '', image: attrs.image || '',
+      drawing: attrs.drawing || '',
     })
 
     /** The page's block as its note's host hands it back once it took the writes sent through `lensHost` since this was
@@ -456,10 +469,11 @@ describe('InkPageRenderer', () => {
       ['holding an older key', OLDER, TRANSCRIBED, {}, false, (/** @type {any} */ source) => cachedOf(source)],
       ['holding a transcript its notebook no longer holds', TRANSCRIBED, {}, {}, false, (/** @type {any} */ source) => cachedOf(source)],
       ['holding a transcript of no key, its notebook none', { transcript: OLDER.transcript }, {}, {}, false, (/** @type {any} */ source) => cachedOf(source)],
+      ['holding other tags at the key its notebook holds', { tags: ['old'] }, { ...TRANSCRIBED, tags: ['kubernetes'] }, {}, false, (/** @type {any} */ source) => cachedOf(source)],
       ['holding a stale ERROR', STALE_COPY, TRANSCRIBED, {}, false, (/** @type {any} */ source) => ({ ...cachedOf(source), status: '', error: '' })],
       ['holding an older key, read-only', OLDER, TRANSCRIBED, { readOnly: true }, false, null],
       ['holding an older key, in its own notebook', OLDER, TRANSCRIBED, {}, true, null],
-    ])('a copy %s is written its notebook\'s transcript, name, image and drawing once, when out of date, and its echo writes and redraws nothing', async (_name, over, source, options, own, written) => {
+    ])('a copy %s is written its notebook\'s transcript, tags, name, image and drawing once, when out of date, and its echo writes and redraws nothing', async (_name, over, source, options, own, written) => {
       const { provider, renderer, dom, lensHost } = await inked({ mode: M.TRANSCRIPT, ...options }, 'fixed', over, (p, n) => {
         p.setPage(PAGE, { ...source, name: 'Plans', drawing: `sieve://${p.getUuid()}/drawing-${PAGE}.svg` })
         if (own) n.getUuid = () => p.getUuid()
