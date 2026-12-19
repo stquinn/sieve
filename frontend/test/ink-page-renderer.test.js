@@ -510,7 +510,8 @@ describe('InkPageRenderer', () => {
       ['given the whole surface, wide enough, its transcript beside its ink', { wholeSurface: true }, M.TRANSCRIPT, WIDE, [true, true, true, true, true]],
       ['given the whole surface, too narrow, its transcript alone', { wholeSurface: true }, M.TRANSCRIPT, WIDE - 1, [false, true, false, false, false]],
       ['given the whole surface, wide enough, its ink alone in Page', { wholeSurface: true }, M.INK, WIDE, [true, false, false, true, true]],
-      ['among blocks, however wide, its transcript alone', {}, M.TRANSCRIPT, WIDE * 2, [false, true, false, false, false]],
+      ['among blocks, wide enough, its transcript beside its ink', {}, M.TRANSCRIPT, WIDE, [true, true, true, true, true]],
+      ['among blocks, too narrow, its transcript alone', {}, M.TRANSCRIPT, WIDE - 1, [false, true, false, false, false]],
     ])('shows, %s', async (_name, options, mode, width, shown) => {
       const sheetChanged = vi.fn()
       const { renderer, dom, provider } = await inked({ mode, ...options, inkHost: { onSheetChanged: sheetChanged } }, 'fixed', {}, (p) => p.setPage(PAGE, TRANSCRIBED))
@@ -520,6 +521,26 @@ describe('InkPageRenderer', () => {
       expect(shows(renderer, dom)).toEqual(shown)
       expect(provider.calls.filter((c) => c.startsWith('loadPage'))).toEqual(shown[0] ? [`loadPage ${PAGE}`] : [])
       expect(sheetChanged.mock.calls.length > 0).toBe(shown[0])
+    })
+
+    it('among blocks, offers the ink, the two side by side and the transcript in its header, side by side only with room for both, and remembers the transcript chosen alone', async () => {
+      const m = mount(page(TRANSCRIBED))
+      const body = /** @type {HTMLElement} */ (m.dom.querySelector('.ink-page-block__body'))
+      const S = InkPageRenderer.SHOW
+      const offered = () => [S.INK, S.BESIDE, S.TRANSCRIPT].map((v) => [m.toggle(v).textContent, m.toggle(v).disabled])
+      expect([offered(), m.active(), m.renderer.showing]).toEqual([[[W.PAGE, false], [W.BESIDE, true], [W.TRANSCRIPT, false]], S.TRANSCRIPT, S.TRANSCRIPT])
+      press(m.toggle(S.BESIDE))
+      expect(m.renderer.showing).toBe(S.TRANSCRIPT)
+      resizes.resize(body, WIDE, 800)
+      expect([offered()[1], m.active(), m.renderer.showing, m.ink().hidden]).toEqual([[W.BESIDE, false], S.BESIDE, S.BESIDE, false])
+      press(m.toggle(S.TRANSCRIPT))
+      expect([m.active(), m.renderer.showing, m.ink().hidden, m.transcript().hidden]).toEqual([S.TRANSCRIPT, S.TRANSCRIPT, true, false])
+      expect(writes(m.lensHost).at(-1)).toEqual([PAGE, { view: { mode: M.TRANSCRIPT, beside: false } }])
+      const again = mount(page({ ...TRANSCRIBED, view: { mode: M.TRANSCRIPT, beside: false } }))
+      resizes.resize(/** @type {HTMLElement} */ (again.dom.querySelector('.ink-page-block__body')), WIDE, 800)
+      expect(again.renderer.showing).toBe(S.TRANSCRIPT)
+      press(again.toggle(S.BESIDE))
+      expect([again.renderer.showing, writes(again.lensHost).at(-1)]).toEqual([S.BESIDE, [PAGE, { view: { mode: M.TRANSCRIPT } }]])
     })
 
     it('given the whole surface, follows its width: the ink beside the transcript from SIDE_BY_SIDE_PX, the transcript alone below, the mode held', async () => {
@@ -532,6 +553,13 @@ describe('InkPageRenderer', () => {
       renderer.setMode(M.INK)
       expect(seen()).toEqual([M.INK, true, false, true])
       renderer.setMode(M.TRANSCRIPT)
+      renderer.setInkBeside(false)
+      expect([...seen(), renderer.inkBeside]).toEqual([M.TRANSCRIPT, true, false, false, false])
+      renderer.setMode(M.INK)
+      expect(seen()).toEqual([M.INK, true, false, true])
+      renderer.setMode(M.TRANSCRIPT)
+      renderer.setInkBeside(true)
+      expect(seen()).toEqual([M.TRANSCRIPT, true, true, true])
       resizes.resize(body, WIDE - 200, 800)
       expect(seen()).toEqual([M.TRANSCRIPT, false, false, false])
       renderer.destroy()

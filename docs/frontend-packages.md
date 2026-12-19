@@ -274,12 +274,13 @@ and the page the tablet is writing. It keeps no sheet.
   the workspace toolbar holds the toggle; with the header claimed the renderer's transcript bar
   draws no Transcribe or New document, and the lens offers them in the toolbar from the renderer's
   own `TRANSCRIBE` and `NEW_DOCUMENT` controls (`NotebookSurface.pageControl`).
-- Side by side: while the renderer has room for both (`InkPageRenderer.roomForBoth`, its body at
-  least `SIDE_BY_SIDE_PX` across with the whole surface), `transcript` shows the transcript beside
-  the ink, the ink on the left, and the sizing or window controls stay in the toolbar; `page` shows
-  the ink alone. The mode toggle then reads `Transcript` / `Page only`. Narrower, the two modes are
-  one side each. The lens's modes, and so the `ReaderView` carried to the next surface, are the
-  same two either way.
+- The views are the renderer's (`InkPageRenderer.SHOW`, `showChoices`, `show`): `Page`,
+  `Side by side`, disabled without room for both, and `Transcript`. The lens draws a toolbar
+  button for each choice of the page shown's `MODE` control (`_modeButtons`, which `InkLens` draws
+  in place of the mode toggle), the one shown pressed, and `toggleMode` steps through those
+  enabled. Side by side and the transcript are both the lens's `transcript` mode, so the sizing or
+  window controls stay in the toolbar while the ink is shown. The surface carries which of the two
+  it is from page to page (`NotebookSurface.setInkBeside`) and in its `ReaderView` (`inkBeside`).
 - A mode switch keeps the renderer, so its sheet stays attached and hearing the feed while the
   transcript is shown: a whiteboard's window, the size and a stroke under the pen survive a switch.
   A renderer asks for its page no sooner than its ink is shown. In Page view the page turned from
@@ -528,9 +529,11 @@ question's answer, which its `answeredBy` names) is not drawn, so the question's
   answers), which is no block of the transcript, then a bar saying what state its transcription is
   in (`InkPageRenderer.status`) and what a New document came to, hidden while it says nothing, then
   the `transcript` elements drawn through `QuestionListView`. A page's `tags` are not drawn: the Meta
-  tab lists them. With the whole surface, while its body is at least `SIDE_BY_SIDE_PX` across
+  tab lists them. In any host, while its body is at least `SIDE_BY_SIDE_PX` across
   (measured by a `ResizeObserver`), a page in `transcript` shows its ink beside it (`sideBySide`,
-  `inkShown`); the ink half takes the gestures and the zoom controls, Fit fitting the ink to that
+  `inkShown`) unless the reader chose the transcript alone (`show`, one of `SHOW`; `inkBeside`,
+  remembered in the block's `view` as `beside: false`); its `MODE` control lists the three
+  choices, which the block's header draws as its segmented toggle; the ink half takes the gestures and the zoom controls, Fit fitting the ink to that
   half. A page drawn from a container other than its notebook is a copy, and takes its link as
   its source once the link is ready: its `transcript`, `transcript_key`, `tags`, `name`, `image` and
   `drawing` (what the copy caches) and its `status` and `error` (the notebook's job, never kept in a

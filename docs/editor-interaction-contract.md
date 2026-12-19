@@ -339,8 +339,8 @@ that reach the host, through the lens host's `ask.open()` and `help.show()`.
 modes, which steps to the lens's next mode exactly as Toggle Editor Mode (`Mod+Alt+M`) does; it is
 drawn with the face the lens gives the mode in force, saying what pressing it shows. A note shows
 the Markdown icon (`View Markdown Source`) in WYSIWYG and the eye (`Return to WYSIWYG`) in Markdown;
-a Digital Note shows `Transcript` on the page and `Page` in its transcript, and `Page only` in its
-transcript while that is shown beside the page (below). A block with no lens of
+a Digital Note draws in its place a button for each of its views, `Page`, `Side by side` and
+`Transcript`, the one shown pressed (below), and its toggle steps through them. A block with no lens of
 its own and the Live view have one mode and offer no toggle.
 
 | Lens | Start | Middle | End |
@@ -504,12 +504,16 @@ drawn:
 | nothing can transcribe a page | why (no AI configured) | nothing |
 | the last transcribing failed | what went wrong | **Try again** |
 
-**Side by side.** While the lens is at least 1080 CSS pixels across, `transcript` shows the page's ink
-on the left and the transcript's card on the right, at once; the ink half takes the page's wheel, drag
-and pinch (its arrow and `+`/`-` keys stay the page alone's) and the toolbar's sizing, `Fit` fitting the page to
-that half, and the mode toggle reads `Page only`, which shows the ink alone. Narrower, `transcript`
-shows the transcript alone, as above. The mode chosen holds across a change of width, and is the one
-carried to the next time the note is shown.
+**Side by side.** A page's views are `Page`, `Side by side` and `Transcript`, in a Digital Note and
+on a page block in a document alike. While the page is at least 1080 CSS pixels across, `Side by side`
+shows its ink on the left and the transcript's card on the right, at once, and `Transcript` shows the
+transcript alone; narrower, `Side by side` is disabled and a page left side by side shows its
+transcript alone until it is wide enough again. Side by side, the ink half takes the page's wheel,
+drag and pinch (its arrow and `+`/`-` keys stay the page alone's) and the sizing, `Fit` fitting the
+page to that half. A Digital Note draws the three as toolbar buttons, the one shown pressed, and
+`Mod+Enter` and Toggle Editor Mode step through those enabled, in that order; a page block draws them
+as its header's toggle. The view chosen is kept: by a page block in its `view`, by a Digital Note from
+page to page and to the next time the tab shows it.
 
 A transcript of the page as it is offers no **Transcribe again**: a page is never transcribed twice at one key.
 Ink that lands on the page shown asks the host again, which is how a transcript becomes stale; ink on

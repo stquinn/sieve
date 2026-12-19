@@ -648,16 +648,20 @@ describe('the mode toggle', () => {
     return { el, lens }
   }
 
-  it('is the same control for a note and a Digital Note: one button, last of the lens\'s own, stepping to the next mode', async () => {
+  it('is one button for a note, and for a Digital Note a button for each of its views in the toggle\'s place, the one shown pressed', async () => {
     const note = shownNote()
     const ink = await shownInk()
-    const toggles = [note.el, ink.el].map((el) => /** @type {HTMLButtonElement} */ (el.querySelector('#tb-toggle-mode-btn')))
-    expect(toggles.map((t) => [t.tagName, t.className.split(' ')[0], t.closest('.tb-group')?.firstElementChild === t]))
-      .toEqual([['BUTTON', 'tb-btn', true], ['BUTTON', 'tb-btn', true]])
-    expect([toggles[0].title, toggles[1].textContent, toggles[1].title]).toEqual(['View Markdown Source', 'Transcript', 'Show the transcript of the page as text and diagrams'])
-    toggles[1].click()
+    const toggle = /** @type {HTMLButtonElement} */ (note.el.querySelector('#tb-toggle-mode-btn'))
+    expect([toggle.tagName, toggle.className.split(' ')[0], toggle.closest('.tb-group')?.firstElementChild === toggle, toggle.title])
+      .toEqual(['BUTTON', 'tb-btn', true, 'View Markdown Source'])
+    const views = () => [...(/** @type {HTMLElement} */ (ink.el.querySelector('#tb-view-ink')).closest('.tb-group')?.children || [])]
+      .map((b) => [b.id, b.textContent, b.classList.contains('active')])
+    expect([ink.el.querySelector('#tb-toggle-mode-btn'), views()]).toEqual([null,
+      [['tb-view-ink', 'Page', true], ['tb-view-beside', 'Side by side', false], ['tb-view-transcript', 'Transcript', false]]])
+    const transcript = /** @type {HTMLButtonElement} */ (ink.el.querySelector('#tb-view-transcript'))
+    transcript.click()
     await settle()
-    expect([ink.lens.mode, ink.el.querySelector('#tb-toggle-mode-btn')?.textContent]).toEqual(['transcript', 'Page'])
+    expect([ink.lens.mode, views().filter((v) => v[2]).map((v) => v[0])]).toEqual(['transcript', ['tb-view-transcript']])
   })
 
   it('is offered by no lens of one mode, so a block with no lens of its own puts nothing in the toolbar', () => {

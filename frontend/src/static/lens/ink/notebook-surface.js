@@ -63,7 +63,7 @@ import { NotePager } from './note-pager.js'
  * surface handed one opens where it says and marks the pages that took ink
  * written after it.
  * @typedef {Readonly<{mode: string, page: string|null, window: import('../../renderers/ink-sheet.js').WindowPlacement|null,
- *   scale: SheetScale, unseen: ReadonlyArray<string>, seq: number, startMillis: number}>} ReaderView
+ *   scale: SheetScale, unseen: ReadonlyArray<string>, seq: number, startMillis: number, inkBeside?: boolean}>} ReaderView
  */
 
 /**
@@ -124,6 +124,9 @@ export class NotebookSurface extends AbstractSurface {
   .ink-page .ink-page-block__body { overflow: visible; border-radius: 0; }
 
   .ink-page .ink-transcript { padding: 24px 24px 48px; }
+
+  /* Beside the ink, the transcript's card sits in its half as the page sits in the surround. */
+  .ink-page .ink-page-block[data-side-by-side] .ink-transcript { padding: 24px; }
 
   .ink-page > .ink-page-block,
   .ink-page .ink-page-block__body,
@@ -201,6 +204,7 @@ export class NotebookSurface extends AbstractSurface {
   /** @type {InkPageRenderer|null} the renderer of the page shown */ #page = null
   /** @type {boolean} whether a page, or the note's having none, has been shown */ #painted = false
   /** @type {Set<string>} pages with ink not seen since it arrived */ #unseen = new Set()
+  /** @type {boolean} whether the reader has a page's ink beside its transcript when there is room for both */ #inkBeside = true
   /** @type {ReaderView|null} the view handed to this surface */ #handed = null
   /** @type {ReaderView|null} the view handed to this surface, until the sheet's first page is drawn */ #restored = null
   /** @type {string|null} the page asked to be revealed before the note's pages were known */ #revealing = null
@@ -235,6 +239,7 @@ export class NotebookSurface extends AbstractSurface {
     const view = options.view || null
     this.#scale = view && NotebookSurface.#isScale(view.scale) ? view.scale : NotebookSurface.Scale.PAGE
     if (view) {
+      this.#inkBeside = view.inkBeside !== false
       this.#handed = view
       this.#restored = view
       this.#unseen = new Set(view.unseen)
@@ -351,6 +356,16 @@ export class NotebookSurface extends AbstractSurface {
 
   /** @returns {boolean} whether the transcript, when shown, is shown beside the ink (InkPageRenderer.roomForBoth) */
   get roomForBoth() { return !!this.#page && this.#page.roomForBoth }
+
+  /** @returns {boolean} whether the reader has a page's ink beside its transcript when there is room for both */
+  get inkBeside() { return this.#inkBeside }
+
+  /** Shows a page's ink beside its transcript when there is room for both, or the transcript alone,
+   *  for every page of the note. @param {boolean} on */
+  setInkBeside(on) {
+    this.#inkBeside = on
+    if (this.#page) this.#page.setInkBeside(on)
+  }
 
   /** @returns {InkWindow|null} the part of the plane shown; null for a fixed page */
   get window() { return this.#page ? this.#page.window : null }
@@ -486,6 +501,7 @@ export class NotebookSurface extends AbstractSurface {
     const handed = this.#handed
     return Object.freeze({
       mode: this.#mode,
+      inkBeside: this.#inkBeside,
       page: this.#shown ?? (handed ? handed.page : null),
       window: page && page.inkDrawn ? page.placement : (handed && handed.page === this.#shown ? handed.window : null),
       scale: this.scale,
@@ -866,6 +882,7 @@ export class NotebookSurface extends AbstractSurface {
       lensHost: this.#lensHost,
       mode: this.#rendererMode(),
       wholeSurface: true,
+      inkBeside: this.#inkBeside,
       scale: this.#scale,
       window: restored && restored.page === block.id ? restored.window : null,
       livePage: this.#livePage,

@@ -24,10 +24,13 @@
 //                blocks, drawn read-only through QuestionListView. The heading
 //                is no block of the transcript.
 //
-// With the whole surface and room for both (SIDE_BY_SIDE_PX across the body),
+// With room for both (SIDE_BY_SIDE_PX across the body), in any host,
 // a page showing its transcript shows its ink beside it (sideBySide), the ink
-// on the left; narrower, and without the whole surface, it shows one or the
-// other.
+// on the left; narrower it shows one or the other. What the reader chooses to
+// have shown is one of SHOW (show(), showing): with room for both, the
+// transcript alone too. Which of the two the transcript mode is (inkBeside) is
+// remembered with the mode, and a host given the whole surface carries it from
+// page to page (`inkBeside`).
 //
 // A page drawn from a container other than its notebook is a copy of the page,
 // and has its link as its source once the link is ready. Its transcript, tags, name,
@@ -139,7 +142,7 @@ import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
  * sheet hears (InkSheetHost), a step of the scale by the reader's wheel or
  * pinch, and the sheet given up for the page's image, among it as onSheetChanged.
  * @typedef {import('./block-renderer.js').RenderOptions & {mode?: string,
- *   wholeSurface?: boolean, scale?: SheetScale, window?: WindowPlacement|null, livePage?: string|null,
+ *   wholeSurface?: boolean, inkBeside?: boolean, scale?: SheetScale, window?: WindowPlacement|null, livePage?: string|null,
  *   inkHost?: Partial<InkSheetHost>}} InkPageOptions
  */
 /** @typedef {import('./question-list.js').QuestionElement} QuestionElement */
@@ -148,7 +151,7 @@ import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /**
  * One choice of a control that holds one of several values.
- * @typedef {Readonly<{value: string, label: string, tone?: 'accent'|'green'}>} ControlChoice
+ * @typedef {Readonly<{value: string, label: string, tone?: 'accent'|'green', disabled?: boolean}>} ControlChoice
  */
 
 /**
@@ -170,11 +173,12 @@ import { BlockStatus } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /**
  * How a page outside its notebook was left, as its block's `view` attr holds it:
- * the mode a reader or host chose; a fixed page's scale and, when it was
+ * the mode a reader or host chose, and `beside` false when the reader has the transcript alone where
+ * there is room for the ink beside it; a fixed page's scale and, when it was
  * scrolled, its scroll as fractions of how far it can scroll each way; a
  * whiteboard's window, fitting or placed by hand. A key is absent when there is
  * nothing to keep of it.
- * @typedef {Readonly<{mode?: string, scale?: SheetScale, scroll?: Readonly<{x: number, y: number}>,
+ * @typedef {Readonly<{mode?: string, beside?: boolean, scale?: SheetScale, scroll?: Readonly<{x: number, y: number}>,
  *   window?: WindowPlacement}>} PageView
  */
 
@@ -273,6 +277,11 @@ export class InkPageRenderer extends BlockRenderer {
   /** The two ways a page is shown. */
   static MODE = Object.freeze({ INK: 'ink', TRANSCRIPT: 'transcript' })
 
+  /** What a reader chooses to have shown (showing, show()): the ink, the transcript, or the two
+   *  side by side, which is the transcript mode with the ink beside it (inkBeside) and is chosen
+   *  only while there is room for both (roomForBoth). */
+  static SHOW = Object.freeze({ INK: 'ink', BESIDE: 'beside', TRANSCRIPT: 'transcript' })
+
   /**
    * The state of a page's transcription; '' for a page never transcribed and
    * not being transcribed. It is read from the page's job status and whether it
@@ -319,6 +328,7 @@ export class InkPageRenderer extends BlockRenderer {
     FIT: 'Fit',
     FIT_TITLE: 'Show the whole page',
     MODE_TITLE: 'Show the page as it was written, or its transcript',
+    BESIDE: 'Side by side',
     OPEN_IN_NOTEBOOK: 'Open in notebook',
     EXPAND: 'Expand',
   })
@@ -329,11 +339,6 @@ export class InkPageRenderer extends BlockRenderer {
   /** The attrs of a page its source says, which no copy keeps: its job's state and error. */
   static #LIVE = Object.freeze(['status', 'error'])
 
-  /** @type {ReadonlyArray<ControlChoice>} the mode control's choices */
-  static #MODE_CHOICES = Object.freeze([
-    Object.freeze({ value: InkPageRenderer.MODE.INK, label: InkPageRenderer.Words.PAGE }),
-    Object.freeze({ value: InkPageRenderer.MODE.TRANSCRIPT, label: InkPageRenderer.Words.TRANSCRIPT, tone: /** @type {'green'} */ ('green') }),
-  ])
 
   static styles = /* css */ `
   .ink-page-block [hidden] { display: none; }
@@ -447,13 +452,13 @@ export class InkPageRenderer extends BlockRenderer {
 
   .ink-transcript__page {
     box-sizing: border-box;
+    min-height: 100%;
     max-width: 70ch;
     margin: 0 auto;
-    padding: 14px 20px 20px;
-    border: 1px solid var(--theme-border2);
+    padding: 15px 21px 21px;
     border-radius: 8px;
     background: var(--theme-bgAlt);
-    box-shadow: 0 2px 12px color-mix(in srgb, var(--theme-bgDark) 40%, transparent);
+    box-shadow: 0 0 0 1px var(--theme-border2), 0 2px 12px color-mix(in srgb, var(--theme-bgDark) 40%, transparent);
     color: var(--theme-text);
   }
 
@@ -575,6 +580,7 @@ export class InkPageRenderer extends BlockRenderer {
   /** @type {HTMLButtonElement|null} the bar's New document; null while a host draws the controls */ #newDocumentButton = null
   /** @type {HTMLElement|null} */ #blocks = null
   /** @type {boolean} whether the body is at least SIDE_BY_SIDE_PX across, as last measured */ #wide = false
+  /** @type {boolean} whether the reader has the ink beside the transcript when there is room for both */ #beside
   /** @type {ResizeObserver|null} measures the body, from render() to destroy(), with the whole surface */ #sizes = null
 
   /**
@@ -589,6 +595,7 @@ export class InkPageRenderer extends BlockRenderer {
     this.#wholeSurface = options.wholeSurface === true
     this.#remembers = !this.#wholeSurface
     const view = this.#remembers ? InkPageRenderer.viewOf(block.payload.view) : null
+    this.#beside = (options.inkBeside ?? view?.beside) !== false
     if (view) {
       this.#view = view
       this.#viewKey = JSON.stringify(view)
@@ -615,6 +622,7 @@ export class InkPageRenderer extends BlockRenderer {
     /** @type {Record<string, any>} */
     const view = {}
     if (r.mode === M.INK || r.mode === M.TRANSCRIPT) view.mode = r.mode
+    if (r.beside === false) view.beside = false
     if (r.scale === InkSheet.Scale.FIT || r.scale === InkSheet.Scale.PAGE || InkSheet.LEVELS.includes(r.scale)) view.scale = r.scale
     const s = r.scroll
     if (s && finite(s.x) && finite(s.y)) view.scroll = Object.freeze({ x: Math.min(Math.max(s.x, 0), 1), y: Math.min(Math.max(s.y, 0), 1) })
@@ -807,7 +815,7 @@ export class InkPageRenderer extends BlockRenderer {
     this.#list = new QuestionListView(this._container, { drawnBlocks: this.#transcriptDrawn, lensHost: this._lensHost })
 
     body.append(this.#inkSlot, this.#transcriptEl)
-    if (this.#wholeSurface && typeof ResizeObserver === 'function') {
+    if (typeof ResizeObserver === 'function') {
       this.#sizes = new ResizeObserver((entries) => this.#measured(entries[entries.length - 1].contentRect.width))
       this.#sizes.observe(body)
     }
@@ -896,12 +904,56 @@ export class InkPageRenderer extends BlockRenderer {
     return at >= 0 ? this.#names.place(pages, at) : ''
   }
 
-  /** @returns {boolean} whether the transcript, when shown, is shown beside the ink: with the whole surface,
-   *  while the body is at least SIDE_BY_SIDE_PX across */
-  get roomForBoth() { return this.#wholeSurface && this.#wide }
+  /** @returns {boolean} whether there is room for the ink beside the transcript: while the body is at
+   *  least SIDE_BY_SIDE_PX across */
+  get roomForBoth() { return this.#wide }
 
-  /** @returns {boolean} whether the transcript is shown beside the ink (roomForBoth) */
-  get sideBySide() { return this.roomForBoth && this.mode === InkPageRenderer.MODE.TRANSCRIPT }
+  /** @returns {string} what is shown, a SHOW member: side by side only while the ink is beside the transcript */
+  get showing() {
+    if (this.mode !== InkPageRenderer.MODE.TRANSCRIPT) return InkPageRenderer.SHOW.INK
+    return this.sideBySide ? InkPageRenderer.SHOW.BESIDE : InkPageRenderer.SHOW.TRANSCRIPT
+  }
+
+  /** @returns {ReadonlyArray<ControlChoice>} what a reader may choose to have shown, in the order the
+   *  choices are drawn and stepped through: side by side disabled without room for both */
+  get showChoices() {
+    const S = InkPageRenderer.SHOW, W = InkPageRenderer.Words
+    return Object.freeze([
+      Object.freeze({ value: S.INK, label: W.PAGE }),
+      Object.freeze({ value: S.BESIDE, label: W.BESIDE, disabled: !this.roomForBoth }),
+      Object.freeze({ value: S.TRANSCRIPT, label: W.TRANSCRIPT, tone: /** @type {'green'} */ ('green') }),
+    ])
+  }
+
+  /**
+   * Shows what the reader chose and remembers it as the mode is. With room for both, the transcript
+   * is shown alone and side by side shows the ink beside it; without, both show the transcript and
+   * leave which of the two it is as it was.
+   * @param {string} which a SHOW member
+   */
+  show(which) {
+    const S = InkPageRenderer.SHOW, M = InkPageRenderer.MODE
+    if (which !== S.INK && this.roomForBoth) this.#beside = which === S.BESIDE
+    this.setMode(which === S.INK ? M.INK : M.TRANSCRIPT)
+    this.#sheetChanged()
+  }
+
+  /** @returns {boolean} whether the reader has the ink beside the transcript when there is room for both */
+  get inkBeside() { return this.#beside }
+
+  /** Shows the ink beside the transcript when there is room for both, or the transcript alone.
+   *  @param {boolean} on */
+  setInkBeside(on) {
+    if (this.#beside === on) return
+    this.#beside = on
+    this.#showMode()
+    this.#remember()
+    this.#sheetChanged()
+  }
+
+  /** @returns {boolean} whether the transcript is shown beside the ink: with room for both, while the reader
+   *  has the ink beside it (inkBeside) */
+  get sideBySide() { return this.roomForBoth && this.#beside && this.mode === InkPageRenderer.MODE.TRANSCRIPT }
 
   /** @returns {boolean} whether the ink side is shown: in its own mode, or beside the transcript */
   get inkShown() { return this.mode === InkPageRenderer.MODE.INK || this.sideBySide }
@@ -994,7 +1046,7 @@ export class InkPageRenderer extends BlockRenderer {
         return Object.freeze({
           id, label: mode === M.TRANSCRIPT ? W.TRANSCRIPT : W.PAGE, title: W.MODE_TITLE, offered: true, pressed: false, disabled: false,
           act: () => this.setMode(mode === M.TRANSCRIPT ? M.INK : M.TRANSCRIPT),
-          choices: InkPageRenderer.#MODE_CHOICES, value: mode, choose: (/** @type {string} */ value) => this.setMode(value),
+          choices: this.showChoices, value: this.showing, choose: (/** @type {string} */ value) => this.show(value),
         })
       }
       case C.OPEN: {
@@ -1338,6 +1390,7 @@ export class InkPageRenderer extends BlockRenderer {
     /** @type {Record<string, any>} */
     const view = {}
     if (this.#mode !== null) view.mode = this.#mode
+    if (!this.#beside) view.beside = false
     const sheet = this.#sheet
     if (sheet && sheet.drawn !== null) {
       const placement = sheet.placement

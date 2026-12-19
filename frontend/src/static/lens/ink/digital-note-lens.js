@@ -19,6 +19,7 @@
 // mode without being replaced. It writes nothing of the note.
 
 import { InkLens } from './ink-lens.js'
+import { ToolbarButton } from '../../renderers/toolbar-button.js'
 import { SurfaceEvent } from '../abstract-surface.js'
 import { ActionList } from '../../renderers/action-list.js'
 import { NotebookSurface } from './notebook-surface.js'
@@ -30,15 +31,18 @@ const { PAGE, TRANSCRIPT } = NotebookSurface.Mode
 /** The modes a note is presented in; neither needs a seed. */
 const MODES = Object.freeze([PAGE, TRANSCRIPT])
 
-/** How the mode toggle is drawn in each mode, alone and while the transcript is shown beside the
- *  page (NotebookSurface.roomForBoth): what pressing it shows. */
+/** What the context menu's mode toggle says in each mode: what choosing it shows. */
 const MODE_TOGGLE = Object.freeze({
   [PAGE]: Object.freeze({ text: 'Transcript', title: 'Show the transcript of the page as text and diagrams' }),
   [TRANSCRIPT]: Object.freeze({ text: 'Page', title: 'Show the page as it was written' }),
 })
-const MODE_TOGGLE_BESIDE = Object.freeze({
-  [PAGE]: Object.freeze({ text: 'Transcript', title: 'Show the transcript beside the page' }),
-  [TRANSCRIPT]: Object.freeze({ text: 'Page only', title: 'Show the page alone, without its transcript' }),
+
+/** What the toolbar's view buttons say of each of the views (InkPageRenderer.SHOW). */
+const VIEW = InkPageRenderer.SHOW
+const VIEW_TITLES = Object.freeze({
+  [VIEW.INK]: 'Show the page as it was written',
+  [VIEW.BESIDE]: 'Show the page and its transcript side by side',
+  [VIEW.TRANSCRIPT]: 'Show the transcript of the page as text and diagrams',
 })
 
 const PAGE_ONLY = Object.freeze([PAGE])
@@ -274,12 +278,63 @@ export class DigitalNoteLens extends InkLens {
   /** @override @protected @param {string} mode
    *  @returns {import('../abstract-editor.js').ModeToggleFace} */
   _modeToggleFace(mode) {
-    const faces = this.#notebook()?.roomForBoth ? MODE_TOGGLE_BESIDE : MODE_TOGGLE
-    return mode === TRANSCRIPT ? faces[TRANSCRIPT] : faces[PAGE]
+    const next = this.#choices().find((c) => c.value === this.#nextView())
+    return next && next.value === VIEW.BESIDE ? { text: next.label, title: VIEW_TITLES[next.value] } : MODE_TOGGLE[mode === TRANSCRIPT ? TRANSCRIPT : PAGE]
   }
 
   /**
-   * Mod+Enter switches between the two modes. Bare PageUp and PageDown turn the
+   * The toolbar chooses the view with one button for each choice the page shown offers
+   * (InkPageRenderer.showChoices), the one shown pressed, a disabled choice disabled. None while
+   * the transcript is not offered.
+   * @override @protected
+   * @returns {ToolbarButton[]}
+   */
+  _modeButtons() {
+    if (!this.#transcriptOffered) return []
+    const now = (/** @type {string} */ view) => this.#choices().find((c) => c.value === view)
+    return this.#choices().map((choice) => new ToolbarButton({
+      id: 'tb-view-' + choice.value, text: choice.label, title: VIEW_TITLES[/** @type {keyof typeof VIEW_TITLES} */ (choice.value)],
+      enabled: () => !now(choice.value)?.disabled,
+      active: () => this.view === choice.value,
+      onClick: () => { this.showView(choice.value) },
+    }))
+  }
+
+  /** @returns {ReadonlyArray<import('../../renderers/ink-page-renderer.js').ControlChoice>} the views the
+   *  page shown offers; none while no page is shown */
+  #choices() {
+    return this.#notebook()?.pageControl(InkPageRenderer.Control.MODE)?.choices || []
+  }
+
+  /** @returns {string} the view after the one shown, among those that can be chosen now, wrapping
+   *  round; the one shown while there is no other */
+  #nextView() {
+    const views = this.#choices().filter((c) => !c.disabled).map((c) => c.value)
+    return views.length ? views[(views.indexOf(this.view) + 1) % views.length] : this.view
+  }
+
+  /** @returns {string} the view shown, an InkPageRenderer.SHOW member */
+  get view() {
+    if (this.mode !== TRANSCRIPT) return VIEW.INK
+    return this.#notebook()?.inkShown ? VIEW.BESIDE : VIEW.TRANSCRIPT
+  }
+
+  /**
+   * Shows `view`. Side by side and the transcript are the transcript mode, with the ink beside it or
+   * without (InkPageRenderer.show); which of the two is chosen holds for every page of the note.
+   * @param {string} view an InkPageRenderer.SHOW member
+   * @returns {Promise<boolean>}
+   */
+  showView(view) {
+    if (view === VIEW.INK) return this.setMode(PAGE)
+    const notebook = this.#notebook()
+    if (notebook && notebook.roomForBoth) notebook.setInkBeside(view === VIEW.BESIDE)
+    return this.setMode(TRANSCRIPT)
+  }
+
+
+  /**
+   * Mod+Enter steps through the views (toggleMode). Bare PageUp and PageDown turn the
    * page in either. On a whiteboard shown as a page, where the surround does not
    * scroll, the bare arrows move the window and `+`/`=` and `-`/`_` zoom it,
    * Shift allowed since it is how `+` is typed. Nothing else with Alt, Ctrl or
@@ -308,15 +363,16 @@ export class DigitalNoteLens extends InkLens {
     surface.turn(PAGE_KEYS[/** @type {keyof typeof PAGE_KEYS} */ (key)])
     return true
   }
-
   /**
-   * @override — the keyboard goes to the surface the flip presents.
+   * @override — steps to the next of the views that can be shown now (InkPageRenderer.SHOW), the
+   * keyboard going to the surface.
    * @returns {Promise<boolean>} whether the mode changed
    */
   toggleMode() {
-    return super.toggleMode().then((changed) => {
-      if (changed) this.focus()
-      return changed
+    const mode = this.mode
+    return this.showView(this.#nextView()).then(() => {
+      this.focus()
+      return this.mode !== mode
     })
   }
 
