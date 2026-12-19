@@ -363,6 +363,23 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 			t.Errorf("the Live view's panel is\n%s", live)
 		}
 
+		if strings.Contains(named, "data-meta-page-tags") {
+			t.Errorf("a notebook with no tagged page lists page tags:\n%s", named)
+		}
+		if _, err := rig.sp.Notebooks.Update(note, func(nb *domain.Notebook) {
+			pages := nb.Pages()
+			pages[0].Attrs[notebook.AttrPageTags] = []interface{}{"kitchen", "renovation"}
+			nb.Rebuild(pages)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tagged := panel(note, "meta")
+		for _, want := range []string{"data-meta-page-tags", ">Page 1<", ">kitchen<", ">renovation<"} {
+			if !strings.Contains(tagged, want) {
+				t.Errorf("a notebook with a tagged page lacks %q:\n%s", want, tagged)
+			}
+		}
+
 		diary, err := notebooktest.Create(rig.sp.Store, rig.sp.Notebooks, func(string) map[string]string {
 			return domain.NotebookFacts{Title: "November", Properties: map[string][]string{"type": {"diary"}, "period": {"2026-11"}}}.Meta()
 		})

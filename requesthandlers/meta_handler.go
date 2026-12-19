@@ -78,11 +78,20 @@ type metaContainerView struct {
 	Categories    []string
 	// Facts are what only this kind has to say, shown beneath the description.
 	Facts []MetaRow
+	// Tagged are the parts of it that have tags of their own, each under its name, shown beneath
+	// the facts: a notebook's pages.
+	Tagged []metaTagged
 	// NameNow is the verb that describes the container at once.
 	NameNow metaNameNow
 	// RenameType is the type the sidebar's rename dialog is opened with for a container renamed by
 	// hand from here, "" for one that is not.
 	RenameType string
+}
+
+// metaTagged is a part of a container and the tags it is found by.
+type metaTagged struct {
+	Name string
+	Tags []string
 }
 
 // metaNameNow is the button that describes a container at once: it declares the container named
@@ -366,6 +375,9 @@ func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
 			{"Last written", h.orDash(metaFmtTime(note.WrittenAt.Local()))},
 			{"Synced to", fmt.Sprintf("seq %d", note.Seq)},
 		},
+	}
+	for _, page := range note.Tagged {
+		v.Tagged = append(v.Tagged, metaTagged{Name: page.Name, Tags: page.Tags})
 	}
 	if !v.Undescribed {
 		v.Summary, v.Keywords, v.Categories = d.Summary, d.Keywords, d.Categories

@@ -148,6 +148,15 @@ type NotebookMeta struct {
 	WrittenAt time.Time
 	// Abilities are the note's AI ability words (domain.Notebook.AIAbilities).
 	Abilities []domain.AbilityWord
+	// Tagged are the note's pages that have tags, in the note's order.
+	Tagged []TaggedPage
+}
+
+// TaggedPage is a page of a notebook and the tags it is found by: Name is what the page is called
+// (domain.Notebook.PageName).
+type TaggedPage struct {
+	Name string
+	Tags []string
 }
 
 // noteRun is the notebook side of one session with a companion, from ink.Observer.Began to Ended.
@@ -316,6 +325,13 @@ func (s *notebookService) Notebook(uuid string) (NotebookMeta, error) {
 	}
 	note.Name = meta.Titled(note.Title).Name()
 	out := NotebookMeta{SyncedNote: note, Abilities: nb.AIAbilities()}
+	kind := NewInkPageKind(s.registry)
+	for _, pg := range nb.Pages() {
+		if tags := kind.SearchTags(&pg); len(tags) > 0 {
+			name, _ := nb.PageName(pg.ID)
+			out.Tagged = append(out.Tagged, TaggedPage{Name: name, Tags: tags})
+		}
+	}
 	if log, err := s.noteLog(uuid); err == nil && !note.Created.IsZero() {
 		if start, ok := link.NewestStart(log); ok {
 			out.WrittenAt = note.Created.Add(time.Duration(start) * time.Millisecond)
