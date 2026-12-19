@@ -104,6 +104,11 @@ func (d *NoteMetadata) ReadFrom(meta map[string]string) {
 	_ = json.Unmarshal([]byte(meta[MetaKeyCategories]), &d.Categories)
 }
 
+// Empty reports whether d holds no summary, keywords or categories.
+func (d NoteMetadata) Empty() bool {
+	return strings.TrimSpace(d.Summary) == "" && len(d.Keywords) == 0 && len(d.Categories) == 0
+}
+
 // terms is list as a JSON array of strings, [] for none.
 func (NoteMetadata) terms(list []string) string {
 	if list == nil {

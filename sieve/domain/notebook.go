@@ -66,8 +66,8 @@ const (
 
 // NotebookMeta is a notebook as its .meta alone shows it, read without parsing
 // its content file: its facts (NotebookFacts), what it is called, who named it,
-// its description and how far it has been sent to its tablet. It is read-only:
-// the map is the .meta it was given.
+// its description and how far it has been sent to its tablet. Its readers do
+// not copy the map it was given.
 type NotebookMeta map[string]string
 
 // Name is what the notebook is called wherever it is shown: its display_name when
@@ -140,11 +140,46 @@ func (m NotebookMeta) SentSeq() uint32 { return m.seq(MetaKeySentSeq) }
 
 // Unsent is whether the .meta holds a description the tablet has not been sent:
 // one of a later seq than the one last sent, or any since a person named the
-// notebook or handed naming back.
+// notebook or handed naming back. For a diary chunk, only an empty description
+// — clearing one previously sent — is ever unsent.
 func (m NotebookMeta) Unsent() bool {
-	_, seq, ok := m.Description()
+	d, seq, ok := m.Description()
+	if !ok {
+		return false
+	}
+	if m.Diary() && !d.Empty() {
+		return false
+	}
 	_, sent := m[MetaKeySentSeq]
-	return ok && (!sent || seq > m.SentSeq())
+	return !sent || seq > m.SentSeq()
+}
+
+// ClearDescription removes the stored summary, tags, keywords, categories and
+// AI run provenance from m in place, leaving its name untouched. When a
+// description had been sent to the tablet, note_meta_sent_seq is cleared while
+// note_meta_seq stays at least as high as what was sent so one empty META
+// replaces it; otherwise note_meta_seq is removed as well and nothing is sent.
+func (m NotebookMeta) ClearDescription() {
+	if m == nil {
+		return
+	}
+	dm := NewDocumentMeta(m, func(map[string]string) {})
+	dm.SetSummary(nil)
+	dm.SetTags(nil)
+	dm.SetCLI(nil)
+	dm.SetAiLastEvaluated(nil)
+	delete(m, MetaKeyKeywords)
+	delete(m, MetaKeyCategories)
+	if _, sent := m[MetaKeySentSeq]; sent {
+		seq := m.DescribedSeq()
+		if s := m.SentSeq(); s > seq {
+			seq = s
+		}
+		m[MetaKeyDescribed] = strconv.FormatUint(uint64(seq), 10)
+		delete(m, MetaKeySentSeq)
+		return
+	}
+	delete(m, MetaKeyDescribed)
 }
 
 // Summary is the description's summary, trimmed; "" when there is none.
@@ -396,8 +431,12 @@ func (n *Notebook) FactsSet() map[string]string { return maps.Clone(n.set) }
 func (n *Notebook) Name() string { return NotebookMeta(n.meta).Called() }
 
 // AIAbilities are the ability words of what an AI can do with a notebook:
-// transcribe its pages, and name and summarise it.
+// transcribe its pages, and, for one that is not a diary chunk, name and
+// summarise it.
 func (n *Notebook) AIAbilities() []AbilityWord {
+	if NotebookMeta(n.meta).Diary() {
+		return []AbilityWord{AbilityTranscribe}
+	}
 	return []AbilityWord{AbilityTranscribe, AbilityDescribe}
 }
 

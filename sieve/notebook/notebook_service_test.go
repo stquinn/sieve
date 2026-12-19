@@ -246,11 +246,12 @@ func TestNotebookService_RefusesWhatItDoesNotOwn(t *testing.T) {
 	}
 	for name, uuid := range map[string]string{"nothing": ident.New(), "a chat": chat.UUID(), "a block of another kind": other.Key()} {
 		for door, call := range map[string]func() error{
-			"Load":     func() error { _, err := notebooks.Load(uuid); return err },
-			"Update":   func() error { _, err := notebooks.Update(uuid, func(*domain.Notebook) {}); return err },
-			"Describe": func() error { _, err := notebooks.writeDescription(uuid, domain.NoteMetadata{}, 1); return err },
-			"Rename":   func() error { _, err := notebooks.Rename(uuid, "x"); return err },
-			"MarkSent": func() error { _, err := notebooks.markSent(uuid, 1); return err },
+			"Load":             func() error { _, err := notebooks.Load(uuid); return err },
+			"Update":           func() error { _, err := notebooks.Update(uuid, func(*domain.Notebook) {}); return err },
+			"Describe":         func() error { _, err := notebooks.writeDescription(uuid, domain.NoteMetadata{}, 1); return err },
+			"ClearDescription": func() error { return notebooks.clearDescription(uuid) },
+			"Rename":           func() error { _, err := notebooks.Rename(uuid, "x"); return err },
+			"MarkSent":         func() error { _, err := notebooks.markSent(uuid, 1); return err },
 		} {
 			if err := call(); !errors.Is(err, domain.ErrNotNotebook) {
 				t.Errorf("%s of %s: %v, want ErrNotNotebook", door, name, err)
@@ -560,8 +561,8 @@ func TestNotebookService_DescribeRenameAndMarkSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d, seq, ok := described.Description(); described.Name() != "November" || d.Title != "" || d.Summary != "Tiles." || seq != 7 || !ok || !described.Unsent() {
-		t.Errorf("a described diary: called %q, %+v at %d (%t)", described.Name(), d, seq, ok)
+	if d, seq, ok := described.Description(); described.Name() != "November" || d.Title != "" || d.Summary != "Tiles." || seq != 7 || !ok || described.Unsent() {
+		t.Errorf("a described diary: called %q, %+v at %d (%t, unsent %t)", described.Name(), d, seq, ok, described.Unsent())
 	}
 	if given := described.Storable().Meta()["display_name"]; given != "" && given != "null" {
 		t.Errorf("a description gave a diary a display_name: %v", described.Storable().Meta())

@@ -46,6 +46,8 @@ var (
 	ErrNamingUnavailable = errors.New("ink: no AI is configured to name a note")
 	// ErrNoInk is a note with no ink on any page.
 	ErrNoInk = errors.New("ink: the note has no ink")
+	// ErrDiaryNotDescribed is a diary chunk, which is named by its tablet and never described.
+	ErrDiaryNotDescribed = errors.New("ink: a diary is not named or summarised")
 )
 
 // SettledNoteListener hears that a Digital Note has gone the settle time without a record.
@@ -76,10 +78,11 @@ type SettledNoteListener interface {
 //
 // Which notes are due is read from the .meta of the notes held, without reading their logs, when
 // the namer starts and whenever its one timer fires; the timer is set for the earliest moment a
-// due note can settle. Nothing is described while the AI's tier is dumb, a note with no ink is
-// never described, and a note whose pages cannot be drawn is tried again after a bounded pause. A
-// describer that fails leaves the note undescribed until its log moves again or the namer starts
-// again.
+// due note can settle. Nothing is described while the AI's tier is dumb, a diary chunk is never
+// described (any description it already holds is cleared when the namer meets it), a note with no
+// ink is never described, and a note whose pages cannot be drawn is tried again after a bounded
+// pause. A describer that fails leaves the note undescribed until its log moves again or the namer
+// starts again.
 //
 // The same settle clock hands each settled note to the SettledNoteListener given to OnSettled, once
 // for each seq its log moves to, apart from naming: a note named by hand before it settles is still
@@ -111,6 +114,8 @@ type NoteNamer struct {
 
 // namedNote is what the namer knows of one note.
 type namedNote struct {
+	// diary is the note being a diary chunk, which is never described.
+	diary bool
 	// seq is the newest seq of the note's log known; described is the seq its stored description
 	// is of, or the seq it was last found to need none at.
 	seq, described uint32
@@ -228,10 +233,13 @@ func (n *NoteNamer) RecordCommitted(container string, _ link.ID, rec link.Record
 // NameNow submits the job that describes the Digital Note in container uuid, whatever its settle
 // time and whether or not its description is of the seq its log stands at now; it does nothing
 // while that note's job runs. The note's first page is drawn before the job is submitted, so ctx
-// bounds that drawing. A container that is not a Digital Note is ErrNoSuchPage, a note with no
-// ink ErrNoInk, a dumb AI ErrNamingUnavailable, and nothing connected that can draw its pages
-// ErrNoDrawer; Refusal says each in words.
+// bounds that drawing. A diary chunk is ErrDiaryNotDescribed, a container that is not a Digital
+// Note is ErrNoSuchPage, a note with no ink ErrNoInk, a dumb AI ErrNamingUnavailable, and nothing
+// connected that can draw its pages ErrNoDrawer; Refusal says each in words.
 func (n *NoteNamer) NameNow(ctx context.Context, uuid string) error {
+	if nb := n.notes.notebookNow(uuid); nb != nil && nb.NotebookMeta().Diary() {
+		return fmt.Errorf("%w: %s", ErrDiaryNotDescribed, uuid)
+	}
 	if n.describer.Tier() == domain.TierDumb {
 		return ErrNamingUnavailable
 	}
@@ -288,6 +296,8 @@ func (n *NoteNamer) Refusal(err error) string {
 	switch {
 	case errors.Is(err, ErrNamingUnavailable):
 		return "No AI is configured in Settings, so nothing can name this notebook."
+	case errors.Is(err, ErrDiaryNotDescribed):
+		return "A diary is named by its tablet and is not summarised."
 	case errors.Is(err, ErrNoInk):
 		return "This notebook has no ink to name it from."
 	case errors.Is(err, ErrNoDrawer):
@@ -322,13 +332,20 @@ func (n *NoteNamer) wake(wake uint64) {
 			}
 		}
 	}
+	var clear []string
 	for uuid, face := range faces {
 		_, known := n.held[uuid]
 		note := n.note(uuid, face.Modified())
+		note.diary = face.Diary()
 		note.seq = max(note.seq, face.SyncedSeq())
 		note.described = max(note.described, face.DescribedSeq())
 		if !known || !n.read {
 			note.transcribed = max(note.transcribed, note.described)
+		}
+		if note.diary {
+			if d, _, _ := face.Description(); !d.Empty() {
+				clear = append(clear, uuid)
+			}
 		}
 	}
 	n.read = n.read || err == nil
@@ -348,6 +365,11 @@ func (n *NoteNamer) wake(wake uint64) {
 	listener := n.settled
 	n.arm()
 	n.mu.Unlock()
+	for _, uuid := range clear {
+		if err := n.notes.clearDescription(uuid); err != nil {
+			logger.Error("ink: clearing a diary's description", "container", uuid, "err", err.Error())
+		}
+	}
 	for _, uuid := range ready {
 		n.name(uuid)
 	}
@@ -394,6 +416,13 @@ func (n *NoteNamer) handedOn(uuid string, seq uint32, ok bool) {
 // name submits the job that describes the note in uuid, whose job flag is set, or clears the flag
 // when none is to run.
 func (n *NoteNamer) name(uuid string) {
+	if nb := n.notes.notebookNow(uuid); nb != nil && nb.NotebookMeta().Diary() {
+		n.mu.Lock()
+		n.note(uuid, time.Time{}).diary = true
+		n.mu.Unlock()
+		n.finished(uuid, nb.NotebookMeta().SyncedSeq())
+		return
+	}
 	if n.describer.Tier() == domain.TierDumb {
 		n.retry(uuid, "ink: a note is not named while no AI is configured", nil)
 		return
@@ -538,7 +567,7 @@ func (n *NoteNamer) handOffAt(note *namedNote, settle time.Duration) (time.Time,
 // nameAt is when note settles to be named, no sooner than a settle time after the describer was
 // last asked of it by the namer itself, and whether it is due, with no job running. n.mu is held.
 func (n *NoteNamer) nameAt(note *namedNote, settle time.Duration) (time.Time, bool) {
-	if note.job || note.seq <= note.described {
+	if note.diary || note.job || note.seq <= note.described {
 		return time.Time{}, false
 	}
 	at := note.last.Add(settle)

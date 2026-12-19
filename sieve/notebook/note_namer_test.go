@@ -391,27 +391,41 @@ func TestNoteNamer_KeepsANameGivenByHandUntilItIsCleared(t *testing.T) {
 	}
 }
 
-// A diary keeps its tablet's title, by the namer and by NameNow alike, while they keep its summary
-// current.
-func TestNoteNamer_KeepsADiarysTabletTitle(t *testing.T) {
+// A diary chunk is never described on settle (though it is still handed off to the settled
+// listener), and a chunk carrying a month's description from before loses it on the namer's first
+// wake while keeping its tablet's name.
+func TestNoteNamer_DiaryIsNotDescribed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rig := newNamerRig(t, logOf(header("November"), noteProperty("type", "diary"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))...)
-		named := func(summary string) {
-			t.Helper()
-			meta := rig.meta()
-			d, _, _ := meta.Description()
-			if meta.Titled("November").Name() != "November" || (meta["display_name"] != "" && meta["display_name"] != "null") || d.Summary != summary || meta.NamedBy() != NamedByTablet {
-				t.Errorf("named %q (display_name %q, by %q), summary %q; want the tablet's, %q", meta.Titled("November").Name(), meta["display_name"], meta.NamedBy(), d.Summary, summary)
-			}
-		}
+		ears := rig.listen(true)
 		rig.settled(testSettle)
-		named(kitchen.Summary)
+		if calls := rig.describer.calls(); len(calls) != 0 {
+			t.Errorf("described a diary %d times, want 0", len(calls))
+		}
+		if got := ears.seqs(); len(got) != 1 {
+			t.Errorf("handed settled diary %d times, want 1", len(got))
+		}
+		meta := rig.meta()
+		d, _, _ := meta.Description()
+		if meta.Titled("November").Name() != "November" || !d.Empty() || meta.NamedBy() != NamedByTablet {
+			t.Errorf("diary after settle: name %q, by %q, desc %+v", meta.Titled("November").Name(), meta.NamedBy(), d)
+		}
 
-		rig.describer.set(func(d *fakeDescriber) { d.answer = domain.NoteMetadata{Title: "Kitchen, again", Summary: "Revised."} })
-		if err := rig.nameNow(); err != nil {
+		// A diary chunk already holding a description loses it when a namer meets it.
+		if _, err := rig.svc.writeDescription(rig.uuid(), kitchen, 4); err != nil {
 			t.Fatal(err)
 		}
-		named("Revised.")
+		rig.namer.stop()
+		rig.namer = rig.newNamer()
+		rig.settled(0)
+		if calls := rig.describer.calls(); len(calls) != 0 {
+			t.Errorf("described a diary %d times after restart, want 0", len(calls))
+		}
+		meta = rig.meta()
+		d, _, _ = meta.Description()
+		if meta.Titled("November").Name() != "November" || (meta["display_name"] != "" && meta["display_name"] != "null") || !d.Empty() || meta.NamedBy() != NamedByTablet {
+			t.Errorf("diary after clearing: name %q (display_name %q, by %q), desc %+v", meta.Titled("November").Name(), meta["display_name"], meta.NamedBy(), d)
+		}
 	})
 }
 
@@ -427,6 +441,8 @@ func TestNoteNamer_NameNowRefusesWhatItCannotName(t *testing.T) {
 	}{
 		{"a dumb tier", inkLog(), func(rig *namerRig) { rig.describer.set(func(d *fakeDescriber) { d.tier = domain.TierDumb }) },
 			nil, ErrNamingUnavailable, "No AI is configured"},
+		{"a diary", logOf(header("November"), noteProperty("type", "diary"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1))), func(*namerRig) {},
+			nil, ErrDiaryNotDescribed, "diary"},
 		{"no ink", logOf(header("Blank"), pageAdd(page(1), 0, nil, link.BoundsFixed)), func(*namerRig) {},
 			nil, ErrNoInk, "no ink"},
 		{"no drawer", inkLog(), func(rig *namerRig) { rig.drawer.err = fmt.Errorf("%w: no window", ErrNoDrawer) },

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -364,7 +365,9 @@ func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
 			{"Synced to", fmt.Sprintf("seq %d", note.Seq)},
 			{"Described as of", describedAs},
 		},
-		NameNow: metaNameNow{Label: "Refresh name and summary", Failure: "Could not name this notebook"},
+	}
+	if slices.Contains(note.Abilities, domain.AbilityDescribe) {
+		v.NameNow = metaNameNow{Label: "Refresh name and summary", Failure: "Could not name this notebook"}
 	}
 	if v.Name == "" {
 		v.Name = notebook.UntitledNotebook

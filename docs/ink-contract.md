@@ -131,8 +131,9 @@ Properties:
 - In a diary a page's `name` is its date as an ISO date (`2026-11-20`). Adjacent pages with the same
   name are one day. A viewer MAY show a date name relatively ("Today", "Yesterday") from the stored
   date and the actual date, and never stores the label.
-- A diary chunk's title is the companion's. Sieve does not rename it and sends an empty `title` in
-  `META`; it still describes it and sends summary, keywords and categories.
+- A diary chunk's title is the companion's. Sieve does not rename or describe it, and sends no
+  `META` for one — except once, with an empty `title`, `namedBy`, `summary`, `keywords` and
+  `categories`, to clear a description an earlier Sieve had already sent.
 
 ## 4. Codecs
 
@@ -375,8 +376,8 @@ The log's attrs are replication's to write, the page attrs Sieve's; every writer
   otherwise the describer. A title with no `named-by` mark, such as the `Untitled dd/MM` the tablet
   writes for a new note, does not name the note: the describer does, as for a note written before
   the tablet marked titles. A note named by its tablet is shown by `note_title`, has no
-  `display_name` read, and is sent with an empty `title`. Either way the describer still writes the
-  rest. `note_title` stays what the tablet wrote. What a person does to the name on the companion takes it back from
+  `display_name` read, and is sent with an empty `title`. Except for a diary chunk, which is never
+  described, the describer still writes the rest. `note_title` stays what the tablet wrote. What a person does to the name on the companion takes it back from
   a person who named the note in Sieve, removing `note_named_by` and `display_name`: a title that
   is not blank, is marked `named-by` `user` and is new (it differs from the one held, or the one
   held was not marked), and the mark removed, which hands naming back to the describer. The title
@@ -559,8 +560,9 @@ length: `OPEN-NOTE` is always 1 + 16 + 16 bytes, and one carrying a note id alon
   rule (another word, a title with none, none with a title) is dropped and the link stays up, as one
   over its limits is; a frame of the wrong length drops the link, as any malformed frame does. The
   companion keeps one description per Sieve, the latest, so a Sieve sends `user` for as long as a
-  person's name stands there. A note its companion names, and a diary, is described with an empty
-  title and an empty `namedBy`.
+  person's name stands there. A note its companion names is described with an empty title and an
+  empty `namedBy`. A diary chunk is not described; one that was previously sent a description is
+  sent one `META` with an empty title, `namedBy`, summary, keywords and categories, and none after.
 
 ## 8. Rendering
 

@@ -104,9 +104,13 @@ func TestNotebookMeta_NamingAndDescription(t *testing.T) {
 		{"a tablet title and a name by hand, described", described(map[string]string{MetaKeyNamedBy: "hand", "display_name": "Mine", "note_title": "November", "note_properties": marked}),
 			"Mine", "Mine", NamedByHand, "Mine", 7, true, true, "Tiles and grout."},
 		{"a diary with no title", described(map[string]string{"note_type": "diary"}),
-			"", UntitledNotebook, NamedByTablet, "", 7, true, true, "Tiles and grout."},
+			"", UntitledNotebook, NamedByTablet, "", 7, true, false, "Tiles and grout."},
 		{"a diary with a title", described(map[string]string{"note_type": "diary", "note_title": "November"}),
-			"November", "November", NamedByTablet, "", 7, true, true, "Tiles and grout."},
+			"November", "November", NamedByTablet, "", 7, true, false, "Tiles and grout."},
+		{"a diary cleared after being sent", map[string]string{"note_type": "diary", "note_title": "November", MetaKeyDescribed: "7"},
+			"November", "November", NamedByTablet, "", 7, true, true, ""},
+		{"a diary whose empty clearing was sent", map[string]string{"note_type": "diary", "note_title": "November", MetaKeyDescribed: "7", MetaKeySentSeq: "7"},
+			"November", "November", NamedByTablet, "", 7, true, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NotebookMeta(tc.meta)
@@ -120,7 +124,7 @@ func TestNotebookMeta_NamingAndDescription(t *testing.T) {
 			if m.Unsent() != tc.unsent || m.Summary() != tc.summary {
 				t.Errorf("unsent %t, summary %q", m.Unsent(), m.Summary())
 			}
-			if tc.wantSeq > 0 && fmt.Sprint(m.Tags()) != "[tiles home]" {
+			if tc.summary != "" && fmt.Sprint(m.Tags()) != "[tiles home]" {
 				t.Errorf("tags %v", m.Tags())
 			}
 		})
@@ -136,6 +140,60 @@ func TestNotebookMeta_NamingAndDescription(t *testing.T) {
 		if tc.by.Kept() != tc.kept {
 			t.Errorf("%q: kept %t", tc.by, tc.by.Kept())
 		}
+	}
+}
+
+// Clearing a description removes its summary, tags, keywords, categories and AI run
+// provenance while leaving the notebook's name untouched: a notebook previously sent
+// keeps note_meta_seq at least as high as what was sent with note_meta_sent_seq removed
+// so one empty META replaces it; one never sent loses note_meta_seq as well.
+func TestNotebookMeta_ClearDescription(t *testing.T) {
+	described := func(seq uint64, extra map[string]string) NotebookMeta {
+		out := NotebookMeta{}
+		NoteMetadata{Title: "Kitchen extension", Summary: "Tiles and grout.", Keywords: []string{"tiles"}, Categories: []string{"Home"}, CLI: "claude"}.
+			WriteTo(NewDocumentMeta(out, func(map[string]string) {}), extra[MetaKeyNamedBy] != "" || extra["note_type"] == "diary", seq)
+		for k, v := range extra {
+			out[k] = v
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name      string
+		meta      NotebookMeta
+		wantName  string
+		wantTitle string
+		wantSeq   uint32
+		wantOK    bool
+		unsent    bool
+	}{
+		{"no .meta", nil, "", "", 0, false, false},
+		{"diary described, never sent", described(7, map[string]string{"note_type": "diary", "note_title": "November"}),
+			"November", "", 0, false, false},
+		{"diary described and sent at same seq", described(7, map[string]string{"note_type": "diary", "note_title": "November", MetaKeySentSeq: "7"}),
+			"November", "", 7, true, true},
+		{"diary described past what was sent", described(9, map[string]string{"note_type": "diary", "note_title": "November", MetaKeySentSeq: "5"}),
+			"November", "", 9, true, true},
+		{"diary sent past described seq", described(5, map[string]string{"note_type": "diary", "note_title": "November", MetaKeySentSeq: "7"}),
+			"November", "", 7, true, true},
+		{"named by hand, never sent", described(7, map[string]string{"display_name": "Mine", MetaKeyNamedBy: "hand"}),
+			"Mine", "Mine", 0, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.meta.ClearDescription()
+			d, seq, ok := tc.meta.Description()
+			if tc.meta.Name() != tc.wantName || d.Title != tc.wantTitle || !d.Empty() || seq != tc.wantSeq || ok != tc.wantOK || tc.meta.Unsent() != tc.unsent {
+				t.Errorf("got name %q, desc %+v at %d (%t, unsent %t); want name %q, title %q at %d (%t, unsent %t)",
+					tc.meta.Name(), d, seq, ok, tc.meta.Unsent(), tc.wantName, tc.wantTitle, tc.wantSeq, tc.wantOK, tc.unsent)
+			}
+			if tc.meta != nil {
+				if cli, at := NewDocumentMeta(tc.meta, func(map[string]string) {}).AiRun(); cli != "" || at != "" {
+					t.Errorf("kept AiRun %q %q", cli, at)
+				}
+				if _, sent := tc.meta[MetaKeySentSeq]; sent {
+					t.Errorf("kept %s = %q", MetaKeySentSeq, tc.meta[MetaKeySentSeq])
+				}
+			}
+		})
 	}
 }
 
@@ -156,6 +214,26 @@ func TestNotebookMeta_Renamable(t *testing.T) {
 		if got := tc.meta.Renamable(); got != tc.want || NewNotebook(nil, tc.meta, nil).Renamable() != tc.want {
 			t.Errorf("%s: renamable %t, want %t", tc.name, got, tc.want)
 		}
+	}
+}
+
+// An AI can transcribe and describe an ordinary notebook, and only transcribe a diary chunk.
+func TestNotebook_AIAbilities(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		meta NotebookMeta
+		want []AbilityWord
+	}{
+		{"no .meta", nil, []AbilityWord{AbilityTranscribe, AbilityDescribe}},
+		{"a tablet title", NotebookMeta{"note_title": "Ideas"}, []AbilityWord{AbilityTranscribe, AbilityDescribe}},
+		{"a diary chunk", NotebookMeta{"note_type": "diary"}, []AbilityWord{AbilityTranscribe}},
+		{"a diary chunk with a title", NotebookMeta{"note_type": "diary", "note_title": "November"}, []AbilityWord{AbilityTranscribe}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NewNotebook(nil, tc.meta, nil).AIAbilities(); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("AIAbilities = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
