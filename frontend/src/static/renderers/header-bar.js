@@ -41,8 +41,8 @@ function resolveBadge(badge, attrs) {
  * that has focus acts too. Acting calls onChange(value) for the button's
  * option, the active one's included; drawing the new active value is the
  * caller's, which builds the toggle again.
- * @param {{value: string, label: string, icon?: string, tone?: 'accent'|'green'}[]} options
- *   `icon` is trusted SVG markup; `label` is text
+ * @param {{value: string, label: string, icon?: string, tone?: 'accent'|'green', disabled?: boolean}[]} options
+ *   `icon` is trusted SVG markup; `label` is text; a `disabled` option is drawn and cannot be chosen
  * @param {string} activeValue
  * @param {(value: string) => void} onChange
  * @returns {HTMLElement}
@@ -57,12 +57,13 @@ export function segmentedToggle(options, activeValue, onChange) {
     btn.dataset.value = opt.value
     btn.dataset.tone = opt.tone || 'accent'
     btn.setAttribute('aria-pressed', String(active))
+    btn.disabled = opt.disabled === true
     btn.innerHTML = opt.icon ? opt.icon + ' ' : ''
     btn.appendChild(document.createTextNode(opt.label))
     btn.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return
       e.preventDefault(); e.stopPropagation()
-      onChange(opt.value)
+      if (!opt.disabled) onChange(opt.value)
     })
     btn.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation()

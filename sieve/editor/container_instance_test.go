@@ -500,21 +500,29 @@ func TestOpenNotebook_AStuckPageIsRecovered(t *testing.T) {
 }
 
 // What an AI can do with a notebook, or with a document open beside it, is its AI ability words while
-// an AI is configured when it opens, and nothing otherwise: a document's is to transcribe its pages made
-// from an image.
+// an AI is configured when it opens, and nothing otherwise: a diary chunk's is to transcribe its pages
+// only, and a document's is to transcribe its pages made from an image.
 func TestOpenNotebook_OffersItsAIAbilitiesWhileAnAIIsConfigured(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		tier    domain.Tier
+		diary   bool
 		want    map[domain.AbilityWord]bool
 		wantDoc map[domain.AbilityWord]bool
 	}{
-		{"with an AI", domain.TierSmart, map[domain.AbilityWord]bool{domain.AbilityTranscribe: true, domain.AbilityDescribe: true},
+		{"with an AI", domain.TierSmart, false, map[domain.AbilityWord]bool{domain.AbilityTranscribe: true, domain.AbilityDescribe: true},
 			map[domain.AbilityWord]bool{domain.AbilityTranscribe: true}},
-		{"without one", domain.TierDumb, nil, nil},
+		{"a diary chunk with an AI", domain.TierSmart, true, map[domain.AbilityWord]bool{domain.AbilityTranscribe: true},
+			map[domain.AbilityWord]bool{domain.AbilityTranscribe: true}},
+		{"without one", domain.TierDumb, false, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			es, _, uuid, _ := newNotebookEditor(t, func(w *EditorWiring) { w.Tier = func() domain.Tier { return tc.tier } })
+			es, notebooks, uuid, _ := newNotebookEditor(t, func(w *EditorWiring) { w.Tier = func() domain.Tier { return tc.tier } })
+			if tc.diary {
+				uuid = notebooks.add(t, func(string) map[string]string {
+					return domain.NotebookFacts{Title: "November", Properties: map[string][]string{"type": {"diary"}, "period": {"2026-11"}}}.Meta()
+				})
+			}
 			doc := newBuffer(t, es.documents)
 			var err error
 			if doc, err = es.documents.Save(doc); err != nil {

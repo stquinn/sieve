@@ -271,8 +271,16 @@ and the page the tablet is writing. It keeps no sheet.
   drop-down sets the renderer's `scale`. Given the whole surface, the renderer keeps no `view`. The surface hears the feed too, for what it
   says of the note: unseen marks, the seq heard, the page being written and its Live view, a
   restarted log. It claims the renderer's `HEADER` region through `handleBuild` and hides it, since
-  the workspace toolbar holds the toggle, and the padding and measure around the transcript are the
-  surface's styles, not the renderer's.
+  the workspace toolbar holds the toggle; with the header claimed the renderer's transcript bar
+  draws no Transcribe or New document, and the lens offers them in the toolbar from the renderer's
+  own `TRANSCRIBE` and `NEW_DOCUMENT` controls (`NotebookSurface.pageControl`).
+- The views are the renderer's (`InkPageRenderer.SHOW`, `showChoices`, `show`): `Page`,
+  `Side by side`, disabled without room for both, and `Transcript`. The lens draws a toolbar
+  button for each choice of the page shown's `MODE` control (`_modeButtons`, which `InkLens` draws
+  in place of the mode toggle), the one shown pressed, and `toggleMode` steps through those
+  enabled. Side by side and the transcript are both the lens's `transcript` mode, so the sizing or
+  window controls stay in the toolbar while the ink is shown. The surface carries which of the two
+  it is from page to page (`NotebookSurface.setInkBeside`) and in its `ReaderView` (`inkBeside`).
 - A mode switch keeps the renderer, so its sheet stays attached and hearing the feed while the
   transcript is shown: a whiteboard's window, the size and a stroke under the pen survive a switch.
   A renderer asks for its page no sooner than its ink is shown. In Page view the page turned from
@@ -489,13 +497,13 @@ question's answer, which its `answeredBy` names) is not drawn, so the question's
   renderer's own functions, described once: `control(id)` answers a `PageControl` (label, title,
   offered, pressed, disabled, `act`, and for the mode its choices) for each of
   `InkPageRenderer.Control` — zoom out, the zoom readout, zoom in, Fit, the mode (`ink` /
-  `transcript`), Open in notebook and expand. Open in notebook is offered while the page names its
+  `transcript`), Open in notebook, expand, Transcribe and New document. Open in notebook is offered while the page names its
   `origin` and a host hears its open (`onOpen`, as `ReferenceRenderer`'s, handed `{uri, file:
   false}` with the `origin` as `uri`; `BlockRecordView` forwards it to its `open`), and the
-  renderer opens nothing itself. Its own header draws them (zoom and Fit while the ink is shown and
-  drawn, Open in notebook while offered, expand while `expandable`), redrawn only when what they
-  say changed; a host that claims the
-  header draws them itself from the same descriptions. `expand()` opens the page as drawn: a copy of
+  renderer opens nothing itself. Its own header draws the first seven (zoom and Fit while the ink is
+  shown and drawn, Open in notebook while offered, expand while `expandable`), redrawn only when what
+  they say changed, and its transcript's bar Transcribe and New document; a host that claims the
+  header draws them all itself from the same descriptions. `expand()` opens the page as drawn: a copy of
   the sheet's drawing (`InkSheet.pageDrawing`) while its ink is drawn, else its image. The controls
   and the toggle stay live on a read-only page; `setMode` from a host moves the toggle. Until the
   toggle or a host chooses, a page shows its transcript while it has one and its ink otherwise, so
@@ -515,10 +523,19 @@ question's answer, which its `answeredBy` names) is not drawn, so the question's
   `This page has not been drawn yet.`, and asks for nothing. Who owns plain scrolling is the
   host's (`wholeSurface`): with the whole surface a plain wheel and drag move the page; without it
   only Ctrl or Cmd with the wheel or a drag do, and the sheet is fitted to the block's width and
-  capped at `60vh`. Its `transcript` side draws the `transcript` elements through `QuestionListView` and says
-  what state its transcription is in (`InkPageRenderer.status`), with Transcribe (`retry()`) and New
-  document. A page drawn from a container other than its notebook is a copy, and takes its link as
-  its source once the link is ready: its `transcript`, `transcript_key`, `name`, `image` and
+  capped at `60vh`. Its `transcript` side is a card of a reading measure (`70ch`) centred in the
+  side: a heading (`heading`: the page's `name`, a `YYYY-MM-DD` name spelled as a long date in the
+  reader's locale by `PageNames.spelled`, else its place among the link's pages while the link
+  answers), which is no block of the transcript, then a bar saying what state its transcription is
+  in (`InkPageRenderer.status`) and what a New document came to, hidden while it says nothing, then
+  the `transcript` elements drawn through `QuestionListView`. A page's `tags` are not drawn: the Meta
+  tab lists them. In any host, while its body is at least `SIDE_BY_SIDE_PX` across
+  (measured by a `ResizeObserver`), a page in `transcript` shows its ink beside it (`sideBySide`,
+  `inkShown`) unless the reader chose the transcript alone (`show`, one of `SHOW`; `inkBeside`,
+  remembered in the block's `view` as `beside: false`); its `MODE` control lists the three
+  choices, which the block's header draws as its segmented toggle; the ink half takes the gestures and the zoom controls, Fit fitting the ink to that
+  half. A page drawn from a container other than its notebook is a copy, and takes its link as
+  its source once the link is ready: its `transcript`, `transcript_key`, `tags`, `name`, `image` and
   `drawing` (what the copy caches) and its `status` and `error` (the notebook's job, never kept in a
   copy) are the link's `attrs`, taken again each time the link says they changed, and everything
   reading them (the mode, `copyText()`, expand's title and image, the find reveal, the row's words)
@@ -721,7 +738,10 @@ lenses and the chat lens draw it in the toolbar.
   names; the status bar, the Meta dot and the tab strip's edited marks paint from it, and a tab
   whose lens holds an edit it handed over is edited until then (`SaveStates.edited`). When it
   changes for a container, `Workspace` tells that tab (`SieveTab.saveStateHeard`), whose lens lets
-  the held edit go. Once the page's views listen (`Workspace.bootEvents`, called last at
+  the held edit go. `MetaPanelParts` shows, of what the Meta panel says of a container's parts
+  (`[data-meta-part]`, named by address: a notebook's pages and their tags), the part the active
+  tab's lens is at, by its selection's `address`, each time the lens moves, the tab changes or the
+  panel settles. Once the page's views listen (`Workspace.bootEvents`, called last at
   boot) `SaveStates` forgets every container and the `resync` declares each topic stale, publishes a session update of every part and
   `InvalidationService.CONTAINERS_RESYNC` (`sieve:containers-resync`) for a view that refetches on
   container events and no topic, then calls the bound `Desktop.Listening`, which has the app tell

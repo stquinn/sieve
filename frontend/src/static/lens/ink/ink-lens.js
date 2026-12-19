@@ -80,12 +80,22 @@ export class InkLens extends AbstractEditor {
     if (this.#status.text) items.push(new ToolbarLabel({ id: 'tb-ink-status', className: 'tb-status', text: () => this.#status.text, live: true, place: END }))
     const end = this.actions.toolbarButtons(this.mode, (a) => this._actionPlace(a) === END)
     if (end.length) items.push(new ButtonGroup(end, { place: END }))
-    const toggle = this.modeToggle()
-    if (toggle) {
+    const modes = this._modeButtons()
+    if (modes.length) {
       if (end.length) items.push(new ToolbarSeparator(END))
-      items.push(new ButtonGroup([toggle], { place: END }))
+      items.push(new ButtonGroup(modes, { place: END }))
     }
     return items
+  }
+
+  /**
+   * What the toolbar draws, last, for choosing the mode: the mode toggle, unless a lens says otherwise.
+   * @protected
+   * @returns {import('../../renderers/toolbar-button.js').ToolbarButton[]}
+   */
+  _modeButtons() {
+    const toggle = this.modeToggle()
+    return toggle ? [toggle] : []
   }
 
   /**

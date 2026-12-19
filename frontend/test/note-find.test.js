@@ -627,7 +627,7 @@ describe('a page in a note', () => {
     }
     const page = /** @type {HTMLElement} */ (document.querySelector('.ink-page-block'))
     const notice = () => page.querySelector('.ink-transcript__notice')?.textContent
-    const cached = (/** @type {any[]} */ transcript, /** @type {string} */ key) => ({ transcript, transcript_key: key, name: '', image: '', drawing: '' })
+    const cached = (/** @type {any[]} */ transcript, /** @type {string} */ key) => ({ transcript, transcript_key: key, tags: [], name: '', image: '', drawing: '' })
     expect([notice(), shownMode(), pushed.mock.calls]).toEqual(['The model failed.', 'ink', [['p1', { ...cached([], ''), status: '', error: '' }]]])
     echo()
     const retry = menuItems().find((it) => it.label === InkPageRenderer.Words.TRY_AGAIN)

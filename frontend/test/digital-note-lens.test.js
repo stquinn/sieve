@@ -24,7 +24,7 @@ import { closeLightbox } from '../src/static/ui/media-lightbox.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 import { FakeLensHost } from './helpers/fake-lens-host.js'
 import {
-  ASPECT, DOTS, asDiary, bandData, FakeInkProvider, headingOf, Frames, GRID, Resizes, UUID, begin, drag, expectWindow, exportPage, key, layOut, layer, mark, noteAttrs, pen, pencil, points, press, renderer, settle, shownWindow, strokeEls, svgOf, tabletWindow, view, viewBoxOf, wheel,
+  ASPECT, DOTS, asDiary, bandData, FakeInkProvider, headingOf, Frames, GRID, Resizes, UUID, begin, drag, expectWindow, exportPage, key, layOut, layer, mark, noteAttrs, pen, pencil, points, renderer, settle, shownWindow, strokeEls, svgOf, tabletWindow, view, viewBoxOf, wheel,
   copiedImages, transcribed, TRANSCRIPT_BLOCKS, item, tap, toolbarFor, toolbarIds, placesOf, faceOf, optionsOf, choose, rightClick, menuOf, inkPagesOver,
 } from './helpers/ink-lens-rig.js'
 
@@ -104,7 +104,7 @@ describe('DigitalNoteLens', () => {
   it("shows the block's first page as it is answered, hearing the feed before asking for it, with no bar of its own", async () => {
     const { provider, root, bar, lens } = await presented()
     expect(lens.mode).toBe(NotebookSurface.Mode.PAGE)
-    expect(provider.calls.slice(0, 4)).toEqual(['subscribeFeed', 'subscribe', 'subscribeFeed', 'loadPage p1'])
+    expect(provider.calls.slice(0, 5)).toEqual(['subscribeFeed', 'subscribe', 'subscribeFeed', 'subscribe', 'loadPage p1'])
     expect(position(bar)).toBe('1 / 2')
     expect([...root.querySelectorAll('button, header')].filter((el) => !el.closest('[hidden]'))).toHaveLength(0)
     expect(strokeEls(root, 's1')).toHaveLength(1)
@@ -113,7 +113,7 @@ describe('DigitalNoteLens', () => {
   })
 
   const PAGER = ['tb-page-prev', 'tb-page-select', 'tb-page-next']
-  const TOGGLE = ['|', 'tb-toggle-mode-btn']
+  const TOGGLE = ['|', 'tb-view-ink', 'tb-view-beside', 'tb-view-transcript']
   /** @param {Awaited<ReturnType<typeof presented>>} shown */
   const unableToOpen = async (shown) => {
     shown.provider.opening = { outcome: OpenOutcome.OpenNoTablet, reason: '', message: 'No tablet connected' }
@@ -133,16 +133,17 @@ describe('DigitalNoteLens', () => {
       },
       { start: [...PAGER, 'tb-page-unseen'], middle: ['tb-scale', 'tb-expand'], end: ['tb-ink-status', 'tb-open-on-tablet', 'tb-copy-page', 'tb-open-live', ...TOGGLE] }],
     ['the transcript', {}, (/** @type {Awaited<ReturnType<typeof presented>>} */ shown) => shown.lens.setMode(NotebookSurface.Mode.TRANSCRIPT),
-      { start: PAGER, middle: [], end: ['tb-open-on-tablet', ...TOGGLE] }],
+      { start: PAGER, middle: [], end: ['tb-open-on-tablet', 'tb-transcribe', ...TOGGLE] }],
     ['the transcript, after an action said what came of it', {},
       async (/** @type {Awaited<ReturnType<typeof presented>>} */ shown) => { await unableToOpen(shown); await shown.lens.setMode(NotebookSurface.Mode.TRANSCRIPT) },
-      { start: PAGER, middle: [], end: ['tb-ink-status', 'tb-open-on-tablet', ...TOGGLE] }],
+      { start: PAGER, middle: [], end: ['tb-ink-status', 'tb-open-on-tablet', 'tb-transcribe', ...TOGGLE] }],
   ])('lays out the toolbar, for %s: the pager at the start, the sizing in the middle, the actions and then the mode toggle at the end', async (_name, opts, setup, places) => {
     const shown = await presented(opts)
     if (setup) await setup(shown)
     await settle()
     expect(placesOf(shown.bar)).toEqual(places)
-    expect(item(shown.bar, 'tb-toggle-mode-btn')?.textContent).toBe(shown.lens.mode === NotebookSurface.Mode.PAGE ? 'Transcript' : 'Page')
+    const pressed = ['ink', 'beside', 'transcript'].filter((view) => item(shown.bar, 'tb-view-' + view)?.classList.contains('active'))
+    expect(pressed).toEqual([shown.lens.mode === NotebookSurface.Mode.PAGE ? 'ink' : 'transcript'])
   })
 
   it.each([
@@ -1257,7 +1258,7 @@ describe('DigitalNoteLens', () => {
     })
 
     /** The ids of the action buttons in the toolbar, in order. @param {HTMLElement} bar */
-    const actionIds = (bar) => toolbarIds(bar).filter((id) => ['tb-open-on-tablet', 'tb-copy-page', 'tb-transcribe-page', 'tb-new-document', 'tb-open-live', 'tb-refresh-description'].includes(id))
+    const actionIds = (bar) => toolbarIds(bar).filter((id) => ['tb-open-on-tablet', 'tb-copy-page', 'tb-transcribe-page', 'tb-transcribe', 'tb-new-document', 'tb-open-live', 'tb-refresh-description'].includes(id))
     /** Chooses the entry of the context menu that says `label`. @param {{lens: DigitalNoteLens, root: HTMLElement}} shown @param {string} label */
     const fromMenu = (shown, label) => {
       const page = /** @type {Element} */ (shown.root.querySelector('.ink-page, .ink-transcript'))
@@ -1360,14 +1361,14 @@ describe('DigitalNoteLens', () => {
       expect(transcribing(shown)).toEqual(retries)
     })
 
-    it('Transcribe again in the transcript transcribes the page, as the button beside it does', async () => {
+    it('Transcribe again in the transcript transcribes the page, from the menu as from the toolbar', async () => {
       const shown = await presented()
       shown.provider.setPage('p1', transcribed('PENDING'))
       key(shown.root, 'Enter', { ctrlKey: true })
       await settle()
-      expect(menuNow(shown)).toContain('Transcribe again')
+      expect([menuNow(shown), item(shown.bar, 'tb-transcribe')?.textContent]).toEqual([expect.arrayContaining(['Transcribe again']), 'Transcribe again'])
       fromMenu(shown, 'Transcribe again')
-      press(shown.root, 'transcribe')
+      tap(shown.bar, 'tb-transcribe')
       await settle()
       expect(transcribing(shown)).toEqual(['p1', 'p1'])
     })
@@ -1385,7 +1386,7 @@ describe('DigitalNoteLens', () => {
         await settle()
         expect(shown.lens.mode).toBe(NotebookSurface.Mode.TRANSCRIPT)
         expect(menuNow(shown)).not.toContain('Transcribe again')
-        expect(shown.root.querySelector('[data-ink-action="transcribe"]')?.hidden).toBe(true)
+        expect([item(shown.bar, 'tb-transcribe'), shown.root.querySelector('[data-ink-action]')]).toEqual([null, null])
         await shown.lens.transcribeThisPage()
         key(shown.root, 'PageDown')
         await settle()
@@ -1398,7 +1399,7 @@ describe('DigitalNoteLens', () => {
         ['offers no transcript when no page has one', { p1: {}, p2: {} }, undefined],
       ])('%s', async (_name, pages, face) => {
         const shown = await presented({ abilities: { describe: true }, transcribed: pages })
-        expect(item(shown.bar, 'tb-toggle-mode-btn')?.textContent).toBe(face)
+        expect(item(shown.bar, 'tb-view-transcript')?.textContent).toBe(face)
         key(shown.root, 'Enter', { ctrlKey: true })
         await settle()
         expect(shown.lens.mode).toBe(face ? NotebookSurface.Mode.TRANSCRIPT : NotebookSurface.Mode.PAGE)
@@ -1561,17 +1562,23 @@ describe('DigitalNoteLens', () => {
       const el = /** @type {HTMLElement} */ (root.querySelector('.ink-transcript__notice'))
       return el.hidden ? '' : String(el.textContent)
     }
-    /** @param {HTMLElement} root @param {string} action @returns {string} what the button says; '' when hidden */
-    const button = (root, action) => {
-      const el = /** @type {HTMLButtonElement|null} */ (root.querySelector(`.ink-transcript__bar [data-ink-action="${action}"]`))
-      return el && !el.hidden ? String(el.textContent) : ''
-    }
+    /** @param {HTMLElement} bar the toolbar @param {string} action @returns {string} what the action's button says; '' with none */
+    const button = (bar, action) => String(item(bar, `tb-${action}`)?.textContent ?? '')
     /** @param {HTMLElement} root @returns {string[]} the kinds of the blocks drawn */
     const drawn = (root) => [...root.querySelectorAll('.ink-transcript__blocks > [data-kind]')].map((el) => String(el.getAttribute('data-kind')))
     /** @param {HTMLElement} root @returns {string} */
     const working = (root) => String(root.querySelector('.ink-transcript__bar .action-status')?.textContent || '')
     /** @param {HTMLElement} bar */
-    const toggle = (bar) => /** @type {HTMLButtonElement} */ (item(bar, 'tb-toggle-mode-btn'))
+    const V = { PAGE: InkPageRenderer.SHOW.INK, BESIDE: InkPageRenderer.SHOW.BESIDE, TRANSCRIPT: InkPageRenderer.SHOW.TRANSCRIPT }
+    /** A view's button. @param {HTMLElement} bar @param {string} view */
+    const viewButton = (bar, view) => /** @type {HTMLButtonElement} */ (item(bar, 'tb-view-' + view))
+    /** The views whose buttons are enabled, and the one pressed. @param {HTMLElement} bar */
+    const views = (bar) => {
+      const all = [V.PAGE, V.BESIDE, V.TRANSCRIPT]
+      return [all.filter((v) => !viewButton(bar, v).disabled).map((v) => viewButton(bar, v).textContent), all.filter((v) => viewButton(bar, v).classList.contains('active')).join()]
+    }
+    /** Presses a view's button. @param {HTMLElement} bar @param {string} view */
+    const choose = (bar, view) => { viewButton(bar, view).click() }
 
     // The Mermaid in a transcript is drawn by a stand-in: the real one is a script the page loads.
     beforeEach(() => {
@@ -1586,26 +1593,81 @@ describe('DigitalNoteLens', () => {
       return { ...shown, surface: /** @type {NotebookSurface} */ (shown.lens.surface) }
     }
 
-    it('Mod+Enter and the toolbar toggle switch between the page and its transcript on the one surface, the keyboard and the toolbar going with them', async () => {
+    it('Mod+Enter and the toolbar\'s view buttons switch between the page and its transcript on the one surface, the keyboard and the toolbar going with them', async () => {
       const { lens, root, bar, surface } = await presented()
       const page = surface.pageRenderer
       const svg = svgOf(root)
-      expect([toggle(bar).textContent, toggle(bar).title]).toEqual(['Transcript', 'Show the transcript of the page as text and diagrams'])
+      expect(views(bar)).toEqual([['Page', 'Transcript'], V.PAGE])
       /** @type {string[]} */ const modes = []
       lens.onEvent((e) => { if (e.type === 'mode-changed') modes.push(String(e.mode)) })
       expect(key(root, 'Enter', { metaKey: true }).defaultPrevented).toBe(true)
       await settle()
       expect([lens.mode, lens.surface]).toEqual([NotebookSurface.Mode.TRANSCRIPT, surface])
       expect(document.activeElement).toBe(root.querySelector('.ink-page'))
-      expect([toggle(bar).textContent, toggle(bar).title]).toEqual(['Page', 'Show the page as it was written'])
-      expect(toolbarIds(bar)).toEqual(['tb-page-prev', 'tb-page-select', 'tb-page-next', 'tb-open-on-tablet', 'tb-toggle-mode-btn'])
-      toggle(bar).click()
+      expect(views(bar)).toEqual([['Page', 'Transcript'], V.TRANSCRIPT])
+      expect(toolbarIds(bar)).toEqual(['tb-page-prev', 'tb-page-select', 'tb-page-next', 'tb-open-on-tablet', 'tb-transcribe', 'tb-view-ink', 'tb-view-beside', 'tb-view-transcript'])
+      choose(bar, V.PAGE)
       await settle()
       expect([lens.mode, lens.surface, surface.pageRenderer, svgOf(root)]).toEqual([NotebookSurface.Mode.PAGE, surface, page, svg])
       expect(document.activeElement).toBe(root.querySelector('.ink-page'))
       expect(item(bar, 'tb-scale')).not.toBeNull()
       expect(modes).toEqual([NotebookSurface.Mode.TRANSCRIPT, NotebookSurface.Mode.PAGE])
       expect(key(root, 'Enter', { altKey: true, ctrlKey: true }).defaultPrevented).toBe(false)
+    })
+
+    const WIDE = InkPageRenderer.SIDE_BY_SIDE_PX
+    const ALL = ['Page', 'Side by side', 'Transcript'], NARROW = ['Page', 'Transcript']
+    it.each([
+      ['the transcript, wide enough, beside the page, sized from the toolbar', NotebookSurface.Mode.TRANSCRIPT, WIDE, [true, true, true, ALL, V.BESIDE]],
+      ['the transcript, too narrow, alone, side by side disabled', NotebookSurface.Mode.TRANSCRIPT, WIDE - 1, [false, true, false, NARROW, V.TRANSCRIPT]],
+      ['the page, wide enough, alone', NotebookSurface.Mode.PAGE, WIDE, [true, false, true, ALL, V.PAGE]],
+    ])('shows %s, and carries the mode to the next surface', async (_name, mode, width, want) => {
+      const shown = await presented({ transcribed: { p1: transcribed() } })
+      await shown.lens.setMode(mode)
+      resizes.resize(/** @type {HTMLElement} */ (shown.root.querySelector('.ink-page-block__body')), width, 800)
+      await settle()
+      const visible = (/** @type {string} */ selector) => !(/** @type {HTMLElement} */ (shown.root.querySelector(selector))).hidden
+      expect([visible('.ink-page-block__ink'), visible('.ink-transcript'), item(shown.bar, 'tb-scale') !== null, ...views(shown.bar)]).toEqual(want)
+      expect([shown.surface.inkShown, /** @type {any} */ (shown.lens.viewState).mode]).toEqual([want[0], mode])
+    })
+
+    it('shows the view whose button is pressed, the transcript alone where there is room for both too, and holds that choice across a narrow window, the page and the next surface', async () => {
+      const shown = await presented({ transcribed: { p1: transcribed() } })
+      const body = /** @type {HTMLElement} */ (shown.root.querySelector('.ink-page-block__body'))
+      const seen = () => [shown.lens.mode, shown.surface.inkShown, views(shown.bar)[1], /** @type {any} */ (shown.lens.viewState).inkBeside]
+      const pick = async (/** @type {string} */ view) => { choose(shown.bar, view); await settle() }
+      const width = async (/** @type {number} */ px) => { resizes.resize(body, px, 800); await settle() }
+      await width(WIDE)
+      await pick(V.BESIDE)
+      expect(seen()).toEqual([NotebookSurface.Mode.TRANSCRIPT, true, V.BESIDE, true])
+      await pick(V.TRANSCRIPT)
+      expect(seen()).toEqual([NotebookSurface.Mode.TRANSCRIPT, false, V.TRANSCRIPT, false])
+      await pick(V.PAGE)
+      expect(seen()).toEqual([NotebookSurface.Mode.PAGE, true, V.PAGE, false])
+      await pick(V.BESIDE)
+      await width(WIDE - 1)
+      expect(seen()).toEqual([NotebookSurface.Mode.TRANSCRIPT, false, V.TRANSCRIPT, true])
+      await pick(V.PAGE)
+      await pick(V.TRANSCRIPT)
+      expect(seen()).toEqual([NotebookSurface.Mode.TRANSCRIPT, false, V.TRANSCRIPT, true])
+      await width(WIDE)
+      expect(seen()).toEqual([NotebookSurface.Mode.TRANSCRIPT, true, V.BESIDE, true])
+    })
+
+    it.each([
+      ['with room for both, the page, side by side, the transcript and round again', WIDE, [V.BESIDE, V.TRANSCRIPT, V.PAGE, V.BESIDE]],
+      ['too narrow for both, the page and the transcript', WIDE - 1, [V.TRANSCRIPT, V.PAGE, V.TRANSCRIPT]],
+    ])('Mod+Enter steps through the views that can be shown: %s', async (_name, width, want) => {
+      const shown = await presented({ transcribed: { p1: transcribed() } })
+      resizes.resize(/** @type {HTMLElement} */ (shown.root.querySelector('.ink-page-block__body')), width, 800)
+      await settle()
+      const seen = []
+      for (let i = 0; i < want.length; i++) {
+        key(shown.root, 'Enter', { ctrlKey: true })
+        await settle()
+        seen.push(views(shown.bar)[1])
+      }
+      expect(seen).toEqual(want)
     })
 
     it.each([
@@ -1616,10 +1678,11 @@ describe('DigitalNoteLens', () => {
         { transcribe: 'Transcribe again', 'new-document': '' }, ['prose', 'diagram'], ''],
       ['being transcribed again', transcribed('DISPATCHED'), '', { transcribe: '', 'new-document': '' }, ['prose', 'diagram'], InkPageRenderer.Words.RUNNING],
       ['failed', { status: 'ERROR', error: 'The model timed out.' }, 'The model timed out.', { transcribe: 'Try again', 'new-document': '' }, [], ''],
-    ])('draws a page %s', async (_name, page, said, buttons, kinds, work) => {
-      const { root } = await transcript_({ transcribed: { p1: page } })
+    ])('draws a page %s, its Transcribe and New document in the toolbar and not on the page', async (_name, page, said, buttons, kinds, work) => {
+      const { root, bar } = await transcript_({ transcribed: { p1: page } })
       expect(notice(root)).toBe(said)
-      expect({ transcribe: button(root, 'transcribe'), 'new-document': button(root, 'new-document') }).toEqual(buttons)
+      expect({ transcribe: button(bar, 'transcribe'), 'new-document': button(bar, 'new-document') }).toEqual(buttons)
+      expect(root.querySelector('[data-ink-action]')).toBeNull()
       expect(drawn(root)).toEqual(kinds)
       expect(working(root)).toBe(work)
     })
@@ -1637,17 +1700,17 @@ describe('DigitalNoteLens', () => {
 
     it('transcribes the page when asked, and draws what the page then holds; a change of another page redraws nothing', async () => {
       const shown = await transcript_()
-      const { provider, root, surface } = shown
-      press(root, 'transcribe')
+      const { provider, root, bar, surface } = shown
+      tap(bar, 'tb-transcribe')
       expect(transcribing(shown)).toEqual(['p1'])
       provider.setPage('p1', { status: 'DISPATCHED' })
-      expect([working(root), button(root, 'transcribe')]).toEqual([InkPageRenderer.Words.RUNNING, ''])
+      expect([working(root), button(bar, 'transcribe')]).toEqual([InkPageRenderer.Words.RUNNING, ''])
       const page = /** @type {InkPageRenderer} */ (surface.pageRenderer)
       const update = vi.spyOn(page, 'update')
       provider.setPage('p2', transcribed())
       expect([update.mock.calls.length, drawn(root)]).toEqual([0, []])
       provider.setPage('p1', transcribed())
-      expect([update.mock.calls.length, surface.pageRenderer, working(root), drawn(root), button(root, 'new-document')])
+      expect([update.mock.calls.length, surface.pageRenderer, working(root), drawn(root), button(bar, 'new-document')])
         .toEqual([1, page, '', ['prose', 'diagram'], 'New document'])
     })
 
@@ -1655,7 +1718,7 @@ describe('DigitalNoteLens', () => {
       const { provider, root, bar } = await transcript_({ transcribed: { p1: transcribed() } })
       provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 11, stroke: pen('s2') })
       provider.setPage('p1', { status: 'PENDING' })
-      expect([notice(root), button(root, 'transcribe'), drawn(root)]).toEqual([InkPageRenderer.Words.STALE, 'Transcribe again', ['prose', 'diagram']])
+      expect([notice(root), button(bar, 'transcribe'), drawn(root)]).toEqual([InkPageRenderer.Words.STALE, 'Transcribe again', ['prose', 'diagram']])
       expect(unseenPage(bar, 1)).toBe(false)
       provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p2', seq: 13, stroke: pen('s4') })
       expect(unseenPage(bar, 2)).toBe(true)
@@ -1665,12 +1728,12 @@ describe('DigitalNoteLens', () => {
       const shown = await transcript_({ transcribed: { p1: transcribed() } })
       /** @type {any[]} */ const opened = []
       shown.lens.onEvent((e) => { if (e.type === SurfaceIntent.OPEN_CONTAINER) opened.push(e.uuid) })
-      press(shown.root, 'new-document')
+      tap(shown.bar, 'tb-new-document')
       await settle()
       expect([shown.provider.calls.at(-1), opened]).toEqual(['newDocumentFromTranscript p1', ['doc-new']])
       vi.spyOn(console, 'warn').mockImplementation(() => {})
       shown.provider.made = new Error('not transcribed')
-      press(shown.root, 'new-document')
+      tap(shown.bar, 'tb-new-document')
       await settle()
       expect([opened, working(shown.root)]).toEqual([['doc-new'], InkPageRenderer.Words.NOT_MADE])
     })
@@ -1681,7 +1744,7 @@ describe('DigitalNoteLens', () => {
       vi.spyOn(console, 'warn').mockImplementation(() => {})
       /** @type {(err: Error) => void} */ let fail = () => {}
       provider.newDocumentFromTranscript = () => new Promise((_, reject) => { fail = reject })
-      press(root, 'new-document')
+      tap(bar, 'tb-new-document')
       await settle()
       expect(disabled()).toBe(true)
       fail(new Error('not made'))

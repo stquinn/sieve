@@ -28,6 +28,9 @@ const (
 	// AttrTranscriptKey is the page key the transcript is of. A page that has it has been transcribed,
 	// whether or not anything was found on it (InkPageKind.Transcribed).
 	AttrTranscriptKey = "transcript_key"
+	// AttrPageTags are the tags the page is found by, as its transcript's answer gave them
+	// (domain.PageTranscript.SearchTags): a list of strings, absent while the page has none.
+	AttrPageTags = "tags"
 )
 
 // The attrs that place a page of a notebook (InkPageKind.Place). Each is written from the page's
@@ -42,7 +45,7 @@ const (
 
 // pageDerivedAttrs are the attrs a rebuild of a page keeps from the page as stored: what Sieve
 // worked out, and the status of the page's job with its error and stamp.
-var pageDerivedAttrs = [...]string{AttrPageImage, AttrPageDrawing, AttrTranscript, AttrTranscriptKey, "status", "error", "createdAt"}
+var pageDerivedAttrs = [...]string{AttrPageImage, AttrPageDrawing, AttrTranscript, AttrTranscriptKey, AttrPageTags, "status", "error", "createdAt"}
 
 // InkPageKind is the BlockProcessor of kind ink-page: a page, whose children are the elements of its
 // transcript. A page is held in its notebook, or in a document as a copy of a notebook's page or as a
@@ -149,13 +152,13 @@ func (k InkPageKind) InitAttrs(id string, overrides map[string]interface{}) map[
 	return attrs
 }
 
-// SteadyAttrs are the page's name, origin, strokes, image, drawing and transcript attrs, each empty
-// for a page without it, so an error or transcript a page no longer has is cleared on the client,
+// SteadyAttrs are the page's name, origin, strokes, image, drawing, transcript and tags attrs, each empty
+// for a page without it, so an error, a transcript or tags a page no longer has are cleared on the client,
 // and its status, COMPLETE for a page with none: a page with no status has no job.
 func (k InkPageKind) SteadyAttrs() map[string]interface{} {
 	return map[string]interface{}{
 		"name": "", AttrPageOrigin: "", AttrPageStrokes: "", AttrPageImage: "", AttrPageDrawing: "",
-		AttrTranscript: []interface{}{}, AttrTranscriptKey: "", "status": string(domain.BlockStatusComplete), "error": "",
+		AttrTranscript: []interface{}{}, AttrTranscriptKey: "", AttrPageTags: []interface{}{}, "status": string(domain.BlockStatusComplete), "error": "",
 	}
 }
 
@@ -268,8 +271,25 @@ func (k InkPageKind) imageOf(e block.ContentEntry) (string, bool) {
 func (k InkPageKind) OnChange(*domain.SieveBlock) {}
 func (k InkPageKind) Mode() block.BlockMode       { return block.BlockModeBlock }
 
+// SearchTags are the tags page is found by (AttrPageTags), which makes a page a block.TagBearer.
+func (k InkPageKind) SearchTags(page *domain.SieveBlock) []string {
+	switch tags := page.Attrs[AttrPageTags].(type) {
+	case []string:
+		return tags
+	case []interface{}:
+		out := make([]string, 0, len(tags))
+		for _, tag := range tags {
+			if s, ok := tag.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
 // BuildContext is what the page says of itself to a model, headed by its address in doc: its name
-// when it has one; for a copy of a notebook's page (Copied), its origin, the page's address in its
+// when it has one; its tags (SearchTags) when it has any; for a copy of a notebook's page (Copied), its origin, the page's address in its
 // notebook, and that notebook's address, so a model can read the page where it lives and the pages
 // beside it; its image, when it has one, as `image: { path: …, uri: … }`, the path being the
 // image's asset key and given only when the image is doc's own, as a run executes in doc's
@@ -280,6 +300,9 @@ func (k InkPageKind) BuildContext(blk domain.SieveBlock, doc block.ContainerView
 	var sb strings.Builder
 	if name := strings.TrimSpace(blk.StringAttr("name")); name != "" {
 		fmt.Fprintf(&sb, "name: %s\n", name)
+	}
+	if tags := k.SearchTags(&blk); len(tags) > 0 {
+		fmt.Fprintf(&sb, "tags: %s\n", strings.Join(tags, ", "))
 	}
 	if k.Copied(doc.Container(), blk) {
 		if origin, err := domain.ParseAddress(strings.TrimSpace(blk.StringAttr(AttrPageOrigin))); err == nil {

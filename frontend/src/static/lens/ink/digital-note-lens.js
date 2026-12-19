@@ -3,21 +3,27 @@
 // as the tablet drew it, the committed strokes and the stroke under the pen
 // arriving as they are written, and a whiteboard through a window the reader
 // moves and zooms. In `transcript`, the page the reader is on as text and
-// diagrams, which the reader asks for and can take away as a new document.
+// diagrams, which the reader asks for and can take away as a new document, beside
+// the page while the surface has room for both.
 // The reader is never moved: what is shown changes only by the reader's hand, and
 // the page and the marks carry from one mode to the other. What it can do — open
 // the page on the tablet, copy it, transcribe it, make a document of the transcript, go
 // to the Live view, have the note named and summarised again — is one list,
-// drawn as its context menu and, transcript and naming aside, in the toolbar.
+// drawn as its context menu and, transcribing from the page and naming aside, in
+// the toolbar; the page's Transcribe and New document are its renderer's controls
+// (InkPageRenderer.control), which the surface's claim of the page's header leaves
+// to the toolbar.
 // Transcribing and naming are offered only while the container's abilities say
 // `transcribe` and `describe`; without `transcribe` the transcript is offered
 // only when some page has one. Both modes are one NotebookSurface, which changes
 // mode without being replaced. It writes nothing of the note.
 
 import { InkLens } from './ink-lens.js'
+import { ToolbarButton } from '../../renderers/toolbar-button.js'
 import { SurfaceEvent } from '../abstract-surface.js'
 import { ActionList } from '../../renderers/action-list.js'
 import { NotebookSurface } from './notebook-surface.js'
+import { InkPageRenderer } from '../../renderers/ink-page-renderer.js'
 import { TabletOpener } from './tablet-opener.js'
 
 const { PAGE, TRANSCRIPT } = NotebookSurface.Mode
@@ -25,10 +31,18 @@ const { PAGE, TRANSCRIPT } = NotebookSurface.Mode
 /** The modes a note is presented in; neither needs a seed. */
 const MODES = Object.freeze([PAGE, TRANSCRIPT])
 
-/** How the mode toggle is drawn in each mode: what pressing it shows. */
+/** What the context menu's mode toggle says in each mode: what choosing it shows. */
 const MODE_TOGGLE = Object.freeze({
   [PAGE]: Object.freeze({ text: 'Transcript', title: 'Show the transcript of the page as text and diagrams' }),
   [TRANSCRIPT]: Object.freeze({ text: 'Page', title: 'Show the page as it was written' }),
+})
+
+/** What the toolbar's view buttons say of each of the views (InkPageRenderer.SHOW). */
+const VIEW = InkPageRenderer.SHOW
+const VIEW_TITLES = Object.freeze({
+  [VIEW.INK]: 'Show the page as it was written',
+  [VIEW.BESIDE]: 'Show the page and its transcript side by side',
+  [VIEW.TRANSCRIPT]: 'Show the transcript of the page as text and diagrams',
 })
 
 const PAGE_ONLY = Object.freeze([PAGE])
@@ -105,6 +119,8 @@ export class DigitalNoteLens extends InkLens {
   _declareActions() {
     const page = () => (this.#notebook()?.mode === PAGE ? this.#notebook() : null)
     const transcript = () => (this.#notebook()?.mode === TRANSCRIPT ? this.#notebook() : null)
+    const control = (/** @type {string} */ id) => transcript()?.pageControl(id) ?? null
+    const C = InkPageRenderer.Control, W = InkPageRenderer.Words
     const opener = this.#opener
     return new ActionList([
       {
@@ -116,13 +132,18 @@ export class DigitalNoteLens extends InkLens {
         run: () => page()?.copyPage(),
       },
       {
-        id: 'transcribe-page', label: () => transcript()?.transcribeLabel || 'Transcribe this page', title: 'Transcribe this page as text and diagrams', modes: MODES,
-        applies: () => this.provider.canTranscribe() && (transcript() ? transcript()?.transcribeLabel !== '' : page()?.shownPage != null),
+        id: 'transcribe-page', label: W.TRANSCRIBE, title: W.TRANSCRIBE_TITLE, modes: PAGE_ONLY,
+        applies: () => this.provider.canTranscribe() && page()?.shownPage != null,
         menuOnly: true, run: () => this.transcribeThisPage(),
       },
       {
-        id: 'new-document', label: 'New document', title: 'Make an ordinary document from this transcript', modes: TRANSCRIPT_ONLY,
-        applies: () => !!transcript()?.documentOffered, enabled: () => !transcript()?.making, run: () => transcript()?.newDocument(),
+        id: 'transcribe', label: () => control(C.TRANSCRIBE)?.label || '', title: W.TRANSCRIBE_TITLE, modes: TRANSCRIPT_ONLY,
+        applies: () => !!control(C.TRANSCRIBE)?.offered, run: () => control(C.TRANSCRIBE)?.act(),
+      },
+      {
+        id: 'new-document', label: W.NEW_DOCUMENT, title: W.NEW_DOCUMENT_TITLE, modes: TRANSCRIPT_ONLY,
+        applies: () => !!control(C.NEW_DOCUMENT)?.offered, enabled: () => !control(C.NEW_DOCUMENT)?.disabled,
+        run: () => control(C.NEW_DOCUMENT)?.act(),
       },
       {
         id: 'open-live', label: 'Go to Live', short: 'Live', className: 'tb-live', modes: PAGE_ONLY,
@@ -163,7 +184,7 @@ export class DigitalNoteLens extends InkLens {
   }
 
   /**
-   * Transcribes the page the reader is on: in the transcript, as its transcribe button does;
+   * Transcribes the page the reader is on: in the transcript, as the page's Transcribe control does;
    * on the page, by showing the transcript, which has the page transcribed when it has
    * never been. Without the `transcribe` ability it does nothing.
    * @returns {Promise<void>}
@@ -172,7 +193,7 @@ export class DigitalNoteLens extends InkLens {
     if (!this.provider.canTranscribe()) return Promise.resolve()
     const notebook = this.#notebook()
     if (notebook && notebook.mode === TRANSCRIPT) {
-      notebook.transcribePage()
+      notebook.pageControl(InkPageRenderer.Control.TRANSCRIBE)?.act()
       return Promise.resolve()
     }
     return this.setMode(TRANSCRIPT).then((changed) => {
@@ -257,11 +278,63 @@ export class DigitalNoteLens extends InkLens {
   /** @override @protected @param {string} mode
    *  @returns {import('../abstract-editor.js').ModeToggleFace} */
   _modeToggleFace(mode) {
-    return mode === TRANSCRIPT ? MODE_TOGGLE[TRANSCRIPT] : MODE_TOGGLE[PAGE]
+    const next = this.#choices().find((c) => c.value === this.#nextView())
+    return next && next.value === VIEW.BESIDE ? { text: next.label, title: VIEW_TITLES[next.value] } : MODE_TOGGLE[mode === TRANSCRIPT ? TRANSCRIPT : PAGE]
   }
 
   /**
-   * Mod+Enter switches between the two modes. Bare PageUp and PageDown turn the
+   * The toolbar chooses the view with one button for each choice the page shown offers
+   * (InkPageRenderer.showChoices), the one shown pressed, a disabled choice disabled. None while
+   * the transcript is not offered.
+   * @override @protected
+   * @returns {ToolbarButton[]}
+   */
+  _modeButtons() {
+    if (!this.#transcriptOffered) return []
+    const now = (/** @type {string} */ view) => this.#choices().find((c) => c.value === view)
+    return this.#choices().map((choice) => new ToolbarButton({
+      id: 'tb-view-' + choice.value, text: choice.label, title: VIEW_TITLES[/** @type {keyof typeof VIEW_TITLES} */ (choice.value)],
+      enabled: () => !now(choice.value)?.disabled,
+      active: () => this.view === choice.value,
+      onClick: () => { this.showView(choice.value) },
+    }))
+  }
+
+  /** @returns {ReadonlyArray<import('../../renderers/ink-page-renderer.js').ControlChoice>} the views the
+   *  page shown offers; none while no page is shown */
+  #choices() {
+    return this.#notebook()?.pageControl(InkPageRenderer.Control.MODE)?.choices || []
+  }
+
+  /** @returns {string} the view after the one shown, among those that can be chosen now, wrapping
+   *  round; the one shown while there is no other */
+  #nextView() {
+    const views = this.#choices().filter((c) => !c.disabled).map((c) => c.value)
+    return views.length ? views[(views.indexOf(this.view) + 1) % views.length] : this.view
+  }
+
+  /** @returns {string} the view shown, an InkPageRenderer.SHOW member */
+  get view() {
+    if (this.mode !== TRANSCRIPT) return VIEW.INK
+    return this.#notebook()?.inkShown ? VIEW.BESIDE : VIEW.TRANSCRIPT
+  }
+
+  /**
+   * Shows `view`. Side by side and the transcript are the transcript mode, with the ink beside it or
+   * without (InkPageRenderer.show); which of the two is chosen holds for every page of the note.
+   * @param {string} view an InkPageRenderer.SHOW member
+   * @returns {Promise<boolean>}
+   */
+  showView(view) {
+    if (view === VIEW.INK) return this.setMode(PAGE)
+    const notebook = this.#notebook()
+    if (notebook && notebook.roomForBoth) notebook.setInkBeside(view === VIEW.BESIDE)
+    return this.setMode(TRANSCRIPT)
+  }
+
+
+  /**
+   * Mod+Enter steps through the views (toggleMode). Bare PageUp and PageDown turn the
    * page in either. On a whiteboard shown as a page, where the surround does not
    * scroll, the bare arrows move the window and `+`/`=` and `-`/`_` zoom it,
    * Shift allowed since it is how `+` is typed. Nothing else with Alt, Ctrl or
@@ -290,15 +363,16 @@ export class DigitalNoteLens extends InkLens {
     surface.turn(PAGE_KEYS[/** @type {keyof typeof PAGE_KEYS} */ (key)])
     return true
   }
-
   /**
-   * @override — the keyboard goes to the surface the flip presents.
+   * @override — steps to the next of the views that can be shown now (InkPageRenderer.SHOW), the
+   * keyboard going to the surface.
    * @returns {Promise<boolean>} whether the mode changed
    */
   toggleMode() {
-    return super.toggleMode().then((changed) => {
-      if (changed) this.focus()
-      return changed
+    const mode = this.mode
+    return this.showView(this.#nextView()).then(() => {
+      this.focus()
+      return this.mode !== mode
     })
   }
 

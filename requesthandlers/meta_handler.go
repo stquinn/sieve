@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,18 +68,32 @@ type metaContainerView struct {
 	TabletTitle string
 	// Provenance are the rows that say who named and described it and when, shown beneath the name.
 	Provenance []MetaRow
-	Summary    string
+	// Undescribed is a container that is never described: its summary, keywords and categories
+	// are not shown, where one not described yet shows each as none.
+	Undescribed bool
+	Summary     string
 	// Keywords are shown under KeywordsLabel ("Keywords" when that is "").
 	Keywords      []string
 	KeywordsLabel string
 	Categories    []string
 	// Facts are what only this kind has to say, shown beneath the description.
 	Facts []MetaRow
+	// Parts is whether it is shown a part at a time, each part with tags of its own: a notebook, by
+	// its pages. Tagged are the parts that have tags, of which the page shows the one its lens is
+	// at (MetaPanelParts), and none for a part with no tags.
+	Parts  bool
+	Tagged []metaTagged
 	// NameNow is the verb that describes the container at once.
 	NameNow metaNameNow
 	// RenameType is the type the sidebar's rename dialog is opened with for a container renamed by
 	// hand from here, "" for one that is not.
 	RenameType string
+}
+
+// metaTagged is a part of a container, by its address, and the tags it is found by.
+type metaTagged struct {
+	Address string
+	Tags    []string
 }
 
 // metaNameNow is the button that describes a container at once: it declares the container named
@@ -354,17 +369,23 @@ func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
 	if device == "" {
 		device = "—"
 	}
-	v := &metaContainerView{UUID: uuid, Name: note.Name, Summary: d.Summary, Keywords: d.Keywords, Categories: d.Categories,
-		Provenance: []MetaRow{{"CLI", h.orDash(note.DescribedBy)}, {"AI described", h.orDash(metaFmtTimeStr(note.DescribedAt))}},
+	v := &metaContainerView{UUID: uuid, Name: note.Name, Parts: true, Undescribed: !slices.Contains(note.Abilities, domain.AbilityDescribe),
 		Facts: []MetaRow{
 			{"Device", device},
 			{"Pages", fmt.Sprintf("%d", note.Pages)},
 			{"Created", h.orDash(metaFmtTime(note.Created.Local()))},
 			{"Last written", h.orDash(metaFmtTime(note.WrittenAt.Local()))},
 			{"Synced to", fmt.Sprintf("seq %d", note.Seq)},
-			{"Described as of", describedAs},
 		},
-		NameNow: metaNameNow{Label: "Refresh name and summary", Failure: "Could not name this notebook"},
+	}
+	for _, page := range note.Tagged {
+		v.Tagged = append(v.Tagged, metaTagged{Address: page.Address, Tags: page.Tags})
+	}
+	if !v.Undescribed {
+		v.Summary, v.Keywords, v.Categories = d.Summary, d.Keywords, d.Categories
+		v.Provenance = []MetaRow{{"CLI", h.orDash(note.DescribedBy)}, {"AI described", h.orDash(metaFmtTimeStr(note.DescribedAt))}}
+		v.Facts = append(v.Facts, MetaRow{"Described as of", describedAs})
+		v.NameNow = metaNameNow{Label: "Refresh name and summary", Failure: "Could not name this notebook"}
 	}
 	if v.Name == "" {
 		v.Name = notebook.UntitledNotebook

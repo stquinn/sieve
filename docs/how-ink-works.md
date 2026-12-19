@@ -194,7 +194,8 @@ durable-only.
 
 `Notebooks` is the Router's source for Digital Notes, registered after the documents. Notes are found by name, summary and keywords/categories, read from `.meta`
 (the notebook service's `searchNotebooks`), and, when a search asks for content and has terms, by the text of each
-page's transcript, read from the pages through `block.Registry.SearchTexts`; a content
+page's transcript and then the page's tags, read from the pages through `block.Registry.SearchTexts`, so a
+page is found by a subject its tags name and its handwriting does not; a content
 hit's `Detail` is the page's place, `Page n` or `Page n - name` (`domain.Notebook.PageName`), then ` · ` and the text around the match, cut by `SearchCriteria.Snippet` as a
 document's is, and its `At` is that page's address, `sieve://{note}/{page}`, while its `URI` stays the
 note's. The sidebar opens such a hit with `openSoughtAt(uuid, At, query)`, and the lens shows that page in its
@@ -219,7 +220,10 @@ order, and a page's changes the open notebook adopts re-inspect it.
 - **`NoteNamer`** names a settled note: no record for `ink.settle_seconds` (default 5 min), live or
   not, counted across a restart from its `.meta`'s `modified`, which a write of its pages moves. It runs ONE AI-pool job showing the
   model the note's first eight page images through `AIService.DescribeNote` (prompt `note-meta`),
-  keeps the answer in `.meta` and sends it to the tablet as `META`.
+  keeps the answer in `.meta` and sends it to the tablet as `META`. Diary chunks are never
+  described: when the namer meets a diary chunk holding a summary, keywords or categories in its
+  `.meta`, it clears them (`NotebookMeta.ClearDescription`), sending one empty `META` if a
+  description had been sent to the tablet and nothing otherwise.
 - **The settle clock is shared.** The namer hands each settled note to the `SettledNoteListener`
   given to `OnSettled` (`PageTranscripts`, §9), with the seq it was last handed on at, once per seq the
   log moves to, on a watermark of its
@@ -243,8 +247,10 @@ order, and a page's changes the open notebook adopts re-inspect it.
   `note_named_by` is `hand`; otherwise its tablet when its `type` is `diary`, or its `named-by`
   property is `user` (`NotebookMeta.TitledByUser`) and its `note_title` is not blank; otherwise the
   namer. A title with no mark does not name a note: the tablet writes `Untitled dd/MM` for every new
-  one. A tablet-named note is described as the rest are, its `META` title and `namedBy` empty, and its name is
-  `note_title`. What a person does to the name on the tablet takes it back from a person who
+  one. A tablet-named note that is not a diary is described as the rest are, its `META` title and
+  `namedBy` empty, and its name is `note_title`. A diary chunk is never described: it refuses both
+  Rename (`ErrNotebookNamedByTablet`) and `NameNow` (`ErrDiaryNotDescribed`), and its Meta tab offers no
+  refresh. What a person does to the name on the tablet takes it back from a person who
   named the note in Sieve (`NotebookMeta.Laid`, applied wherever facts are laid over a `.meta`,
   reading the mark from the facts): a marked title new to the note, and the mark removed, which
   hands naming back to the namer. Only a diary refuses Rename (`services.ErrNotebookNamedByTablet`) and is not offered it. A sync
@@ -257,7 +263,11 @@ A Digital Note's pages are its blocks: `domain.Notebook` holds one `ink-page` bl
 its content file's `pages`, and `InkPageKind` (`ink_page_kind.go`) is a `BlockParent` answering a page's
 `transcript` elements, as `ai-block` answers its answer. A page is not a `TextBearer` or
 a `TextUpdater`: its text is its transcript's, which nobody edits. Its markdown, and a note's, is its
-transcripts'.
+transcripts'. It is a `block.TagBearer`: its `tags` are searched with its text and are no text of it,
+so find and spelling never read them. The notebook's Meta tab holds each tagged page's tags, named by
+the page's address, and the page shows those of the page its lens is at (`MetaPanelParts`); the page
+itself does not draw them. A transcript's text is kept without the underline tags a model writes
+(`domain.TranscriptPart.Written`), prose having no underline.
 
 **What a page says to a model** (`InkPageKind.BuildContext`), headed by its own address as every
 block's is: its `name` when the tablet gave it one; for a copy of a notebook's page held elsewhere
@@ -275,7 +285,7 @@ question, an answer or a document is read the same way against that container.
 `block.ShadowNotebook`, as a chat is a chat session over a `ShadowChat`: the client gets
 one `ink-page` block per page and hears of each by the standard block events. A page's wire shape is
 its attrs with every `SteadyAttrs` key present, empty when the page has none (`name`, `origin`,
-`strokes`, `image`, `drawing`, `transcript`, `transcript_key`, `error`), and its `status` `COMPLETE` when it has none, because the
+`strokes`, `image`, `drawing`, `transcript`, `transcript_key`, `tags`, `error`), and its `status` `COMPLETE` when it has none, because the
 client merges an attrs update and never drops a key. A notebook is written only by its service; on each write the session's `reload` has the shadow
 `Adopt` the stored notebook, which returns only what changed of its pages, and raises an insert,
 remove, order or attrs event for each. The notebook's `.meta`, its facts among it, is the load
@@ -301,7 +311,12 @@ as a closed chat is for its answer.
 The job, in the AI pool, named "Transcribing {note}, page {n}", draws the page, transcribes it through
 `AIService.TranscribePage` (prompt `page-transcript`) and makes its parts prose and diagram blocks
 (PlantUML drawn through `PlantumlService`, each SVG saved before the write that names it); its `Apply`
-lands `transcript` and `transcript_key`, the page `COMPLETE`. A failure is the framework's: `ERROR` (or
+lands `transcript`, `transcript_key` and `tags`, the page `COMPLETE` (`pageTranscript.land`). The tags are
+the words the page is found by, answered with the transcript in the one call
+(`domain.PageTranscript.SearchTags`): the prompt asks for what the page is about, the broader subject
+included when the page does not write it. An answer with none leaves the page with none, so tags never
+outlive the transcript they came with; a page transcribed before tags were asked for has none until it is
+transcribed again. A failure is the framework's: `ERROR` (or
 `TIMEOUT`) with `error` saying why, in words the transcriber can act on, the transcript the page had
 kept. Once the settle is written the job's `Settled` deletes the SVGs the page held and holds no longer,
 and sets the page due again when its key moved while it ran. The job transcribes whatever the page
@@ -317,7 +332,7 @@ none in the note: `InkPageKind.AdmitJob` refuses it there (`ErrCopiedPage`), whi
 asks before it claims anything, so nothing is dispatched for a copy loaded or pasted `PENDING`,
 recovered from `DISPATCHED`, or retried, and nothing of a job (no `DISPATCHED`, no `ERROR`) is
 written into it. In the client its ink, its job's state and its transcript come from the source, the
-notebook's page, through its link while the notebook can be reached; its transcript, name, image and
+notebook's page, through its link while the notebook can be reached; its transcript, tags, name, image and
 drawing are cached in the note's block and written there when out of date (the transcript by its
 `transcript_key`), a stale `status` or `error` cleared by the same write; with no source it shows
 what it has cached (`frontend-packages.md`, the ink-page renderer). A page is pasted as itself from
@@ -384,10 +399,11 @@ never undone.
 A page's retry (`retry-block-job`) is the framework's (`EditorService.RetryBlockJob`). It is refused
 with nothing stored while no AI is configured (`InkPageKind.AdmitJob`: `ErrNoTranscriber`), for a page
 being transcribed (`block.ErrJobRunning`), and for a block of a page's transcript. The load answer's
-abilities carry `transcribe` and `describe` for a notebook while an AI is configured
-(`Notebook.AIAbilities`), and `transcribe` for a document (`Document.AIAbilities`), fixed while it is
-open. A page whose source does not speak for it offers Transcribe, and asks for it, only while the
-provider it is drawn from says `canTranscribe`, so a document with no AI shows no way to ask.
+abilities carry `transcribe` and `describe` for a notebook (`transcribe` alone for a diary chunk)
+while an AI is configured (`Notebook.AIAbilities`), and `transcribe` for a document
+(`Document.AIAbilities`), fixed while it is open. A page whose source does not speak for it offers
+Transcribe, and asks for it, only while the provider it is drawn from says `canTranscribe`, so a
+document with no AI shows no way to ask.
 
 **A page is due again only when its key moves.** For a record that is not a stroke the replica takes
 each page's `PageKey` before and after applying it and touches the pages whose key moved; a stroke
@@ -432,7 +448,9 @@ transcript and its state reach the client as the page's attrs. `EditorService.Ne
 The Diary is derived, never stored. `notebook.Status.Diaries` groups the synced notes whose
 `SyncedNote.Type` is `diary` by `DeviceID` into `notebook.Diary` values, chunks ordered by `Period`
 then `Created` (the note-header's `created`, the `.meta`'s `note_created`), read from the `.meta` or
-the open replica alike.
+the open replica alike. Diary chunks are named by their tablet and never described by `NoteNamer`,
+though they still settle for `PageTranscripts` so search finds individual days through their pages'
+transcripts (§7).
 
 `NotebookService.DiaryToday(device)` answers where a device's diary opens today: the chunk whose month
 holds the day, at its last page named the day's date, else its last page; the newest chunk when none

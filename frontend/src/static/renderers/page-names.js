@@ -5,7 +5,8 @@
 // `Yesterday`, `Tomorrow`, else `Fri 20 Nov`, with the year when it is not this
 // year's. Adjacent pages of the same name are one run, and a named page's place
 // is its place in its run. Every label is worked out when asked, the clock read
-// then, and never kept.
+// then, and never kept. A heading spells a date name out as a long date
+// (spelled), with no clock.
 
 /** @typedef {Readonly<{name?: unknown}>} NamedPage */
 
@@ -136,6 +137,21 @@ export class PageNames {
     const weekday = PageNames.WEEKDAYS[new Date(date.year, date.month, date.day).getDay()]
     const shown = `${weekday} ${date.day} ${PageNames.MONTHS[date.month]}`
     return date.year === today.getFullYear() ? shown : `${shown} ${date.year}`
+  }
+
+  /**
+   * `name` spelled out for a heading: a date name as its long date in `locale`,
+   * that calendar day in local time (`Saturday 19 December 2026` in en-IE); any
+   * other name as itself.
+   * @param {string} name
+   * @param {string|undefined} [locale] the reader's when undefined
+   * @returns {string}
+   */
+  static spelled(name, locale = undefined) {
+    const date = PageNames.dateOf(name)
+    if (!date) return name
+    return new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+      .format(new Date(date.year, date.month, date.day))
   }
 
   /**

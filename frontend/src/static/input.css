@@ -58,6 +58,7 @@
   height: 100%; padding: 0 9px; font-size: calc(var(--doc-size) * 0.7);
   letter-spacing: 0.02em; color: var(--theme-fg3); background: transparent;
   border: none; cursor: pointer; transition: color 0.1s; }
+.sieve-block__toggle-btn:disabled { opacity: 0.4; cursor: default; }
 .sieve-block__toggle-btn svg { width: 9px; height: 9px; flex-shrink: 0; }
 .sieve-block__toggle-btn--active { height: calc(100% - 2px); margin: 1px;
   padding: 0 8px; border-radius: 3px; background: var(--theme-bgDark);

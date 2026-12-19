@@ -84,4 +84,13 @@ describe('PageNames', () => {
   it('places a note of no pages at 0 / 0', () => {
     expect([names.listed([]), names.face([], -1)]).toEqual([[], '0 / 0'])
   })
+
+  it.each([
+    ['a date name as its long date, that calendar day wherever the reader is', '2026-12-19', 'Saturday 19 December 2026'],
+    ['the first of a year as its own day', '2027-01-01', 'Friday 1 January 2027'],
+    ['a name that is no calendar date as itself', '2026-02-30', '2026-02-30'],
+    ['a name with a date in it as itself', 'Plans 2026-12-19', 'Plans 2026-12-19'],
+  ])('spells %s', (_name, name, spelled) => {
+    expect(PageNames.spelled(name, 'en-IE')).toBe(spelled)
+  })
 })

@@ -183,7 +183,7 @@ func TestInkPageKind_APageIsPastedAsItself(t *testing.T) {
 	}
 }
 
-// A page says to a model, under its own address, its name, its image, the state of its transcript
+// A page says to a model, under its own address, its name, its tags, its image, the state of its transcript
 // and its transcript, each element as its kind reads it with its tags kept. Its image's path, the
 // asset's key, is given only when the page is read in the image's own container, as from its own
 // notebook; read from another container, the image is its address alone. A page with nothing to say
@@ -217,6 +217,9 @@ func TestInkPageKind_BuildContext(t *testing.T) {
 			elsewhere + read},
 		{"named", map[string]interface{}{"name": " Plans ", AttrPageImage: image, AttrTranscript: transcript(), AttrTranscriptKey: "k"}, notebook,
 			"name: Plans\n" + inNotebook + read},
+		{"tagged", map[string]interface{}{"name": "Plans", AttrPageTags: []interface{}{"kitchen", "renovation"}, AttrPageImage: image,
+			AttrTranscript: transcript(), AttrTranscriptKey: "k"}, notebook,
+			"name: Plans\ntags: kitchen, renovation\n" + inNotebook + read},
 		{"written on since its transcript", map[string]interface{}{AttrPageImage: image, AttrTranscript: transcript(), AttrTranscriptKey: "k",
 			"status": string(domain.BlockStatusPending)}, notebook,
 			inNotebook + "\nIts transcript is out of date: the page as written is the image in its assets." + read},

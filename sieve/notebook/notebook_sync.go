@@ -146,6 +146,17 @@ type NotebookMeta struct {
 	// WrittenAt is when, by the tablet's clock, the newest stroke ever put in the note was begun, one
 	// since erased included; zero for a note never written on.
 	WrittenAt time.Time
+	// Abilities are the note's AI ability words (domain.Notebook.AIAbilities).
+	Abilities []domain.AbilityWord
+	// Tagged are the note's pages that have tags, in the note's order.
+	Tagged []TaggedPage
+}
+
+// TaggedPage is a page of a notebook and the tags it is found by: Address is the page's own address,
+// sieve://{notebook}/{page}.
+type TaggedPage struct {
+	Address string
+	Tags    []string
 }
 
 // noteRun is the notebook side of one session with a companion, from ink.Observer.Began to Ended.
@@ -304,7 +315,7 @@ func (s *notebookService) Notebook(uuid string) (NotebookMeta, error) {
 	}
 	meta := nb.NotebookMeta()
 	note := SyncedNote{UUID: uuid, Title: meta.Title(), Pages: len(nb.Entries()), Seq: meta.SyncedSeq(),
-		Companion: meta.Companion(), Device: meta.Device().Name, Created: meta.Created()}
+		Companion: meta.Companion(), Device: meta.Device().Name, Type: meta.Type(), Created: meta.Created()}
 	if s.session() != nil {
 		for _, open := range s.replicas.Notes() {
 			if open.UUID == uuid {
@@ -313,7 +324,13 @@ func (s *notebookService) Notebook(uuid string) (NotebookMeta, error) {
 		}
 	}
 	note.Name = meta.Titled(note.Title).Name()
-	out := NotebookMeta{SyncedNote: note}
+	out := NotebookMeta{SyncedNote: note, Abilities: nb.AIAbilities()}
+	kind := NewInkPageKind(s.registry)
+	for _, pg := range nb.Pages() {
+		if tags := kind.SearchTags(&pg); len(tags) > 0 {
+			out.Tagged = append(out.Tagged, TaggedPage{Address: domain.NewLeafAddress(uuid, pg.ID).String(), Tags: tags})
+		}
+	}
 	if log, err := s.noteLog(uuid); err == nil && !note.Created.IsZero() {
 		if start, ok := link.NewestStart(log); ok {
 			out.WrittenAt = note.Created.Add(time.Duration(start) * time.Millisecond)
@@ -552,6 +569,21 @@ func (s *notebookService) noteName(uuid string) string {
 func (s *notebookService) keepDescription(uuid string, seq uint32, d domain.NoteMetadata) error {
 	if _, err := s.writeNoteMeta(uuid, func() (*domain.Notebook, error) {
 		return s.writeDescription(uuid, d, seq)
+	}); err != nil {
+		return err
+	}
+	s.showMeta(uuid)
+	return nil
+}
+
+// clearDescription removes the description of notebook uuid from its .meta
+// (domain.NotebookMeta.ClearDescription), leaving its name, and then shows it as showMeta does, so
+// a tablet that had been sent the description is sent one empty META.
+func (s *notebookService) clearDescription(uuid string) error {
+	if _, err := s.writeNoteMeta(uuid, func() (*domain.Notebook, error) {
+		return s.editMeta(uuid, func(m domain.DocumentMeta) {
+			domain.NotebookMeta(m.All()).ClearDescription()
+		})
 	}); err != nil {
 		return err
 	}

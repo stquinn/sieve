@@ -2014,7 +2014,7 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 // A page's address resolves to the page, its Body its transcript's markdown, empty
 // without one, and the note's to its pages' transcripts in order; a transcript block resolves to itself,
 // naming the page that holds it. A search that asks for content finds a notebook by a word in a page's transcript, ready or
-// stale, its Detail the page and the text around the match; not when content is not asked for, and
+// stale, or by a tag of the page that its transcript does not write, its Detail the page and the text around the match; not when content is not asked for, and
 // never by an attr name or a block id the stored transcript holds. A notebook holds its log, and each
 // page its image and its transcript's SVGs.
 func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
@@ -2026,7 +2026,7 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 	setPages(t, svc, uuid,
 		pageEntry(page(1).String(), nil),
 		pageEntry(page(2).String(), map[string]interface{}{"name": "Measurements", AttrTranscript: domain.Elements{measured},
-			AttrTranscriptKey: "k", "status": string(domain.BlockStatusComplete)}),
+			AttrTranscriptKey: "k", AttrPageTags: []interface{}{"renovation", "joinery"}, "status": string(domain.BlockStatusComplete)}),
 		pageEntry(page(3).String(), map[string]interface{}{AttrTranscript: domain.Elements{old}, AttrTranscriptKey: "k", "status": string(domain.BlockStatusPending)}),
 	)
 	source := newNotebooks(svc)
@@ -2075,7 +2075,8 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 		detail   string
 		at       byte
 	}{
-		{"a word in page 2", domain.SearchCriteria{Terms: "2400", Fields: content}, "Page 2 - Measurements · The worktop is 2400 by 600", 2},
+		{"a word in page 2", domain.SearchCriteria{Terms: "2400", Fields: content}, "Page 2 - Measurements · The worktop is 2400 by 600 renovation, joinery", 2},
+		{"a tag the page does not write", domain.SearchCriteria{Terms: "joinery", Fields: content}, "Page 2 - Measurements · ...op is 2400 by 600 renovation, joinery", 2},
 		{"a stale transcript", domain.SearchCriteria{Terms: "older reading", Fields: content}, "Page 3 · an older reading", 3},
 		{"content not asked for", domain.SearchCriteria{Terms: "2400", Fields: domain.SearchFields{domain.SearchName}}, "", 0},
 		{"an attr name", domain.SearchCriteria{Terms: AttrTranscriptKey, Fields: content}, "", 0},
@@ -2634,10 +2635,8 @@ func TestNotebookSync_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 
 // META names who gave its title: a person for a name given in Sieve, and for as long as it stands
 // there, the describer for the namer's, and nobody, with an empty title, for a notebook its tablet
-// names, a diary included, and for one the namer has given no title yet.
+// names, and for one the namer has given no title yet.
 func TestNotebookSync_MetaSaysWhoNamedItsTitle(t *testing.T) {
-	diary := logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11"),
-		pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
 	untitled := domain.NoteMetadata{Keywords: kitchen.Keywords, Summary: kitchen.Summary}
 	for _, tc := range []struct {
 		name        string
@@ -2650,7 +2649,6 @@ func TestNotebookSync_MetaSaysWhoNamedItsTitle(t *testing.T) {
 		{"the namer's title", inkLog(), kitchen, "", kitchen.Title, link.NamedByAI},
 		{"a name given by hand", inkLog(), kitchen, "Mine", "Mine", link.NamedByUser},
 		{"a notebook its tablet names", userTitledLog(), kitchen, "", "", ""},
-		{"a diary", diary, kitchen, "", "", ""},
 		{"a notebook the namer has not titled", inkLog(), untitled, "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2822,45 +2820,74 @@ func TestNotebookSync_ATitleSyncedFromTheTabletNamesTheNote(t *testing.T) {
 	}
 }
 
-// A diary chunk is named by its tablet: its description goes as META with an empty title, it is
-// listed by the tablet's title and as NamedByTablet, and Rename refuses it. It is listed as a chunk
-// of its device's diary for its month with its header's created time, alike while its replica is
-// open and from its face once the session has ended.
+// A diary chunk is named by its tablet: it is listed by the tablet's title and as NamedByTablet, and
+// Rename refuses it. Its description is cleared: one that had been sent to the tablet is replaced
+// there by one empty META and then nothing, and one never sent sends nothing. It is listed as a chunk
+// of its device's diary for its month with its header's created time, alike while its replica is open
+// and from its face once the session has ended, and the Meta panel is told it is one.
 func TestNotebookSync_ADiaryKeepsItsTabletsTitle(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		records := logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11"),
-			pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
-		rig := newInkRig(t, records)
-		rig.enable(linkKey)
-		rig.start()
-		st := rig.settled("caught up", func(st Status) bool {
-			return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+	for _, tc := range []struct {
+		name    string
+		wasSent bool
+	}{
+		{"a description that was sent", true},
+		{"a description never sent", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				records := logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11"),
+					pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+				rig := newInkRig(t, records)
+				rig.enable(linkKey)
+				rig.start()
+				st := rig.settled("caught up", func(st Status) bool {
+					return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+				})
+				uuid, seq := st.Notes[0].UUID, uint32(len(records))
+				for _, write := range []func() (*domain.Notebook, error){
+					func() (*domain.Notebook, error) { return rig.svc.writeDescription(uuid, kitchen, seq) },
+					func() (*domain.Notebook, error) { return rig.svc.markSent(uuid, seq) },
+				} {
+					if _, err := rig.svc.writeNoteMeta(uuid, write); err != nil {
+						t.Fatal(err)
+					}
+					if !tc.wasSent {
+						break
+					}
+				}
+				if err := rig.svc.clearDescription(uuid); err != nil {
+					t.Fatal(err)
+				}
+				sent := 0
+				if tc.wasSent {
+					sent = 1
+					if got, want := rig.metas(1)[0], (link.Meta{Note: noteID, AsOfSeq: seq}); fmt.Sprint(got) != fmt.Sprint(want) {
+						t.Errorf("META %+v, want %+v", got, want)
+					}
+				}
+				rig.svc.sendDescription(uuid)
+				rig.metas(sent)
+				if n := rig.svc.Status().Notes[0]; n.Name != "November" || n.NamedBy != NamedByTablet || !n.NameFixed {
+					t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
+				}
+				if _, err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, ErrNotebookNamedByTablet) {
+					t.Errorf("renaming a diary: %v", err)
+				}
+				open := rig.svc.Status().Notes[0]
+				if !open.DiaryChunk() || open.Period != "2026-11" || open.DeviceID != aDevice.ID || !open.Created.Equal(time.UnixMilli(1_700_000_000_000)) {
+					t.Errorf("listed from its replica as %+v", open)
+				}
+				rig.stop()
+				if faced := rig.svc.Status().Notes[0]; faced.Type != open.Type || faced.Period != open.Period ||
+					faced.DeviceID != open.DeviceID || !faced.Created.Equal(open.Created) {
+					t.Errorf("listed from its face as %+v, from its replica as %+v", faced, open)
+				}
+				if shown, err := rig.svc.Notebook(uuid); err != nil || !shown.DiaryChunk() || slices.Contains(shown.Abilities, domain.AbilityDescribe) {
+					t.Errorf("shown in the Meta panel as a diary %t with abilities %v: %v", shown.DiaryChunk(), shown.Abilities, err)
+				}
+			})
 		})
-		uuid := st.Notes[0].UUID
-		if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
-			t.Fatal(err)
-		}
-		got := rig.metas(1)[0]
-		want := link.Meta{Note: noteID, Keywords: kitchen.Keywords, Categories: kitchen.Categories, Summary: kitchen.Summary, AsOfSeq: uint32(len(records))}
-		if fmt.Sprint(got) != fmt.Sprint(want) {
-			t.Errorf("META %+v, want %+v", got, want)
-		}
-		if n := rig.svc.Status().Notes[0]; n.Name != "November" || n.NamedBy != NamedByTablet || !n.NameFixed {
-			t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
-		}
-		if _, err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, ErrNotebookNamedByTablet) {
-			t.Errorf("renaming a diary: %v", err)
-		}
-		open := rig.svc.Status().Notes[0]
-		if !open.DiaryChunk() || open.Period != "2026-11" || open.DeviceID != aDevice.ID || !open.Created.Equal(time.UnixMilli(1_700_000_000_000)) {
-			t.Errorf("listed from its replica as %+v", open)
-		}
-		rig.stop()
-		if faced := rig.svc.Status().Notes[0]; faced.Type != open.Type || faced.Period != open.Period ||
-			faced.DeviceID != open.DeviceID || !faced.Created.Equal(open.Created) {
-			t.Errorf("listed from its face as %+v, from its replica as %+v", faced, open)
-		}
-	})
+	}
 }
 
 // A note LIVE names that NOTES did not list is offered: its copy may not be deleted and it is not

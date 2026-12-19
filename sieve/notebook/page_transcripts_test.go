@@ -257,7 +257,7 @@ var theTranscript = domain.PageTranscript{Parts: []domain.TranscriptPart{
 	{Type: domain.TranscriptPartText, Markdown: "# Kitchen\n\nTiles [?] by Friday.\n\n- grout\n- sealant"},
 	{Type: domain.TranscriptPartDiagram, Language: "mermaid", Source: "flowchart TD\n  A --> B"},
 	{Type: domain.TranscriptPartDiagram, Language: "plantuml", Source: "Alice -> Bob: hi"},
-}}
+}, Tags: []string{" Kitchen ", "renovation", "kitchen"}}
 
 func newTranscriptsRig(t *testing.T, records ...link.Record) *transcriptsRig {
 	t.Helper()
@@ -395,6 +395,9 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 		if got := rig.shape(blocks); strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Errorf("blocks\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
+		if tags := newTestPageKind().SearchTags(&ready); !slices.Equal(tags, []string{"kitchen", "renovation"}) {
+			t.Errorf("the page is tagged %q", tags)
+		}
 		if calls := rig.transcriber.calls(); len(calls) != 1 || calls[0].String() != "sieve://"+rig.uuid()+"/"+imageName(page(1), key) {
 			t.Errorf("the transcriber was shown %v", calls)
 		}
@@ -412,6 +415,9 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 			t.Errorf("asked again: %v", again.Attrs)
 		}
 		reopened := reopen(t, rig.st)
+		if pg, ok := reopened.storedPage(rig.uuid(), page(1)); !ok || !slices.Equal(newTestPageKind().SearchTags(&pg), []string{"kitchen", "renovation"}) {
+			t.Errorf("read again from its file the page is tagged %q", newTestPageKind().SearchTags(&pg))
+		}
 		restarted := newPageTranscripts(reopened, rig.images, rig.transcriber, rig.plantuml,
 			block.NewDocumentCodec(reopened.registry), rig.jobs, nil)
 		if err := restarted.ask(rig.uuid(), page(1)); err != nil || len(rig.jobs.take()) != 0 {
@@ -423,10 +429,15 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 		if err := rig.transcripts.ask(rig.uuid(), page(9)); !errors.Is(err, ErrNoSuchPage) {
 			t.Errorf("a page the note does not have: %v", err)
 		}
+		rig.transcriber.set(func(f *fakeTranscriber) { f.transcript.Tags = nil })
 		rig.run(page(1))
-		if replayed := rig.page(page(1)); rig.status(page(1)) != domain.BlockStatusComplete || len(rig.transcriber.calls()) != 2 ||
+		replayed := rig.page(page(1))
+		if rig.status(page(1)) != domain.BlockStatusComplete || len(rig.transcriber.calls()) != 2 ||
 			replayed.StringAttr(AttrTranscriptKey) != key || len(rig.blocksOf(replayed)) != len(want) {
 			t.Errorf("run again: %v, %d transcripts", replayed.Attrs, len(rig.transcriber.calls()))
+		}
+		if _, tagged := replayed.Attrs[AttrPageTags]; tagged {
+			t.Errorf("a transcript that answered no tags left the page tagged %v", replayed.Attrs[AttrPageTags])
 		}
 	})
 }

@@ -362,6 +362,46 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 		if live := panel(view, "meta"); !strings.Contains(live, "No meta") || strings.Contains(live, "Refresh name and summary") {
 			t.Errorf("the Live view's panel is\n%s", live)
 		}
+
+		if !strings.Contains(named, "data-meta-part-none") || strings.Contains(named, "data-meta-part=") {
+			t.Errorf("a notebook with no tagged page has a part's tags, or no row for a part with none:\n%s", named)
+		}
+		if _, err := rig.sp.Notebooks.Update(note, func(nb *domain.Notebook) {
+			pages := nb.Pages()
+			pages[0].Attrs[notebook.AttrPageTags] = []interface{}{"kitchen", "renovation"}
+			nb.Rebuild(pages)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tagged := panel(note, "meta")
+		for _, want := range []string{`data-meta-part="` + domain.NewLeafAddress(note, inkPage1.String()).String() + `"`, ">kitchen<", ">renovation<",
+			"data-meta-part-none"} {
+			if !strings.Contains(tagged, want) {
+				t.Errorf("a notebook with a tagged page lacks %q:\n%s", want, tagged)
+			}
+		}
+
+		diary, err := notebooktest.Create(rig.sp.Store, rig.sp.Notebooks, func(string) map[string]string {
+			return domain.NotebookFacts{Title: "November", Properties: map[string][]string{"type": {"diary"}, "period": {"2026-11"}}}.Meta()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rig.sp.State.UpdateSession(func(s *domain.Session) {
+			s.Tabs = append(s.Tabs, domain.Tab{ID: diary.UUID(), Kind: notebook.KindDigitalNote, DisplayName: "November"})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		chunk := panel(diary.UUID(), "meta")
+		if !strings.Contains(chunk, row("Name", "November")) {
+			t.Errorf("a diary chunk's panel lacks its name:\n%s", chunk)
+		}
+		for _, absent := range []string{"Refresh name and summary", "data-meta-name-now", ">Summary<", ">Keywords<", ">Categories<", ">CLI<",
+			">AI described<", ">Described as of<"} {
+			if strings.Contains(chunk, absent) {
+				t.Errorf("a diary chunk's panel offers %q:\n%s", absent, chunk)
+			}
+		}
 	})
 }
 

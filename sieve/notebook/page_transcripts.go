@@ -298,16 +298,36 @@ func (r *PageTranscripts) Copy(uuid string, page link.ID) (string, []domain.Siev
 	return fmt.Sprintf("%s — page %d", r.noteName(uuid), index+1), blocks, nil
 }
 
-// pageTranscript is what a page's job found: the transcript's blocks, of the page at key.
+// pageTranscript is what a page's job found: the transcript's blocks and the page's tags, of the
+// page at key.
 type pageTranscript struct {
 	key    string
 	blocks []domain.SieveBlock
+	tags   []string
+}
+
+// land writes the transcript on page, COMPLETE with no error: its blocks, its key, and its tags,
+// which replace the page's own, so a transcript that found none leaves the page with none.
+func (t pageTranscript) land(page *domain.SieveBlock) {
+	page.SetElements(AttrTranscript, domain.Elements(t.blocks))
+	page.Attrs[AttrTranscriptKey] = t.key
+	if len(t.tags) > 0 {
+		tags := make([]interface{}, len(t.tags))
+		for i, tag := range t.tags {
+			tags[i] = tag
+		}
+		page.Attrs[AttrPageTags] = tags
+	} else {
+		delete(page.Attrs, AttrPageTags)
+	}
+	page.Attrs["status"] = string(domain.BlockStatusComplete)
+	delete(page.Attrs, "error")
 }
 
 // job is the transcription of page, a page of the Digital Note in container uuid, as the page's job
 // id (InkPageKind.DescribeJob), in the AI pool and named for the note and the page. Its work is
 // transcribe, failing in words the transcriber can act on (failure); its Apply lands the transcript
-// on the page at the key it was drawn at, COMPLETE; once that, or the failure, is written, its
+// on the page at the key it was drawn at (pageTranscript.land); once that, or the failure, is written, its
 // Settled deletes the SVGs the page held before and holds no longer and sets the page due again
 // (InkPageKind.MarkDue) when it was written on while it was transcribed. A page in a container that
 // holds no notebook and names no origin is transcribed from its image (imageJob); one naming an origin is
@@ -343,10 +363,7 @@ func (r *PageTranscripts) job(id, uuid string, page domain.SieveBlock) *block.Pr
 		}),
 		Apply: func(result any, blk *domain.SieveBlock) {
 			found, _ := result.(pageTranscript)
-			blk.SetElements(AttrTranscript, domain.Elements(found.blocks))
-			blk.Attrs[AttrTranscriptKey] = found.key
-			blk.Attrs["status"] = string(domain.BlockStatusComplete)
-			delete(blk.Attrs, "error")
+			found.land(blk)
 		},
 		Settled: func() { r.settled(uuid, pageID, drawn, held) },
 	}
@@ -373,6 +390,7 @@ func (r *PageTranscripts) transcribe(uuid string, page link.ID) (pageTranscript,
 		return found, err
 	}
 	found.blocks, err = r.blocks(uuid, transcript, r.notebookSVGs(uuid, page, img.Key))
+	found.tags = transcript.SearchTags()
 	return found, err
 }
 
@@ -408,7 +426,7 @@ func (r *PageTranscripts) imageJob(id, uuid string, page domain.SieveBlock) *blo
 			if err == nil {
 				var blocks []domain.SieveBlock
 				if blocks, err = r.blocks(uuid, transcript, r.documentSVGs(uuid, page.ID, key)); err == nil {
-					return pageTranscript{key: key, blocks: blocks}, nil
+					return pageTranscript{key: key, blocks: blocks, tags: transcript.SearchTags()}, nil
 				}
 			}
 			logger.Warn("ink: transcribing an image failed", "container", uuid, "page", page.ID, "err", err.Error())
@@ -416,10 +434,7 @@ func (r *PageTranscripts) imageJob(id, uuid string, page domain.SieveBlock) *blo
 		}),
 		Apply: func(result any, blk *domain.SieveBlock) {
 			found, _ := result.(pageTranscript)
-			blk.SetElements(AttrTranscript, domain.Elements(found.blocks))
-			blk.Attrs[AttrTranscriptKey] = found.key
-			blk.Attrs["status"] = string(domain.BlockStatusComplete)
-			delete(blk.Attrs, "error")
+			found.land(blk)
 		},
 		Settled: func() {
 			kept, ok := r.heldInDocument(uuid)
@@ -555,7 +570,7 @@ func (r *PageTranscripts) blocks(uuid string, transcript domain.PageTranscript, 
 		if strings.TrimSpace(part.Markdown) == "" {
 			continue
 		}
-		prose, err := r.codec.Deserialize(part.Markdown)
+		prose, err := r.codec.Deserialize(part.Written())
 		if err != nil {
 			return nil, fmt.Errorf("ink: a transcript's text: %w", err)
 		}

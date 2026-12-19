@@ -106,7 +106,7 @@ class InkPageNodeView {
 
   /** Every attr a page block holds, so the block read off the node alone (its sieve/ink-page view on the
    *  clipboard) is the page whole. Each default means none: a page with no status has no job. The
-   *  transcript is a list of elements, the template and the view maps (InkPageRenderer.PageView), so each
+   *  transcript is a list of elements, its tags a list of words, the template and the view maps (InkPageRenderer.PageView), so each
    *  of those rides the data-* costume as JSON. */
   attrs = Object.freeze({
     name: InkPageNodeView.#text('name'),
@@ -118,6 +118,7 @@ class InkPageNodeView {
     template: InkPageNodeView.#json('template', null, (/** @type {any} */ t) => (t && typeof t === 'object' && !Array.isArray(t) ? t : null)),
     transcript: InkPageNodeView.#json('transcript', [], (/** @type {any} */ t) => (Array.isArray(t) ? t : [])),
     transcript_key: InkPageNodeView.#text('transcript_key'),
+    tags: InkPageNodeView.#json('tags', [], (/** @type {any} */ t) => [...InkPageRenderer.tagsOf({ tags: t })]),
     status: InkPageNodeView.#text('status'),
     error: InkPageNodeView.#text('error'),
     view: InkPageNodeView.#json('view', null, (/** @type {any} */ v) => InkPageRenderer.viewOf(v)),
@@ -155,6 +156,7 @@ class InkPageNodeView {
       template: JSON.stringify(data.template && typeof data.template === 'object' ? data.template : null),
       transcript: JSON.stringify(Array.isArray(data.transcript) ? data.transcript : []),
       transcript_key: data.transcript_key || '',
+      tags: JSON.stringify(InkPageRenderer.tagsOf(data)),
       error: data.error || '',
       view: JSON.stringify(InkPageRenderer.viewOf(data.view)),
     }
