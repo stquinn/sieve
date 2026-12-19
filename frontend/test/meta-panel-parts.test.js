@@ -5,10 +5,10 @@ import { MetaPanelParts } from '../src/static/shell/meta-panel-parts.js'
 
 const P1 = 'sieve://note/p1', P2 = 'sieve://note/p2', P3 = 'sieve://note/p3'
 
-/** The Meta panel as the server renders a notebook whose first two pages have tags. */
+/** The Meta panel as the server renders a notebook whose first two pages have tags, each a flex row. */
 const PANEL = `<div data-meta-parts>
-  <div data-meta-part="${P1}">kitchen</div>
-  <div data-meta-part="${P2}">garden</div>
+  <div class="flex" data-meta-part="${P1}">kitchen</div>
+  <div class="flex" data-meta-part="${P2}">garden</div>
   <div data-meta-part-none>none</div>
 </div>`
 
@@ -30,8 +30,8 @@ describe('MetaPanelParts', () => {
   /** @type {ReturnType<typeof tabAt>|null} */ let active = null
   /** @type {Array<(tab: any) => void>} */ let switched = []
   const ws = { get activeTab() { return active }, onActiveTabChanged: (/** @type {(tab: any) => void} */ fn) => { switched.push(fn) } }
-  /** The text of what the panel shows. */
-  const shown = () => [...document.querySelectorAll('[data-meta-parts] > *')].filter((el) => !(/** @type {HTMLElement} */ (el)).hidden).map((el) => el.textContent)
+  /** The text of what the panel shows, as laid out: Tailwind's `.flex` outranks the `hidden` attribute. */
+  const shown = () => [...document.querySelectorAll('[data-meta-parts] > *')].filter((el) => getComputedStyle(el).display !== 'none').map((el) => el.textContent)
   /** The server swaps the panel in again. */
   const settle = () => {
     const panel = /** @type {HTMLElement} */ (document.getElementById('htmx-meta-panel'))
@@ -42,6 +42,7 @@ describe('MetaPanelParts', () => {
   const activate = (tab) => { active = tab; for (const fn of switched) fn(tab) }
 
   beforeEach(() => {
+    document.head.innerHTML = '<style>[hidden] { display: none } .flex { display: flex }</style>'
     document.body.innerHTML = `<div id="htmx-meta-panel">${PANEL}</div>`
     active = tabAt(P1)
     switched = []

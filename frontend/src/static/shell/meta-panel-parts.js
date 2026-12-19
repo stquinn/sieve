@@ -6,7 +6,9 @@
 // `[data-meta-part-none]` element for a part that has nothing. This shows the
 // element of the part the active tab's lens is at (its selection's `address`)
 // and hides the rest, each time the lens moves, the active tab changes or the
-// panel settles. A lens at no part shows every part.
+// panel settles. A lens at no part shows every part. An element is hidden by
+// its inline style as well as its `hidden` attribute, since a part laid out as
+// a flex row has a class that outranks the attribute.
 
 export class MetaPanelParts {
   /** The id of the Meta panel's element. */
@@ -45,11 +47,17 @@ export class MetaPanelParts {
     let shown = false
     for (const part of /** @type {NodeListOf<HTMLElement>} */ (panel.querySelectorAll('[data-meta-part]'))) {
       const here = at === '' || part.getAttribute('data-meta-part') === at
-      part.hidden = !here
+      MetaPanelParts.#hide(part, !here)
       shown = shown || here
     }
     for (const none of /** @type {NodeListOf<HTMLElement>} */ (panel.querySelectorAll('[data-meta-part-none]'))) {
-      none.hidden = shown
+      MetaPanelParts.#hide(none, shown)
     }
+  }
+
+  /** @param {HTMLElement} el @param {boolean} hidden */
+  static #hide(el, hidden) {
+    el.hidden = hidden
+    el.style.display = hidden ? 'none' : ''
   }
 }
