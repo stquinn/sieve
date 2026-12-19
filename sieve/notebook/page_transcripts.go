@@ -570,7 +570,7 @@ func (r *PageTranscripts) blocks(uuid string, transcript domain.PageTranscript, 
 		if strings.TrimSpace(part.Markdown) == "" {
 			continue
 		}
-		prose, err := r.codec.Deserialize(part.Markdown)
+		prose, err := r.codec.Deserialize(part.Written())
 		if err != nil {
 			return nil, fmt.Errorf("ink: a transcript's text: %w", err)
 		}

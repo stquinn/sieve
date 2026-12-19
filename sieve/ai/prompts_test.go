@@ -272,7 +272,7 @@ func TestPromptService_DeclaresTheTasks(t *testing.T) {
 		{"web-clip-fetch", "Web Clip — Fetch", Data, DefaultWebClipFetchPrompt},
 		{"web-clip-summarise", "Web Clip — Summarise", Data, DefaultWebClipSummarisePrompt},
 	}
-	for _, says := range []string{`"tags"`, "the broader subject included when the page does not write it"} {
+	for _, says := range []string{`"tags"`, "the broader subject included when the page does not write it", "never an HTML tag"} {
 		if !strings.Contains(DefaultPageTranscriptPrompt, says) {
 			t.Errorf("the page transcript brief does not say %q", says)
 		}

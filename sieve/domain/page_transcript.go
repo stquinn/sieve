@@ -38,6 +38,13 @@ func (t PageTranscript) SearchTags() []string {
 	return out
 }
 
+// Written is the Markdown of a text part as a page keeps it: with the underline tags a model
+// writes for an underlined word taken out, the word left, since prose has no underline and would
+// show the tags as text.
+func (p TranscriptPart) Written() string {
+	return strings.NewReplacer("<u>", "", "</u>", "", "<U>", "", "</U>", "").Replace(p.Markdown)
+}
+
 // TranscriptPart is one part of a page's transcript. A text part carries Markdown; a diagram part
 // carries the Language it is written in (mermaid or plantuml) and its Source.
 type TranscriptPart struct {

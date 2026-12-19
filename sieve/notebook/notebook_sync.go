@@ -152,11 +152,11 @@ type NotebookMeta struct {
 	Tagged []TaggedPage
 }
 
-// TaggedPage is a page of a notebook and the tags it is found by: Name is what the page is called
-// (domain.Notebook.PageName).
+// TaggedPage is a page of a notebook and the tags it is found by: Address is the page's own address,
+// sieve://{notebook}/{page}.
 type TaggedPage struct {
-	Name string
-	Tags []string
+	Address string
+	Tags    []string
 }
 
 // noteRun is the notebook side of one session with a companion, from ink.Observer.Began to Ended.
@@ -328,8 +328,7 @@ func (s *notebookService) Notebook(uuid string) (NotebookMeta, error) {
 	kind := NewInkPageKind(s.registry)
 	for _, pg := range nb.Pages() {
 		if tags := kind.SearchTags(&pg); len(tags) > 0 {
-			name, _ := nb.PageName(pg.ID)
-			out.Tagged = append(out.Tagged, TaggedPage{Name: name, Tags: tags})
+			out.Tagged = append(out.Tagged, TaggedPage{Address: domain.NewLeafAddress(uuid, pg.ID).String(), Tags: tags})
 		}
 	}
 	if log, err := s.noteLog(uuid); err == nil && !note.Created.IsZero() {

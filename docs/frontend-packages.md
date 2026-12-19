@@ -735,7 +735,10 @@ lenses and the chat lens draw it in the toolbar.
   names; the status bar, the Meta dot and the tab strip's edited marks paint from it, and a tab
   whose lens holds an edit it handed over is edited until then (`SaveStates.edited`). When it
   changes for a container, `Workspace` tells that tab (`SieveTab.saveStateHeard`), whose lens lets
-  the held edit go. Once the page's views listen (`Workspace.bootEvents`, called last at
+  the held edit go. `MetaPanelParts` shows, of what the Meta panel says of a container's parts
+  (`[data-meta-part]`, named by address: a notebook's pages and their tags), the part the active
+  tab's lens is at, by its selection's `address`, each time the lens moves, the tab changes or the
+  panel settles. Once the page's views listen (`Workspace.bootEvents`, called last at
   boot) `SaveStates` forgets every container and the `resync` declares each topic stale, publishes a session update of every part and
   `InvalidationService.CONTAINERS_RESYNC` (`sieve:containers-resync`) for a view that refetches on
   container events and no topic, then calls the bound `Desktop.Listening`, which has the app tell

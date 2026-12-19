@@ -39,6 +39,7 @@ import { PrettierFormatter } from '../renderers/prettier-formatter.js'
 import { ModKey } from '../renderers/mod-key.js'
 import { FindDialog } from './find-dialog.js'
 import { StatusBar } from './status-bar.js'
+import { MetaPanelParts } from './meta-panel-parts.js'
 import { SaveStates } from './save-states.js'
 import { SidebarView } from './sidebar-view.js'
 import { AssetPlacement } from './asset-placement.js'
@@ -1151,6 +1152,8 @@ export class SieveWorkspace {
   /** @type {CommandBadges|null} the command badges child */
   #commandBadges = null
 
+  /** @type {MetaPanelParts|null} shows the Meta panel's part the active lens is at */
+  #metaPanelParts = null
   /** @type {StatusBar|null} the status-bar child (stats/save/blockid slots) */
   #statusBar = null
 
@@ -1184,6 +1187,7 @@ export class SieveWorkspace {
     if (!this.#askPanel) this.#askPanel = new AskPanel(this, this.#commandService, this.#commandBadges, this.#mentionService)
     if (!this.#findDialog) this.#findDialog = new FindDialog(this)
     if (!this.#statusBar) this.#statusBar = new StatusBar(this, this.#saveStates)
+    if (!this.#metaPanelParts) this.#metaPanelParts = new MetaPanelParts(this)
     if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this, this.#lensHost).attach()
     if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.workspace, this).attach()

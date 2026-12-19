@@ -78,8 +78,10 @@ type metaContainerView struct {
 	Categories    []string
 	// Facts are what only this kind has to say, shown beneath the description.
 	Facts []MetaRow
-	// Tagged are the parts of it that have tags of their own, each under its name, shown beneath
-	// the facts: a notebook's pages.
+	// Parts is whether it is shown a part at a time, each part with tags of its own: a notebook, by
+	// its pages. Tagged are the parts that have tags, of which the page shows the one its lens is
+	// at (MetaPanelParts), and none for a part with no tags.
+	Parts  bool
 	Tagged []metaTagged
 	// NameNow is the verb that describes the container at once.
 	NameNow metaNameNow
@@ -88,10 +90,10 @@ type metaContainerView struct {
 	RenameType string
 }
 
-// metaTagged is a part of a container and the tags it is found by.
+// metaTagged is a part of a container, by its address, and the tags it is found by.
 type metaTagged struct {
-	Name string
-	Tags []string
+	Address string
+	Tags    []string
 }
 
 // metaNameNow is the button that describes a container at once: it declares the container named
@@ -367,7 +369,7 @@ func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
 	if device == "" {
 		device = "—"
 	}
-	v := &metaContainerView{UUID: uuid, Name: note.Name, Undescribed: !slices.Contains(note.Abilities, domain.AbilityDescribe),
+	v := &metaContainerView{UUID: uuid, Name: note.Name, Parts: true, Undescribed: !slices.Contains(note.Abilities, domain.AbilityDescribe),
 		Facts: []MetaRow{
 			{"Device", device},
 			{"Pages", fmt.Sprintf("%d", note.Pages)},
@@ -377,7 +379,7 @@ func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
 		},
 	}
 	for _, page := range note.Tagged {
-		v.Tagged = append(v.Tagged, metaTagged{Name: page.Name, Tags: page.Tags})
+		v.Tagged = append(v.Tagged, metaTagged{Address: page.Address, Tags: page.Tags})
 	}
 	if !v.Undescribed {
 		v.Summary, v.Keywords, v.Categories = d.Summary, d.Keywords, d.Categories

@@ -34,3 +34,16 @@ func TestPageTranscript_SearchTags(t *testing.T) {
 		})
 	}
 }
+
+// A text part is kept without the underline tags a model writes, the underlined words left.
+func TestTranscriptPart_Written(t *testing.T) {
+	for _, tc := range []struct{ markdown, want string }{
+		{"# Kitchen\n\n- grout", "# Kitchen\n\n- grout"},
+		{"<u>Testing</u>\n\n- ↳ <U>DIRECTION</U>", "Testing\n\n- ↳ DIRECTION"},
+		{"a < b and b > u", "a < b and b > u"},
+	} {
+		if got := (TranscriptPart{Markdown: tc.markdown}).Written(); got != tc.want {
+			t.Errorf("Written(%q) = %q, want %q", tc.markdown, got, tc.want)
+		}
+	}
+}

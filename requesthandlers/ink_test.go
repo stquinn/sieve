@@ -363,8 +363,8 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 			t.Errorf("the Live view's panel is\n%s", live)
 		}
 
-		if strings.Contains(named, "data-meta-page-tags") {
-			t.Errorf("a notebook with no tagged page lists page tags:\n%s", named)
+		if !strings.Contains(named, "data-meta-part-none") || strings.Contains(named, "data-meta-part=") {
+			t.Errorf("a notebook with no tagged page has a part's tags, or no row for a part with none:\n%s", named)
 		}
 		if _, err := rig.sp.Notebooks.Update(note, func(nb *domain.Notebook) {
 			pages := nb.Pages()
@@ -374,7 +374,8 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 		tagged := panel(note, "meta")
-		for _, want := range []string{"data-meta-page-tags", ">Page 1<", ">kitchen<", ">renovation<"} {
+		for _, want := range []string{`data-meta-part="` + domain.NewLeafAddress(note, inkPage1.String()).String() + `"`, ">kitchen<", ">renovation<",
+			"data-meta-part-none"} {
 			if !strings.Contains(tagged, want) {
 				t.Errorf("a notebook with a tagged page lacks %q:\n%s", want, tagged)
 			}
