@@ -158,6 +158,7 @@
   {{if .TabletTitle}}{{template "meta_row" (metaRow "Tablet title" .TabletTitle)}}{{end}}
   {{range .Provenance}}{{template "meta_row" .}}{{end}}
 
+  {{if not .Undescribed}}
   <div class="flex px-[0.9rem] py-[0.18rem] gap-[0.4rem] leading-[1.5]">
     <span class="text-tn-text-dim shrink-0 w-[7.5rem] text-[15px] pt-[0.05rem] font-medium">Summary</span>
     <span class="text-tn-text-dim italic text-[15px] leading-[1.5] flex-1 break-words">{{if .Summary}}{{.Summary}}{{else}}—{{end}}</span>
@@ -183,6 +184,7 @@
   </div>
   {{else}}
   {{template "meta_row" (metaRow "Categories" "—")}}
+  {{end}}
   {{end}}
 
   <div class="h-px bg-tn-border my-[0.3rem]"></div>

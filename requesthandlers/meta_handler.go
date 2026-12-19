@@ -68,7 +68,10 @@ type metaContainerView struct {
 	TabletTitle string
 	// Provenance are the rows that say who named and described it and when, shown beneath the name.
 	Provenance []MetaRow
-	Summary    string
+	// Undescribed is a container that is never described: its summary, keywords and categories
+	// are not shown, where one not described yet shows each as none.
+	Undescribed bool
+	Summary     string
 	// Keywords are shown under KeywordsLabel ("Keywords" when that is "").
 	Keywords      []string
 	KeywordsLabel string
@@ -355,18 +358,19 @@ func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
 	if device == "" {
 		device = "—"
 	}
-	v := &metaContainerView{UUID: uuid, Name: note.Name, Summary: d.Summary, Keywords: d.Keywords, Categories: d.Categories,
-		Provenance: []MetaRow{{"CLI", h.orDash(note.DescribedBy)}, {"AI described", h.orDash(metaFmtTimeStr(note.DescribedAt))}},
+	v := &metaContainerView{UUID: uuid, Name: note.Name, Undescribed: !slices.Contains(note.Abilities, domain.AbilityDescribe),
 		Facts: []MetaRow{
 			{"Device", device},
 			{"Pages", fmt.Sprintf("%d", note.Pages)},
 			{"Created", h.orDash(metaFmtTime(note.Created.Local()))},
 			{"Last written", h.orDash(metaFmtTime(note.WrittenAt.Local()))},
 			{"Synced to", fmt.Sprintf("seq %d", note.Seq)},
-			{"Described as of", describedAs},
 		},
 	}
-	if slices.Contains(note.Abilities, domain.AbilityDescribe) {
+	if !v.Undescribed {
+		v.Summary, v.Keywords, v.Categories = d.Summary, d.Keywords, d.Categories
+		v.Provenance = []MetaRow{{"CLI", h.orDash(note.DescribedBy)}, {"AI described", h.orDash(metaFmtTimeStr(note.DescribedAt))}}
+		v.Facts = append(v.Facts, MetaRow{"Described as of", describedAs})
 		v.NameNow = metaNameNow{Label: "Refresh name and summary", Failure: "Could not name this notebook"}
 	}
 	if v.Name == "" {

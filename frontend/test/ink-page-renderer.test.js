@@ -187,7 +187,7 @@ describe('InkPageRenderer', () => {
     expect(m.tags().hidden).toBe(true)
     m.renderer.update(page({ ...TRANSCRIBED, tags: ['kubernetes', 'infrastructure', '', 7] }))
     expect(m.tags().hidden).toBe(false)
-    expect([...m.tags().children].map((li) => li.textContent)).toEqual(['kubernetes', 'infrastructure'])
+    expect([...m.tags().children].map((tag) => tag.textContent)).toEqual(['kubernetes', 'infrastructure'])
     m.renderer.update(page(TRANSCRIBED))
     expect(m.tags().hidden).toBe(true)
     expect(m.tags().childElementCount).toBe(0)

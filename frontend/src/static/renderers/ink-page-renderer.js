@@ -475,19 +475,21 @@ export class InkPageRenderer extends BlockRenderer {
   .ink-transcript__tags {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    margin: 16px 0 0;
-    padding: 0;
-    list-style: none;
+    gap: 0.25rem;
+    margin-top: 16px;
     font-family: var(--theme-uiFont);
-    font-size: 0.8em;
-    color: var(--theme-textDim);
   }
 
-  .ink-transcript__tags > li {
+  /* The chip the Meta panel draws a document's tags and a notebook's keywords as. */
+  .ink-transcript__tag {
+    background: var(--theme-bgAlt);
     border: 1px solid var(--theme-border2);
-    border-radius: 999px;
-    padding: 1px 9px;
+    border-radius: 3px;
+    color: var(--theme-accentPrimary);
+    font-size: 10px;
+    line-height: 1.5;
+    padding: 0.05rem 0.35rem;
+    white-space: nowrap;
   }
 `
 
@@ -754,8 +756,9 @@ export class InkPageRenderer extends BlockRenderer {
     bar.append(this.#notice, this.#status.element, this.#newDocumentButton, this.#transcribeButton)
     this.#blocks = document.createElement('div')
     this.#blocks.className = 'ink-transcript__blocks'
-    this.#tags = document.createElement('ul')
+    this.#tags = document.createElement('div')
     this.#tags.className = 'ink-transcript__tags'
+    this.#tags.setAttribute('role', 'list')
     this.#tags.setAttribute('aria-label', InkPageRenderer.Words.TAGS)
     page.append(bar, this.#blocks, this.#tags)
     this.#transcriptEl.append(page)
@@ -1647,7 +1650,9 @@ export class InkPageRenderer extends BlockRenderer {
     blocks.hidden = elements.length === 0
     const tags = /** @type {HTMLElement} */ (this.#tags)
     tags.replaceChildren(...InkPageRenderer.tagsOf(this.#shown).map((tag) => {
-      const item = document.createElement('li')
+      const item = document.createElement('span')
+      item.className = 'ink-transcript__tag'
+      item.setAttribute('role', 'listitem')
       item.textContent = tag
       return item
     }))

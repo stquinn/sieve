@@ -378,7 +378,8 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 		if !strings.Contains(chunk, row("Name", "November")) {
 			t.Errorf("a diary chunk's panel lacks its name:\n%s", chunk)
 		}
-		for _, absent := range []string{"Refresh name and summary", "data-meta-name-now"} {
+		for _, absent := range []string{"Refresh name and summary", "data-meta-name-now", ">Summary<", ">Keywords<", ">Categories<", ">CLI<",
+			">AI described<", ">Described as of<"} {
 			if strings.Contains(chunk, absent) {
 				t.Errorf("a diary chunk's panel offers %q:\n%s", absent, chunk)
 			}
