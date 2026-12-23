@@ -103,6 +103,23 @@
               -- ${sieveRun}/bin/sieve-run "$@"
         '';
 
+        # The browser the end-to-end tests (frontend/e2e) drive: Playwright's WebKit.
+        # npm's @playwright/test runs only the browser builds of its own version, so
+        # the two are held to the same one.
+        playwrightBrowsers =
+          let
+            pinned = (lib.importJSON ./frontend/package.json).devDependencies."@playwright/test";
+            driver = pkgs.playwright-driver;
+          in
+          assert lib.assertMsg (pinned == driver.version)
+            "frontend/package.json pins @playwright/test ${pinned}, but nixpkgs has the browsers of ${driver.version}: pin that version";
+          driver.browsers.override {
+            withChromium = false;
+            withChromiumHeadlessShell = false;
+            withFirefox = false;
+            withFfmpeg = false;
+          };
+
         # The release number, bumped with each tag (a flake cannot read tags);
         # the commit is appended so a Nix-built binary states what it was built from.
         sieveVersion = "0.46.1";
@@ -184,6 +201,10 @@
             unset GOROOT
 
             export SIEVE_LAUNCHER="${sieveRun}/bin/sieve-run"
+            export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
+            # Mesa, for that browser alone: it draws nothing without an EGL driver,
+            # and a container has none.
+            export SIEVE_E2E_EGL_VENDOR="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
 
             echo "Sieve dev environment ready"
             echo "  go      $(go version)"

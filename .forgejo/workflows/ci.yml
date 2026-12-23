@@ -121,6 +121,34 @@ jobs:
         working-directory: frontend
         run: nix develop -c sh -c 'npm ci && npm test'
 
+  # The sidebar in a real page with the real Go services behind it: the server
+  # build, driven by Playwright's WebKit from the devShell.
+  e2e:
+    name: Browser Tests (WebKit)
+    runs-on: docker
+    container:
+      image: registry-mirror.image-repository.svc.cluster.local:5002/stephen/sieve-ci:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-${{ hashFiles('go.sum') }}
+          restore-keys: ${{ runner.os }}-go-
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: ${{ runner.os }}-npm-
+
+      - name: npm ci + playwright
+        working-directory: frontend
+        run: nix develop -c sh -c 'npm ci && npm run e2e'
+
   # Third-party credits staleness gate. third-party-licenses.json is generated
   # (tools/gencredits) and go:embed'ed; the release pipeline ships whatever is
   # committed, so this job regenerates it and fails if a dependency change
