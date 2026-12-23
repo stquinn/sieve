@@ -207,7 +207,8 @@ export class SieveWorkspace {
       })
       this.#contextMenu = new ContextMenu(document)
       new EditorContextMenu(this.#documentService.spelling, SieveIcons).register(this.#contextMenu)
-      new WorkspaceMenus(this.#services, this, this.#itemDialogs, document).register(this.#contextMenu)
+      this.#menus = new WorkspaceMenus(this.#services, this, this.#itemDialogs, (uuid) => this.#sidebarView?.notebook(uuid) ?? null, document)
+        .register(this.#contextMenu)
     }
   }
 
@@ -1190,7 +1191,7 @@ export class SieveWorkspace {
   /** @type {SaveStates} whether each container is edited, as the app last said */
   #saveStates
 
-  /** @type {SidebarView|null} keeps the sidebar's tree/search mode across invalidations */
+  /** @type {SidebarView|null} the sidebar: the library's tree and the Library search */
   #sidebarView = null
 
   /** @type {AssetPlacement|null} the Assets tab's Insert and drag */
@@ -1201,6 +1202,9 @@ export class SieveWorkspace {
 
   /** @type {ContextMenu|null} the one context menu, answering the editor's and the workspace's contexts */
   #contextMenu = null
+
+  /** @type {WorkspaceMenus|null} what a right-click on a tab or a sidebar row offers */
+  #menus = null
 
   #contextMenuAttached = false
 
@@ -1223,7 +1227,8 @@ export class SieveWorkspace {
         edited: (uuid) => this.#edited(uuid), thinking: (uuid) => !!this.#jobs?.spins(uuid),
       }, document).attach()
     }
-    if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
+    const sidebar = document.getElementById('htmx-sidebar')
+    if (!this.#sidebarView && sidebar) this.#sidebarView = new SidebarView(sidebar, this, this.#services, document).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this, this.#lensHost).attach()
     if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.workspace, this.#itemDialogs).attach()
     const layout = document.getElementById('session-layout')
@@ -1238,6 +1243,7 @@ export class SieveWorkspace {
     if (this.#contextMenu && !this.#contextMenuAttached) {
       this.#contextMenuAttached = true
       this.#contextMenu.attach()
+      this.#menus?.attach()
       this.#dwell?.attach()
       SieveWorkspace.#drawIcons(document)
     }
@@ -1258,13 +1264,14 @@ export class SieveWorkspace {
    * missed before it listened (InvalidationService.resync), then reads the
    * session and takes it, which
    * mounts its active tab and states it shown: until the page states the tab
-   * it shows, the app tells it nothing of a container's blocks or marks.
+   * it shows, the app tells it nothing of a container's blocks or marks. The
+   * sidebar is then scrolled to that tab's row, this once.
    * Called once, after the boots that install the views' DOM listeners.
    * @returns {Promise<void>} never rejects
    */
   bootEvents() {
     this.#saveStates.forgetAll()
-    return this.#invalidationService.resync().then(() => this.#refresh())
+    return this.#invalidationService.resync().then(() => this.#refresh()).then(() => this.#sidebarView?.revealActive())
   }
 
   /**

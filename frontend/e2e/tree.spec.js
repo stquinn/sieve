@@ -86,6 +86,28 @@ test('what is made, renamed or deleted elsewhere shows without a click, where th
   await expect.poll(() => sidebar.scrolled()).toBe(300)
 })
 
+test('the open tab\'s row is scrolled to at startup, unless a collapsed folder holds it', async ({ app, library, open, sidebar }) => {
+  for (let i = 10; i < 60; i++) library.note({ name: `Note ${i}` })
+  library.note({ folder: 'Closed', name: 'Hidden' })
+  await open()
+  await sidebar.row('Note 59').click()
+  await expect(sidebar.activeTab).toContainText('Note 59')
+  await app.stop()
+  await open()
+  await expect(sidebar.row('Note 59')).toBeInViewport()
+
+  await sidebar.row('Closed').click()
+  await sidebar.row('Hidden').click()
+  await expect(sidebar.activeTab).toContainText('Hidden')
+  await sidebar.row('Closed').click()
+  await expect(sidebar.row('Hidden')).toHaveCount(0)
+  await app.stop()
+  await open()
+  await expect(sidebar.active('Hidden')).toHaveCount(0)
+  await expect(sidebar.row('Note 10')).toBeInViewport()
+  expect(await sidebar.scrolled()).toBe(0)
+})
+
 test('a folder made elsewhere shows without a click', async ({ library, open, sidebar }) => {
   await open()
   await expect(sidebar.root.getByText('No filed documents yet')).toBeVisible()

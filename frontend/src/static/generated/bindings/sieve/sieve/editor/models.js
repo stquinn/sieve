@@ -532,15 +532,13 @@ export class ChatRow {
              */
             this["name"] = "";
         }
-        if (!("when" in $$source)) {
+        if (/** @type {any} */(false)) {
             /**
-             * When says when the chat last changed, as briefly as its age allows: the
-             * time ("14:02") on the day it is read, the weekday ("Mon") on the six days
-             * before, otherwise the day and month ("21 Aug"). "" when that is not known.
+             * Modified is when the chat last changed, absent when that is not known.
              * @member
-             * @type {string}
+             * @type {string | undefined}
              */
-            this["when"] = "";
+            this["modified"] = undefined;
         }
 
         Object.assign(this, $$source);

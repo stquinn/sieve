@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -24,16 +23,6 @@ import (
 	"sieve/store/filestore"
 )
 
-// newItemServer boots the sidebar's item handlers over a real store and the
-// real templates, so a CRUD round trip is proved against the bytes the app
-// serves rather than a stand-in. A test that watches what the page is told
-// hears the editor's container events (hearEvents).
-func newItemServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
-	t.Helper()
-	srv, sp, _ := newItemServerCountingJobs(t)
-	return srv, sp
-}
-
 // drainAIJobs returns once every ai job submitted to engine before it has run to its end. engine
 // runs its ai jobs on one worker, in turn, so a job submitted now runs after them.
 func drainAIJobs(t *testing.T, engine services.JobEngine) {
@@ -50,11 +39,10 @@ func drainAIJobs(t *testing.T, engine services.JobEngine) {
 	}
 }
 
-// newItemServerCountingJobs is newItemServer that also counts the
-// job tracker's transitions — what a close that files would move. Chats and
-// notebooks open beside documents, the tab strip and the asset route are
-// mounted, and the AI brain is absent, so a filing job that does run fails in
-// its worker without a CLI.
+// newItemServerCountingJobs serves the asset route over a real store, and counts
+// the job tracker's transitions: what a close that files would move. Chats and
+// notebooks open beside documents, and the AI brain is absent, so a filing job
+// that does run fails in its worker without a CLI.
 func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServiceProvider, *atomic.Int32) {
 	t.Helper()
 	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
@@ -70,10 +58,6 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 		w.Nodes = editor.NewRouter(editor.NewNotesSource(w.Documents, w.Registry), editor.NewChatSource(w.Chats, w.Registry), w.Notebooks.Source())
 	})
 	ds, notebooks, chats, containers, state, nodes := rig.ds, rig.notebooks, rig.chats, rig.containers, rig.state, rig.nodes
-	tmpl, err := NewTemplates(os.DirFS(".."))
-	if err != nil {
-		t.Fatalf("NewTemplates: %v", err)
-	}
 	sp := &sieve.ServiceProvider{
 		Registry: rig.registry, Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Events: rig.events,
 		Editor: rig.es, Workspace: rig.ws, Jobs: jobs, Engine: engine,
@@ -81,7 +65,6 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 		Assets: services.NewAssetService(fs, ""),
 	}
 	r := chi.NewRouter()
-	(&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	NewAssetHandler(sp, nil).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -202,113 +185,6 @@ func newSavedNote(t *testing.T, sp *sieve.ServiceProvider) string {
 		t.Fatalf("Save: %v", err)
 	}
 	return doc.UUID()
-}
-
-// Whether a row of the tree is expanded is set, not toggled, and answered with the tree; what says
-// neither is refused and changes nothing.
-func TestFolderPatch_SetsWhetherARowIsExpanded(t *testing.T) {
-	srv, sp := newItemServer(t)
-	folder, _ := seedNotesInFolder(t, sp, "Ideas", "First")
-	for _, tc := range []struct {
-		body   string
-		status int
-		open   []string
-	}{
-		{"open=true", http.StatusOK, []string{folder}},
-		{"open=true", http.StatusOK, []string{folder}},
-		{"name=Later", http.StatusBadRequest, []string{folder}},
-		{"open=false", http.StatusOK, nil},
-	} {
-		status, body := do(t, http.MethodPatch, srv.URL+"/api/folder/"+folder, "application/x-www-form-urlencoded", tc.body)
-		if status != tc.status || (status == http.StatusOK && !strings.Contains(body, ">Ideas<")) {
-			t.Fatalf("%s: %d\n%s", tc.body, status, body)
-		}
-		if open := sp.State.LoadSession().OpenFolders; !slices.Equal(open, tc.open) {
-			t.Errorf("after %s the expanded rows are %v, want %v", tc.body, open, tc.open)
-		}
-	}
-}
-
-// The Buffers item is the tree's last, below the library's folders and below an empty library's
-// line, and there also when no buffer is. The tree holds it in a mount of its own that refreshes
-// on the session and notes invalidations, which is also where the item is served. It lists every
-// buffer by its display name, oldest made first, open in a tab or not, and nothing filed; expanding it is remembered
-// as a folder's expansion is.
-func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) {
-	srv, sp := newItemServer(t)
-	get := func(path string) string {
-		t.Helper()
-		status, body := do(t, http.MethodGet, srv.URL+path, "", "")
-		if status != http.StatusOK {
-			t.Fatalf("GET %s: %d %s", path, status, body)
-		}
-		return body
-	}
-	mount := `<div id="sidebar-buffers" class="buffers-tree">`
-	tree := get("/ui/views/sidebar")
-	if at, empty := strings.Index(tree, mount), strings.Index(tree, "No filed documents yet"); empty < 0 || at < empty ||
-		!strings.Contains(tree, `buffers-tree__count">0<`) || !strings.Contains(get("/ui/views/sidebar/buffers"), ">Buffers<") {
-		t.Fatalf("an empty library's tree is\n%s", tree)
-	}
-
-	_, filed := seedNotesInFolder(t, sp, "Work", "Filed plan")
-	buffer, err := sp.Workspace.NewContainer(domain.KindBuffer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	open := openTab(t, sp, buffer.UUID()).ID
-	closed := newSavedNote(t, sp)
-	var names []string
-	for _, id := range []string{open, closed} {
-		doc, err := sp.Documents.LoadByUUID(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		names = append(names, doc.Meta().DisplayName())
-	}
-
-	status, body := do(t, http.MethodPatch, srv.URL+"/api/folder/"+string(domain.TreeBuffers), "application/x-www-form-urlencoded", "open=true")
-	if status != http.StatusOK {
-		t.Fatalf("expanding Buffers: %d\n%s", status, body)
-	}
-	if at, folder := strings.Index(body, "buffers-tree__row"), strings.Index(body, ">Work<"); folder < 0 || at < folder {
-		t.Errorf("the Buffers item is not below the folders:\n%s", body)
-	}
-	item := get("/ui/views/sidebar/buffers")
-	for _, want := range []string{
-		`title="` + names[0] + `"`, `title="` + names[1] + `"`, `buffers-tree__count">2<`,
-		`data-ctx-id="` + open + `"`, `data-ctx-id="` + closed + `"`, "data-active",
-	} {
-		if !strings.Contains(item, want) {
-			t.Errorf("no %q in\n%s", want, item)
-		}
-	}
-	if at, later := strings.Index(item, `data-ctx-id="`+open+`"`), strings.Index(item, `data-ctx-id="`+closed+`"`); at < 0 || later < at {
-		t.Errorf("the buffers are not oldest made first, though the later one was saved last:\n%s", item)
-	}
-	if strings.Contains(item, "Filed plan") || !strings.HasPrefix(names[0], "Untitled ") {
-		t.Errorf("the item lists %v as\n%s", names, item)
-	}
-	for _, intent := range []domain.UserIntent{domain.IntentTrash, ""} {
-		if _, err := sp.Documents.SetUserIntent(open, intent); err != nil {
-			t.Fatalf("intent %q: %v", intent, err)
-		}
-		if marked := strings.Contains(get("/ui/views/sidebar/buffers"), `data-ctx-intent="trash"`); marked != (intent == "trash") {
-			t.Errorf("after the intent %q the open buffer's row is marked trash: %v", intent, marked)
-		}
-	}
-
-	for id := range filed {
-		openTab(t, sp, id)
-	}
-	for _, id := range []string{open, closed} {
-		if err := sp.Workspace.Delete(id); err != nil {
-			t.Fatalf("delete %s: %v", id, err)
-		}
-	}
-	if !strings.Contains(get("/ui/views/sidebar/buffers"), "No buffers") || !strings.Contains(get("/ui/views/sidebar"), "No buffers") {
-		t.Error("the item went with the last buffer, or forgot it was expanded")
-	}
 }
 
 // A notebook opens in a tab of its own kind through the one open route, named
@@ -483,65 +359,6 @@ func TestSession_NotebookTabsCarryTheirOwnKinds(t *testing.T) {
 	if len(tabs) != 2 || tabs[0].Kind != domain.NotebookKind || tabs[0].Name != "Untitled notebook" ||
 		tabs[1].Kind != domain.KindLive || tabs[1].Name != "Live" {
 		t.Errorf("the tabs are given the page as %+v", tabs)
-	}
-}
-
-// The Chats item is the tree's, in a mount of its own that refreshes on the chats invalidation,
-// which is also where the item is served, and is there while no chat is. It is a row that expands
-// as a folder does, remembered; expanded it lists every chat by its name, newest first, through
-// ChatService.Recent, marks the open tab's, and says at each row's right when its chat last changed.
-func TestChatsSidebar_IsAnItemOfTheTreeAndListsEveryChatNewestFirst(t *testing.T) {
-	srv, sp := newItemServer(t)
-	get := func(path string) string {
-		t.Helper()
-		status, body := do(t, http.MethodGet, srv.URL+path, "", "")
-		if status != http.StatusOK {
-			t.Fatalf("GET %s: %d %s", path, status, body)
-		}
-		return body
-	}
-	mount := `<div id="sidebar-chats" class="ink-tree" hx-get="/ui/views/sidebar/chats" hx-trigger="` + chatsRefresh + `" hx-swap="innerHTML">`
-	tree := get("/ui/views/sidebar")
-	if at, empty := strings.Index(tree, mount), strings.Index(tree, "No filed documents yet"); at < 0 || empty < at {
-		t.Fatalf("an empty library's tree is\n%s", tree)
-	}
-	if item := get("/ui/views/sidebar/chats"); !strings.Contains(item, ">Chats<") || strings.Contains(item, "<html") {
-		t.Errorf("the item alone is\n%s", item)
-	}
-
-	var ids []string
-	for _, title := range []string{"Alpha", "Beta"} {
-		chat, err := sp.Chats.Rename(newChat(t, sp.Chats).UUID(), title)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, chat.UUID())
-	}
-	if strings.Contains(get("/ui/views/sidebar/chats"), "Alpha") {
-		t.Error("the Chats item starts expanded")
-	}
-	if status, body := do(t, http.MethodPatch, srv.URL+"/api/folder/chats", "application/x-www-form-urlencoded", "open=true"); status != http.StatusOK ||
-		!strings.Contains(body, "Alpha") || !strings.Contains(body, "No filed documents yet") {
-		t.Fatalf("expanding Chats: %d\n%s", status, body)
-	}
-	openTab(t, sp, ids[0])
-	item := get("/ui/views/sidebar/chats")
-	beta, alpha := strings.Index(item, ">Beta<"), strings.Index(item, ">Alpha<")
-	if beta < 0 || alpha < beta {
-		t.Errorf("the chats are not newest first:\n%s", item)
-	}
-	for _, want := range []string{
-		`data-ctx-id="` + ids[0] + `"
-  data-ctx-type="chat"
-  data-ctx-name="Alpha"
-  data-active`,
-		`window.sieveWorkspace.open('` + ids[1] + `')`,
-		`<span class="ink-tree__label">Alpha</span>
-  <span class="chats-tree__when">`,
-	} {
-		if !strings.Contains(item, want) {
-			t.Errorf("no %q in\n%s", want, item)
-		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package requesthandlers
 
 import (
+	"context"
 	"maps"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"sieve/sieve/ink"
 	"sieve/sieve/ink/radio"
 	"sieve/sieve/notebook"
+	"sieve/sieve/notebook/notebooktest"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -272,4 +274,75 @@ func seedStoredMeta(t *testing.T, sp *sieve.ServiceProvider, uuid, key, value st
 	if _, err := sp.Store.Load(ms.Category(), uuid); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
+}
+
+// newStateProvider is a provider of a real FileStore in a temp dir and a StateService over it.
+func newStateProvider(t *testing.T) *sieve.ServiceProvider {
+	t.Helper()
+	fs := newTestFileStore(t)
+	state, err := services.NewStateService(fs, "", nil, nil)
+	if err != nil {
+		t.Fatalf("NewStateService: %v", err)
+	}
+	return &sieve.ServiceProvider{Store: fs, State: state}
+}
+
+// holdingRadio is a radio whose every scan finds nothing until it is cancelled.
+type holdingRadio struct{}
+
+func (holdingRadio) Dial(ctx context.Context) (radio.Link, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// newStoredNotebook stores in st, read through notebooks, a notebook as an empty log of no
+// companion's note gives one, its source its log, its facts as edit, when not nil, leaves them, and
+// pages, in order, its page entries.
+func newStoredNotebook(t *testing.T, st store.Store, notebooks notebook.NotebookService, edit func(*domain.NotebookFacts), pages ...domain.SieveBlock) *domain.Notebook {
+	t.Helper()
+	nb, err := notebooktest.Create(st, notebooks, func(uuid string) map[string]string {
+		facts := domain.NotebookFacts{Source: domain.NewLeafAddress(uuid, notebook.StrokesKey).String()}
+		if edit != nil {
+			edit(&facts)
+		}
+		return facts.Meta()
+	})
+	if err != nil {
+		t.Fatalf("Create notebook: %v", err)
+	}
+	if len(pages) == 0 {
+		return nb
+	}
+	if nb, err = notebooks.Update(nb.UUID(), func(n *domain.Notebook) { n.Rebuild(pages) }); err != nil {
+		t.Fatalf("Update notebook: %v", err)
+	}
+	return nb
+}
+
+// newInkProvider is a provider over a real store with Ink built over a radio that never finds a
+// companion, and the search the composition root builds.
+func newInkProvider(t *testing.T) *sieve.ServiceProvider {
+	t.Helper()
+	sp := newStateProvider(t)
+	sp.Registry = newTestRegistry()
+	sp.Registry.Register(notebook.NewInkPageKind(sp.Registry))
+	var err error
+	sp.Events = services.NewEventBus(nil)
+	sp.Notebooks = notebooksOver(t, sp.Store, sp.Registry, sp.State, holdingRadio{}, func(w *notebook.Wiring) { w.Events = sp.Events })
+	if sp.Documents, err = services.NewDocumentService(sp.Store, block.NewDocumentCodec(sp.Registry), sp.Events); err != nil {
+		t.Fatal(err)
+	}
+	if sp.Chats, err = services.NewChatService(sp.Store, block.NewChatCodec(sp.Registry), sp.Events); err != nil {
+		t.Fatal(err)
+	}
+	sp.Containers = services.NewContainers(sp.Store, map[string]services.ContainerService{store.TypeDocument: sp.Documents, store.TypeChat: sp.Chats, store.TypeNotebook: sp.Notebooks})
+	sp.Editor = editor.NewEditorService(editor.EditorWiring{Documents: sp.Documents, State: sp.State, Registry: sp.Registry,
+		Chats: sp.Chats, Notebooks: sp.Notebooks, Containers: sp.Containers, Events: sp.Events})
+	t.Cleanup(sp.Editor.Stop)
+	sp.Nodes = editor.NewRouter()
+	sp.RegisterNodeSources()
+	sp.Search = sp.Nodes
+	sp.Workspace = editor.NewWorkspaceService(editor.WorkspaceWiring{Editor: sp.Editor, Documents: sp.Documents, State: sp.State,
+		Chats: sp.Chats, Notebooks: sp.Notebooks, Containers: sp.Containers, Nodes: sp.Nodes, Events: sp.Events})
+	return sp
 }
