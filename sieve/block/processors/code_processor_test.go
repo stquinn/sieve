@@ -158,6 +158,11 @@ func TestCodeBlockProcessor_IsBlock_unfencedCode(t *testing.T) {
 		{"go", "func main() {\n\tfmt.Println(\"hi\")\n\treturn\n}", "go"},
 		{"E4 javascript", "function total(items) {\n  let sum = 0;\n  for (const item of items) {\n    if (item.price === undefined) continue;\n    sum += item.price * item.qty;\n  }\n  const rounded = Math.round(sum * 100) / 100;\n  console.log(rounded);\n  return rounded;\n}", "javascript"},
 		{"E4 python", "class Greeter:\n    def __init__(self, name):\n        self.name = name\n\n    def greet(self):\n        return f\"hi {self.name}\"", "python"},
+		{"JSDoc typedef", "/**\n * @typedef {Object} User\n * @property {string} id\n * @property {string} name\n */", "javascript"},
+		{"YAML indented sequence", "fruits:\n  - apple\n  - banana\n  - cherry", "yaml"},
+		{"YAML compose", "services:\n  web:\n    image: nginx\n    ports:\n      - \"80:80\"\n      - \"443:443\"", "yaml"},
+		{"YAML flat mapping", "name: sieve\nversion: 1\nauthor: stephen", "yaml"},
+		{"plain C-style block comment", "/*\n * Computes the checksum.\n * Returns zero on empty input.\n */", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -207,9 +212,34 @@ func TestCodeBlockProcessor_IsBlock_unfencedMarkdownIsNotCode(t *testing.T) {
 	// Markdown is a detectable "language" (explicit ```markdown fences work), but
 	// a smart-paste of raw markdown is document content — code must decline it so
 	// it enters the document as markdown, not a code block.
-	md := "# Release Notes\n\n- fixed the parser\n- improved paste handling\n\nSee [the docs](https://example.com/docs) for **details**."
-	if p.IsSupportedContent([]block.ContentEntry{{MIMEType: "text/plain", Content: md}}).Has(block.ActionPaste) {
-		t.Fatal("IsSupportedContent must not claim unfenced markdown as code")
+	cases := []struct{ name, input string }{
+		{"release notes", "# Release Notes\n\n- fixed the parser\n- improved paste handling\n\nSee [the docs](https://example.com/docs) for **details**."},
+		{"prose todo list", "Things to do:\n- buy milk from the shop\n- call Dave about the build"},
+		{"capitalised key over indented list", "Groceries:\n  - milk and bread\n  - coffee beans\n  - fresh fruit"},
+		{"frontmatter-led markdown", "---\ntitle: Note\ndate: 2026-12-23\n---\n\n# Note\n\n- item one\n- item two"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if p.IsSupportedContent([]block.ContentEntry{{MIMEType: "text/plain", Content: tc.input}}).Has(block.ActionPaste) {
+				t.Errorf("IsSupportedContent must not claim unfenced markdown as code: %q", tc.input)
+			}
+		})
+	}
+}
+
+func TestCodeBlockProcessor_Transform_untaggedFenceYAML(t *testing.T) {
+	p := NewCodeBlockProcessor(block.BlockServices{})
+	entries := []block.ContentEntry{{MIMEType: "text/plain", Content: "```\nfruits:\n  - apple\n  - banana\n```"}}
+	overrides := p.Transform(entries, "", "", block.ActionPaste)
+	if overrides == nil {
+		t.Fatal("Transform must return non-nil for an untagged YAML fence")
+	}
+	attrs := p.InitAttrs(ident.New(), overrides)
+	if attrs["language"] != "yaml" {
+		t.Errorf("language = %v, want yaml", attrs["language"])
+	}
+	if attrs["detectionMethod"] != "heuristic" {
+		t.Errorf("detectionMethod = %v, want heuristic", attrs["detectionMethod"])
 	}
 }
 
@@ -664,6 +694,76 @@ func TestOnChange_schedulesAIWhenNoLanguageAndHeuristicsBlind(t *testing.T) {
 
 	if status := blk.Status(); status != domain.BlockStatusPending {
 		t.Errorf("expected status to transition to PENDING, got %q", status)
+	}
+}
+
+func TestOnChange_markdownHeuristicSchedulesAIRefineOnce(t *testing.T) {
+	proc := NewCodeBlockProcessor(block.BlockServices{})
+	mdSource := "- first item in a manual code block\n- second item in a manual code block"
+
+	blk := &domain.SieveBlock{
+		ID:   "co-md-1",
+		Kind: "code",
+		Attrs: map[string]interface{}{
+			"id":              "co-md-1",
+			"language":        "",
+			"detectionMethod": "",
+			"status":          string(domain.BlockStatusComplete),
+			"source":          mdSource,
+		},
+	}
+
+	proc.OnChange(blk)
+
+	if lang, _ := blk.Attrs["language"].(string); lang != "markdown" {
+		t.Errorf("expected language=markdown, got %q", lang)
+	}
+	if method, _ := blk.Attrs["detectionMethod"].(string); method != "heuristic" {
+		t.Errorf("expected detectionMethod=heuristic, got %q", method)
+	}
+	if status := blk.Status(); status != domain.BlockStatusPending {
+		t.Errorf("expected status=PENDING so AI refines low-confidence markdown verdict, got %q", status)
+	}
+
+	// Simulate AI completing without changing the language; a subsequent OnChange
+	// with language already "markdown" must not re-schedule PENDING.
+	blk.Attrs["status"] = string(domain.BlockStatusComplete)
+	proc.OnChange(blk)
+	if status := blk.Status(); status != domain.BlockStatusComplete {
+		t.Errorf("expected status to stay COMPLETE on repeat OnChange, got %q", status)
+	}
+}
+
+func TestOnChange_markdownHeuristicDoesNotOverwriteAIVerdict(t *testing.T) {
+	proc := NewCodeBlockProcessor(block.BlockServices{})
+	mdSource := "- first item in a manual code block\n- second item in a manual code block"
+
+	for _, aiLang := range []string{"text", "markdown"} {
+		t.Run("ai_"+aiLang, func(t *testing.T) {
+			blk := &domain.SieveBlock{
+				ID:   "co-md-ai",
+				Kind: "code",
+				Attrs: map[string]interface{}{
+					"id":              "co-md-ai",
+					"language":        aiLang,
+					"detectionMethod": "ai",
+					"status":          string(domain.BlockStatusComplete),
+					"source":          mdSource,
+				},
+			}
+
+			proc.OnChange(blk)
+
+			if lang, _ := blk.Attrs["language"].(string); lang != aiLang {
+				t.Errorf("low-confidence markdown overwrote AI verdict %q with %q", aiLang, lang)
+			}
+			if method, _ := blk.Attrs["detectionMethod"].(string); method != "ai" {
+				t.Errorf("detectionMethod = %q, want ai", method)
+			}
+			if status := blk.Status(); status != domain.BlockStatusComplete {
+				t.Errorf("status = %q, want COMPLETE (must not loop after AI verdict)", status)
+			}
+		})
 	}
 }
 
