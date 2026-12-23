@@ -206,7 +206,8 @@ export class ContainerModel {
    *  answer is the complete truth at that moment, so it is the one inbound shape
    *  that can retire a child this model still holds without naming it. A change
    *  waiting for a block the answer holds is folded after it; every other one
-   *  waiting is dropped.
+   *  waiting is dropped. A child it retires takes its marks with it; marks held
+   *  for a block this model has not seen stay.
    *  @param {ContainerContent} content */
   applyLoad(content) {
     const c = content || {}
@@ -223,6 +224,7 @@ export class ContainerModel {
       order.push(b.id)
       nodes.set(b.id, this.#node(b.id, b.kind, b.attrs))
     }
+    for (const id of this.#nodes.keys()) if (!nodes.has(id)) this.#forgetMarks(id)
     this.#order = order
     this.#nodes = nodes
     if (typeof c.name === 'string') this.#name = c.name

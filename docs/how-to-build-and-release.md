@@ -104,7 +104,8 @@ extensions live in `lens/extensions.js` (vanilla JS) and are NOT in the bundle.
 `third-party-licenses.json` (repo root, go:embed'ed, rendered by Help → Open Source Licenses) is
 GENERATED. Never hand-edit it.
 
-Regenerate only when deps change (`go.mod`, `frontend/package.json`, bundle entries):
+Regenerate only when deps change (`go.mod`, `frontend/package.json`, bundle entries) or a spelling
+word list's licence does (`sieve/services/spelldata/*-LICENSE.txt`):
 
 ```bash
 nix develop -c go run ./tools/gencredits    # needs network on first run

@@ -593,6 +593,17 @@ describe('ContainerModel fold — marks', () => {
     expect(rec.marks).toEqual([[SPELL, 'p1', [mark('teh')]]])
   })
 
+  it('retires the marks of a block a load no longer holds, and keeps those of one it does', () => {
+    const model = seeded()
+    model.applyMarks(push(SPELL, 'p1', [mark('teh')]))
+    model.applyMarks(push(OTHER, 'p1', [mark('cat')]))
+    model.applyMarks(push(SPELL, 'c1', [mark('adn')]))
+    model.applyLoad({ uuid: 'doc-1', blocks: [{ id: 'c1', kind: 'code', attrs: { source: 'adn' } }] })
+    const rec = marksRecorder()
+    model.subscribe(rec)
+    expect(rec.marks).toEqual([[SPELL, 'c1', [mark('adn')]]])
+  })
+
   it('retires a block\'s marks with the block, on remove and on a transform\'s new identity', () => {
     const model = seeded()
     model.applyMarks(push(SPELL, 'p1', [mark('teh')]))
