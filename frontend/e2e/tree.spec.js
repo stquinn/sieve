@@ -83,7 +83,12 @@ test('what is made, renamed or deleted elsewhere shows without a click, where th
   await expect(sidebar.row('Renamed elsewhere')).toHaveCount(1)
   await library.call('Workspace', 'Delete', doomed)
   await expect(sidebar.row('Note 98')).toHaveCount(0)
-  library.folder('A folder')
-  await expect(sidebar.row('A folder')).toHaveCount(1)
   await expect.poll(() => sidebar.scrolled()).toBe(300)
+})
+
+test('a folder made elsewhere shows without a click', async ({ library, open, sidebar }) => {
+  await open()
+  await expect(sidebar.root.getByText('No filed documents yet')).toBeVisible()
+  library.folder('A folder')
+  await expect(sidebar.row('A folder')).toBeVisible()
 })
