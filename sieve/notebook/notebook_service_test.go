@@ -567,11 +567,11 @@ func TestNotebookService_DescribeRenameAndMarkSent(t *testing.T) {
 	if given := described.Storable().Meta()["display_name"]; given != "" && given != "null" {
 		t.Errorf("a description gave a diary a display_name: %v", described.Storable().Meta())
 	}
-	if _, err := notebooks.Rename(diary.UUID(), "Mine"); !errors.Is(err, ErrNotebookNamedByTablet) {
-		t.Errorf("renaming a diary: %v, want ErrNotebookNamedByTablet", err)
+	if _, err := notebooks.Rename(diary.UUID(), "Mine"); err != domain.RefusalNamedByTablet {
+		t.Errorf("renaming a diary: %v, want domain.RefusalNamedByTablet", err)
 	}
-	if _, err := notebooks.Rename(diary.UUID(), strings.Repeat("é", MaxNotebookNameBytes/2+1)); !errors.Is(err, ErrNotebookNameTooLong) {
-		t.Errorf("a name past the tablet's limit: %v, want ErrNotebookNameTooLong", err)
+	if _, err := notebooks.Rename(diary.UUID(), strings.Repeat("é", MaxNotebookNameBytes/2+1)); err != domain.RefusalNameTooLong {
+		t.Errorf("a name past the tablet's limit: %v, want domain.RefusalNameTooLong", err)
 	}
 }
 
@@ -608,19 +608,19 @@ func (f *fakeInk) Listed(companion string, note link.ID) (link.NoteEntry, bool) 
 
 // A rename sends the name to the tablet through ink when the tablet has offered the note on the
 // link open now, and records it as sent; a delete asks ink what the tablet offers, and is refused,
-// removing nothing, while the tablet offers the note or has not yet listed; a resync of a note the
+// removing nothing, while the tablet offers the note or has not yet listed, as Deletion says first; a resync of a note the
 // tablet does not list is ErrNotOffered. The service makes no notebook on request: a notebook is
 // made on its tablet.
 func TestNotebookService_RenamesDeletesAndResyncsThroughInk(t *testing.T) {
 	for _, tc := range []struct {
 		offering ink.Offering
 		sent     bool
-		deleted  bool
+		deletion Deletion
 	}{
-		{ink.NotConnected, false, true},
-		{ink.Unlisted, false, false},
-		{ink.Offered, true, false},
-		{ink.Withdrawn, false, true},
+		{ink.NotConnected, false, DeleteReturns},
+		{ink.Unlisted, false, DeleteRefused},
+		{ink.Offered, true, DeleteRefused},
+		{ink.Withdrawn, false, DeleteLast},
 	} {
 		t.Run(fmt.Sprint(tc.offering), func(t *testing.T) {
 			_, st := newTestNotebooks(t)
@@ -645,15 +645,19 @@ func TestNotebookService_RenamesDeletesAndResyncsThroughInk(t *testing.T) {
 				t.Errorf("after the rename, unsent %v: %v", stored.NotebookMeta().Unsent(), err)
 			}
 
+			deleted := tc.deletion != DeleteRefused
+			if means, err := notebooks.Deletion(uuid); err != nil || means != tc.deletion {
+				t.Errorf("Deletion = %v, %v; want %v", means, err, tc.deletion)
+			}
 			tablets.asked = nil
 			if err := notebooks.Resync(uuid); !errors.Is(err, ErrNotOffered) {
 				t.Errorf("Resync of a note the tablet does not list: %v", err)
 			}
 			err = notebooks.Delete(uuid)
-			if tc.deleted != (err == nil) || (!tc.deleted && !errors.Is(err, ErrStillOffered)) {
+			if deleted != (err == nil) || (!deleted && err != domain.RefusalStillOffered) {
 				t.Errorf("Delete: %v", err)
 			}
-			if _, err := notebooks.Load(uuid); errors.Is(err, domain.ErrNotNotebook) != tc.deleted {
+			if _, err := notebooks.Load(uuid); errors.Is(err, domain.ErrNotNotebook) != deleted {
 				t.Errorf("after Delete: %v", err)
 			}
 			if want := []string{"listing of " + companionID, "offering of " + companionID}; !slices.Equal(tablets.asked, want) {

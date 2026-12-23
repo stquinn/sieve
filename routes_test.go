@@ -56,10 +56,6 @@ func routesOf(t *testing.T, api *apiHandler) []string {
 // change to a published contract, and the failure is the point.
 func TestRouteTable(t *testing.T) {
 	want := []string{
-		"DELETE /api/document/{uuid}/asset/{key}",
-		"DELETE /api/folder/{id}",
-		"DELETE /api/ink/notes/{uuid}",
-		"DELETE /api/note/{id}",
 		"DELETE /mcp",
 		"GET /",
 		"GET /mcp",
@@ -69,8 +65,6 @@ func TestRouteTable(t *testing.T) {
 		"GET /ui/static/*",
 		"GET /ui/theme.css",
 		"GET /ui/views/meta",
-		"GET /ui/views/meta/dialog/delete-asset",
-		"GET /ui/views/meta/dialog/restore",
 		"GET /ui/views/search",
 		"GET /ui/views/search/dialog",
 		"GET /ui/views/settings",
@@ -79,15 +73,11 @@ func TestRouteTable(t *testing.T) {
 		"GET /ui/views/sidebar/buffers",
 		"GET /ui/views/sidebar/chats",
 		"GET /ui/views/sidebar/diary",
-		"GET /ui/views/sidebar/dialog/{kind}",
 		"GET /ui/views/sidebar/ink",
 		"GET /ui/views/sidebar/search",
 		"PATCH /api/folder/{id}",
-		"PATCH /api/note/{id}",
-		"POST /api/folder",
 		"POST /api/ink/enabled",
 		"POST /api/ink/key",
-		"POST /api/ink/notes/{uuid}/rename",
 		"POST /api/settings",
 		"POST /mcp",
 	}

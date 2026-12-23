@@ -11,6 +11,45 @@ import { Create as $Create } from "@wailsio/runtime";
 import * as domain$0 from "../domain/models.js";
 
 /**
+ * FolderContents is what a folder delete would destroy: how many documents and
+ * sub-folders lie beneath it, at every depth.
+ */
+export class FolderContents {
+    /**
+     * Creates a new FolderContents instance.
+     * @param {Partial<FolderContents>} [$$source = {}] - The source object to create the FolderContents.
+     */
+    constructor($$source = {}) {
+        if (!("notes" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["notes"] = 0;
+        }
+        if (!("folders" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["folders"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FolderContents instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {FolderContents}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new FolderContents(/** @type {Partial<FolderContents>} */($$parsedSource));
+    }
+}
+
+/**
  * JobsSnapshot is every job the page can see, in insertion order. Neither list
  * is ever nil.
  */

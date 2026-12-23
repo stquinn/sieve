@@ -15,6 +15,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as domain$0 from "../domain/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as services$0 from "../services/models.js";
 
 /**
  * CreateLibrary opens the library at path, made in it when the folder is
@@ -24,6 +27,28 @@ import * as domain$0 from "../domain/models.js";
  */
 export function CreateLibrary(path) {
     return $Call.ByID(4220792475, path);
+}
+
+/**
+ * DeleteFolder removes folder id and everything beneath it, sub-folders
+ * included, irreversibly. Each container that goes with it is told deleted.
+ * @param {string} id
+ * @returns {$CancellablePromise<void>}
+ */
+export function DeleteFolder(id) {
+    return $Call.ByID(498347659, id);
+}
+
+/**
+ * FolderContents counts what lives beneath folder id, at every depth: what
+ * DeleteFolder would destroy.
+ * @param {string} id
+ * @returns {$CancellablePromise<services$0.FolderContents>}
+ */
+export function FolderContents(id) {
+    return $Call.ByID(1881618146, id).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
 }
 
 /**
@@ -50,6 +75,16 @@ export function Move(uuid, folder) {
 }
 
 /**
+ * NewFolder makes the folder name at the LibraryCategory's root; one already
+ * there is left as it is. A blank name is domain.RefusalBlankName.
+ * @param {string} name
+ * @returns {$CancellablePromise<void>}
+ */
+export function NewFolder(name) {
+    return $Call.ByID(3392898650, name);
+}
+
+/**
  * OpenLibrary opens the existing library at path; a folder that is not one
  * is refused.
  * @param {string} path
@@ -58,3 +93,17 @@ export function Move(uuid, folder) {
 export function OpenLibrary(path) {
     return $Call.ByID(3129829599, path);
 }
+
+/**
+ * RenameFolder gives folder id the name name; its id stays, and so does
+ * everything in it. A blank name is domain.RefusalBlankName.
+ * @param {string} id
+ * @param {string} name
+ * @returns {$CancellablePromise<void>}
+ */
+export function RenameFolder(id, name) {
+    return $Call.ByID(387640486, id, name);
+}
+
+// Private type creation functions
+const $$createType0 = services$0.FolderContents.createFrom;

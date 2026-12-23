@@ -1,7 +1,6 @@
 package requesthandlers
 
 import (
-	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -94,8 +93,8 @@ type inkNoteItem struct {
 	Absent bool
 	// Unreadable is the note holding records this Sieve does not understand (notebook.SyncedNote.Unreadable).
 	Unreadable bool
-	// DeleteRefused is why Delete is refused now, "" when it is allowed.
-	DeleteRefused string
+	// DeleteRefused is why Delete is refused now, the zero Refusal when it is allowed.
+	DeleteRefused domain.Refusal
 	// NameFixed is the note a person may not rename (notebook.SyncedNote.NameFixed).
 	NameFixed bool
 	// Diary is the note being a diary chunk.
@@ -131,12 +130,6 @@ type diaryDeviceItem struct {
 	Chunks []inkNoteItem
 }
 
-// inkDeleteRefused is why Sieve's copy of a notebook its tablet still offers is not deleted.
-const inkDeleteRefused = "The tablet still has this notebook. Delete it there, or stop sharing it, first."
-
-// inkNameFixed is why a notebook its tablet names is not renamed.
-const inkNameFixed = "This notebook is named on its tablet."
-
 // inkRateFloor is the shortest catch-up a throughput is shown for.
 const inkRateFloor = 50 * time.Millisecond
 
@@ -146,57 +139,6 @@ func (h *InkHandler) RegisterPaths(r chi.Router) {
 	r.Get("/ui/views/sidebar/diary", h.handleDiarySidebar)
 	r.Post("/api/ink/enabled", h.handleEnabled)
 	r.Post("/api/ink/key", h.handleNewKey)
-	r.Post("/api/ink/notes/{uuid}/rename", h.handleRename)
-	r.Delete("/api/ink/notes/{uuid}", h.handleDelete)
-}
-
-// handleDelete deletes Sieve's copy of a synced note through the editor and answers with the
-// workspace, as a note's delete does; a notebook its tablet still offers is 409, a uuid that names
-// no container is 404.
-func (h *InkHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Editor == nil {
-		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
-		return
-	}
-	uuid := chi.URLParam(r, "uuid")
-	if err := h.ServiceProvider.Workspace.Delete(uuid); err != nil {
-		if errors.Is(err, domain.ErrNotContainer) {
-			http.Error(w, "No such notebook.", http.StatusNotFound)
-			return
-		}
-		if errors.Is(err, notebook.ErrStillOffered) {
-			http.Error(w, inkDeleteRefused, http.StatusConflict)
-			return
-		}
-		logger.Error("ink: deleting a note", "err", err.Error())
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl}.reconcile(w)
-}
-
-// handleRename gives a synced note the form's name by hand through the editor, a blank one handing
-// naming back to the AI, and answers 204, or with why not in words: a name too long for the tablet
-// is 400, a uuid that names no container 404.
-func (h *InkHandler) handleRename(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Editor == nil {
-		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
-		return
-	}
-	_, err := h.ServiceProvider.Workspace.Rename(chi.URLParam(r, "uuid"), r.FormValue("name"))
-	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, notebook.ErrNotebookNameTooLong):
-		http.Error(w, fmt.Sprintf("A notebook's name can be at most %d bytes long.", notebook.MaxNotebookNameBytes), http.StatusBadRequest)
-	case errors.Is(err, notebook.ErrNotebookNamedByTablet):
-		http.Error(w, inkNameFixed, http.StatusConflict)
-	case errors.Is(err, domain.ErrNotContainer):
-		http.Error(w, "No such notebook.", http.StatusNotFound)
-	default:
-		logger.Error("ink: renaming a note", "err", err.Error())
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
 }
 
 func (h *InkHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -251,9 +193,9 @@ func (it *inkNoteItem) show(n notebook.SyncedNote, active string, depth int) {
 	if title == "" {
 		title = notebook.UntitledNotebook
 	}
-	refused := ""
+	var refused domain.Refusal
 	if n.Deletion == notebook.DeleteRefused {
-		refused = inkDeleteRefused
+		refused = domain.RefusalStillOffered
 	}
 	*it = inkNoteItem{UUID: n.UUID, Title: title, Pages: n.Pages, Active: n.UUID == active, Whiteboard: n.Whiteboard,
 		Absent: n.Absent, Unreadable: n.Unreadable, DeleteRefused: refused, NameFixed: n.NameFixed, Diary: n.DiaryChunk(), Depth: depth}

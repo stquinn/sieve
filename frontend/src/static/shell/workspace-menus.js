@@ -1,11 +1,10 @@
 // @ts-check
 // WorkspaceMenus — what a right-click on a workspace item offers: a tab, a
 // sidebar note or folder, a notebook and the Live view, the Chats item and a
-// chat. Every action is a bound call or a Workspace verb. The
-// rename and delete dialogs are fragments Go renders; their submits are
-// ContainerActions'.
+// chat. Every action is a bound call, a Workspace verb or a dialog of ItemDialogs.
 
 import { SieveIcons as IC } from '../base/icons.js'
+import { RefusalWords } from './refusal-words.js'
 import { UserIntent } from '../generated/bindings/sieve/sieve/domain/models.js'
 import { OpenOutcome } from '../generated/bindings/sieve/sieve/ink/models.js'
 import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
@@ -21,7 +20,7 @@ import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
  * @property {string} [name]
  * @property {UserIntent} [intent] a note's declared intent, the zero intent when none
  * @property {boolean} [isTab]
- * @property {string} [deleteRefused] why a notebook may not be deleted, "" when it may
+ * @property {string} [deleteRefused] why a notebook may not be deleted, a Refusal; "" when it may
  * @property {boolean} [nameFixed] a notebook its tablet names
  */
 
@@ -44,18 +43,25 @@ import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
  * @property {(verb: import('../generated/bindings/sieve/sieve/command/models.js').Word, uuid: string) => any} fileContainer
  */
 
+/** The dialogs the menus open.
+ *  @typedef {Pick<import('./item-dialogs.js').ItemDialogs, 'rename' | 'delete'>} MenuDialogs */
+/** @typedef {import('./item-dialogs.js').ItemKind} ItemKind */
+
 export class WorkspaceMenus {
   /** @type {MenuServices} */ #services
   /** @type {MenuWorkspace} */ #workspace
+  /** @type {MenuDialogs} */ #dialogs
   /** @type {Document} */ #doc
 
   /**
    * @param {MenuServices} services @param {MenuWorkspace} workspace
-   * @param {Document} [doc] the page the dialogs and the Notebooks item are in
+   * @param {MenuDialogs} dialogs
+   * @param {Document} [doc] the page the Notebooks item is in
    */
-  constructor(services, workspace, doc = document) {
+  constructor(services, workspace, dialogs, doc = document) {
     this.#services = services
     this.#workspace = workspace
+    this.#dialogs = dialogs
     this.#doc = doc
   }
 
@@ -128,7 +134,7 @@ export class WorkspaceMenus {
       } },
       ...(facts.nameFixed ? [] : [this.#rename(ctx, 'notebook')]),
       { type: 'divider' },
-      ...this.#libraryItems(ctx, 'notebook', 'Notebook', facts.deleteRefused),
+      ...this.#libraryItems(ctx, 'notebook', 'Notebook', RefusalWords.of(facts.deleteRefused)),
       ...(ctx.isTab ? this.#tabItems(id) : []),
     ]
   }
@@ -175,38 +181,28 @@ export class WorkspaceMenus {
   }
 
   /** What every library item offers: Show in Files, and Delete behind the delete
-   *  dialog of its type, disabled saying why when `refused` is set.
-   *  @param {ItemContext} ctx @param {string} type @param {string} noun @param {string} [refused]
+   *  dialog of its kind, disabled saying why when `refused` is set.
+   *  @param {ItemContext} ctx @param {ItemKind} kind @param {string} noun @param {string} [refused]
    *  @returns {MenuItem[]} */
-  #libraryItems(ctx, type, noun, refused) {
+  #libraryItems(ctx, kind, noun, refused) {
     return [
       { icon: IC.folder, label: 'Show in Files', action: () => {
         this.#services.desktop.ShowInFiles(ctx.id).catch((/** @type {Error} */ err) => console.error('[context-menu] ShowInFiles failed', err))
       } },
       { type: 'divider' },
-      this.#delete(ctx, type, noun, refused),
+      this.#delete(ctx, kind, noun, refused),
     ]
   }
 
-  /** @param {ItemContext} ctx @param {string} type @returns {MenuItem} */
-  #rename(ctx, type) {
-    return { icon: IC.edit, label: 'Rename...', action: () => this.#dialog('rename', ctx, type) }
+  /** @param {ItemContext} ctx @param {ItemKind} kind @returns {MenuItem} */
+  #rename(ctx, kind) {
+    return { icon: IC.edit, label: 'Rename...', action: () => this.#dialogs.rename({ id: ctx.id, name: ctx.name || '', kind }) }
   }
 
-  /** @param {ItemContext} ctx @param {string} type @param {string} noun @param {string} [refused] @returns {MenuItem} */
-  #delete(ctx, type, noun, refused) {
+  /** @param {ItemContext} ctx @param {ItemKind} kind @param {string} noun @param {string} [refused] @returns {MenuItem} */
+  #delete(ctx, kind, noun, refused) {
     return { icon: IC.trash, label: 'Delete ' + noun + '...', cls: 'ctx-item--danger', disabled: !!refused, hint: refused || '',
-      action: () => this.#dialog('delete', ctx, type) }
-  }
-
-  /** Fetches the `which` dialog Go renders for the item into its dialog, and shows it.
-   *  @param {'rename'|'delete'} which @param {ItemContext} ctx @param {string} type */
-  #dialog(which, ctx, type) {
-    const url = '/ui/views/sidebar/dialog/' + which + '?id=' + encodeURIComponent(ctx.id) +
-      '&name=' + encodeURIComponent(ctx.name || '') + '&type=' + type
-    const htmx = /** @type {any} */ (window).htmx
-    htmx.ajax('GET', url, { target: '#' + which + '-dialog-content', swap: 'innerHTML' })
-      .then(() => /** @type {HTMLDialogElement} */ (this.#doc.getElementById(which + '-dialog')).showModal())
+      action: () => this.#dialogs.delete({ id: ctx.id, name: ctx.name || '', kind }) }
   }
 
   /** A notebook's facts: on a row its own context, on a tab those of the

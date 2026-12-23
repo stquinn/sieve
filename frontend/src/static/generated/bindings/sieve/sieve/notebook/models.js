@@ -17,6 +17,35 @@ import * as domain$0 from "../domain/models.js";
 import * as ink$0 from "../ink/models.js";
 
 /**
+ * Deletion is whether Sieve's copy of a Digital Note may be deleted now, and what that means.
+ * @readonly
+ * @enum {number}
+ */
+export const Deletion = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: 0,
+
+    /**
+     * DeleteRefused is the note's tablet connected and offering it, or not yet having listed what
+     * it offers: a deleted copy would come straight back.
+     */
+    DeleteRefused: 0,
+
+    /**
+     * DeleteLast is the note's tablet connected and no longer having it: this copy is the last.
+     */
+    DeleteLast: 1,
+
+    /**
+     * DeleteReturns is the note's tablet not connected: the note comes back at its next sync if
+     * the tablet still has it.
+     */
+    DeleteReturns: 2,
+};
+
+/**
  * DrawnPage is what the page answers a drawing asked of it with: the page as a PNG, or why it
  * could not be drawn.
  */

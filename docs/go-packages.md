@@ -198,9 +198,9 @@ error)`, `Delete(uuid)`), implemented by `DocumentService` (a buffer and a note)
 chat) and `notebook.NotebookService` (a notebook, in `sieve/notebook/`). Each verb writes, tells the service's lifecycle listeners,
 and refuses what the kind's rules refuse: `New` makes a buffer or a chat, and refuses a note (a
 buffer filed) and a notebook (made on its tablet) with `ErrNotMadeHere`; a blank name hands a chat's
-or a notebook's naming back and is a document's `ErrBlankDocumentName`; a notebook's name is at most
-`MaxNotebookNameBytes` (`ErrNotebookNameTooLong`, the longest `META` carries) and a diary's is not
-given by hand (`ErrNotebookNamedByTablet`).
+or a notebook's naming back and is a document's `domain.RefusalBlankName`; a notebook's name is at most
+`MaxNotebookNameBytes` (`domain.RefusalNameTooLong`, the longest `META` carries) and a diary's is not
+given by hand (`domain.RefusalNamedByTablet`).
 
 `services.Containers` opens every kind through `ContainerService.OpenStored`, from one table of the
 services keyed by store type (`store.TypeDocument`, `store.TypeChat`, `store.TypeNotebook`).
@@ -208,7 +208,7 @@ services keyed by store type (`store.TypeDocument`, `store.TypeChat`, `store.Typ
 A notebook may be held open beside its service by a tablet's sync session, so `NotebookService`
 makes its `Rename` and `Delete` itself, under the open replica: the rename's `.meta` write is shown
 to the namer, the Live view and the tablet, and the delete is made once the replica is forgotten, or
-refused (`notebook.ErrStillOffered`) while the tablet offers the notebook (`InkService.Offering`).
+refused (`domain.RefusalStillOffered`) while the tablet offers the notebook (`InkService.Offering`).
 
 ### `sieve/block/` — the kinds and machinery around `domain.SieveBlock`
 

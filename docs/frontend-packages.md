@@ -773,7 +773,7 @@ lenses and the chat lens draw it in the toolbar.
   `container:deleted` names. A `content` update for a mount whose last load's traits say
   `reloadOnContentChange` (a notebook, a node) has the mount load again, into its model as a load;
   it is decided by those traits, never by kind, and no other update touches the editor. A version
-  restore (`Workspace.restore`, from the Meta panel's restore form through `ContainerActions`) is
+  restore (`Workspace.restore`, from the restore dialog of `ItemDialogs`) is
   the bound `Restore`, its answer loaded into the model and the lens showing it repainted from it (`AbstractEditor.reload` handed that load). Which view refetches on what: `docs/how-the-sidebar-works.md`.
 - `ServiceContext` (`shell/service-context.js`): the page's one way to the Go services hosting it,
   and the only code that imports the Wails runtime's calls and events: the runtime
@@ -820,16 +820,21 @@ lenses and the chat lens draw it in the toolbar.
   provider beside the DocumentService. A page the desktop app does not host cannot load the runtime, so the entry
   fails to load and the page has no workspace. `shell/workspace.js` has no side effects, so a
   test imports it and builds a `Workspace` over a fake context.
-- `ContainerActions` (`shell/container-actions.js`): does what a fragment Go rendered declares done
-  to a container, so the fragment carries data and no script. A form `data-action="rename"` or
-  `"delete"` with `data-uuid`, submitted, closes its dialog and calls the bound workspace's `Rename`
-  (its `name` field) or `Delete`, whose removal Go tells and whose tab Go closes; an
-  element `data-action="name-now"`, clicked, calls `NameNow` and shows what came of it in the
-  `[data-action-status]` beside it, or the status bar when there is none. It listens on `document`
-  by delegation, a click in the capture phase so a context-menu item, which stops its click, still
-  acts. `Workspace.bootChrome` builds it with the context's `workspace` and the workspace, whose `restore` a restore form calls. Today the
-  chat's rename and delete dialogs, its Meta-panel Name now and its context menu's Name now declare
-  their action; other kinds' forms still post through htmx.
+- `ContainerActions` (`shell/container-actions.js`): does what a clicked element declares, so a
+  fragment Go rendered carries data and no script. `data-action="name-now"` with `data-uuid` calls
+  the bound workspace's `NameNow` and shows what came of it in the `[data-action-status]` beside it,
+  or the status bar when there is none; `rename`, `create-folder`, `restore` and `delete-asset` open
+  their dialog (`ItemDialogs`) on what the element's data names. It listens on `document` by
+  delegation, in the capture phase so a context-menu item, which stops its click, still acts.
+- `ItemDialogs` (`shell/item-dialogs.js`): what the page asks before it renames, deletes, makes or
+  restores, drawn into `#item-dialog`: a note, folder, notebook or chat renamed or deleted, a folder
+  made, a version restored (`Workspace.restore`), an asset deleted. It makes the bound calls
+  (`Workspace.Rename`/`Delete`, `Library`'s folder verbs, `Editor.DeleteAsset`) and repaints
+  nothing: a view hears what changed. What a delete takes with it it reads from Go first
+  (`Library.FolderContents`, `Notebooks.Deletion`); a read that fails says why and offers no
+  Delete. Go refuses with a code, a `domain.Refusal`, and `RefusalWords`
+  (`shell/refusal-words.js`) holds the words of each. A refusal is said in the status bar, and an asset's in its dialog, which stays open.
+  `WorkspaceMenus` and `ContainerActions` open it.
 - `DesktopBridge` (`shell/desktop-bridge.js`): `ServiceContext.events`, what the desktop app tells
   the page. `on(name, handler)` hears one event, named by the generated `events` module
   (`AppClosing`, `AppFilesDropped`, `MenuCommand`, …), and hands the handler the event's data,
@@ -853,7 +858,7 @@ lenses and the chat lens draw it in the toolbar.
   the bound `editor.Focus`, while the user is active. The `Workspace` arms it on every active-tab change.
 - `WorkspaceMenus` (`shell/workspace-menus.js`): what a right-click on a tab or a sidebar item offers
   (note, folder, notebook, the Live view, Chats, a chat), each action a bound call or a
-  `Workspace` verb; the rename and delete dialogs are fragments Go renders. It registers on the
+  `Workspace` verb; the rename and delete dialogs are `ItemDialogs`'. It registers on the
   workspace's `ContextMenu`.
 
 ### The workspace toolbar

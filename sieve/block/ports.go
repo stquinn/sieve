@@ -35,6 +35,9 @@ type AssetsPort interface {
 	// page asset fetched for rawURL when container ownerUUID holds one, else empty.
 	PageAssetAddress(ownerUUID, rawURL string) string
 	ServeAssetData(docUUID, filename string) ([]byte, error)
+	// Delete removes the asset filename of the container ownerUUID, irreversibly,
+	// whether or not a block holds it.
+	Delete(ownerUUID, filename string) error
 }
 
 // NodesPort is the address-resolution surface processors use: one method,
