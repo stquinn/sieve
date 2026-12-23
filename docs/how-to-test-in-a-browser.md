@@ -30,6 +30,7 @@ and a description of the page in `tmp/e2e/results/`.
 | `sidebar.js` | The sidebar as a reader finds it. The only file that may name an element id, class or attribute |
 | `tablet.js` | `tools/inkcompanion`, paired over TCP |
 | `fixtures.js` | `app`, `library`, `sidebar` and `open`, new for each test |
+| `warm-up.js` | Runs once, before the rest: draws the menu and the dialogs, so the browser compiles its effects alone and not inside a test's time |
 
 ## Writing a test
 
