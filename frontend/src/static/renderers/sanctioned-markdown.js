@@ -7,8 +7,9 @@
 // works; that instance's output is filtered by the PM schema before it reaches
 // the DOM, which is why html:true is safe THERE and unsafe here. Escaped raw
 // HTML displaying as literal text in a title or body is the accepted trade.
-// Two exceptions are admitted live, by TableSkeletonRule and nothing else: a line
-// made only of the HTML skeleton TableMarkdown writes a table in, and a bare <br>.
+// Three exceptions are admitted live, by EditorHtmlRule and nothing else: a line
+// made only of the HTML skeleton TableMarkdown writes a table in, a bare <br>,
+// and a bare <u>…</u> pair. TaskListRule writes the task list markup itself.
 //
 // markdown-it-mark (the ==mark== extension) is `.use()`d here explicitly to
 // match the editor's feature set, which gets it through a tiptap-markdown hook
@@ -33,7 +34,8 @@ export function sanctionedMarkdownIt() {
   _md = new T.MarkdownIt({ html: false })
   if (T.markdownItMark) _md.use(T.markdownItMark)
   installStoreFileImageRule(_md)
-  new TableSkeletonRule().installOn(_md)
+  new EditorHtmlRule().installOn(_md)
+  new TaskListRule().installOn(_md)
   return _md
 }
 
@@ -57,28 +59,35 @@ function installStoreFileImageRule(md) {
 }
 
 /**
- * Admits, live, exactly the raw HTML that `TableMarkdown` writes: the table
- * skeleton it uses for a table a pipe row cannot hold, and the `<br>` a hard
- * break in a pipe cell is written as. The block rule accepts a line only when
- * the whole line is skeleton tags; a cell's markdown between those lines is
- * parsed as ordinary markdown, and the browser assembles the table around it.
- * The only attributes admitted are numeric `colspan`/`rowspan`. Any other raw
- * HTML stays escaped.
+ * Admits, live, exactly the raw HTML the editor's markdown writes: the table
+ * skeleton `TableMarkdown` uses for a table a pipe row cannot hold, the `<br>`
+ * a hard break in a pipe cell is written as, and the `<u>…</u>` an underline
+ * is written as. The block rule accepts a line only when the whole line is
+ * skeleton tags; a cell's markdown between those lines is parsed as ordinary
+ * markdown, and the browser assembles the table around it. The only attributes
+ * admitted are numeric `colspan`/`rowspan`. An underline is admitted only as a
+ * bare `<u>` with its bare `</u>` later in the same inline run, and what lies
+ * between is parsed as markdown. Any other raw HTML stays escaped.
  */
-export class TableSkeletonRule {
+export class EditorHtmlRule {
   /** A whole line of skeleton tags, nothing else. @type {RegExp} */
   static LINE = /^(?:<\/?(?:table|tr)>|<(?:td|th)(?: (?:colspan|rowspan)="\d{1,3}")*>|<\/(?:td|th)>)+$/
 
   /** A bare line break at the start of the input. @type {RegExp} */
   static BREAK = /^<br ?\/?>/
 
-  /** Puts both rules on `md`, ahead of markdown-it's own (inert) HTML rules.
+  /** The bare tags that open and close an underline. */
+  static U_OPEN = '<u>'
+  static U_CLOSE = '</u>'
+
+  /** Puts the rules on `md`, ahead of markdown-it's own (inert) HTML rules.
    *  @param {any} md the markdown-it instance */
   installOn(md) {
     md.block.ruler.before('html_block', 'table_skeleton', this.#blockRule.bind(this), {
       alt: ['paragraph', 'reference', 'blockquote'],
     })
-    md.inline.ruler.before('html_inline', 'table_skeleton_br', this.#inlineRule.bind(this))
+    md.inline.ruler.before('html_inline', 'table_skeleton_br', this.#breakRule.bind(this))
+    md.inline.ruler.before('html_inline', 'underline', this.#underlineRule.bind(this))
   }
 
   /** @param {any} state @param {number} startLine @param {number} _endLine @param {boolean} silent
@@ -86,7 +95,7 @@ export class TableSkeletonRule {
   #blockRule(state, startLine, _endLine, silent) {
     if (state.sCount[startLine] - state.blkIndent >= 4) return false
     const line = state.src.slice(state.bMarks[startLine] + state.tShift[startLine], state.eMarks[startLine]).trimEnd()
-    if (!TableSkeletonRule.LINE.test(line)) return false
+    if (!EditorHtmlRule.LINE.test(line)) return false
     if (silent) return true
     state.line = startLine + 1
     const token = state.push('html_block', '', 0)
@@ -96,13 +105,117 @@ export class TableSkeletonRule {
   }
 
   /** @param {any} state @param {boolean} silent @returns {boolean} */
-  #inlineRule(state, silent) {
+  #breakRule(state, silent) {
     if (state.src.charCodeAt(state.pos) !== 0x3C) return false
-    const match = TableSkeletonRule.BREAK.exec(state.src.slice(state.pos))
+    const match = EditorHtmlRule.BREAK.exec(state.src.slice(state.pos))
     if (!match) return false
     if (!silent) state.push('html_inline', '', 0).content = '<br>'
     state.pos += match[0].length
     return true
+  }
+
+  /** A `<u>` at the caret whose `</u>` closes it before the run ends: both tags
+   *  are emitted live and the text between is tokenized as inline markdown.
+   *  @param {any} state @param {boolean} silent @returns {boolean} */
+  #underlineRule(state, silent) {
+    const open = EditorHtmlRule.U_OPEN
+    const close = EditorHtmlRule.U_CLOSE
+    if (!state.src.startsWith(open, state.pos)) return false
+    const start = state.pos + open.length
+    const end = state.src.indexOf(close, start)
+    if (end < 0 || end + close.length > state.posMax) return false
+    if (!silent) {
+      const max = state.posMax
+      state.push('html_inline', '', 0).content = open
+      state.pos = start
+      state.posMax = end
+      state.md.inline.tokenize(state)
+      state.posMax = max
+      state.push('html_inline', '', 0).content = close
+    }
+    state.pos = end + close.length
+    return true
+  }
+}
+
+/**
+ * Draws a bullet list whose every item opens with `[ ]`, `[x]` or `[X]` as the
+ * editor's own task list: `ul[data-type="taskList"]` holding
+ * `li[data-type="taskItem"][data-checked]`, each a `label` with a disabled
+ * checkbox followed by a `div` with the item's content. That is the markup the
+ * editor's `TaskItem` parses and the typeset styles draw. Each list is judged
+ * on its own items, so a nested list may be a task list inside a bullet list
+ * or the reverse; a list with any item that does not open with a box stays
+ * bullets.
+ */
+export class TaskListRule {
+  /** An item's opening box, and the space after it. @type {RegExp} */
+  static BOX = /^\[([ xX])\](?:[ \t]+|$)/
+
+  /** Puts the rule on `md`, after the block parse and before the inline one,
+   *  so the box is gone from an item's text before it is read as markdown.
+   *  @param {any} md the markdown-it instance */
+  installOn(md) {
+    md.core.ruler.before('inline', 'task_list', this.#coreRule.bind(this))
+  }
+
+  /** @param {any} state */
+  #coreRule(state) {
+    const tokens = state.tokens
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      if (tokens[i].type === 'bullet_list_open') this.#convert(tokens, i)
+    }
+  }
+
+  /** The inline token that opens each direct item of the list at `open`, or
+   *  null when any item does not open with a box.
+   *  @param {any[]} tokens @param {number} open @returns {number[]|null} items' list_item_open indexes */
+  #taskItems(tokens, open) {
+    const level = tokens[open].level
+    /** @type {number[]} */
+    const items = []
+    for (let i = open + 1; i < tokens.length; i++) {
+      const t = tokens[i]
+      if (t.level === level && t.type === 'bullet_list_close') return items
+      if (t.level !== level + 1 || t.type !== 'list_item_open') continue
+      const inline = tokens[i + 2]
+      if (tokens[i + 1].type !== 'paragraph_open' || !inline || inline.type !== 'inline') return null
+      if (!TaskListRule.BOX.test(inline.content)) return null
+      items.push(i)
+    }
+    return null
+  }
+
+  /** Rewrites the list at `open` as a task list when every item opens with a box.
+   *  @param {any[]} tokens @param {number} open */
+  #convert(tokens, open) {
+    const items = this.#taskItems(tokens, open)
+    if (!items || items.length === 0) return
+    tokens[open].attrSet('data-type', 'taskList')
+    const Token = tokens[open].constructor
+    for (let n = items.length - 1; n >= 0; n--) {
+      const at = items[n]
+      const item = tokens[at]
+      const inline = tokens[at + 2]
+      const box = TaskListRule.BOX.exec(inline.content)
+      const checked = !!box && box[1] !== ' '
+      inline.content = inline.content.slice(box ? box[0].length : 0)
+      item.attrSet('data-type', 'taskItem')
+      item.attrSet('data-checked', String(checked))
+      let close = at + 1
+      while (!(tokens[close].type === 'list_item_close' && tokens[close].level === item.level)) close++
+      tokens.splice(close, 0, TaskListRule.#html(Token, '</div>'))
+      tokens.splice(at + 1, 0, TaskListRule.#html(Token,
+        '<label><input type="checkbox"' + (checked ? ' checked' : '') + ' disabled><span></span></label><div>'))
+    }
+  }
+
+  /** A raw-HTML block token this rule writes itself.
+   *  @param {any} Token markdown-it's token class @param {string} content @returns {any} */
+  static #html(Token, content) {
+    const token = new Token('html_block', '', 0)
+    token.content = content
+    return token
   }
 }
 

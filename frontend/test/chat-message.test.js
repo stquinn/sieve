@@ -130,6 +130,22 @@ describe('ChatMessage — the two sides', () => {
     expect(body.querySelector('.tiptap')).toBeNull()
   })
 
+  it('draws one checklist the same as a question and as an answer: typeset task items whose boxes cannot be ticked', () => {
+    const CHECKLIST = '- [ ] buy milk\n- [x] eggs'
+    const boxesOn = (/** @type {'question'|'answer'} */ side, /** @type {Record<string, any>} */ attrs) => {
+      const body = /** @type {HTMLElement} */ (drawn(side, attrs).el.querySelector('.chat-message__body'))
+      const list = body.querySelector('.sieve-typeset ul[data-type="taskList"]')
+      const boxes = /** @type {HTMLInputElement[]} */ ([...(list?.querySelectorAll('li[data-type="taskItem"] > label > input') || [])])
+      return { html: list?.outerHTML, boxes: boxes.map((b) => [b.checked, b.disabled]), text: body.textContent }
+    }
+    const asked = boxesOn(Q, { question: [prose(CHECKLIST)], status: 'COMPLETE', answer: ANSWER })
+    document.body.innerHTML = ''
+    const answered = boxesOn(A, { status: 'COMPLETE', answer: [prose(CHECKLIST)] })
+    expect(asked.boxes).toEqual([[false, true], [true, true]])
+    expect(answered.html).toBe(asked.html)
+    expect(asked.text).not.toContain('[ ]')
+  })
+
   it('sets no margin of its own: the space between messages is the thread\'s', () => {
     expect(ChatMessage.styles).not.toMatch(/\.chat-message(--question|--answer)? \{[^}]*margin/)
   })
