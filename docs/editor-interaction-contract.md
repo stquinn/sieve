@@ -1362,8 +1362,7 @@ invisible to that test, and pinned by the editor-chord list below.
 **Ownership rule (NORMATIVE).** The native menu (`main.go` `buildMenu`) is the
 **single owner** of every app-level chord. A menu item declares the accelerator
 and, in its callback, **calls the component API directly**
-(`window.sieveWorkspace…` — with optional-chaining guards) or runs an
-`htmx.ajax` call. The `sieve:*` `CustomEvent` hop is gone for the migrated rows
+(`window.sieveWorkspace…` — with optional-chaining guards). The `sieve:*` `CustomEvent` hop is gone for the migrated rows
 (P2.C); remaining `sieve:*` events are in-page seams, not menu transport. This
 is the only reliable ownership on both platforms — on macOS native menu
 accelerators intercept chords **before** the webview, so any editor/DOM keydown

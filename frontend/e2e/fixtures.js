@@ -33,10 +33,6 @@ export const test = /** @type {any} */ (base.extend({
   sidebar: async ({ page }, use) => { await use(new Sidebar(page)) },
   panel: async ({ page, library }, use) => { await use(new Panel(page, library)) },
   open: async ({ app, page, sidebar }, use) => {
-    // HTMX draws markup a moment before it answers a click or a key. While what it drew is
-    // marked so, every action waits.
-    const drawnUnwired = page.locator('.htmx-added').filter({ visible: true }).first()
-    await page.addLocatorHandler(drawnUnwired, async () => {})
     await use(async () => {
       if (!app.running) await app.start()
       await page.goto(app.url)

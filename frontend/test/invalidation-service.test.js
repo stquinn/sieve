@@ -30,7 +30,7 @@ describe('InvalidationService — what every view is told', () => {
     target = new EventTarget()
     seen = []
     // One listener per published name, so the assertions read the real contract
-    // (a name htmx could subscribe to) rather than a wildcard nothing offers.
+    // (a name a view could subscribe to) rather than a wildcard nothing offers.
     for (const topic of TOPICS) {
       target.addEventListener('sieve:invalidate-' + topic,
         () => seen.push({ name: 'sieve:invalidate-' + topic, detail: null }))

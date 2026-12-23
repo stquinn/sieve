@@ -38,8 +38,6 @@ describe('the page boots', () => {
     vi.resetModules()
     // @ts-ignore — the module's singleton assignment
     delete window.sieveWorkspace
-    // @ts-ignore
-    delete window.htmx
     document.body.innerHTML = ''
   })
 
@@ -66,8 +64,6 @@ describe('the page boots', () => {
     // it is installed by bootEditorLifecycle, which must run BEFORE the app is
     // told, because what the app tells again is published to the views' listeners.
     let sessionSubscribed = false
-    // @ts-ignore — the boots reach for htmx; a stub keeps the load quiet.
-    window.htmx = { ajax: vi.fn(() => Promise.resolve()) }
     vi.spyOn(console, 'error').mockImplementation(() => {})
 
     vi.resetModules()
@@ -137,6 +133,5 @@ describe('the page boots', () => {
     expect({ ...layout.dataset }).toEqual({ sidebar: 'off', meta: 'on', toolbar: 'off', lineNumbers: 'on', askpanel: 'on', tier: 'smart' })
     const chip = /** @type {HTMLElement} */ (document.getElementById('library-chip'))
     expect([chip.textContent, chip.dataset.action]).toEqual(['Notes <& Co>', 'open-library'])
-    expect(/** @type {any} */ (window).htmx.ajax).not.toHaveBeenCalled()
   })
 })

@@ -33,8 +33,8 @@ Lenses are transport-blind: a lens reads its container from the provider it was 
 Go on the bound services its host carries (`host.editor`, `host.desktop`), knowing nothing of where
 they came from. A bound
 call is made by `container/` and `shell/` alone, through `ServiceContext`; what Go tells the page
-reaches it as a typed Wails event through `DesktopBridge`. The `fetch` left is the shell's, for
-the fragments Go renders.
+reaches it as a typed Wails event through `DesktopBridge`. The `fetch` left is a
+renderer's, for a stored file.
 
 ## 2. `contract/` — the Lens↔Host wall
 
@@ -758,8 +758,8 @@ lenses and the chat lens draw it in the toolbar.
   `REPUBLISHED` (`jobs:changed`, `container:deleted`, `container:updated`, `session:updated`,
   `document:save-state`) as `sieve:{its name, ':' as '-'}` (`InvalidationService.domName`) with the
   event's data as the detail (for a container update `uuid`, `kind`, the container's `name` and
-  `meta`, `change` and `created`), which an `hx-trigger` filters on
-  (`[detail.kind=='chat']`). The DOM events are for markup (`hx-trigger`) and the page's inline
+  `meta`, `change` and `created`), which a listener filters on.
+  The DOM events are for the views and the page's inline
   scripts; a module hears an app event through `ServiceContext.events` (`DesktopBridge.on`) by
   its generated name. A new event a view hears is its generated
   name in that table and the view's listener. `SaveStates` hears `document:save-state` and holds the
@@ -831,8 +831,8 @@ lenses and the chat lens draw it in the toolbar.
   provider beside the DocumentService. A page the desktop app does not host cannot load the runtime, so the entry
   fails to load and the page has no workspace. `shell/workspace.js` has no side effects, so a
   test imports it and builds a `Workspace` over a fake context.
-- `ContainerActions` (`shell/container-actions.js`): does what a clicked element declares, so a
-  fragment Go rendered carries data and no script. `data-action="name-now"` with `data-uuid` calls
+- `ContainerActions` (`shell/container-actions.js`): does what a clicked element declares, so the
+  markup a view draws carries data and no script. `data-action="name-now"` with `data-uuid` calls
   the bound workspace's `NameNow` and shows what came of it in the `[data-action-status]` beside it,
   or the status bar when there is none; `rename`, `create-folder`, `restore` and `delete-asset` open
   their dialog (`ItemDialogs`) on what the element's data names. It listens on `document` by

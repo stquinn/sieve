@@ -188,7 +188,6 @@
     {{end}}
 
     <!-- Scripts -->
-    <script src="/ui/static/vendor/htmx-bundle.js"></script>
     <script src="/ui/static/vendor/tiptap.js"></script>
     <script src="/ui/static/vendor/js-yaml.js"></script>
     <script src="/ui/static/vendor/panzoom.min.js"></script>
@@ -219,7 +218,7 @@
     <script type="module" src="/ui/static/lens/document-editor/surfaces/render-empty.js"></script>
     <!-- The page's entry. A module runs deferred, after the classic scripts
          parse; they reach window.sieveWorkspace only from handlers that run
-         after it (DOMContentLoaded, htmx events). -->
+         after it (DOMContentLoaded). -->
     <script type="module" src="/ui/static/shell/main.js"></script>
     <script type="module" src="/ui/static/ui/tabbar.js"></script>
     <script src="/ui/static/ui/layout.js"></script>
@@ -261,12 +260,11 @@
         // #editor-scroll is flex:1, so its height (and thus its top) changes whenever
         // any chrome above it changes — toolbar wrap, the table toolbar appearing,
         // or a bar toggling. Observing it alone catches every case that moves the
-        // gutter anchor, including the table toolbar (which isn't an htmx swap).
+        // gutter anchor, the table toolbar included.
         var ed = document.getElementById('editor-scroll');
         if (ed && window.ResizeObserver) new ResizeObserver(updateEditorTop).observe(ed);
     });
     window.addEventListener('resize', updateEditorTop);
-    document.addEventListener('htmx:afterSettle', updateEditorTop);
     </script>
 
     <script>

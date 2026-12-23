@@ -91,7 +91,7 @@ describe('HelpDialog — the Quick Reference and the licences, drawn by the page
   afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = '' })
 
   const about = { version: 'v1.2.3', credits: [
-    { name: 'htmx <x>', version: '2.0', license: 'BSD-2-Clause', copyright: '(c) Big Sky', source: 'npm', note: '', text: 'LICENSE <text>' },
+    { name: 'chart <x>', version: '2.0', license: 'BSD-2-Clause', copyright: '(c) Big Sky', source: 'npm', note: '', text: 'LICENSE <text>' },
     { name: 'chi', version: '', license: 'MIT', copyright: '', source: 'go', note: 'a router', text: '' },
   ] }
 
@@ -121,7 +121,7 @@ describe('HelpDialog — the Quick Reference and the licences, drawn by the page
     const { help } = rig()
     await help.showLicenses()
     const credits = [...content().querySelectorAll('details.licenses-modal__credit')]
-    expect(credits.map((c) => c.querySelector('.licenses-modal__credit-name')?.textContent)).toEqual(['htmx <x>', 'chi'])
+    expect(credits.map((c) => c.querySelector('.licenses-modal__credit-name')?.textContent)).toEqual(['chart <x>', 'chi'])
     expect(credits[0].querySelector('pre')?.textContent).toBe('LICENSE <text>')
     expect([!!credits[1].querySelector('.licenses-modal__credit-version'), credits[1].querySelector('.licenses-modal__credit-note')?.textContent])
       .toEqual([false, 'a router'])

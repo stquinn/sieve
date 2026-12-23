@@ -35,7 +35,7 @@ Currently versions are listed in the Meta Panel as a restore-only operation. Thi
 **Technical notes**:
 - Versions are already stored and retrievable via `GetDocumentVersion`
 - Diff can be computed in Go (standard `diff` library) and rendered as annotated Markdown
-- In the HTMX world this is a natural `hx-get="/meta/{uuid}/diff?from={v1}&to={v2}"` returning an HTML diff fragment
+- The page asks a bound call for the two versions' differences as data, and draws them
 - Could live in the Meta Panel history tab or open as a full-width overlay
 
 **Open question**: Is the target a read-only diff view, or can you cherry-pick sections to restore? Start with read-only.

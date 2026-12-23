@@ -1253,14 +1253,12 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
   })
 
   it('Escape on a panel pinned for a container does not unpin the user\'s pin', () => {
-    mountPanelDom({ pinned: true })
-    const ajax = vi.fn()
-    window.htmx = /** @type {any} */ ({ ajax })
+    const el = mountPanelDom({ pinned: true })
     const { panel } = build(fakeWorkspace(fakeEditor()))
     panel.pinFor(CHAT)
     escape()
-    expect(ajax).not.toHaveBeenCalled()
-    delete /** @type {any} */ (window).htmx
+    panel.pinFor(null)
+    expect([...el.classList].sort()).toEqual(['ask-panel', 'is-open', 'is-pinned'])
   })
 
   it('a sent message leaves the caret in the next draft of a panel pinned for a container', () => {
