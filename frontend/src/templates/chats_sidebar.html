@@ -1,5 +1,5 @@
 {{define "chat_icon"}}<svg class="ink-icon" viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>{{end}}
-{{define "chats_sidebar.html"}}<button
+{{define "chats_sidebar.html"}}{{with .Data}}<button
   class="ink-tree__row"
   style="padding-left:{{indent 0}};"
   aria-expanded="{{if .Open}}true{{else}}false{{end}}"
@@ -34,17 +34,17 @@
   class="sidebar__file ink-tree__item"
   data-ctx-id="{{.UUID}}"
   data-ctx-type="chat"
-  data-ctx-name="{{.Title}}"{{if .Active}}
+  data-ctx-name="{{.Name}}"{{if eq .UUID $.Active}}
   data-active{{end}}
   style="padding-left:{{fileIndent 1}};"
   onmousedown="window.sieveWorkspace.open('{{.UUID}}')"
-  title="{{.Title}}"
+  title="{{.Name}}"
 >
   {{template "chat_icon"}}
-  <span class="ink-tree__label">{{.Title}}</span>
+  <span class="ink-tree__label">{{.Name}}</span>
   {{if .When}}<span class="chats-tree__when">{{.When}}</span>{{end}}
 </button>
 {{end}}
 {{end}}
 {{end}}
-{{end}}{{end}}
+{{end}}{{end}}{{end}}

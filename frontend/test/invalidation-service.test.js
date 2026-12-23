@@ -13,7 +13,7 @@ import { FakeEvents } from './helpers/service-rig.js'
 const TOPICS = ['settings', 'library', 'folders', 'assets', 'ink']
 
 /** Every part of the session, as a resync names them. */
-const PARTS = ['tabs', 'panels', 'layout', 'view']
+const PARTS = ['tabs', 'panels', 'layout', 'tree', 'view']
 
 /** What a resync publishes: every topic stale, a session update of every part, then the containers' resync. */
 const RESYNC = [...TOPICS.map((t) => 'sieve:invalidate-' + t), 'sieve:session-updated', InvalidationService.CONTAINERS_RESYNC]

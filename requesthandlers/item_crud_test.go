@@ -1,7 +1,6 @@
 package requesthandlers
 
 import (
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"sieve/ident"
 	"sieve/sieve"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
@@ -272,7 +270,7 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 		names = append(names, doc.Meta().DisplayName())
 	}
 
-	status, body := do(t, http.MethodPatch, srv.URL+"/api/folder/"+buffersTreeID, "application/x-www-form-urlencoded", "open=true")
+	status, body := do(t, http.MethodPatch, srv.URL+"/api/folder/"+string(domain.TreeBuffers), "application/x-www-form-urlencoded", "open=true")
 	if status != http.StatusOK {
 		t.Fatalf("expanding Buffers: %d\n%s", status, body)
 	}
@@ -547,118 +545,6 @@ func TestChatsSidebar_IsAnItemOfTheTreeAndListsEveryChatNewestFirst(t *testing.T
 		if !strings.Contains(item, want) {
 			t.Errorf("no %q in\n%s", want, item)
 		}
-	}
-}
-
-// A chat's row says when the chat last changed, in the reader's zone: the time on the day it is
-// read, the weekday on the six days before, and the day and month before those, or after the day
-// it is read. A row whose chat does not say when it changed says nothing there.
-func TestChatsSidebar_SaysWhenEachChatLastChanged(t *testing.T) {
-	zone := time.FixedZone("reader", 2*60*60)
-	now := time.Date(2026, time.November, 27, 9, 30, 0, 0, zone)
-	for _, tc := range []struct {
-		name     string
-		modified string
-		want     string
-	}{
-		{"earlier today", "2026-11-27T07:05:00Z", "09:05"},
-		{"today in the reader's zone though yesterday in UTC", "2026-11-26T22:30:00Z", "00:30"},
-		{"yesterday", "2026-11-26T12:00:00+02:00", "Thu"},
-		{"six days before", "2026-11-21T23:59:00+02:00", "Sat"},
-		{"a week before", "2026-11-20T10:00:00+02:00", "20 Nov"},
-		{"a year before", "2025-08-21T10:00:00+02:00", "21 Aug"},
-		{"after the day it is read", "2026-11-28T10:00:00+02:00", "28 Nov"},
-		{"unknown", "", ""},
-		{"unreadable", "yesterday", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := (chatsSidebarView{}).changedAt(tc.modified, now); got != tc.want {
-				t.Errorf("changedAt(%q) = %q, want %q", tc.modified, got, tc.want)
-			}
-		})
-	}
-
-	h, _ := newTestSettingsHandler(t)
-	id := ident.New()
-	var v chatsSidebarView
-	v.show([]listedChat{
-		{UUID: id, Title: "Parser error taxonomy", Modified: "2026-11-24T08:00:00+02:00"},
-		{UUID: ident.New(), Title: "Undated"},
-	}, domain.Session{OpenFolders: []string{chatsTreeID}}, now)
-	var out strings.Builder
-	if err := h.Tmpl.ExecuteTemplate(&out, "chats_sidebar.html", v); err != nil {
-		t.Fatal(err)
-	}
-	if want := `<span class="ink-tree__label">Parser error taxonomy</span>
-  <span class="chats-tree__when">Tue</span>`; !strings.Contains(out.String(), want) {
-		t.Errorf("no %q in\n%s", want, out.String())
-	}
-	if n := strings.Count(out.String(), "chats-tree__when"); n != 1 {
-		t.Errorf("%d rows say when they changed, want only the dated one:\n%s", n, out.String())
-	}
-}
-
-// The Chats item lists its chats most recently changed first under quiet headings, Today,
-// Yesterday and Earlier as the reader's day falls, a heading shown only over chats, each row keeping
-// its time at its right; a chat that does not say when it changed is listed under Earlier.
-func TestChatsSidebar_GroupsTheChatsByTheDayTheyLastChanged(t *testing.T) {
-	zone := time.FixedZone("reader", 2*60*60)
-	now := time.Date(2026, time.November, 27, 9, 30, 0, 0, zone)
-	hit := func(title, modified string) listedChat {
-		return listedChat{UUID: ident.New(), Title: title, Modified: modified}
-	}
-	today, todayEarlier := hit("This morning", "2026-11-27T07:05:00Z"), hit("Just after midnight", "2026-11-26T22:30:00Z")
-	yesterday := hit("From yesterday", "2026-11-26T12:00:00+02:00")
-	lastWeek, undated := hit("Last week", "2026-11-20T10:00:00+02:00"), hit("Undated", "")
-	for _, tc := range []struct {
-		name string
-		hits []listedChat
-		want map[string][]string
-	}{
-		{"every group", []listedChat{today, todayEarlier, yesterday, lastWeek, undated}, map[string][]string{
-			"Today": {"This morning", "Just after midnight"}, "Yesterday": {"From yesterday"}, "Earlier": {"Last week", "Undated"}}},
-		{"no chat today", []listedChat{yesterday, lastWeek}, map[string][]string{"Yesterday": {"From yesterday"}, "Earlier": {"Last week"}}},
-		{"only today", []listedChat{today}, map[string][]string{"Today": {"This morning"}}},
-		{"no chats", nil, map[string][]string{}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var v chatsSidebarView
-			v.show(tc.hits, domain.Session{OpenFolders: []string{chatsTreeID}}, now)
-			got := map[string][]string{}
-			var order []string
-			for _, g := range v.Groups {
-				order = append(order, g.Heading)
-				for _, c := range g.Chats {
-					got[g.Heading] = append(got[g.Heading], c.Title)
-				}
-			}
-			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-				t.Errorf("groups = %v, want %v", got, tc.want)
-			}
-			if !slices.IsSortedFunc(order, func(a, b string) int {
-				rank := map[string]int{"Today": 0, "Yesterday": 1, "Earlier": 2}
-				return rank[a] - rank[b]
-			}) {
-				t.Errorf("headings in the order %v", order)
-			}
-		})
-	}
-
-	h, _ := newTestSettingsHandler(t)
-	var v chatsSidebarView
-	v.show([]listedChat{today, lastWeek}, domain.Session{OpenFolders: []string{chatsTreeID}}, now)
-	var out strings.Builder
-	if err := h.Tmpl.ExecuteTemplate(&out, "chats_sidebar.html", v); err != nil {
-		t.Fatal(err)
-	}
-	item := out.String()
-	todayAt, morning, earlierAt, week := strings.Index(item, ">Today<"), strings.Index(item, ">This morning<"), strings.Index(item, ">Earlier<"), strings.Index(item, ">Last week<")
-	if todayAt < 0 || morning < todayAt || earlierAt < morning || week < earlierAt || strings.Contains(item, ">Yesterday<") {
-		t.Errorf("the item is not grouped under its headings:\n%s", item)
-	}
-	if want := `<span class="ink-tree__label">This morning</span>
-  <span class="chats-tree__when">09:05</span>`; !strings.Contains(item, want) {
-		t.Errorf("a row lost its time: no %q in\n%s", want, item)
 	}
 }
 

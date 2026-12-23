@@ -1089,9 +1089,13 @@ export const SessionPart = {
     SessionLayout: "layout",
 
     /**
+     * SessionTree is which rows of the sidebar's tree are expanded.
+     */
+    SessionTree: "tree",
+
+    /**
      * SessionView is what no view shows: each tab's scroll position and whether
-     * it is presenting, the window's place and size, the open folders and the
-     * last settings panel.
+     * it is presenting, the window's place and size and the last settings panel.
      */
     SessionView: "view",
 };
@@ -1527,6 +1531,25 @@ export const Topic = {
      * sync's progress or the Live view changed.
      */
     TopicInk: "ink",
+};
+
+/**
+ * TreeItem is an item of the sidebar's tree that is no folder of the library,
+ * by its id among the expanded rows (Session.OpenFolders). A folder's id is a
+ * uuid, so it is never one of these.
+ * @readonly
+ * @enum {string}
+ */
+export const TreeItem = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    TreeNotebooks: "ink",
+    TreeDiary: "diary",
+    TreeChats: "chats",
+    TreeBuffers: "buffers",
 };
 
 /**

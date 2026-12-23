@@ -40,6 +40,16 @@ export function Activate(uuid) {
 }
 
 /**
+ * BufferList is the sidebar's Buffers item.
+ * @returns {$CancellablePromise<editor$0.BufferList>}
+ */
+export function BufferList() {
+    return $Call.ByID(1179708288).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType1($result);
+    }));
+}
+
+/**
  * CancelCommand cancels the command running under id: no step of it is told
  * from then on. An id running nothing changes nothing.
  * @param {string} id
@@ -47,6 +57,17 @@ export function Activate(uuid) {
  */
 export function CancelCommand(id) {
     return $Call.ByID(4281289773, id);
+}
+
+/**
+ * ChatList is the sidebar's Chats item, its days and times in this
+ * computer's zone as they stand now.
+ * @returns {$CancellablePromise<editor$0.ChatList>}
+ */
+export function ChatList() {
+    return $Call.ByID(2213503128).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType2($result);
+    }));
 }
 
 /**
@@ -93,6 +114,17 @@ export function Focus(uuid) {
 }
 
 /**
+ * FolderTree is the library's folders and filed notes as the sidebar's tree
+ * lists them, in the library's order.
+ * @returns {$CancellablePromise<editor$0.TreeEntry[]>}
+ */
+export function FolderTree() {
+    return $Call.ByID(873635394).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType4($result);
+    }));
+}
+
+/**
  * IgnoreWord stops word, as it was written, being flagged for the rest of
  * this run, in every open container.
  * @param {string} word
@@ -121,7 +153,7 @@ export function LearnWord(word) {
  */
 export function Mentions(q) {
     return $Call.ByID(2292251097, q).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType2($result);
+        return $$createType6($result);
     }));
 }
 
@@ -207,7 +239,7 @@ export function OpenTab(id) {
  */
 export function PageSettings() {
     return $Call.ByID(1673346904).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType3($result);
+        return $$createType7($result);
     }));
 }
 
@@ -246,7 +278,7 @@ export function Resize(sizes) {
  */
 export function Resolve(uri) {
     return $Call.ByID(2263532718, uri).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType8($result);
     }));
 }
 
@@ -263,7 +295,7 @@ export function Resolve(uri) {
  */
 export function RunCommand(inv) {
     return $Call.ByID(1116958388, inv).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType5($result);
+        return $$createType9($result);
     }));
 }
 
@@ -273,6 +305,20 @@ export function RunCommand(inv) {
  */
 export function Session() {
     return $Call.ByID(1388204258).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
+ * SetFolderOpen expands or collapses the sidebar tree's row id, a folder or a
+ * domain.TreeItem (services.StateService.SetFolderOpen), and answers the
+ * session.
+ * @param {string} id
+ * @param {boolean} open
+ * @returns {$CancellablePromise<editor$0.PageSession>}
+ */
+export function SetFolderOpen(id, open) {
+    return $Call.ByID(2335018214, id, open).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType0($result);
     }));
 }
@@ -362,8 +408,12 @@ export function TogglePanel(panel) {
 
 // Private type creation functions
 const $$createType0 = editor$0.PageSession.createFrom;
-const $$createType1 = domain$0.Candidate.createFrom;
-const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = editor$0.PageSettings.createFrom;
-const $$createType4 = domain$0.OpenTarget.createFrom;
-const $$createType5 = editor$0.CommandResult.createFrom;
+const $$createType1 = editor$0.BufferList.createFrom;
+const $$createType2 = editor$0.ChatList.createFrom;
+const $$createType3 = editor$0.TreeEntry.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = domain$0.Candidate.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = editor$0.PageSettings.createFrom;
+const $$createType8 = domain$0.OpenTarget.createFrom;
+const $$createType9 = editor$0.CommandResult.createFrom;

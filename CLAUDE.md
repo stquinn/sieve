@@ -46,7 +46,7 @@ This file is in every session's context. **Budget: under 20 KB** (`wc -c CLAUDE.
 | HTTP router assembly | `handlers.go` (`apiHandler`, package main) → `requesthandlers/registry.go` (`Registry.Mount`, the SOLE route-assembly site) |
 | One file per HTTP concern | `requesthandlers/*.go` |
 | Go HTML templates (HTMX fragments); app shell | `frontend/src/templates/*.html`; `frontend/src/index.html` |
-| **Sidebar items** (Notebooks, Diary, Buffers) | `requesthandlers/sidebar_handler.go`, `requesthandlers/ink.go` — **`docs/how-the-sidebar-works.md`** |
+| **Sidebar items** (Notebooks, Diary, Chats, Buffers) | `sidebar_lists.go` in `sieve/editor/` and `sieve/notebook/` — **`docs/how-the-sidebar-works.md`** |
 | **Frontend JS**: `contract/` (the Lens↔Host wall), `container/` (host data plane), `renderers/` (PM-free look-and-feel), `lens/` (views), `shell/` (composition root, workspace wire) | `frontend/src/static/` — **`docs/frontend-packages.md`** |
 | ProseMirror: the ONLY PM package, and its vendor seam | `frontend/src/static/lens/document-editor/surfaces/` (`tiptap-vendor.js`) |
 | Identity (all ids) | `ident/` (`New` = UUIDv7, `Valid`) — a leaf below `store/` and `sieve/` |

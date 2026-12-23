@@ -39,7 +39,7 @@ type NodeListener interface {
 
 // PageNotebooks is what the page may call of NotebookService: the notebook the
 // Live view mirrors, a page's ink and its drawing, a notebook opened on its
-// tablet or synced again, what deleting one means, and a diary's today.
+// tablet or synced again, what deleting one means, a diary's today, and the sidebar's notebooks and diaries.
 type PageNotebooks interface {
 	// LiveNote is the uuid of the notebook the Live view mirrors; "" when it mirrors none.
 	LiveNote() string
@@ -80,6 +80,10 @@ type PageNotebooks interface {
 	// PageDrawn hands drawing, the page's answer to the drawing asked of it under request, to the
 	// drawer waiting for it (PageDrawer.Drawn). An answer nothing waits for is refused.
 	PageDrawn(request string, drawing DrawnPage) error
+	// NotebookList is the sidebar's Notebooks item.
+	NotebookList() NotebookList
+	// DiaryList is the sidebar's Diary item.
+	DiaryList() DiaryList
 }
 
 // NotebookService owns every notebook: every store.TypeNotebook storable. It is to a domain.Notebook

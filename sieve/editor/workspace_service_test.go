@@ -720,6 +720,8 @@ func TestWorkspaceService_ThePanelsAreTheSessions(t *testing.T) {
 			func(s domain.Session) bool { return s.MetaWidth == 321 }, func(s PageSession) bool { return s.Sizes.MetaWidth == 321 }},
 		{"a settings panel shown", func(ws *workspaceService) (PageSession, error) { return ws.ShowSettingsPanel("ink") },
 			func(s domain.Session) bool { return s.LastSettingsPanel == "ink" }, func(PageSession) bool { return true }},
+		{"a folder expanded", func(ws *workspaceService) (PageSession, error) { return ws.SetFolderOpen("work", true) },
+			func(s domain.Session) bool { return s.FolderOpen("work") }, func(PageSession) bool { return true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := tc.change(ws); !errors.Is(err, errNoSession) {
