@@ -3,6 +3,7 @@
 // settings read and saved by the one bound save.
 
 import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.js'
+import { LinkPhase } from '../generated/bindings/sieve/sieve/ink/models.js'
 
 /** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').SettingsPanel} SettingsPanel */
 /** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').SettingsForm} SettingsForm */
@@ -441,6 +442,32 @@ export class SettingsDialog {
       .then((error) => this.#paintInk(content, error))
   }
 
+  /** The link's phase in words. @param {SyncView} v @returns {string} */
+  static #linkText(v) {
+    if (v.phase === LinkPhase.LinkConnected) return 'Connected to ' + v.companion
+    if (v.phase === LinkPhase.LinkLooking) return 'Looking for a companion'
+    return 'Off'
+  }
+
+  /** Why the unreadable notebooks need attention. @param {number} n @returns {string} */
+  static #unreadableText(n) {
+    return n === 1
+      ? '1 notebook holds records this Sieve does not understand: a newer Sieve is needed to sync it. It is marked in the sidebar.'
+      : n + ' notebooks hold records this Sieve does not understand: a newer Sieve is needed to sync them. They are marked in the sidebar.'
+  }
+
+  /**
+   * A duration in whole milliseconds under a second, and in seconds to a tenth
+   * from one up. @param {number} ms @returns {string}
+   */
+  static #duration(ms) {
+    const whole = Math.round(ms)
+    if (ms <= 0) return '0 ms'
+    if (whole === 0) return 'under 1 ms'
+    if (whole < 1000) return whole + ' ms'
+    return (ms / 1000).toFixed(1) + ' s'
+  }
+
   /** @param {SyncView} v @param {string} error @returns {string} */
   static #inkStatus(v, error) {
     const esc = SettingsDialog.#esc
@@ -449,7 +476,7 @@ export class SettingsDialog {
     let html = '<div class="settings-dialog__check settings-dialog__field"><input type="checkbox" id="settings-ink-enabled"' + (v.enabled ? ' checked' : '') +
       '><label for="settings-ink-enabled">Sync notebooks from SieveInk on a Boox</label></div>'
     if (error) html += '<p class="settings-dialog__field settings-dialog__alarm" data-ink="error">' + esc(error) + '</p>'
-    if (v.unreadable) html += '<div class="settings-dialog__field">' + label('Needs Attention') + '<p class="settings-dialog__alarm">' + esc(v.unreadable) + '</p></div>'
+    if (v.unreadable) html += '<div class="settings-dialog__field">' + label('Needs Attention') + '<p class="settings-dialog__alarm">' + esc(SettingsDialog.#unreadableText(v.unreadable)) + '</p></div>'
     if (v.enabled) {
       const s = v.session
       html += '<div class="settings-dialog__field">' + label('Pairing Key') +
@@ -459,16 +486,17 @@ export class SettingsDialog {
         '<p class="settings-dialog__hint">A new key unpairs every tablet: each one must be paired again with the new key.</p></div>' +
         '<div class="settings-dialog__field">' + label('Link') +
         (v.supported
-          ? '<p class="settings-dialog__plain" data-ink="link">' + esc(v.link) + '</p>' + (v.problem ? '<p class="settings-dialog__alarm">' + esc(v.problem) + '</p>' : '')
+          ? '<p class="settings-dialog__plain" data-ink="link">' + esc(SettingsDialog.#linkText(v)) + '</p>' + (v.problem ? '<p class="settings-dialog__alarm">' + esc(v.problem) + '</p>' : '')
           : '<p class="settings-dialog__plain is-dim" data-ink="link">Bluetooth ink is not supported on this computer.</p>') + '</div>' +
         '<div class="settings-dialog__field">' + label('Last Session') +
         (s
-          ? '<div class="settings-dialog__session">' + row('Companion', s.companion) + row('Time to connect', s.connect) +
-            row('Records caught up', String(s.records)) + row('Received', s.received) + row('Catch-up took', s.catchUp) + row('Throughput', s.throughput) + '</div>'
+          ? '<div class="settings-dialog__session">' + row('Companion', s.companion) + row('Time to connect', SettingsDialog.#duration(s.connectMs)) +
+            row('Records caught up', String(s.records)) + row('Received', (s.bytes / 1000).toFixed(1) + ' kB') +
+            row('Catch-up took', SettingsDialog.#duration(s.catchUpMs)) + row('Throughput', s.kbps > 0 ? s.kbps.toFixed(1) + ' kB/s' : '') + '</div>'
           : '<p class="settings-dialog__plain is-dim">No session yet.</p>') + '</div>'
     }
     const companions = (v.companions || []).map((c) => '<div class="settings-dialog__companion"><span class="settings-dialog__grow">' + esc(c.name) +
-      '</span><span class="is-dim">' + esc(c.notes) + '</span></div>').join('')
+      '</span><span class="is-dim">' + (c.notebooks === 1 ? '1 notebook' : c.notebooks + ' notebooks') + '</span></div>').join('')
     return html + '<div class="settings-dialog__field">' + label('Companions') + '<div class="settings-dialog__rows" data-ink="companions">' +
       (companions || '<p class="settings-dialog__plain is-dim">No notebooks have come from a companion yet.</p>') + '</div></div>'
   }
@@ -543,7 +571,7 @@ export class SettingsDialog {
       '</div>' +
       '<div data-subpanel="mcp" hidden>' +
       (f.cli === 'agy' ? '<p class="settings-dialog__hint is-note">MCP servers are not available on agy — it has no per-call MCP inject mechanism. (Directory grants still apply.)</p>' : '') +
-      '<div class="settings-dialog__rows">' + (a.baselineServers || []).map((s) => baseline(s, '')).join('') + '</div>' +
+      '<div class="settings-dialog__rows">' + (a.baselineServers || []).map((s) => baseline(s.name + (s.builtin ? ' (built-in)' : ''), '')).join('') + '</div>' +
       '<div class="settings-dialog__rows" data-list="server">' + (a.servers || []).map((s) => S.#serverRow(s)).join('') + '</div>' +
       add('server', '+ Add MCP Server') + '</div>'
   }

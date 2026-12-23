@@ -1,6 +1,7 @@
 // @ts-check
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { SettingsDialog } from '../src/static/shell/settings-dialog.js'
+import { LinkPhase } from '../src/static/generated/bindings/sieve/sieve/ink/models.js'
 
 /** A settings read with one of everything the dialog draws. */
 function panelRead() {
@@ -17,7 +18,7 @@ function panelRead() {
       customLogParsers: [{ name: 'Nginx', pattern: '^(?P<date>\\S+)' }],
       access: {
         baselineTools: [{ label: 'Read', cliName: 'Read', type: 'file', constraint: '' }],
-        baselineDirectories: ['/library'], baselineServers: ['sieve'],
+        baselineDirectories: ['/library'], baselineServers: [{ name: 'sieve', builtin: true }, { name: 'docs', builtin: false }],
         tools: [{ label: 'WebFetch', cliName: 'WebFetch', type: 'network', constraint: 'docs.rs' }],
         directories: ['/home/me/src'],
         servers: [{ name: 'fs', transport: 'stdio', command: 'npx', args: 'fs-server /tmp', url: '', headers: '' }],
@@ -27,13 +28,13 @@ function panelRead() {
 }
 
 /** What the notebooks' sync says; a test changes it to see it painted again. */
-let sync = syncView('Linked to Boox <Note>')
+let sync = syncView(LinkPhase.LinkConnected, 'Boox <Note>')
 
-/** @param {string} link */
-function syncView(link) {
-  return { enabled: true, supported: true, key: 'ABCD EFGH', sieveId: 'desk', link, problem: '', unreadable: '',
-    session: { companion: '', connect: '1s', records: 0, received: '12 KB', catchUp: '2s', throughput: '' },
-    companions: [{ name: 'Boox', notes: '1 notebook' }] }
+/** @param {string} phase @param {string} companion */
+function syncView(phase, companion = '') {
+  return { enabled: true, supported: true, key: 'ABCD EFGH', sieveId: 'desk', phase, companion, problem: '', unreadable: 0,
+    session: { companion: '', connectMs: 1000, records: 0, bytes: 12000, catchUpMs: 2000, kbps: 0 },
+    companions: [{ name: 'Boox', notebooks: 1 }] }
 }
 
 /** The settings dialog in an otherwise empty page, over bound services that answer `read` and save by `save`. */
@@ -146,17 +147,17 @@ describe('SettingsDialog — the settings dialog, drawn by the page and saved by
   })
 
   it('the Notebooks tab paints the sync and paints it again on the ink or a notebook, keeping what was typed; its switch and key act at once', async () => {
-    sync = syncView('Linked to Boox <Note>')
+    sync = syncView(LinkPhase.LinkConnected, 'Boox <Note>')
     const { services, settings, dialog } = rig()
     await settings.show()
     const ink = (/** @type {string} */ sel) => content().querySelector('.settings-dialog__ink-status ' + sel)
-    await vi.waitFor(() => expect(ink('[data-ink="link"]')?.innerHTML).toBe('Linked to Boox &lt;Note&gt;'))
+    await vi.waitFor(() => expect(ink('[data-ink="link"]')?.innerHTML).toBe('Connected to Boox &lt;Note&gt;'))
     expect(ink('.settings-dialog__session')?.textContent).toContain('Records caught up0')
     type(input('[data-field="inkSettleSeconds"]'), '42')
-    sync = syncView('Waiting for a companion')
+    sync = syncView(LinkPhase.LinkLooking)
     document.dispatchEvent(new CustomEvent('sieve:container-updated', { detail: { kind: 'chat' } }))
     document.dispatchEvent(new CustomEvent('sieve:container-updated', { detail: { kind: 'digital-note' } }))
-    await vi.waitFor(() => expect(ink('[data-ink="link"]')?.textContent).toBe('Waiting for a companion'))
+    await vi.waitFor(() => expect(ink('[data-ink="link"]')?.textContent).toBe('Looking for a companion'))
     expect(services.notebooks.SyncStatus).toHaveBeenCalledTimes(2)
     expect(input('[data-field="inkSettleSeconds"]').value).toBe('42')
     const enabled = input('#settings-ink-enabled')
@@ -170,6 +171,42 @@ describe('SettingsDialog — the settings dialog, drawn by the page and saved by
     dialog.close()
     document.dispatchEvent(new Event('sieve:invalidate-ink'))
     expect(services.notebooks.SyncStatus).toHaveBeenCalledTimes(4)
+  })
+
+  it('words the sync from its numbers: the link, durations in fitting units, a rate only when given, the notebooks counted', async () => {
+    const cases = [
+      { phase: LinkPhase.LinkOff, unreadable: 1, connectMs: 1500, catchUpMs: 0, bytes: 0, kbps: 0, notebooks: 3,
+        want: { link: 'Off', connect: '1.5 s', catchUp: '0 ms', received: '0.0 kB', rate: '', notes: '3 notebooks',
+          unreadable: '1 notebook holds records this Sieve does not understand: a newer Sieve is needed to sync it. It is marked in the sidebar.' } },
+      { phase: LinkPhase.LinkLooking, unreadable: 2, connectMs: 0.4, catchUpMs: 0.4, bytes: 1800, kbps: 0, notebooks: 1,
+        want: { link: 'Looking for a companion', connect: 'under 1 ms', catchUp: 'under 1 ms', received: '1.8 kB', rate: '', notes: '1 notebook',
+          unreadable: '2 notebooks hold records this Sieve does not understand: a newer Sieve is needed to sync them. They are marked in the sidebar.' } },
+      { phase: LinkPhase.LinkConnected, unreadable: 0, connectMs: 820, catchUpMs: 999.6, bytes: 64000, kbps: 5.19, notebooks: 0,
+        want: { link: 'Connected to boox-1', connect: '820 ms', catchUp: '1.0 s', received: '64.0 kB', rate: '5.2 kB/s', notes: '0 notebooks', unreadable: '' } },
+    ]
+    for (const c of cases) {
+      sync = { ...syncView(c.phase, 'boox-1'), unreadable: c.unreadable, companions: [{ name: 'Boox', notebooks: c.notebooks }],
+        session: { companion: 'Note Air', connectMs: c.connectMs, records: 3, bytes: c.bytes, catchUpMs: c.catchUpMs, kbps: c.kbps } }
+      const { settings, dialog } = rig()
+      await settings.show()
+      const ink = (/** @type {string} */ sel) => content().querySelector('.settings-dialog__ink-status ' + sel)
+      await vi.waitFor(() => expect(ink('[data-ink="link"]')).not.toBeNull())
+      const session = [...(ink('.settings-dialog__session')?.children || [])].map((e) => e.textContent)
+      const value = (/** @type {string} */ k) => { const i = session.indexOf(k); return i < 0 ? '' : session[i + 1] }
+      expect({
+        link: ink('[data-ink="link"]')?.textContent, connect: value('Time to connect'), catchUp: value('Catch-up took'),
+        received: value('Received'), rate: value('Throughput'), notes: ink('[data-ink="companions"] .is-dim')?.textContent,
+        unreadable: [...content().querySelectorAll('.settings-dialog__ink-status .settings-dialog__alarm')].map((e) => e.textContent).join(''),
+      }).toEqual(c.want)
+      dialog.close()
+    }
+  })
+
+  it('a built-in baseline MCP server is shown as built-in', async () => {
+    const { settings } = rig()
+    await settings.show()
+    expect([...content().querySelectorAll('[data-subpanel="mcp"] .is-locked input')].map((e) => /** @type {HTMLInputElement} */ (e).value))
+      .toEqual(['sieve (built-in)', 'docs'])
   })
 
   it('typography previews on the page as it changes, and closing takes the preview back off', async () => {

@@ -7,6 +7,22 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * LinkPhase is where the link to a companion stands.
+ * @readonly
+ * @enum {string}
+ */
+export const LinkPhase = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    LinkOff: "off",
+    LinkLooking: "looking",
+    LinkConnected: "connected",
+};
+
+/**
  * OpenOutcome is what came of asking the companion to open a note.
  * @readonly
  * @enum {string}

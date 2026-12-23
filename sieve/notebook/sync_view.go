@@ -1,14 +1,13 @@
 package notebook
 
 import (
-	"fmt"
 	"time"
 
 	"sieve/sieve/ink"
 )
 
-// SyncView is Ink's sync as the settings dialog's Notebooks tab shows it, its
-// words decided here.
+// SyncView is Ink's sync as the settings dialog's Notebooks tab reads it: data
+// and typed codes, worded by the page.
 type SyncView struct {
 	Enabled bool `json:"enabled"`
 	// Supported is false when this computer has no Bluetooth ink.
@@ -17,113 +16,95 @@ type SyncView struct {
 	// Sieve on the link.
 	Key     string `json:"key"`
 	SieveID string `json:"sieveId"`
-	// Link is the link's state in words; Problem why it fails, "" for none.
-	Link    string `json:"link"`
+	// Phase is where the link stands; Companion the identity it is connected
+	// to, "" unless Phase is ink.LinkConnected.
+	Phase     ink.LinkPhase `json:"phase"`
+	Companion string        `json:"companion"`
+	// Problem is why the link fails, "" for none.
 	Problem string `json:"problem"`
-	// Unreadable says which notebooks need a newer Sieve, "" when none do.
-	Unreadable string `json:"unreadable"`
+	// Unreadable is how many notebooks hold records this Sieve cannot read.
+	Unreadable int `json:"unreadable"`
 	// Session is the last session's numbers, nil before the first.
 	Session    *SessionView    `json:"session"`
 	Companions []CompanionView `json:"companions"`
 }
 
-// SessionView is the last sync session in words. Companion is "" when the
-// session named none; Throughput is "" for a catch-up too short to rate.
+// SessionView is the last sync session's numbers. Companion is "" when the
+// session named none. ConnectMs and CatchUpMs are durations in milliseconds,
+// fractional under one; Bytes is what the catch-up received. KBps is its
+// throughput in kilobytes a second, 0 for a catch-up too short to rate.
 type SessionView struct {
-	Companion  string `json:"companion"`
-	Connect    string `json:"connect"`
-	Records    int    `json:"records"`
-	Received   string `json:"received"`
-	CatchUp    string `json:"catchUp"`
-	Throughput string `json:"throughput"`
+	Companion string  `json:"companion"`
+	ConnectMs float64 `json:"connectMs"`
+	Records   int     `json:"records"`
+	Bytes     int64   `json:"bytes"`
+	CatchUpMs float64 `json:"catchUpMs"`
+	KBps      float64 `json:"kbps"`
 }
 
-// CompanionView is a tablet that has sent notebooks: its Name and how many,
-// in words ("1 notebook").
+// CompanionView is a tablet that has sent notebooks: its Name (its device's,
+// else its identity) and how many Notebooks.
 type CompanionView struct {
-	Name  string `json:"name"`
-	Notes string `json:"notes"`
+	Name      string `json:"name"`
+	Notebooks int    `json:"notebooks"`
 }
 
-// rateFloor is the shortest catch-up a throughput is shown for.
+// rateFloor is the shortest catch-up a throughput is given for.
 const rateFloor = 50 * time.Millisecond
 
-// View is st as the Notebooks tab shows it.
+// View is st as the Notebooks tab reads it.
 func (st Status) View() SyncView {
 	v := SyncView{
 		Enabled: st.Enabled, Supported: st.Supported, Key: st.Key, SieveID: st.SieveID,
-		Link: st.linkText(), Problem: st.Link.Problem, Companions: []CompanionView{},
+		Phase: st.Link.Phase, Problem: st.Link.Problem, Companions: []CompanionView{},
 	}
-	unreadable := 0
+	if v.Phase == "" {
+		v.Phase = ink.LinkOff
+	}
+	if v.Phase == ink.LinkConnected {
+		v.Companion = st.Link.Companion
+	}
 	for _, n := range st.Notes {
 		if n.Unreadable {
-			unreadable++
+			v.Unreadable++
 		}
-	}
-	switch {
-	case unreadable == 1:
-		v.Unreadable = "1 notebook holds records this Sieve does not understand: a newer Sieve is needed to sync it. It is marked in the sidebar."
-	case unreadable > 1:
-		v.Unreadable = fmt.Sprintf("%d notebooks hold records this Sieve does not understand: a newer Sieve is needed to sync them. They are marked in the sidebar.", unreadable)
 	}
 	if st.HasSession {
 		v.Session = st.sessionView()
 	}
 	for _, c := range st.Companions {
-		name, notes := c.Device, fmt.Sprintf("%d notebooks", c.Notes)
+		name := c.Device
 		if name == "" {
 			name = c.Identity
 		}
-		if c.Notes == 1 {
-			notes = "1 notebook"
-		}
-		v.Companions = append(v.Companions, CompanionView{Name: name, Notes: notes})
+		v.Companions = append(v.Companions, CompanionView{Name: name, Notebooks: c.Notes})
 	}
 	return v
 }
 
-// sessionView is st's last session in words, its companion named as st's
-// companions name it.
+// sessionView is st's last session, its companion named as st's companions
+// name it.
 func (st Status) sessionView() *SessionView {
 	n := st.Session
-	v := &SessionView{Companion: n.Companion, Records: n.Records}
+	v := &SessionView{
+		Companion: n.Companion, Records: n.Records, Bytes: n.Bytes,
+		ConnectMs: st.millis(n.Connect), CatchUpMs: st.millis(n.CatchUp),
+	}
 	for _, c := range st.Companions {
 		if c.Identity == n.Companion && c.Device != "" {
 			v.Companion = c.Device
 		}
 	}
-	v.Connect, v.CatchUp = st.duration(n.Connect), st.duration(n.CatchUp)
-	v.Received = fmt.Sprintf("%.1f kB", float64(n.Bytes)/1000)
 	if n.CatchUp >= rateFloor {
-		v.Throughput = fmt.Sprintf("%.1f kB/s", n.KBps())
+		v.KBps = n.KBps()
 	}
 	return v
 }
 
-// duration is d in whole milliseconds under a second, and in seconds to a
-// tenth from one up.
-func (st Status) duration(d time.Duration) string {
-	ms := d.Round(time.Millisecond)
-	switch {
-	case d <= 0:
-		return "0 ms"
-	case ms == 0:
-		return "under 1 ms"
-	case ms < time.Second:
-		return fmt.Sprintf("%d ms", ms.Milliseconds())
-	default:
-		return fmt.Sprintf("%.1f s", d.Seconds())
+// millis is d in milliseconds, 0 for none.
+func (st Status) millis(d time.Duration) float64 {
+	if d <= 0 {
+		return 0
 	}
-}
-
-// linkText is the link's state in words.
-func (st Status) linkText() string {
-	switch st.Link.Phase {
-	case ink.LinkConnected:
-		return "Connected to " + st.Link.Companion
-	case ink.LinkLooking:
-		return "Looking for a companion"
-	default:
-		return "Off"
-	}
+	return float64(d) / float64(time.Millisecond)
 }

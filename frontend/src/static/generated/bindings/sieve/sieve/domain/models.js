@@ -120,7 +120,7 @@ export class AccessForm {
         if (!("baselineServers" in $$source)) {
             /**
              * @member
-             * @type {string[]}
+             * @type {BaselineServer[]}
              */
             this["baselineServers"] = [];
         }
@@ -157,10 +157,10 @@ export class AccessForm {
     static createFrom($$source = {}) {
         const $$createField0_0 = $$createType3;
         const $$createField1_0 = $$createType4;
-        const $$createField2_0 = $$createType4;
+        const $$createField2_0 = $$createType6;
         const $$createField3_0 = $$createType3;
         const $$createField4_0 = $$createType4;
-        const $$createField5_0 = $$createType6;
+        const $$createField5_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("baselineTools" in $$parsedSource) {
             $$parsedSource["baselineTools"] = $$createField0_0($$parsedSource["baselineTools"]);
@@ -251,6 +251,45 @@ export class Attachment {
 }
 
 /**
+ * BaselineServer is a baseline MCP server as the AI Access tab shows it: its
+ * Name, and Builtin when Sieve itself serves it.
+ */
+export class BaselineServer {
+    /**
+     * Creates a new BaselineServer instance.
+     * @param {Partial<BaselineServer>} [$$source = {}] - The source object to create the BaselineServer.
+     */
+    constructor($$source = {}) {
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("builtin" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["builtin"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BaselineServer instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {BaselineServer}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BaselineServer(/** @type {Partial<BaselineServer>} */($$parsedSource));
+    }
+}
+
+/**
  * BlockMarks is one feature's whole mark set for one block: a top-level block,
  * or a child of one. An empty Marks clears what was held for that block.
  */
@@ -284,7 +323,7 @@ export class BlockMarks {
      * @returns {BlockMarks}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType8;
+        const $$createField1_0 = $$createType10;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("marks" in $$parsedSource) {
             $$parsedSource["marks"] = $$createField1_0($$parsedSource["marks"]);
@@ -467,7 +506,7 @@ export class Candidate {
      */
     static createFrom($$source = {}) {
         const $$createField7_0 = $$createType4;
-        const $$createField9_0 = $$createType9;
+        const $$createField9_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tags" in $$parsedSource) {
             $$parsedSource["tags"] = $$createField7_0($$parsedSource["tags"]);
@@ -1481,10 +1520,9 @@ export const SessionPart = {
  * what SettingsForm.Apply writes back. It carries only the fields the dialog
  * owns; Apply leaves every other field of Settings as it was.
  * 
- * Each number field is what its input holds. AutosaveDebounce and
- * MaxHistoryVersions are stored as given; MaxAttachmentMB, CLITimeoutLong and a
- * PromptTimeout's Seconds below 1 leave the stored value alone (an override
- * below 1 is no override). A settle time of 0 is the default and one below 0
+ * Each number field is what its input holds, a blank input 0. AutosaveDebounce,
+ * MaxHistoryVersions, MaxAttachmentMB and CLITimeoutLong below 1 leave the
+ * stored value alone; a PromptTimeout's Seconds below 1 is no override. A settle time of 0 is the default and one below 0
  * leaves the stored value alone. The three measures of LookAndFeel are bare
  * numbers of characters ("72"), stored with their unit.
  */
@@ -1623,11 +1661,11 @@ export class SettingsForm {
      * @returns {SettingsForm}
      */
     static createFrom($$source = {}) {
-        const $$createField5_0 = $$createType11;
-        const $$createField6_0 = $$createType12;
-        const $$createField14_0 = $$createType14;
-        const $$createField15_0 = $$createType16;
-        const $$createField16_0 = $$createType17;
+        const $$createField5_0 = $$createType13;
+        const $$createField6_0 = $$createType14;
+        const $$createField14_0 = $$createType16;
+        const $$createField15_0 = $$createType18;
+        const $$createField16_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("diagram" in $$parsedSource) {
             $$parsedSource["diagram"] = $$createField5_0($$parsedSource["diagram"]);
@@ -1690,7 +1728,7 @@ export class SettingsPanel {
      * @returns {SettingsPanel}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType18;
+        const $$createField0_0 = $$createType20;
         const $$createField1_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("form" in $$parsedSource) {
@@ -1745,7 +1783,7 @@ export class SettingsSave {
      * @returns {SettingsSave}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType18;
+        const $$createField0_0 = $$createType20;
         const $$createField1_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("form" in $$parsedSource) {
@@ -1816,7 +1854,7 @@ export class SieveBlock {
      * @returns {SieveBlock}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType19;
+        const $$createField2_0 = $$createType21;
         const $$createField3_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("attrs" in $$parsedSource) {
@@ -2275,23 +2313,25 @@ const $$createType1 = $Create.Array($$createType0);
 const $$createType2 = ToolRow.createFrom;
 const $$createType3 = $Create.Array($$createType2);
 const $$createType4 = $Create.Array($Create.Any);
-const $$createType5 = ServerRow.createFrom;
+const $$createType5 = BaselineServer.createFrom;
 const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = TextMark.createFrom;
+const $$createType7 = ServerRow.createFrom;
 const $$createType8 = $Create.Array($$createType7);
-var $$createType9 = /** @type {(...args: any[]) => any} */(function $$initCreateType9(...args) {
-    if ($$createType9 === $$initCreateType9) {
-        $$createType9 = $$createType10;
+const $$createType9 = TextMark.createFrom;
+const $$createType10 = $Create.Array($$createType9);
+var $$createType11 = /** @type {(...args: any[]) => any} */(function $$initCreateType11(...args) {
+    if ($$createType11 === $$initCreateType11) {
+        $$createType11 = $$createType12;
     }
-    return $$createType9(...args);
+    return $$createType11(...args);
 });
-const $$createType10 = $Create.Array($Create.Any);
-const $$createType11 = DiagramSettings.createFrom;
-const $$createType12 = LookAndFeel.createFrom;
-const $$createType13 = PromptTimeout.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = CustomLogParser.createFrom;
+const $$createType12 = $Create.Array($Create.Any);
+const $$createType13 = DiagramSettings.createFrom;
+const $$createType14 = LookAndFeel.createFrom;
+const $$createType15 = PromptTimeout.createFrom;
 const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = AccessForm.createFrom;
-const $$createType18 = SettingsForm.createFrom;
-const $$createType19 = $Create.Map($Create.Any, $Create.Any);
+const $$createType17 = CustomLogParser.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = AccessForm.createFrom;
+const $$createType20 = SettingsForm.createFrom;
+const $$createType21 = $Create.Map($Create.Any, $Create.Any);

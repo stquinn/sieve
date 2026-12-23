@@ -17,8 +17,8 @@ import * as domain$0 from "../domain/models.js";
 import * as ink$0 from "../ink/models.js";
 
 /**
- * CompanionView is a tablet that has sent notebooks: its Name and how many,
- * in words ("1 notebook").
+ * CompanionView is a tablet that has sent notebooks: its Name (its device's,
+ * else its identity) and how many Notebooks.
  */
 export class CompanionView {
     /**
@@ -33,12 +33,12 @@ export class CompanionView {
              */
             this["name"] = "";
         }
-        if (!("notes" in $$source)) {
+        if (!("notebooks" in $$source)) {
             /**
              * @member
-             * @type {string}
+             * @type {number}
              */
-            this["notes"] = "";
+            this["notebooks"] = 0;
         }
 
         Object.assign(this, $$source);
@@ -1117,8 +1117,10 @@ export class PageDrawRequest {
 }
 
 /**
- * SessionView is the last sync session in words. Companion is "" when the
- * session named none; Throughput is "" for a catch-up too short to rate.
+ * SessionView is the last sync session's numbers. Companion is "" when the
+ * session named none. ConnectMs and CatchUpMs are durations in milliseconds,
+ * fractional under one; Bytes is what the catch-up received. KBps is its
+ * throughput in kilobytes a second, 0 for a catch-up too short to rate.
  */
 export class SessionView {
     /**
@@ -1133,12 +1135,12 @@ export class SessionView {
              */
             this["companion"] = "";
         }
-        if (!("connect" in $$source)) {
+        if (!("connectMs" in $$source)) {
             /**
              * @member
-             * @type {string}
+             * @type {number}
              */
-            this["connect"] = "";
+            this["connectMs"] = 0;
         }
         if (!("records" in $$source)) {
             /**
@@ -1147,26 +1149,26 @@ export class SessionView {
              */
             this["records"] = 0;
         }
-        if (!("received" in $$source)) {
+        if (!("bytes" in $$source)) {
             /**
              * @member
-             * @type {string}
+             * @type {number}
              */
-            this["received"] = "";
+            this["bytes"] = 0;
         }
-        if (!("catchUp" in $$source)) {
+        if (!("catchUpMs" in $$source)) {
             /**
              * @member
-             * @type {string}
+             * @type {number}
              */
-            this["catchUp"] = "";
+            this["catchUpMs"] = 0;
         }
-        if (!("throughput" in $$source)) {
+        if (!("kbps" in $$source)) {
             /**
              * @member
-             * @type {string}
+             * @type {number}
              */
-            this["throughput"] = "";
+            this["kbps"] = 0;
         }
 
         Object.assign(this, $$source);
@@ -1184,8 +1186,8 @@ export class SessionView {
 }
 
 /**
- * SyncView is Ink's sync as the settings dialog's Notebooks tab shows it, its
- * words decided here.
+ * SyncView is Ink's sync as the settings dialog's Notebooks tab reads it: data
+ * and typed codes, worded by the page.
  */
 export class SyncView {
     /**
@@ -1224,16 +1226,25 @@ export class SyncView {
              */
             this["sieveId"] = "";
         }
-        if (!("link" in $$source)) {
+        if (!("phase" in $$source)) {
             /**
-             * Link is the link's state in words; Problem why it fails, "" for none.
+             * Phase is where the link stands; Companion the identity it is connected
+             * to, "" unless Phase is ink.LinkConnected.
+             * @member
+             * @type {ink$0.LinkPhase}
+             */
+            this["phase"] = ink$0.LinkPhase.$zero;
+        }
+        if (!("companion" in $$source)) {
+            /**
              * @member
              * @type {string}
              */
-            this["link"] = "";
+            this["companion"] = "";
         }
         if (!("problem" in $$source)) {
             /**
+             * Problem is why the link fails, "" for none.
              * @member
              * @type {string}
              */
@@ -1241,11 +1252,11 @@ export class SyncView {
         }
         if (!("unreadable" in $$source)) {
             /**
-             * Unreadable says which notebooks need a newer Sieve, "" when none do.
+             * Unreadable is how many notebooks hold records this Sieve cannot read.
              * @member
-             * @type {string}
+             * @type {number}
              */
-            this["unreadable"] = "";
+            this["unreadable"] = 0;
         }
         if (!("session" in $$source)) {
             /**
@@ -1272,14 +1283,14 @@ export class SyncView {
      * @returns {SyncView}
      */
     static createFrom($$source = {}) {
-        const $$createField7_0 = $$createType22;
-        const $$createField8_0 = $$createType24;
+        const $$createField8_0 = $$createType22;
+        const $$createField9_0 = $$createType24;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("session" in $$parsedSource) {
-            $$parsedSource["session"] = $$createField7_0($$parsedSource["session"]);
+            $$parsedSource["session"] = $$createField8_0($$parsedSource["session"]);
         }
         if ("companions" in $$parsedSource) {
-            $$parsedSource["companions"] = $$createField8_0($$parsedSource["companions"]);
+            $$parsedSource["companions"] = $$createField9_0($$parsedSource["companions"]);
         }
         return new SyncView(/** @type {Partial<SyncView>} */($$parsedSource));
     }

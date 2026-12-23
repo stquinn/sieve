@@ -44,16 +44,23 @@ type PromptTimeout struct {
 	Seconds     int    `json:"seconds"`
 }
 
+// BaselineServer is a baseline MCP server as the AI Access tab shows it: its
+// Name, and Builtin when Sieve itself serves it.
+type BaselineServer struct {
+	Name    string `json:"name"`
+	Builtin bool   `json:"builtin"`
+}
+
 // AccessForm is the AI Access tab: the baseline grants Sieve owns, which the
 // dialog shows locked and Apply ignores, and the person's own grants, which
 // Apply stores in place of those stored before.
 type AccessForm struct {
-	BaselineTools       []ToolRow   `json:"baselineTools"`
-	BaselineDirectories []string    `json:"baselineDirectories"`
-	BaselineServers     []string    `json:"baselineServers"`
-	Tools               []ToolRow   `json:"tools"`
-	Directories         []string    `json:"directories"`
-	Servers             []ServerRow `json:"servers"`
+	BaselineTools       []ToolRow        `json:"baselineTools"`
+	BaselineDirectories []string         `json:"baselineDirectories"`
+	BaselineServers     []BaselineServer `json:"baselineServers"`
+	Tools               []ToolRow        `json:"tools"`
+	Directories         []string         `json:"directories"`
+	Servers             []ServerRow      `json:"servers"`
 }
 
 // ToolRow is one tool grant as the dialog shows it: its Label, the name the
@@ -108,7 +115,7 @@ func (s Settings) Form(prompts []PromptTimeout) SettingsForm {
 // accessForm is s's containment profile as the AI Access tab shows it.
 func (s Settings) accessForm() AccessForm {
 	a := AccessForm{
-		BaselineTools: []ToolRow{}, BaselineDirectories: []string{}, BaselineServers: []string{},
+		BaselineTools: []ToolRow{}, BaselineDirectories: []string{}, BaselineServers: []BaselineServer{},
 		Tools: []ToolRow{}, Directories: []string{}, Servers: []ServerRow{},
 	}
 	profile := s.AI.Containment
@@ -132,11 +139,7 @@ func (s Settings) accessForm() AccessForm {
 	}
 	for _, m := range profile.McpServers {
 		if m.Baseline {
-			name := m.Name
-			if m.Builtin {
-				name += " (built-in)"
-			}
-			a.BaselineServers = append(a.BaselineServers, name)
+			a.BaselineServers = append(a.BaselineServers, BaselineServer{Name: m.Name, Builtin: m.Builtin})
 			continue
 		}
 		a.Servers = append(a.Servers, ServerRow{
