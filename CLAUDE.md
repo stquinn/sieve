@@ -52,7 +52,8 @@ This file is in every session's context. **Budget: under 20 KB** (`wc -c CLAUDE.
 | Identity (all ids) | `ident/` (`New` = UUIDv7, `Valid`) — a leaf below `store/` and `sieve/` |
 | Store abstraction + FileStore | `store/interfaces.go`, `store/owned_assets.go`, `store/filestore/` |
 | File watcher | `watcher/` |
-| CI / release workflows; bundles; credits | `.forgejo/workflows/` — **`docs/how-to-build-and-release.md`**, `docs/how-to-test-ci-locally.md` |
+| CI, release, bundles, credits | `.forgejo/workflows/` — `docs/how-to-build-and-release.md`, `docs/how-to-test-ci-locally.md` |
+| Browser tests | `frontend/e2e/` — `docs/how-to-test-in-a-browser.md` |
 | **Editor interaction contract (NORMATIVE)** | `docs/editor-interaction-contract.md` |
 | **Idiomatic JS (NORMATIVE)** | `docs/how-to-idiomatic-js.md` |
 | How to build a container / add a feature | `docs/how-to-build-a-container.md` |

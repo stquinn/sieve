@@ -13,10 +13,12 @@
     "css": "tailwindcss -i ./src/static/input.css -o ./src/static/tailwind.css --minify",
     "dev": "tailwindcss -i ./src/static/input.css -o ./src/static/tailwind.css --minify --watch",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "e2e": "playwright test -c e2e"
   },
   "devDependencies": {
     "@panzoom/panzoom": "^4.6.2",
+    "@playwright/test": "1.64.1",
     "@tiptap/core": "^3.22.5",
     "@tiptap/extension-code-block-lowlight": "^3.22.5",
     "@tiptap/extension-highlight": "3.22.5",

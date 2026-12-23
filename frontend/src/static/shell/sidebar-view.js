@@ -46,7 +46,9 @@ export class SidebarView {
   /** @type {(e: Event) => void} */ #onConfigRequest
   /** @type {(e: Event) => void} */ #onBeforeSwap
   /** @type {(e: Event) => void} */ #onAfterSettle
-  /** @type {number|null} */ #savedScrollTop = null
+  /** Where the list was scrolled, and the search result chosen, before the swaps
+   *  that have not settled; a swap that begins before another settles keeps them.
+   *  @type {number|null} */ #savedScrollTop = null
   /** @type {{container: string, at: string}|null} */ #savedHitKey = null
   /** @type {string} */ #activeUuid = ''
 
@@ -65,7 +67,7 @@ export class SidebarView {
       const target = detail.target
       if (target.id === SidebarView.SIDEBAR_ID || (target.closest && target.closest('#' + SidebarView.SIDEBAR_ID))) {
         const el = this.#scrollContainer()
-        if (el) {
+        if (el && this.#savedScrollTop === null) {
           this.#savedScrollTop = el.scrollTop
         }
       }
@@ -75,8 +77,6 @@ export class SidebarView {
         if (idx >= 0) {
           const row = rows[idx]
           this.#savedHitKey = { container: row.dataset.container || '', at: row.dataset.at || '' }
-        } else {
-          this.#savedHitKey = null
         }
       }
     }

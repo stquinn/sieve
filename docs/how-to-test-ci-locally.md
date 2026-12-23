@@ -96,6 +96,7 @@ nix run nixpkgs#forgejo-runner -- exec -W .forgejo/workflows/ci.yml --list
 | `test-go-race` | moderate | When you touched anything shared between goroutines: a service, the store, a socket handler. The same suites under the race detector, which needs cgo. |
 | `frontend` | low | **Yes** — fastest signal on the npm/vitest path. |
 | `build-go` | moderate | When you touched the build or a bound Go method. The GTK4 / WebKitGTK 6.0 headers come from the image's devShell, so it is a compile, then the bindings check (`go generate .` must leave `frontend/src/static/generated/bindings` unchanged). |
+| `e2e` | moderate | When `npm run e2e` passes here and fails in CI: the image has no graphics, fonts or desktop. |
 | `credits` | moderate | Rarely. Gated on dependency changes in CI; locally it does `npm ci` and a `go-licenses` run, both over the network. |
 
 Only Go module and npm downloads use the network in the steady state. The
