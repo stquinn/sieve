@@ -286,6 +286,8 @@ func (s *notebookService) Unsubscribe(l Listener) {
 	}
 }
 
+func (s *notebookService) SyncStatus() SyncView { return s.Status().View() }
+
 func (s *notebookService) Status() Status {
 	settings := s.inkSettings()
 	st := Status{Enabled: settings.Enabled, Status: s.ink.Status()}

@@ -11,7 +11,6 @@ import (
 	"sieve/logger"
 	"sieve/sieve"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
 	"sieve/sieve/notebook"
 
 	"github.com/go-chi/chi/v5"
@@ -25,32 +24,11 @@ type InkHandler struct {
 	Tmpl            *template.Template
 }
 
-// inkView is the payload of ink_status.html.
+// inkView is the payload of ink_status.html: the sync as the Notebooks tab
+// shows it, and Error, an action that failed, in words.
 type inkView struct {
-	Enabled    bool
-	Supported  bool
-	Key        string
-	SieveID    string
-	Link       string
-	Problem    string
-	Session    *inkSessionView
-	Companions []notebook.Companion
-	// Unreadable is how many synced notes hold records this Sieve does not understand.
-	Unreadable int
-	// Error is an action that failed, in words.
+	notebook.SyncView
 	Error string
-}
-
-// inkSessionView is a session's numbers as they are shown.
-type inkSessionView struct {
-	// Companion is the tablet the session was with: its device name, or its identity when it has none.
-	Companion string
-	Connect   string
-	Records   int
-	Received  string
-	CatchUp   string
-	// Throughput is "" when the catch-up was too short for a rate to mean anything.
-	Throughput string
 }
 
 // inkTreeID is the Ink item's id among the tree's expanded folders (domain.Session.OpenFolders).
@@ -137,8 +115,6 @@ const inkDeleteRefused = "The tablet still has this notebook. Delete it there, o
 // inkNameFixed is why a notebook its tablet names is not renamed.
 const inkNameFixed = "This notebook is named on its tablet."
 
-// inkRateFloor is the shortest catch-up a throughput is shown for.
-const inkRateFloor = 50 * time.Millisecond
 
 func (h *InkHandler) RegisterPaths(r chi.Router) {
 	r.Get("/ui/views/settings/ink", h.handleStatus)
@@ -352,70 +328,10 @@ func (h *InkHandler) render(w http.ResponseWriter, failure string) {
 	if h.ServiceProvider.Notebooks == nil {
 		return
 	}
-	view := h.view(h.ServiceProvider.Notebooks.Status())
+	view := inkView{SyncView: h.ServiceProvider.Notebooks.Status().View()}
 	view.Error = failure
 	if err := h.Tmpl.ExecuteTemplate(w, "ink_status.html", view); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
 
-// view is st as the fragment shows it.
-func (h *InkHandler) view(st notebook.Status) inkView {
-	v := inkView{
-		Enabled: st.Enabled, Supported: st.Supported, Key: st.Key, SieveID: st.SieveID,
-		Link: h.linkText(st.Link), Problem: st.Link.Problem, Companions: st.Companions,
-	}
-	for _, n := range st.Notes {
-		if n.Unreadable {
-			v.Unreadable++
-		}
-	}
-	if st.HasSession {
-		v.Session = &inkSessionView{}
-		v.Session.show(st.Session, st.Companions)
-	}
-	return v
-}
-
-// show fills the view with n, its companion named as companions name it.
-func (v *inkSessionView) show(n ink.SessionNumbers, companions []notebook.Companion) {
-	v.Companion = n.Companion
-	for _, c := range companions {
-		if c.Identity == n.Companion && c.Device != "" {
-			v.Companion = c.Device
-		}
-	}
-	v.Connect, v.Records, v.CatchUp = v.duration(n.Connect), n.Records, v.duration(n.CatchUp)
-	v.Received = fmt.Sprintf("%.1f kB", float64(n.Bytes)/1000)
-	v.Throughput = ""
-	if n.CatchUp >= inkRateFloor {
-		v.Throughput = fmt.Sprintf("%.1f kB/s", n.KBps())
-	}
-}
-
-// duration is d in whole milliseconds under a second, and in seconds to a tenth from one up.
-func (v *inkSessionView) duration(d time.Duration) string {
-	ms := d.Round(time.Millisecond)
-	switch {
-	case d <= 0:
-		return "0 ms"
-	case ms == 0:
-		return "under 1 ms"
-	case ms < time.Second:
-		return fmt.Sprintf("%d ms", ms.Milliseconds())
-	default:
-		return fmt.Sprintf("%.1f s", d.Seconds())
-	}
-}
-
-// linkText is the link's state in words.
-func (h *InkHandler) linkText(state ink.LinkState) string {
-	switch state.Phase {
-	case ink.LinkConnected:
-		return "Connected to " + state.Companion
-	case ink.LinkLooking:
-		return "Looking for a companion"
-	default:
-		return "Off"
-	}
-}

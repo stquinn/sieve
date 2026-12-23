@@ -851,7 +851,6 @@ func postInk(t *testing.T, srv *httptest.Server, path string, form url.Values) s
 // Each state of the link reads as words, and an unsupported platform says so instead.
 func TestInkFragment_RendersEachState(t *testing.T) {
 	h, _ := newTestSettingsHandler(t)
-	ih := &InkHandler{ServiceProvider: h.ServiceProvider, Tmpl: h.Tmpl}
 	key := "MFRG GZDF MZTW Q2LK"
 	notes := []notebook.SyncedNote{{UUID: "u", Name: "Ideas", Title: "Untitled 05/11", Pages: 2, Seq: 9, Companion: "c"}}
 	companions := []notebook.Companion{{Identity: "c", Device: "Note Air 2", Notes: 1}}
@@ -891,7 +890,7 @@ func TestInkFragment_RendersEachState(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out strings.Builder
-			if err := h.Tmpl.ExecuteTemplate(&out, "ink_status.html", ih.view(tc.status)); err != nil {
+			if err := h.Tmpl.ExecuteTemplate(&out, "ink_status.html", inkView{SyncView: tc.status.View()}); err != nil {
 				t.Fatal(err)
 			}
 			for _, want := range tc.want {
@@ -1391,35 +1390,6 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	})
 	if status, body := do(t, http.MethodPost, srv.URL+"/api/ink/notes/"+diary.UUID()+"/rename", "application/x-www-form-urlencoded", "name=x"); status != http.StatusConflict || !strings.Contains(body, inkNameFixed) {
 		t.Errorf("renaming a diary: %d %q, want 409", status, body)
-	}
-}
-
-// A session's numbers read in units that fit them, and a rate is shown only over a catch-up long
-// enough for one to mean anything.
-func TestInkSessionView_ShowsDurationsInFittingUnitsAndRatesOnlyWhenMeaningful(t *testing.T) {
-	for _, tc := range []struct {
-		name                         string
-		numbers                      ink.SessionNumbers
-		connect, catchUp, throughput string
-	}{
-		{"nothing to catch up", ink.SessionNumbers{Connect: 1500 * time.Millisecond}, "1.5 s", "0 ms", ""},
-		{"under a millisecond", ink.SessionNumbers{Connect: 400 * time.Microsecond, Bytes: 1800, CatchUp: 400 * time.Microsecond},
-			"under 1 ms", "under 1 ms", ""},
-		{"under the rate floor", ink.SessionNumbers{Connect: 820 * time.Millisecond, Bytes: 9000, CatchUp: 49 * time.Millisecond},
-			"820 ms", "49 ms", ""},
-		{"at the rate floor", ink.SessionNumbers{Bytes: 5000, CatchUp: 50 * time.Millisecond}, "0 ms", "50 ms", "100.0 kB/s"},
-		{"just under a second", ink.SessionNumbers{Bytes: 1000, CatchUp: 999*time.Millisecond + 600*time.Microsecond},
-			"0 ms", "1.0 s", "1.0 kB/s"},
-		{"seconds", ink.SessionNumbers{Bytes: 64000, CatchUp: 12340 * time.Millisecond}, "0 ms", "12.3 s", "5.2 kB/s"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var v inkSessionView
-			v.show(tc.numbers, nil)
-			if v.Connect != tc.connect || v.CatchUp != tc.catchUp || v.Throughput != tc.throughput {
-				t.Errorf("connect %q catch-up %q throughput %q, want %q %q %q",
-					v.Connect, v.CatchUp, v.Throughput, tc.connect, tc.catchUp, tc.throughput)
-			}
-		})
 	}
 }
 

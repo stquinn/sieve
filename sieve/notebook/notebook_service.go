@@ -82,6 +82,8 @@ type PageNotebooks interface {
 	// NewKey replaces this Sieve's pairing key, so every paired companion must be paired again, and,
 	// while sync is started, starts ink again with it, so the next link proves the new key.
 	NewKey() error
+	// SyncStatus is the sync as the settings dialog's Notebooks tab shows it.
+	SyncStatus() SyncView
 }
 
 // NotebookService owns every notebook: every store.TypeNotebook storable. It is to a domain.Notebook

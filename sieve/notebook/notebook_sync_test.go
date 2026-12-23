@@ -3029,3 +3029,73 @@ func TestDescriptionSender_EndWaitsForThePassUnderWay(t *testing.T) {
 		}
 	})
 }
+
+// A session's numbers read in units that fit them, and a rate is shown only over a catch-up long
+// enough for one to mean anything.
+func TestStatusView_ShowsDurationsInFittingUnitsAndRatesOnlyWhenMeaningful(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		numbers                      ink.SessionNumbers
+		connect, catchUp, throughput string
+	}{
+		{"nothing to catch up", ink.SessionNumbers{Connect: 1500 * time.Millisecond}, "1.5 s", "0 ms", ""},
+		{"under a millisecond", ink.SessionNumbers{Connect: 400 * time.Microsecond, Bytes: 1800, CatchUp: 400 * time.Microsecond},
+			"under 1 ms", "under 1 ms", ""},
+		{"under the rate floor", ink.SessionNumbers{Connect: 820 * time.Millisecond, Bytes: 9000, CatchUp: 49 * time.Millisecond},
+			"820 ms", "49 ms", ""},
+		{"at the rate floor", ink.SessionNumbers{Bytes: 5000, CatchUp: 50 * time.Millisecond}, "0 ms", "50 ms", "100.0 kB/s"},
+		{"just under a second", ink.SessionNumbers{Bytes: 1000, CatchUp: 999*time.Millisecond + 600*time.Microsecond},
+			"0 ms", "1.0 s", "1.0 kB/s"},
+		{"seconds", ink.SessionNumbers{Bytes: 64000, CatchUp: 12340 * time.Millisecond}, "0 ms", "12.3 s", "5.2 kB/s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := Status{Status: ink.Status{HasSession: true, Session: tc.numbers}}.View().Session
+			if v.Connect != tc.connect || v.CatchUp != tc.catchUp || v.Throughput != tc.throughput {
+				t.Errorf("connect %q catch-up %q throughput %q, want %q %q %q",
+					v.Connect, v.CatchUp, v.Throughput, tc.connect, tc.catchUp, tc.throughput)
+			}
+		})
+	}
+}
+
+// The Notebooks tab's words: the link's state, the unreadable notebooks counted, a companion named
+// by its device or else its identity with its notebooks counted, the session's companion named as
+// the companions name it, and no session before the first.
+func TestStatusView_SaysTheSyncInWords(t *testing.T) {
+	companions := []Companion{{Identity: "c", Device: "Note Air 2", Notes: 1}, {Identity: "d", Notes: 3}}
+	for _, tc := range []struct {
+		name  string
+		st    Status
+		check func(t *testing.T, v SyncView)
+	}{
+		{"off, with companions and no session", Status{Companions: companions, Status: ink.Status{Supported: true}}, func(t *testing.T, v SyncView) {
+			want := []CompanionView{{Name: "Note Air 2", Notes: "1 notebook"}, {Name: "d", Notes: "3 notebooks"}}
+			if v.Link != "Off" || v.Session != nil || !reflect.DeepEqual(v.Companions, want) || v.Unreadable != "" {
+				t.Errorf("%+v", v)
+			}
+		}},
+		{"looking", Status{Enabled: true, Key: "MFRG", SieveID: "0123abcd", Status: ink.Status{Link: ink.LinkState{Phase: ink.LinkLooking, Problem: ink.ProblemKeyRejected}}}, func(t *testing.T, v SyncView) {
+			if v.Link != "Looking for a companion" || v.Problem == "" || v.Key != "MFRG" || v.SieveID != "0123abcd" || v.Companions == nil {
+				t.Errorf("%+v", v)
+			}
+		}},
+		{"connected, the session's companion by its device", Status{Companions: companions, Status: ink.Status{Link: ink.LinkState{Phase: ink.LinkConnected, Companion: "boox-1"},
+			HasSession: true, Session: ink.SessionNumbers{Companion: "c", Records: 300, Bytes: 64000, CatchUp: time.Second}}}, func(t *testing.T, v SyncView) {
+			if v.Link != "Connected to boox-1" || v.Session.Companion != "Note Air 2" || v.Session.Records != 300 || v.Session.Received != "64.0 kB" {
+				t.Errorf("%+v %+v", v, v.Session)
+			}
+		}},
+		{"one notebook this Sieve cannot read", Status{Notes: []SyncedNote{{UUID: "u", Unreadable: true}, {UUID: "v"}}}, func(t *testing.T, v SyncView) {
+			if v.Unreadable != "1 notebook holds records this Sieve does not understand: a newer Sieve is needed to sync it. It is marked in the sidebar." {
+				t.Errorf("%q", v.Unreadable)
+			}
+		}},
+		{"several, a diary chunk among them", Status{Notes: []SyncedNote{{UUID: "u", Unreadable: true}, {UUID: "d", Type: "diary", Period: "2026-11", Unreadable: true}}}, func(t *testing.T, v SyncView) {
+			if v.Unreadable != "2 notebooks hold records this Sieve does not understand: a newer Sieve is needed to sync them. They are marked in the sidebar." {
+				t.Errorf("%q", v.Unreadable)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { tc.check(t, tc.st.View()) })
+	}
+}

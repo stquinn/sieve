@@ -137,6 +137,17 @@ export function SetSyncEnabled(on) {
     return $Call.ByID(1117669335, on);
 }
 
+/**
+ * SyncStatus is the sync as the settings dialog's Notebooks tab shows it.
+ * @returns {$CancellablePromise<notebook$0.SyncView>}
+ */
+export function SyncStatus() {
+    return $Call.ByID(827588154).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType2($result);
+    }));
+}
+
 // Private type creation functions
 const $$createType0 = notebook$0.InkPageAnswer.createFrom;
 const $$createType1 = notebook$0.Opening.createFrom;
+const $$createType2 = notebook$0.SyncView.createFrom;
