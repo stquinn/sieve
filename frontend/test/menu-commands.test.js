@@ -18,8 +18,9 @@ function fakes() {
     fileContainer: vi.fn(), activeEditor: editor, activeBlockEditor: () => editor,
   }
   const help = { showShortcuts: vi.fn(), showLicenses: vi.fn() }
+  const settings = { show: vi.fn() }
   const library = { open: vi.fn(), create: vi.fn(), openAt: vi.fn() }
-  return { workspace: { ...workspace, help }, editor, help, library }
+  return { workspace: { ...workspace, help, settings }, editor, help, settings, library }
 }
 
 describe('MenuCommands — does what a menu item asks of the page', () => {
@@ -51,6 +52,7 @@ describe('MenuCommands — does what a menu item asks of the page', () => {
     [MenuVerb.MenuInsertURLCard, 'editor', 'insertLinkCard', []],
     [MenuVerb.MenuInsertDiagram, 'editor', 'createBlock', ['diagram', {}]],
     [MenuVerb.MenuShortcuts, 'help', 'showShortcuts', []],
+    [MenuVerb.MenuSettings, 'settings', 'show', []],
     [MenuVerb.MenuLicenses, 'help', 'showLicenses', []],
   ])('%s asks the %s for %s', (verb, owner, method, args) => {
     const f = fakes()
@@ -64,7 +66,6 @@ describe('MenuCommands — does what a menu item asks of the page', () => {
   })
 
   it.each([
-    [MenuVerb.MenuSettings, '/ui/views/settings', 'settings-dialog'],
     [MenuVerb.MenuQuickSwitcher, '/ui/views/search/dialog', 'quickswitcher-dialog'],
   ])('%s renders %s into its dialog and shows it modal', async (verb, view, dialog) => {
     document.body.innerHTML = `<dialog id="${dialog}"><div id="${dialog}-content"></div></dialog>`

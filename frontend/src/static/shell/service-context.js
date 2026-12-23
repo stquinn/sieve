@@ -1,6 +1,6 @@
 // @ts-check
 import { Events } from '@wailsio/runtime'
-import { Editor, Desktop, Library, Notebooks, Workspace } from '../generated/bindings/sieve/sieve/bound/index.js'
+import { Editor, Desktop, Library, Notebooks, Settings, Workspace } from '../generated/bindings/sieve/sieve/bound/index.js'
 import { DesktopBridge } from './desktop-bridge.js'
 
 export { MenuVerb } from '../generated/bindings/sieve/models.js'
@@ -11,6 +11,7 @@ export { ContainerChange, SessionPart, Topic } from '../generated/bindings/sieve
 /** @typedef {typeof import('../generated/bindings/sieve/sieve/bound/library.js')} LibraryBindings */
 /** @typedef {typeof import('../generated/bindings/sieve/sieve/bound/workspace.js')} WorkspaceBindings */
 /** @typedef {typeof import('../generated/bindings/sieve/sieve/bound/notebooks.js')} NotebooksBindings */
+/** @typedef {typeof import('../generated/bindings/sieve/sieve/bound/settings.js')} SettingsBindings */
 
 /**
  * What a context is built over: the generated binding of each bound Go service,
@@ -21,6 +22,7 @@ export { ContainerChange, SessionPart, Topic } from '../generated/bindings/sieve
  * @property {DesktopBindings} desktop
  * @property {LibraryBindings} library
  * @property {NotebooksBindings} notebooks
+ * @property {SettingsBindings} settings
  * @property {import('./desktop-bridge.js').DesktopRuntime} events
  */
 
@@ -28,9 +30,9 @@ export { ContainerChange, SessionPart, Topic } from '../generated/bindings/sieve
  * The page's one way to the Go services that host it. Each bound Go service is
  * a member, and the member is that service's generated binding module itself,
  * so a call site speaks the Go method's own name and is checked against its
- * generated signature: `editor`, `workspace`, `library`, `notebooks` and
- * `desktop` (`bound.Editor`, `bound.Workspace`, `bound.Library`,
- * `bound.Notebooks` and `bound.Desktop`, the page's half of
+ * generated signature: `editor`, `workspace`, `library`, `notebooks`,
+ * `settings` and `desktop` (`bound.Editor`, `bound.Workspace`, `bound.Library`,
+ * `bound.Notebooks`, `bound.Settings` and `bound.Desktop`, the page's half of
  * the allow-list whose Go half is package `bound`). `events` is what the desktop app tells the page.
  *
  * It is the only importer of the runtime's calls and events and of the
@@ -45,6 +47,7 @@ export class ServiceContext {
     desktop: Desktop,
     library: Library,
     notebooks: Notebooks,
+    settings: Settings,
     events: Events,
   })
 
@@ -54,6 +57,7 @@ export class ServiceContext {
   /** @type {DesktopBindings} */ #desktop
   /** @type {LibraryBindings} */ #library
   /** @type {NotebooksBindings} */ #notebooks
+  /** @type {SettingsBindings} */ #settings
   /** @type {DesktopBridge} */ #events
 
   /**
@@ -67,6 +71,7 @@ export class ServiceContext {
     this.#desktop = runtime.desktop
     this.#library = runtime.library
     this.#notebooks = runtime.notebooks
+    this.#settings = runtime.settings
     this.#events = new DesktopBridge(runtime.events)
   }
 
@@ -90,6 +95,9 @@ export class ServiceContext {
 
   /** @returns {NotebooksBindings} the synced notebooks: the live note, a page's ink, opening one on its tablet, syncing one again, a diary's today */
   get notebooks() { return this.#notebooks }
+
+  /** @returns {SettingsBindings} the settings dialog's read and its save */
+  get settings() { return this.#settings }
 
   /** @returns {DesktopBridge} what the desktop app tells the page: closing, file drops, menu commands, a job's block, marks, ink, and what every view is told */
   get events() { return this.#events }

@@ -1,0 +1,133 @@
+// @ts-check
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { SettingsDialog } from '../src/static/shell/settings-dialog.js'
+
+/** A settings read with one of everything the dialog draws. */
+function panelRead() {
+  return {
+    panel: 'editor',
+    learnedWords: ['kubectl', 'Sieve <b>'],
+    form: {
+      cli: 'claude', cliPath: '', model: '', theme: 'nord', debug: false,
+      diagram: { plantuml_server: 'https://plantuml.example', default_type: 'mermaid' },
+      lookAndFeel: { editor_measure: '72', editor_scale: '1.25' },
+      autosaveDebounce: 2, maxHistoryVersions: 50, maxAttachmentMB: 25, cliTimeoutLong: 60,
+      chatSettleSeconds: 300, inkSettleSeconds: 300, inkAutoTranscribe: true,
+      promptTimeouts: [{ name: 'note-meta', displayName: 'Note metadata', seconds: 0 }],
+      customLogParsers: [{ name: 'Nginx', pattern: '^(?P<date>\\S+)' }],
+      access: {
+        baselineTools: [{ label: 'Read', cliName: 'Read', type: 'file', constraint: '' }],
+        baselineDirectories: ['/library'], baselineServers: ['sieve'],
+        tools: [{ label: 'WebFetch', cliName: 'WebFetch', type: 'network', constraint: 'docs.rs' }],
+        directories: ['/home/me/src'],
+        servers: [{ name: 'fs', transport: 'stdio', command: 'npx', args: 'fs-server /tmp', url: '', headers: '' }],
+      },
+    },
+  }
+}
+
+/** The settings dialog in an otherwise empty page, over bound services that answer `read` and save by `save`. */
+function rig(save = () => Promise.resolve()) {
+  document.body.innerHTML = '<dialog id="settings-dialog"><div id="settings-dialog-content"></div></dialog>'
+  const dialog = /** @type {any} */ (document.getElementById('settings-dialog'))
+  dialog.showModal = vi.fn(() => { dialog.open = true })
+  dialog.close = vi.fn(() => { dialog.open = false; dialog.dispatchEvent(new Event('close')) })
+  const services = {
+    settings: { Settings: vi.fn(() => Promise.resolve(/** @type {any} */ (panelRead()))), SaveSettings: vi.fn(save) },
+    workspace: { ShowSettingsPanel: vi.fn(() => Promise.resolve()) },
+    desktop: { ChooseDirectory: vi.fn(() => Promise.resolve('/picked')) },
+  }
+  return { dialog, services, settings: new SettingsDialog(document, services) }
+}
+
+const content = () => /** @type {HTMLElement} */ (document.getElementById('settings-dialog-content'))
+/** @param {string} sel @returns {HTMLInputElement} */
+const input = (sel) => /** @type {HTMLInputElement} */ (content().querySelector(sel))
+/** @param {string} sel */
+const click = (sel) => /** @type {HTMLElement} */ (content().querySelector(sel)).click()
+/** @param {HTMLElement} el @param {string} value */
+function type(el, value) {
+  /** @type {HTMLInputElement} */ (el).value = value
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+describe('SettingsDialog — the settings dialog, drawn by the page and saved by one bound call', () => {
+  afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = ''; document.documentElement.removeAttribute('style') })
+
+  it('opens modal on the remembered tab, every field drawn from the read and every value escaped', async () => {
+    const { dialog, settings } = rig()
+    await settings.show()
+    expect(dialog.showModal).toHaveBeenCalledTimes(1)
+    const shown = [...content().querySelectorAll('[data-panel]')].filter((p) => !(/** @type {HTMLElement} */ (p).hidden))
+    expect(shown.map((p) => /** @type {HTMLElement} */ (p).dataset.panel)).toEqual(['editor'])
+    expect(content().querySelector('.settings-dialog__tab.is-active')?.textContent).toBe('Editor')
+    expect([input('[data-field="theme"] option[selected]').value, input('[data-field="maxAttachmentMB"]').value,
+      input('[data-field="lookAndFeel.editor_measure"]').value, input('[data-field="inkAutoTranscribe"]').checked])
+      .toEqual(['nord', '25', '72', true])
+    expect(content().querySelector('.settings-dialog__scale-readout')?.textContent).toBe('125%')
+    expect(content().querySelector('[data-row="learned"]:nth-child(2) .settings-dialog__word')?.innerHTML).toBe('Sieve &lt;b&gt;')
+  })
+
+  it('a save that succeeds sends the typed save, every row and the open tab, and closes the dialog', async () => {
+    const { dialog, services, settings } = rig()
+    await settings.show()
+    type(input('[data-field="autosaveDebounce"]'), '5')
+    type(input('[data-prompt="note-meta"]'), '120')
+    click('[data-tab="aiaccess"]')
+    click('[data-add="parser"]')
+    const added = /** @type {HTMLElement} */ (content().querySelector('[data-list="parser"] [data-row="parser"]:last-child'))
+    type(/** @type {HTMLElement} */ (added.querySelector('[data-cell="name"]')), 'Mine')
+    click('[data-row="learned"] [data-action="remove"]')
+    click('[data-action="save"]')
+    await vi.waitFor(() => expect(dialog.open).toBe(false))
+    const [save] = services.settings.SaveSettings.mock.calls[0]
+    expect(save.panel).toBe('aiaccess')
+    expect(save.learnedWords).toEqual(['Sieve <b>'])
+    expect([save.form.autosaveDebounce, save.form.maxAttachmentMB, save.form.promptTimeouts[0].seconds]).toEqual([5, 25, 120])
+    expect(save.form.customLogParsers).toEqual([{ name: 'Nginx', pattern: '^(?P<date>\\S+)' }, { name: 'Mine', pattern: '' }])
+    expect(save.form.access.tools).toEqual([{ label: 'WebFetch', cliName: '', type: 'network', constraint: 'docs.rs' }])
+    expect(save.form.access.directories).toEqual(['/home/me/src'])
+    expect(save.form.access.servers[0]).toEqual({ name: 'fs', transport: 'stdio', command: 'npx', args: 'fs-server /tmp', url: '', headers: '' })
+    expect(services.workspace.ShowSettingsPanel.mock.calls).toEqual([['aiaccess']])
+  })
+
+  it('a save that is refused leaves the dialog open with what was typed, and says why', async () => {
+    const { dialog, settings } = rig(() => Promise.reject(new Error('editor_scale "3" is not a step')))
+    await settings.show()
+    type(input('[data-field="model"]'), 'opus')
+    expect(await settings.save()).toBe(false)
+    expect(dialog.open).toBe(true)
+    expect(input('[data-field="model"]').value).toBe('opus')
+    expect(content().querySelector('.settings-dialog__error')?.textContent).toBe('Could not save: editor_scale "3" is not a step')
+  })
+
+  it('a tool\'s type drives its constraint; an MCP server\'s transport shows its fields; a picked directory is a row', async () => {
+    const { services, settings } = rig()
+    await settings.show()
+    const tool = /** @type {HTMLElement} */ (content().querySelector('[data-row="tool"]'))
+    type(/** @type {HTMLElement} */ (tool.querySelector('[data-cell="type"]')), 'file')
+    expect([input('[data-row="tool"] [data-cell="constraint"]').readOnly, input('[data-row="tool"] [data-cell="constraint"]').value]).toEqual([true, ''])
+    type(/** @type {HTMLElement} */ (content().querySelector('[data-row="server"] [data-cell="transport"]')), 'http')
+    expect([/** @type {HTMLElement} */ (content().querySelector('.settings-dialog__stdio')).hidden,
+      /** @type {HTMLElement} */ (content().querySelector('.settings-dialog__remote')).hidden]).toEqual([true, false])
+    click('[data-add="dir"]')
+    await vi.waitFor(() => expect(content().querySelectorAll('[data-row="dir"]').length).toBe(2))
+    expect(services.desktop.ChooseDirectory).toHaveBeenCalledTimes(1)
+  })
+
+  it('typography previews on the page as it changes, and closing takes the preview back off', async () => {
+    const { dialog, settings } = rig()
+    await settings.show()
+    const root = document.documentElement.style
+    type(input('[data-field="lookAndFeel.editor_measure"]'), '90')
+    type(input('#settings-scale-slider'), '5')
+    expect([root.getPropertyValue('--theme-editorMeasure'), root.getPropertyValue('--theme-editorScale')]).toEqual(['90ch', '1.5'])
+    expect(input('[data-field="lookAndFeel.editor_scale"]').value).toBe('1.5')
+    click('[data-action="scale-reset"]')
+    expect(content().querySelector('.settings-dialog__scale-readout')?.textContent).toBe('Theme')
+    click('[data-action="cancel"]')
+    expect(dialog.open).toBe(false)
+    expect(root.getPropertyValue('--theme-editorMeasure')).toBe('')
+  })
+})

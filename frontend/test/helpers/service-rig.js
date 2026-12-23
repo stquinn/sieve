@@ -14,7 +14,8 @@ import { OrderedEditor } from '../../src/static/shell/ordered-editor.js'
 import { ContainerModelFeed } from '../../src/static/container/container-model-feed.js'
 import { ContainerModel } from '../../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../../src/static/container/block-provider-adapter.js'
-import { Editor, Desktop, Library, Notebooks, Workspace } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
+import { Editor, Desktop, Library, Notebooks, Settings, Workspace } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
+import { SettingsPanel } from '../../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { ChangeKind } from '../../src/static/generated/bindings/sieve/sieve/editor/models.js'
 import { PasteOutcome, OpType } from '../../src/static/generated/bindings/sieve/sieve/block/models.js'
 import { Status } from '../../src/static/generated/bindings/sieve/sieve/command/models.js'
@@ -232,6 +233,7 @@ export function fakeServices() {
       OpenOnTablet: () => Promise.resolve({ outcome: OpenOutcome.OpenOpened, reason: '', message: 'Opened on the tablet' }),
       InkPage: (/** @type {string} */ _uuid, /** @type {string} */ pageID) => Promise.resolve({ pageId: pageID, seq: 0, key: '', page: { strokes: [] }, after: [] }),
     })),
+    settings: /** @type {any} */ (fakeBinding(Settings, { Settings: () => Promise.resolve(new SettingsPanel()), SaveSettings: () => Promise.resolve() })),
     desktop: /** @type {any} */ (fakeBinding(Desktop, { ChooseDirectory: () => Promise.resolve('') })),
     library: /** @type {any} */ (fakeBinding(Library, { Move: (/** @type {string} */ uuid) => Promise.resolve({ uuid }) })),
     events: new FakeEvents(),
