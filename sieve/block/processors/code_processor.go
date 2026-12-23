@@ -237,12 +237,17 @@ func (p *CodeBlockProcessor) OnChange(blk *domain.SieveBlock) {
 		// the job completes, and clobbering here would silently undo the correction.
 		// A non-answer AI verdict ("text") is NOT sticky: if the user adds content
 		// and the heuristic now finds a real language, we take it.
-		if method == "ai" && lheur.IsConfidentLanguage(curLang) {
+		if method == "ai" && (lheur.IsConfidentLanguage(curLang) || detected == "markdown") {
 			return
 		}
 		if detected != curLang {
 			blk.Attrs["language"] = detected
 			blk.Attrs["detectionMethod"] = "heuristic"
+			// Markdown inside a code block contradicts the user's gesture;
+			// treat it as low-confidence and still schedule AI refinement once.
+			if detected == "markdown" && status != domain.BlockStatusPending {
+				blk.Attrs["status"] = string(domain.BlockStatusPending)
+			}
 		}
 		return
 	}

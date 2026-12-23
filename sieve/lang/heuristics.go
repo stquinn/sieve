@@ -115,6 +115,9 @@ var tier1 = []struct {
 	// TypeScript (must be before JS — more specific)
 	{regexp.MustCompile(`(?m)^(?:export\s+)?interface\s+\w+\s*\{`), "typescript"},
 	{regexp.MustCompile(`(?m)^(?:export\s+)?type\s+\w+\s*=`), "typescript"},
+	// JSDoc block comments and general YAML (must be before Markdown)
+	{jsdocCandidateRe, jsdocCandidate},
+	{yamlCandidateRe, yamlCandidate},
 	// Markdown (Tier 1 unambiguous)
 	{regexp.MustCompile(`(?m)^[\t ]*\|(?:\s*:?-+:?\s*\|)+\s*$`), "markdown"},
 	{regexp.MustCompile(`\[[^\]\n]+\]\(https?://[^"'\s)]+\)`), "markdown"},
@@ -193,12 +196,12 @@ func LooksLikeCode(source string) bool {
 		}
 	}
 
-	// SQL is structurally invisible to the counters above — a query has no braces,
-	// and a single statement has one semicolon at most — so its shape is asked for
-	// directly.
+	// SQL, C-style block comments, and YAML are structurally invisible to the
+	// brace/semicolon counters above, so their shapes are asked for directly.
 	// indented > 40% of lines  →  indented*10 > len(lines)*4
 	return braceLines >= 2 || semicolonCount > 2 || anyWeakSignal ||
-		indented*10 > len(lines)*4 || sqlStatements.matches(trimmed)
+		indented*10 > len(lines)*4 || sqlStatements.matches(trimmed) ||
+		blockComments.matches(trimmed) || yamlDocuments.matches(trimmed)
 }
 
 // codeBraceLineRe matches a line a code brace shapes: one that opens a block (it
@@ -246,6 +249,19 @@ func DetectByHeuristics(source, hint string) (string, bool) {
 		}
 	}
 
+	var noBlockComments string
+	var stripped bool
+	textFor := func(lang string) string {
+		if lang != "markdown" {
+			return trimmed
+		}
+		if !stripped {
+			noBlockComments = blockComments.strip(trimmed)
+			stripped = true
+		}
+		return noBlockComments
+	}
+
 	// Tier 1: single unambiguous match
 	for _, rule := range tier1 {
 		switch rule.lang {
@@ -256,8 +272,18 @@ func DetectByHeuristics(source, hint string) (string, bool) {
 				return "sql", true
 			}
 			continue
+		case jsdocCandidate:
+			if rule.re.MatchString(trimmed) && blockComments.confirmsJSDoc(trimmed) {
+				return "javascript", true
+			}
+			continue
+		case yamlCandidate:
+			if rule.re.MatchString(trimmed) && yamlDocuments.confirms(trimmed) {
+				return "yaml", true
+			}
+			continue
 		}
-		if rule.re.MatchString(trimmed) {
+		if rule.re.MatchString(textFor(rule.lang)) {
 			return rule.lang, true
 		}
 	}
@@ -267,7 +293,7 @@ func DetectByHeuristics(source, hint string) (string, bool) {
 	hits := map[string]int{}
 	best := ""
 	for _, rule := range tier2 {
-		if rule.re.MatchString(trimmed) {
+		if rule.re.MatchString(textFor(rule.lang)) {
 			hits[rule.lang]++
 			if hits[rule.lang] > hits[best] {
 				best = rule.lang
