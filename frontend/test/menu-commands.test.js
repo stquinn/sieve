@@ -18,8 +18,9 @@ function fakes() {
     fileContainer: vi.fn(), activeEditor: editor, activeBlockEditor: () => editor,
   }
   const help = { showShortcuts: vi.fn(), showLicenses: vi.fn() }
+  const quickSwitcher = { show: vi.fn() }
   const library = { open: vi.fn(), create: vi.fn(), openAt: vi.fn() }
-  return { workspace: { ...workspace, help }, editor, help, library }
+  return { workspace: { ...workspace, help, quickSwitcher }, editor, help, quickSwitcher, library }
 }
 
 describe('MenuCommands — does what a menu item asks of the page', () => {
@@ -52,11 +53,12 @@ describe('MenuCommands — does what a menu item asks of the page', () => {
     [MenuVerb.MenuInsertDiagram, 'editor', 'createBlock', ['diagram', {}]],
     [MenuVerb.MenuShortcuts, 'help', 'showShortcuts', []],
     [MenuVerb.MenuLicenses, 'help', 'showLicenses', []],
+    [MenuVerb.MenuQuickSwitcher, 'quickSwitcher', 'show', []],
   ])('%s asks the %s for %s', (verb, owner, method, args) => {
     const f = fakes()
     const path = verb === MenuVerb.MenuOpenRecent ? '/lib' : ''
     new MenuCommands(fakeServices(), f.workspace, f.library).run({ verb, path })
-    const all = [...Object.values(f.workspace), ...Object.values(f.editor), ...Object.values(f.help), ...Object.values(f.library)]
+    const all = [...Object.values(f.workspace), ...Object.values(f.editor), ...Object.values(f.help), ...Object.values(f.quickSwitcher), ...Object.values(f.library)]
       .filter((v) => typeof v === 'function' && 'mock' in v)
     const asked = /** @type {any} */ (f)[owner][method]
     expect(asked.mock.calls).toEqual([args])
@@ -65,7 +67,6 @@ describe('MenuCommands — does what a menu item asks of the page', () => {
 
   it.each([
     [MenuVerb.MenuSettings, '/ui/views/settings', 'settings-dialog'],
-    [MenuVerb.MenuQuickSwitcher, '/ui/views/search/dialog', 'quickswitcher-dialog'],
   ])('%s renders %s into its dialog and shows it modal', async (verb, view, dialog) => {
     document.body.innerHTML = `<dialog id="${dialog}"><div id="${dialog}-content"></div></dialog>`
     const shown = vi.fn()

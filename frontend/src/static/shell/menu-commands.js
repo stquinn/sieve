@@ -23,6 +23,8 @@ import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
  *   the active lens when it makes blocks, whose own insert verbs the Insert menu runs
  * @property {{showShortcuts: () => Promise<void>, showLicenses: () => Promise<void>}} help
  *   the help dialog, which draws what it shows itself
+ * @property {{show: () => Promise<void>}} quickSwitcher
+ *   the quick switcher dialog, which searches and draws itself
  */
 
 /**
@@ -49,7 +51,6 @@ export class MenuCommands {
   /** @type {Readonly<Record<string, MenuDialog>>} */
   static #DIALOGS = Object.freeze({
     [MenuVerb.MenuSettings]: Object.freeze({ view: '/ui/views/settings', dialog: 'settings-dialog' }),
-    [MenuVerb.MenuQuickSwitcher]: Object.freeze({ view: '/ui/views/search/dialog', dialog: 'quickswitcher-dialog' }),
   })
 
   /** @type {Pick<import('./service-context.js').ServiceContext, 'events'>} */ #services
@@ -113,6 +114,7 @@ export class MenuCommands {
       case MenuVerb.MenuInsertDiagram: return ws.activeEditor?.createBlock('diagram', {})
       case MenuVerb.MenuShortcuts: return ws.help.showShortcuts()
       case MenuVerb.MenuLicenses: return ws.help.showLicenses()
+      case MenuVerb.MenuQuickSwitcher: return ws.quickSwitcher.show()
     }
     return MenuCommands.showDialog(command.verb)
   }
