@@ -20,8 +20,11 @@ import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
  * @property {string} [name]
  * @property {UserIntent} [intent] a note's declared intent, the zero intent when none
  * @property {boolean} [isTab]
- * @property {string} [deleteRefused] why a notebook may not be deleted, a Refusal; "" when it may
- * @property {boolean} [nameFixed] a notebook its tablet names
+ */
+
+/**
+ * What the Notebooks and Diary items say of a notebook that its menu turns on.
+ * @typedef {Pick<import('../generated/bindings/sieve/sieve/notebook/models.js').NotebookRow, 'deleteRefused' | 'nameFixed'>} NotebookFacts
  */
 
 /**
@@ -51,17 +54,20 @@ export class WorkspaceMenus {
   /** @type {MenuServices} */ #services
   /** @type {MenuWorkspace} */ #workspace
   /** @type {MenuDialogs} */ #dialogs
+  /** @type {(uuid: string) => NotebookFacts|null} */ #facts
   /** @type {Document} */ #doc
 
   /**
    * @param {MenuServices} services @param {MenuWorkspace} workspace
    * @param {MenuDialogs} dialogs
-   * @param {Document} [doc] the page the Notebooks item is in
+   * @param {(uuid: string) => NotebookFacts|null} facts a notebook's, null for one no item lists
+   * @param {Document} [doc] the page the items are in
    */
-  constructor(services, workspace, dialogs, doc = document) {
+  constructor(services, workspace, dialogs, facts, doc = document) {
     this.#services = services
     this.#workspace = workspace
     this.#dialogs = dialogs
+    this.#facts = facts
     this.#doc = doc
   }
 
@@ -81,6 +87,24 @@ export class WorkspaceMenus {
       chat: (ctx) => this.#chat(ctx),
     }
     for (const [type, build] of Object.entries(builders)) menu.register(type, (ctx) => ({ items: build(ctx) }))
+    return this
+  }
+
+  /**
+   * Raises the context menu of the item right-clicked: the nearest element
+   * around the pointer with a `data-ctx-id`, whose `data-ctx-*` are its context
+   * and whose `data-ctx-type` names the menu, a note's without one.
+   * @returns {this}
+   */
+  attach() {
+    this.#doc.addEventListener('contextmenu', (e) => {
+      const item = e.target instanceof Element ? /** @type {HTMLElement|null} */ (e.target.closest('[data-ctx-id]')) : null
+      if (!item) return
+      e.preventDefault()
+      const { ctxId, ctxType, ctxName = '', ctxIntent = '', ctxIsTab } = item.dataset
+      this.#doc.dispatchEvent(new CustomEvent('sieve:contextmenu', { detail: { x: e.clientX, y: e.clientY,
+        context: { type: ctxType || 'note', id: ctxId, name: ctxName, intent: ctxIntent, isTab: ctxIsTab === 'true' } } }))
+    })
     return this
   }
 
@@ -111,7 +135,7 @@ export class WorkspaceMenus {
   #notebook(ctx) {
     const { id } = ctx
     const called = ctx.name || 'the notebook'
-    const facts = this.#notebookFacts(ctx)
+    const facts = this.#facts(id)
     const notebooks = this.#services.notebooks
     return [
       ...this.#header(ctx),
@@ -132,9 +156,9 @@ export class WorkspaceMenus {
           .then(() => this.#say('Naming ' + called + '…'))
           .catch((/** @type {Error} */ err) => this.#say(err.message, true))
       } },
-      ...(facts.nameFixed ? [] : [this.#rename(ctx, 'notebook')]),
+      ...(facts?.nameFixed ? [] : [this.#rename(ctx, 'notebook')]),
       { type: 'divider' },
-      ...this.#libraryItems(ctx, 'notebook', 'Notebook', RefusalWords.of(facts.deleteRefused)),
+      ...this.#libraryItems(ctx, 'notebook', 'Notebook', RefusalWords.of(facts?.deleteRefused || '')),
       ...(ctx.isTab ? this.#tabItems(id) : []),
     ]
   }
@@ -203,18 +227,6 @@ export class WorkspaceMenus {
   #delete(ctx, kind, noun, refused) {
     return { icon: IC.trash, label: 'Delete ' + noun + '...', cls: 'ctx-item--danger', disabled: !!refused, hint: refused || '',
       action: () => this.#dialogs.delete({ id: ctx.id, name: ctx.name || '', kind }) }
-  }
-
-  /** A notebook's facts: on a row its own context, on a tab those of the
-   *  Notebooks item's facts marker for it, which that item redraws as ink changes.
-   *  @param {ItemContext} ctx @returns {{deleteRefused: string, nameFixed: boolean}} */
-  #notebookFacts(ctx) {
-    if (!ctx.isTab) return { deleteRefused: ctx.deleteRefused || '', nameFixed: !!ctx.nameFixed }
-    const marker = this.#doc.querySelector('[data-ink-facts="' + ctx.id + '"]')
-    return {
-      deleteRefused: (marker && marker.getAttribute('data-ctx-delete-refused')) || '',
-      nameFixed: !!marker && marker.getAttribute('data-ctx-name-fixed') === 'true',
-    }
   }
 
   /** Says `text` in the status bar. @param {string} text @param {boolean} [error] */

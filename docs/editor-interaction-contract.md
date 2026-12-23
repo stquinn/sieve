@@ -1537,7 +1537,7 @@ the query as its term and reads `1 of N`; a closed one stays closed, and the
 marks go after 3 seconds. Where find has no match, the container opens where the
 reader left it. An ordinary tab switch scrolls to no match.
 
-**Library Search (`#sidebar-search-input`) navigates results from the keyboard.**
+**Library Search (`SidebarView`) navigates results from the keyboard.**
 No result starts highlighted when results load. `ArrowDown` highlights the first
 result, advances through `.store-search__item` rows, and wraps from last to first;
 `ArrowUp` highlights the last result from unselected, steps backward, and wraps

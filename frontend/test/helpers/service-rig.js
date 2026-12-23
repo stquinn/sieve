@@ -15,7 +15,7 @@ import { ContainerModelFeed } from '../../src/static/container/container-model-f
 import { ContainerModel } from '../../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../../src/static/container/block-provider-adapter.js'
 import { Editor, Desktop, Library, Notebooks, Settings, Workspace } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
-import { SettingsPanel } from '../../src/static/generated/bindings/sieve/sieve/domain/models.js'
+import { SettingsPanel, TreeItem } from '../../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { ChangeKind } from '../../src/static/generated/bindings/sieve/sieve/editor/models.js'
 import { PasteOutcome, OpType } from '../../src/static/generated/bindings/sieve/sieve/block/models.js'
 import { Status } from '../../src/static/generated/bindings/sieve/sieve/command/models.js'
@@ -227,12 +227,17 @@ export function fakeServices() {
       SetUserIntent: (/** @type {string} */ uuid) => Promise.resolve({ uuid }),
       NewDocumentFromTranscript: () => Promise.resolve(''),
       Mentions: () => Promise.resolve([]),
+      FolderTree: () => Promise.resolve([]),
+      ChatList: () => Promise.resolve({ id: TreeItem.TreeChats, open: false, groups: [] }),
+      BufferList: () => Promise.resolve({ id: TreeItem.TreeBuffers, open: false, buffers: [] }),
       Search: () => Promise.resolve([]),
       Resolve: (/** @type {string} */ uri) => Promise.resolve({ uri, uuid: '', blockId: '', kind: '', title: '' }),
       RunCommand: (/** @type {any} */ inv) => Promise.resolve({ id: 'run-' + inv.cmd, cmd: inv.cmd, status: Status.StatusPending }),
       PageSettings: () => Promise.resolve({ spellcheckEnabled: true, commands: [], assetUrlPrefix: '/ui/assets/' }),
     })),
     notebooks: /** @type {any} */ (fakeBinding(Notebooks, {
+      NotebookList: () => Promise.resolve({ shown: false, id: TreeItem.TreeNotebooks, open: false, live: null, notebooks: [] }),
+      DiaryList: () => Promise.resolve({ shown: false, id: TreeItem.TreeDiary, open: false, today: '', devices: [] }),
       LiveNote: () => Promise.resolve(''),
       DiaryToday: () => Promise.resolve(''),
       OpenOnTablet: () => Promise.resolve({ outcome: OpenOutcome.OpenOpened, reason: '', message: 'Opened on the tablet' }),

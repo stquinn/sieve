@@ -69,8 +69,11 @@ beforeAll(async () => {
   const { EditorContextMenu } = await import('../src/static/lens/document-editor/context-menu.js')
   const menu = new ContextMenu(document).attach()
   new EditorContextMenu(spell, SieveIcons).register(menu)
-  new WorkspaceMenus(services, workspace, dialogs).register(menu)
+  new WorkspaceMenus(services, workspace, dialogs, (uuid) => facts[uuid] ?? null).register(menu).attach()
 })
+
+/** @type {Record<string, any>} what the sidebar's items say of each notebook, by uuid */
+const facts = {}
 
 /** The workspace's spelling verbs the editor menu is built with, recording each word. */
 const spell = { ignored: /** @type {string[]} */ ([]), learned: /** @type {string[]} */ ([]),
@@ -859,6 +862,7 @@ describe('the notebook and Live menus', () => {
     fetched = vi.fn()
     vi.stubGlobal('fetch', fetched)
     Object.assign(services, fakeServices())
+    delete facts.n1
     Object.assign(workspace, { open: vi.fn(), close: vi.fn(), closeOthers: vi.fn(), closeAll: vi.fn() })
   })
   afterEach(() => {
@@ -878,8 +882,6 @@ describe('the notebook and Live menus', () => {
       ['Open', 'Open on device', 'Resync', 'Refresh name and summary', 'Rename...', 'Show in Files', 'Delete Notebook...']],
     ['a tab', { type: 'notebook', id: 'n1', name: 'Ideas', isTab: true },
       ['Open on device', 'Resync', 'Refresh name and summary', 'Rename...', 'Show in Files', 'Delete Notebook...', 'Close Tab', 'Close Others', 'Close All Tabs']],
-    ['a tree row of a notebook its tablet names', { type: 'notebook', id: 'n1', name: 'November', isTab: false, nameFixed: true },
-      ['Open', 'Open on device', 'Resync', 'Refresh name and summary', 'Show in Files', 'Delete Notebook...']],
     ['the Live row', { type: 'inkLive', id: 'v1', name: 'Live', isTab: false }, ['Open this note']],
     ['the Live tab', { type: 'inkLive', id: 'v1', name: 'Live', isTab: true }, ['Open this note', 'Close Tab', 'Close Others', 'Close All Tabs']],
   ])('%s offers its own items', (_, context, want) => {
@@ -900,33 +902,37 @@ describe('the notebook and Live menus', () => {
     expect(services.desktop.ShowInFiles.mock.calls).toEqual([['x1']])
   })
 
-  it('a tab of a notebook its tablet names offers no Rename..., as the Notebooks item\'s marker says', () => {
-    const marker = document.createElement('span')
-    marker.hidden = true
-    marker.setAttribute('data-ink-facts', 'n1')
-    marker.setAttribute('data-ctx-name-fixed', 'true')
-    document.body.appendChild(marker)
-    const labels = labelsOf(openOn({ type: 'notebook', id: 'n1', name: 'November', isTab: true }))
-    expect([labels.includes('Rename...'), labels.includes('Refresh name and summary')]).toEqual([false, true])
-    marker.remove()
+  it.each([
+    ['a row, by its type', 'data-ctx-type="chat" data-ctx-name="Plans"', { type: 'chat', id: 'x1', name: 'Plans', intent: '', isTab: false }],
+    ['a tab of no type, as a note', 'data-ctx-name="Draft" data-ctx-intent="trash" data-ctx-is-tab="true"', { type: 'note', id: 'x1', name: 'Draft', intent: 'trash', isTab: true }],
+  ])('a right-click on %s raises its menu in the native one\'s place', (_name, attrs, context) => {
+    document.body.insertAdjacentHTML('beforeend', '<div data-ctx-id="x1" ' + attrs + '><b>x</b></div>')
+    const item = /** @type {HTMLElement} */ (document.body.lastElementChild)
+    /** @type {any[]} */ const raised = []
+    const hear = (/** @type {any} */ e) => raised.push(e.detail)
+    document.addEventListener('sieve:contextmenu', hear)
+    const click = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 7, clientY: 9 })
+    item.firstElementChild?.dispatchEvent(click)
+    document.removeEventListener('sieve:contextmenu', hear)
+    item.remove()
+    expect([click.defaultPrevented, raised]).toEqual([true, [{ x: 7, y: 9, context }]])
   })
 
-  it('Delete on a notebook the tablet still offers is disabled and says why: a row from its own word, a tab from the Notebooks item\'s marker, expanded or collapsed', () => {
-    const why = 'The tablet still has this notebook. Delete it there, or stop sharing it, first.'
-    const refusedDelete = (/** @type {object} */ context) => itemNamed(openOn(context), 'Delete Notebook...')
-    const row = refusedDelete({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: false, deleteRefused: Refusal.RefusalStillOffered })
-    expect(row.hasAttribute('disabled')).toBe(true)
-    expect([row.querySelector('.ctx-item__hint')?.textContent, row.title]).toEqual([why, why])
+  it.each([false, true])('a notebook its tablet names offers no Rename..., on a tab: %s', (isTab) => {
+    facts.n1 = { deleteRefused: '', nameFixed: true }
+    const labels = labelsOf(openOn({ type: 'notebook', id: 'n1', name: 'November', isTab }))
+    expect([labels.includes('Rename...'), labels.includes('Refresh name and summary')]).toEqual([false, true])
+  })
 
-    expect(refusedDelete({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: true }).hasAttribute('disabled')).toBe(false)
-    const marker = document.createElement('span')
-    marker.hidden = true
-    marker.setAttribute('data-ink-facts', 'n1')
-    marker.setAttribute('data-ctx-delete-refused', Refusal.RefusalStillOffered)
-    document.body.appendChild(marker)
-    const tab = refusedDelete({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: true })
-    expect([tab.hasAttribute('disabled'), tab.querySelector('.ctx-item__hint')?.textContent]).toEqual([true, why])
-    marker.remove()
+  it.each([false, true])('Delete on a notebook the tablet still offers is disabled and says why, on a tab: %s', (isTab) => {
+    const why = 'The tablet still has this notebook. Delete it there, or stop sharing it, first.'
+    const drawn = () => {
+      const item = itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab }), 'Delete Notebook...')
+      return [item.hasAttribute('disabled'), item.querySelector('.ctx-item__hint')?.textContent, item.title]
+    }
+    expect(drawn()[0]).toBe(false)
+    facts.n1 = { deleteRefused: Refusal.RefusalStillOffered, nameFixed: false }
+    expect(drawn()).toEqual([true, why, why])
   })
 
   it.each(/** @type {const} */ ([

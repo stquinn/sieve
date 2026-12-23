@@ -1066,7 +1066,7 @@ func TestWorkspaceService_SearchAsksForWhatEachScopeShows(t *testing.T) {
 		{URI: domain.NewContainerAddress(buffer).String(), Title: "Scratch", Kind: "buffer",
 			Modified: base.Add(2 * time.Minute).Format(time.RFC3339)},
 		{URI: domain.NewContainerAddress(chat).String(), Title: "Auth chat", Kind: "chat",
-			Matched: domain.SearchFields{domain.SearchContent},
+			Matched:  domain.SearchFields{domain.SearchContent},
 			Modified: base.Add(1 * time.Minute).Format(time.RFC3339)},
 	}
 	all := domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags, domain.SearchContent}

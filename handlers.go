@@ -14,13 +14,12 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// apiHandler owns the templates, the static files and the route table, which
+// apiHandler owns the app shell, the static files and the route table, which
 // it mounts over the provider of the library open now: on the first request
 // after the library changes, it mounts the route table again over the new
 // provider. It stays in package main because handleIndex reads the App.
 type apiHandler struct {
 	app    *App
-	tmpl   *template.Template
 	index  *template.Template
 	static http.Handler
 
@@ -34,18 +33,8 @@ type apiHandler struct {
 }
 
 func newAPIHandler(app *App) (*apiHandler, error) {
-	tmpl, err := requesthandlers.NewTemplates(uiTemplates)
+	index, err := template.New("index").Parse(uiIndexHTML)
 	if err != nil {
-		return nil, err
-	}
-
-	// The shell is parsed beside the fragment templates, before any of them
-	// executes.
-	index, err := tmpl.Clone()
-	if err != nil {
-		return nil, err
-	}
-	if index, err = index.New("index").Parse(uiIndexHTML); err != nil {
 		return nil, err
 	}
 
@@ -56,7 +45,6 @@ func newAPIHandler(app *App) (*apiHandler, error) {
 
 	h := &apiHandler{
 		app:       app,
-		tmpl:      tmpl,
 		index:     index,
 		static:    http.FileServer(http.FS(staticFS)),
 		noLibrary: &sieve.ServiceProvider{},
@@ -79,7 +67,6 @@ func (h *apiHandler) routesFor(sp *sieve.ServiceProvider) *chi.Mux {
 	r := chi.NewRouter()
 	requesthandlers.Registry{
 		ServiceProvider: sp,
-		Tmpl:            h.tmpl,
 		Themes:          themes,
 		MCP:             mcpRoute{sp: sp},
 		Static:          http.StripPrefix("/ui/static", h.static),

@@ -634,7 +634,7 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	if name := app.orch.Bound().Library.LibraryName(); name != "Beta Library" {
 		t.Errorf("the bound library is called %q, want the new library's name", name)
 	}
-	api.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ui/views/sidebar", nil))
+	api.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ui/theme.css", nil))
 	if api.mountedFor != current {
 		t.Errorf("the route table is mounted over %p, want the new library's %p", api.mountedFor, current)
 	}

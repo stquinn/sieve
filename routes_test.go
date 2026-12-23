@@ -4,14 +4,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"sieve/sieve"
-	"sieve/sieve/services"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -50,9 +48,9 @@ func routesOf(t *testing.T, api *apiHandler) []string {
 	return got
 }
 
-// TestRouteTable pins the HTTP surface. It is the target-state contract for
-// issue #19: /ui/* is GET-only views and bytes, /api/* is operations and
-// protocols. A route added, removed, or renamed without updating this list is a
+// TestRouteTable pins the HTTP surface: the shell, the bytes it loads under
+// /ui, GET only, and the MCP endpoint. What the page reads and does is a bound
+// call, not a route. A route added, removed, or renamed without updating this list is a
 // change to a published contract, and the failure is the point.
 func TestRouteTable(t *testing.T) {
 	want := []string{
@@ -64,13 +62,6 @@ func TestRouteTable(t *testing.T) {
 		"GET /ui/image-proxy",
 		"GET /ui/static/*",
 		"GET /ui/theme.css",
-		"GET /ui/views/sidebar",
-		"GET /ui/views/sidebar/buffers",
-		"GET /ui/views/sidebar/chats",
-		"GET /ui/views/sidebar/diary",
-		"GET /ui/views/sidebar/ink",
-		"GET /ui/views/sidebar/search",
-		"PATCH /api/folder/{id}",
 		"POST /mcp",
 	}
 	sort.Strings(want)
@@ -82,17 +73,17 @@ func TestRouteTable(t *testing.T) {
 	}
 }
 
-// Nothing outside /ui, /api and the three fixed roots may be mounted: the split
-// between safe views/bytes and operations is what makes "which of these may the
-// contained CLI reach" a question with a readable answer.
+// Nothing outside the shell, /mcp and GETs of /ui may be mounted, which is what
+// makes "which of these may the contained CLI reach" a question with a readable
+// answer.
 func TestRouteTable_OnlyKnownRoots(t *testing.T) {
 	for _, entry := range walkRoutes(t) {
-		route := entry[strings.Index(entry, " ")+1:]
+		method, route, _ := strings.Cut(entry, " ")
 		switch {
 		case route == "/", route == "/mcp":
-		case strings.HasPrefix(route, "/ui/"), strings.HasPrefix(route, "/api/"):
+		case method == http.MethodGet && strings.HasPrefix(route, "/ui/"):
 		default:
-			t.Errorf("route %q is outside the /ui and /api roots", route)
+			t.Errorf("%s is outside the known roots", entry)
 		}
 	}
 }
@@ -118,7 +109,7 @@ func TestLocalhostBridge_AllowList(t *testing.T) {
 	// The last three are the ones a prefix match would wave through: each is
 	// already-normalised, routes to nothing, and so reaches chi's NotFound —
 	// which is handleIndex, a 200 carrying the whole app shell.
-	refused := []string{"/", "/ui/views/sidebar", "/ui/static/app.js", "/ui/files/x.png",
+	refused := []string{"/", "/ui/theme.css", "/ui/static/app.js", "/ui/files/x.png",
 		"/api/note", "/api/settings", "/api/document/save", "/mcp/../api/settings",
 		"/mcp/", "/mcp/../mcp"}
 	for _, path := range refused {
@@ -142,40 +133,6 @@ func TestRouteTable_UIIsReadOnly(t *testing.T) {
 		if strings.HasPrefix(route, "/ui/") && method != "GET" {
 			t.Errorf("%s %s: /ui routes must be GET", method, route)
 		}
-	}
-}
-
-// Every view is refetched at a fixed URL, so a webview allowed to cache one keeps
-// showing its first answer. The header is required whatever the status: a view
-// asked without its parameters must not be cached either.
-func TestViews_AreNeverCached(t *testing.T) {
-	lib, err := services.NewLibraryService(noRecents{}, nil).Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	sp, err := (&sieve.Wiring{Jobs: services.NewJobTracker(nil), Themes: themes}).NewServiceProvider(lib)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(sp.Close)
-	api := newTestAPI(t, sp)
-
-	param := regexp.MustCompile(`\{[^}]+\}`)
-	views := 0
-	for _, entry := range routesOf(t, api) {
-		method, route, _ := strings.Cut(entry, " ")
-		if method != http.MethodGet || !strings.HasPrefix(route, "/ui/views/") {
-			continue
-		}
-		views++
-		rec := httptest.NewRecorder()
-		api.routes.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, param.ReplaceAllString(route, "x"), nil))
-		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-			t.Errorf("%s: Cache-Control = %q (status %d), want no-store", route, got, rec.Code)
-		}
-	}
-	if views == 0 {
-		t.Fatal("no /ui/views routes were walked")
 	}
 }
 

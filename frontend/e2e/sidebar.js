@@ -69,7 +69,7 @@ export class Sidebar {
   get dialog() { return this.#page.getByRole('dialog') }
 
   /** The search box, there while the sidebar shows the search. @returns {Locator} */
-  get search() { return this.root.getByPlaceholder('Search library...') }
+  get search() { return this.root.getByPlaceholder('Search library...').filter({ visible: true }) }
 
   /** The search result called `name`. @param {string} name @returns {Locator} */
   hit(name) { return this.root.locator('[data-container]').filter({ has: this.#page.getByText(name, { exact: true }) }) }

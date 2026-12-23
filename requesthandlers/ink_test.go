@@ -2,17 +2,11 @@ package requesthandlers
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
-	"os"
 	"reflect"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/go-chi/chi/v5"
 
 	"sieve/sieve"
 	"sieve/sieve/block"
@@ -162,31 +156,6 @@ func (rig *inkSyncRig) session(records []link.Record) {
 	rig.sp.Notebooks.Stop()
 }
 
-// inkRoutes serves the Ink handler's routes over sp and the views beside them a
-// notebook's tests read: its Meta panel.
-type inkRoutes struct {
-	t *testing.T
-	r chi.Router
-}
-
-func newInkRoutes(t *testing.T, sp *sieve.ServiceProvider) inkRoutes {
-	t.Helper()
-	tmpl, err := NewTemplates(os.DirFS(".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := chi.NewRouter()
-	(&InkHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	return inkRoutes{t: t, r: r}
-}
-
-// serve answers a request of method on path, which has no body, with its status and body.
-func (rt inkRoutes) serve(method, path string) (int, string) {
-	rec := httptest.NewRecorder()
-	rt.r.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
-	return rec.Code, rec.Body.String()
-}
-
 // pngDrawer draws every page as the PNG signature and its key.
 type pngDrawer struct{}
 
@@ -214,14 +183,6 @@ func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	t.Cleanup(engine.Stop)
 	w := newInkWireOver(t, newTestFileStore(t), records, naming(namingDescriber{}, engine, pngDrawer{}))
 	note := w.container()
-	tmpl, err := NewTemplates(os.DirFS(".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := chi.NewRouter()
-	(&InkHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
-	views := httptest.NewServer(r)
-	defer views.Close()
 	tabName := func() string {
 		t.Helper()
 		for _, tab := range w.sp.Workspace.Session().Tabs {
@@ -232,29 +193,24 @@ func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 		t.Fatalf("no tab shows %s", note)
 		return ""
 	}
-	shown := func(path string) string {
+	listed := func() string {
 		t.Helper()
-		status, body := do(t, http.MethodGet, views.URL+path, "", "")
-		if status != http.StatusOK {
-			t.Fatalf("GET %s: %d %s", path, status, body)
+		rows := w.sp.Notebooks.NotebookList().Notebooks
+		if len(rows) != 1 || rows[0].UUID != note {
+			t.Fatalf("the Notebooks item lists %+v, want %s alone", rows, note)
 		}
-		return body
+		return rows[0].Name
 	}
 	open := func() editor.PageTab { return openTab(t, w.sp, note) }
 	if tab := open(); tab.Name != "Ideas" {
 		t.Errorf("an unnamed note's tab is %q", tab.Name)
 	}
-	if _, err := w.sp.State.UpdateSession(func(expanded *domain.Session) {
-		expanded.SetFolderOpen(string(domain.TreeNotebooks), true)
-	}); err != nil {
-		t.Fatal(err)
-	}
 	if loaded, err := w.sp.Editor.Load(note); err != nil || loaded.Container.Name() != "Ideas" {
 		t.Errorf("an unnamed note loads as %+v, %v", loaded.Container, err)
 	}
 	heard := hearEvents(w.sp.Editor)
-	if body := shown("/ui/views/sidebar/ink"); !strings.Contains(body, "Ideas") {
-		t.Errorf("the sidebar does not show the tablet's title:\n%s", body)
+	if name := listed(); name != "Ideas" {
+		t.Errorf("the sidebar lists the note as %q, not the tablet's title", name)
 	}
 	if name := tabName(); name != "Ideas" {
 		t.Errorf("the tab is given the page named %q, not the tablet's title", name)
@@ -272,8 +228,8 @@ func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	// The page is told the name when the notebook is written, inside the naming job; the job goes
 	// on to give the name to the note's open tabs, and has done so once it has ended.
 	drainAIJobs(t, engine)
-	if body := shown("/ui/views/sidebar/ink"); !strings.Contains(body, "Kitchen extension planning") || strings.Contains(body, ">Ideas<") {
-		t.Errorf("the sidebar does not show the note's name:\n%s", body)
+	if name := listed(); name != "Kitchen extension planning" {
+		t.Errorf("the sidebar lists the note as %q, not its name", name)
 	}
 	if name := tabName(); name != "Kitchen extension planning" {
 		t.Errorf("the tab is given the page named %q, not the note's name", name)
@@ -341,24 +297,54 @@ func TestContainerPanel_OfASyncedNotebook(t *testing.T) {
 	})
 }
 
+// A renamed notebook is shown by its name by the tab, the sidebar's Notebooks item and the search,
+// and one given an empty name by its tablet's title.
+func TestInk_RenameNamesTheNotebookEverywhereItIsShown(t *testing.T) {
+	sp := newInkProvider(t)
+	if _, err := sp.State.UpdateSettings(func(settings *domain.Settings) {
+		settings.Ink.Enabled = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
+	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
+		session.Tabs, session.OpenFolders = []domain.Tab{{ID: c.UUID(), Kind: notebook.KindDigitalNote, DisplayName: "Ideas"}}, []string{string(domain.TreeNotebooks)}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	shown := func(name string) {
+		t.Helper()
+		if tab := sp.State.LoadSession().Tabs[0]; tab.DisplayName != name {
+			t.Errorf("the tab reads %q, want %q", tab.DisplayName, name)
+		}
+		if rows := sp.Notebooks.NotebookList().Notebooks; len(rows) != 1 || rows[0].Name != name {
+			t.Errorf("the Notebooks item lists %+v, want %q", rows, name)
+		}
+		hits := sp.Search.Search(domain.SearchCriteria{Terms: name, Fields: domain.SearchFields{domain.SearchName}})
+		if len(hits) != 1 || hits[0].Container() != c.UUID() {
+			t.Errorf("a search for %q finds %+v", name, hits)
+		}
+	}
+	for _, tc := range []struct{ to, name string }{{"Kitchen plans", "Kitchen plans"}, {"", "Ideas"}} {
+		if _, err := sp.Workspace.Rename(c.UUID(), tc.to); err != nil {
+			t.Fatalf("Rename to %q: %v", tc.to, err)
+		}
+		shown(tc.name)
+	}
+}
+
 // While its tablet is connected and offers it, a notebook's row says why its Delete is refused.
-func TestInkSidebar_SaysWhyDeleteIsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
+func TestNotebookList_SaysWhyDeleteIsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
 		rig := newInkSyncRig(t, records)
-		routes := newInkRoutes(t, rig.sp)
 		rig.start()
 		rig.settled("caught up", func(st notebook.Status) bool {
 			return st.Link.Phase == ink.LinkConnected && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
 		})
-		if _, err := rig.sp.State.UpdateSession(func(session *domain.Session) {
-			session.OpenFolders = append(session.OpenFolders, string(domain.TreeNotebooks))
-		}); err != nil {
-			t.Fatal(err)
-		}
 
-		if _, row := routes.serve(http.MethodGet, "/ui/views/sidebar/ink"); !strings.Contains(row, `data-ctx-delete-refused="`+string(domain.RefusalStillOffered)+`"`) {
-			t.Errorf("the row does not say Delete is refused:\n%s", row)
+		if rows := rig.sp.Notebooks.NotebookList().Notebooks; len(rows) != 1 || rows[0].DeleteRefused != domain.RefusalStillOffered {
+			t.Errorf("listed %+v, want the one notebook, its Delete refused", rows)
 		}
 	})
 }
@@ -467,21 +453,6 @@ func TestInk_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 	w.start()
 	waitFor(t, func() bool { return w.sp.Notebooks.LiveNote() == note }, "the Live view never mirrored the note")
 
-	tmpl, err := NewTemplates(os.DirFS(".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := chi.NewRouter()
-	(&SideBarHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&InkHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
-	views := httptest.NewServer(r)
-	defer views.Close()
-	get := func(path string) {
-		t.Helper()
-		if status, body := do(t, http.MethodGet, views.URL+path, "", ""); status != http.StatusOK {
-			t.Fatalf("GET %s: %d %s", path, status, body)
-		}
-	}
 	open := func(uuid string) { openTab(t, w.sp, uuid) }
 
 	for i := 0; i < 3; i++ {
@@ -497,8 +468,11 @@ func TestInk_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 			t.Fatalf("the Live view's panel is %+v, %v", panel, err)
 		}
 		w.sp.Workspace.Session()
-		get("/ui/views/sidebar/ink")
-		get("/ui/views/sidebar")
+		w.sp.Notebooks.NotebookList()
+		w.sp.Notebooks.DiaryList()
+		if _, err := w.sp.Workspace.FolderTree(); err != nil {
+			t.Fatal(err)
+		}
 		if err := w.sp.Editor.Refresh(view); err != nil {
 			t.Fatal(err)
 		}
