@@ -101,12 +101,14 @@ func TestSettingsForm_AppliesEachFieldByItsRule(t *testing.T) {
 
 // A number that is not a positive count leaves its setting as it was.
 func TestSettingsForm_LeavesASettingWhoseInputIsNotAPositiveNumber(t *testing.T) {
-	s := Settings{MaxAttachmentBytes: 50 * 1024 * 1024, CLITimeoutLong: 90}
+	s := Settings{MaxAttachmentBytes: 50 * 1024 * 1024, CLITimeoutLong: 90, MaxHistoryVersions: 500, AutosaveDebounce: 45}
 	s.Chat.SettleSeconds, s.Ink.SettleSeconds = 7, 8
 	f := formOf(s)
 	f.MaxAttachmentMB, f.CLITimeoutLong, f.ChatSettleSeconds, f.InkSettleSeconds = 0, 0, -1, -1
+	f.MaxHistoryVersions, f.AutosaveDebounce = 0, -1
 	f.Apply(&s)
-	if s.MaxAttachmentBytes != 50*1024*1024 || s.CLITimeoutLong != 90 || s.Chat.SettleSeconds != 7 || s.Ink.SettleSeconds != 8 {
+	if s.MaxAttachmentBytes != 50*1024*1024 || s.CLITimeoutLong != 90 || s.Chat.SettleSeconds != 7 || s.Ink.SettleSeconds != 8 ||
+		s.MaxHistoryVersions != 500 || s.AutosaveDebounce != 45 {
 		t.Errorf("a setting moved: %+v", s)
 	}
 }

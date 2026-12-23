@@ -10,10 +10,9 @@ import (
 // what SettingsForm.Apply writes back. It carries only the fields the dialog
 // owns; Apply leaves every other field of Settings as it was.
 //
-// Each number field is what its input holds. AutosaveDebounce and
-// MaxHistoryVersions are stored as given; MaxAttachmentMB, CLITimeoutLong and a
-// PromptTimeout's Seconds below 1 leave the stored value alone (an override
-// below 1 is no override). A settle time of 0 is the default and one below 0
+// Each number field is what its input holds, a blank input 0. AutosaveDebounce,
+// MaxHistoryVersions, MaxAttachmentMB and CLITimeoutLong below 1 leave the
+// stored value alone; a PromptTimeout's Seconds below 1 is no override. A settle time of 0 is the default and one below 0
 // leaves the stored value alone. The three measures of LookAndFeel are bare
 // numbers of characters ("72"), stored with their unit.
 type SettingsForm struct {
@@ -162,8 +161,12 @@ func (f SettingsForm) Apply(s *Settings) {
 	s.LookAndFeel.EditorMeasure = f.withUnit(f.LookAndFeel.EditorMeasure)
 	s.LookAndFeel.PresentationMeasure = f.withUnit(f.LookAndFeel.PresentationMeasure)
 	s.LookAndFeel.ChatMeasure = f.withUnit(f.LookAndFeel.ChatMeasure)
-	s.AutosaveDebounce = f.AutosaveDebounce
-	s.MaxHistoryVersions = f.MaxHistoryVersions
+	if f.AutosaveDebounce > 0 {
+		s.AutosaveDebounce = f.AutosaveDebounce
+	}
+	if f.MaxHistoryVersions > 0 {
+		s.MaxHistoryVersions = f.MaxHistoryVersions
+	}
 	if f.MaxAttachmentMB > 0 {
 		s.MaxAttachmentBytes = f.MaxAttachmentMB * 1024 * 1024
 	}
