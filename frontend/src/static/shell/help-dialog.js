@@ -170,7 +170,7 @@ export class HelpDialog {
   /** @param {About} about @returns {string} */
   static #about(about) {
     return 'Sieve ' + HelpDialog.#escape(about.version) +
-      ' &middot; Apache-2.0 &middot; &copy; 2026 Stephen Quinn &middot; <span class="help-modal__repo">github.com/stquinn/sieve</span>'
+      ' &middot; Apache-2.0 &middot; &copy; 2026 Stephen Quinn &middot; github.com/stquinn/sieve'
   }
 
   /** @param {string} title @param {string[]} rows @returns {string} */
