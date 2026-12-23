@@ -16,7 +16,7 @@
 
         const appRoot = document.getElementById('app-root');
         const sidebarWrapper = document.getElementById('sidebar-wrapper');
-        const metaPanel = document.getElementById('htmx-meta-panel');
+        const metaPanel = document.getElementById('meta-panel');
         const askPanel = document.getElementById('ask-panel');
 
         if (currentHandle.classList.contains('sidebar-handle')) {

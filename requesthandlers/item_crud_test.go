@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -17,7 +16,6 @@ import (
 
 	"sieve/sieve"
 	"sieve/sieve/block"
-	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
@@ -84,7 +82,6 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	}
 	r := chi.NewRouter()
 	(&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&MetaHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	NewAssetHandler(sp, nil).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -592,168 +589,5 @@ func TestChatTab_OpensAsAChatAndIsNeverABuffer(t *testing.T) {
 		if tab.ID == id {
 			t.Error("the chat's tab survived its close")
 		}
-	}
-}
-
-// A chat's tab takes part in the workspace's Meta panel as any container that is not a document
-// does: its name, summary, keywords and categories, who named it, what it was described as of
-// and when it last changed, with Name now posting to the chat's describe route and Rename…
-// opening the rename dialog on the chat's name, and the panel refetching on the chat's events. A
-// chat keeps assets, so the panel offers the Assets tab. A chat has no history to open, so the
-// panel offers no History tab, and asking for it shows Meta.
-func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
-	srv, sp := newItemServer(t)
-	sp.Registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, sp.Registry))
-	row := func(label, value string) string {
-		return label + `</span>
-  <span class="text-tn-text text-base break-words flex-1">` + value + `</span>`
-	}
-	// The rows a note's Meta panel shows of who named and described a thing, in a note's words and
-	// order; a chat shows them as a note not yet evaluated does, with dashes.
-	provenance := func(userName, cli string) []string {
-		return []string{row("Name you gave", userName), row("CLI", cli)}
-	}
-	for _, tc := range []struct {
-		name   string
-		shape  func(t *testing.T, id string)
-		wants  []string
-		absent []string
-	}{
-		{"unnamed and undescribed", func(*testing.T, string) {},
-			append(provenance("—", "—"), row("AI described", "—"), row("Display name", "What errors can a parser raise?"), row("Tags", "—"), row("Categories", "—")),
-			[]string{"data-meta-keywords", "data-meta-categories", "Named by", "Described as of", "not yet"}},
-		{"described by the AI", func(t *testing.T, id string) {
-			if _, err := sp.Chats.Describe(id, domain.NoteMetadata{Title: "Parser errors", Summary: "Three kinds.",
-				Keywords: []string{"parser", "errors"}, Categories: []string{"Code"}, CLI: "agy"}, 1); err != nil {
-				t.Fatal(err)
-			}
-		}, append(provenance("—", "agy"), "AI described", row("Display name", "Parser errors"), "Three kinds.", "data-meta-keywords", ">Tags<", ">parser<", ">errors<", "data-meta-categories", ">Code<"),
-			[]string{"Named by", "the AI", "Described as of", row("AI described", "—")}},
-		{"named by hand", func(t *testing.T, id string) {
-			if _, err := sp.Chats.Rename(id, "Mine"); err != nil {
-				t.Fatal(err)
-			}
-		}, append(provenance("Mine", "—"), row("AI described", "—"), row("Display name", "Mine"), `data-name="Mine" data-kind="chat"`), []string{"Named by"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			chat := newChat(t, sp.Chats)
-			var err error
-			chat.SetExchanges([]domain.SieveBlock{answeredChatExchange("What errors can a parser raise?", "Three kinds.")})
-			if chat, err = sp.Chats.Save(chat); err != nil {
-				t.Fatal(err)
-			}
-			id := chat.UUID()
-			tc.shape(t, id)
-			if _, err := sp.State.UpdateSession(func(s *domain.Session) {
-				*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: domain.ChatKind, DisplayName: "x"}}}
-			}); err != nil {
-				t.Fatal(err)
-			}
-			wants := append([]string{
-				id,
-				`data-action="name-now" data-uuid="` + id + `"`, ">Name now<", "data-action-status",
-				`data-action="rename" data-uuid="` + id + `"`, ">Rename…<",
-				metaRefresh(id),
-				`data-active-tab="meta"`,
-				`hx-get="/ui/views/meta?uuid=` + id + `&tab=assets"`, ">Assets</button>",
-			}, tc.wants...)
-			absent := append([]string{"No meta", ">History<", "Focus count", "window.sieveWorkspace"}, tc.absent...)
-			for _, tab := range []string{"meta", "history"} {
-				status, body := do(t, http.MethodGet, srv.URL+"/ui/views/meta?uuid="+id+"&tab="+tab, "", "")
-				if status != http.StatusOK {
-					t.Fatalf("GET meta: %d %s", status, body)
-				}
-				for _, want := range wants {
-					if !strings.Contains(body, want) {
-						t.Errorf("tab=%s: the chat's panel lacks %q:\n%s", tab, want, body)
-					}
-				}
-				for _, no := range absent {
-					if strings.Contains(body, no) {
-						t.Errorf("tab=%s: the chat's panel shows %q", tab, no)
-					}
-				}
-			}
-		})
-	}
-}
-
-// A chat's Assets tab lists the files it keeps, as a note's does, and it takes no writes
-// from a client, so a row offers Export but no Insert, no drag and no Delete.
-func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
-	srv, sp := newItemServer(t)
-	sp.Registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, sp.Registry))
-	chat := newChat(t, sp.Chats)
-	var err error
-	chat.SetExchanges([]domain.SieveBlock{answeredChatExchange("A file?", "Here.")})
-	if chat, err = sp.Chats.Save(chat); err != nil {
-		t.Fatal(err)
-	}
-	id := chat.UUID()
-	key, err := sp.Assets.Mint(id, "hello-world.rs", []byte("fn main() {}\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sp.State.UpdateSession(func(s *domain.Session) {
-		*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: domain.ChatKind, DisplayName: "x"}}}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := sp.Editor.Open(id); err != nil {
-		t.Fatal(err)
-	}
-
-	status, body := do(t, http.MethodGet, srv.URL+"/ui/views/meta?uuid="+id+"&tab=assets", "", "")
-	if status != http.StatusOK {
-		t.Fatalf("GET assets: %d %s", status, body)
-	}
-	for _, want := range []string{`data-active-tab="assets"`, `data-asset-address="` + domain.NewLeafAddress(id, key).String() + `"`, "data-asset-export", key} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the chat's Assets tab lacks %q:\n%s", want, body)
-		}
-	}
-	for _, no := range []string{"data-asset-insert", "data-asset-delete", `draggable="true"`, "No owned assets"} {
-		if strings.Contains(body, no) {
-			t.Errorf("the chat's Assets tab shows %q", no)
-		}
-	}
-}
-
-// The History tab is offered when the container has versions to list and not otherwise: a note
-// with versions has it, and asking for it where there are none shows Meta.
-func TestMetaPanel_OffersHistoryOnlyWhereThereIsSome(t *testing.T) {
-	srv, sp := newItemServer(t)
-	doc := newBuffer(t, sp.Documents)
-	var err error
-	for _, body := range []string{"First.", "Second."} {
-		doc.SetBody([]byte(body))
-		if doc, err = sp.Documents.Save(doc); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if doc, err = sp.Documents.LoadByUUID(doc.UUID()); err != nil || len(doc.Versions()) == 0 {
-		t.Fatal("a saved note has no versions")
-	}
-	for _, tc := range []struct {
-		name, uuid, tab string
-		history         bool
-		active          string
-	}{
-		{"a note with versions, History asked", doc.UUID(), "history", true, "history"},
-		{"a note with versions, Meta asked", doc.UUID(), "meta", true, "meta"},
-		{"a uuid naming nothing, History asked", "01a1adb4-6ba7-752e-888e-a38846df8201", "history", false, "meta"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			status, body := do(t, http.MethodGet, srv.URL+"/ui/views/meta?uuid="+url.QueryEscape(tc.uuid)+"&tab="+tc.tab, "", "")
-			if status != http.StatusOK {
-				t.Fatalf("GET meta: %d %s", status, body)
-			}
-			if has := strings.Contains(body, ">History<"); has != tc.history {
-				t.Errorf("History tab offered = %v, want %v", has, tc.history)
-			}
-			if want := `data-active-tab="` + tc.active + `"`; !strings.Contains(body, want) {
-				t.Errorf("panel lacks %s", want)
-			}
-		})
 	}
 }

@@ -41,7 +41,7 @@ html, body {
     flex-direction: column;
 }
 
-#htmx-meta-panel { width: var(--meta-w); }
+#meta-panel { width: var(--meta-w); }
 
 #ask-panel { height: var(--ask-panel-h); }
 
@@ -57,7 +57,7 @@ html, body {
 
 #session-layout[data-sidebar="off"] ~ #sidebar-wrapper,
 #session-layout[data-sidebar="off"] ~ .sidebar-handle,
-#session-layout[data-meta="off"] ~ * #htmx-meta-panel,
+#session-layout[data-meta="off"] ~ * #meta-panel,
 #session-layout[data-meta="off"] ~ * .meta-handle,
 #session-layout[data-toolbar="off"] ~ * #editor-toolbar,
 #session-layout[data-tier="dumb"] ~ * .tb-ai-query,
@@ -72,7 +72,7 @@ html, body {
    rule sits with markdown-mode's below: its display is an inline style. */
 body.presenting #app-root #sidebar-wrapper,
 body.presenting #app-root .sidebar-handle,
-body.presenting #app-root #htmx-meta-panel,
+body.presenting #app-root #meta-panel,
 body.presenting #app-root .meta-handle,
 body.presenting #app-root #ask-panel,
 body.presenting #app-root #editor-toolbar,

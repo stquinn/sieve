@@ -365,6 +365,56 @@ export const ChatDay = {
 };
 
 /**
+ * ChatFacts is what a chat's .meta says of it.
+ */
+export class ChatFacts {
+    /**
+     * Creates a new ChatFacts instance.
+     * @param {Partial<ChatFacts>} [$$source = {}] - The source object to create the ChatFacts.
+     */
+    constructor($$source = {}) {
+        if (!("description" in $$source)) {
+            /**
+             * @member
+             * @type {Description}
+             */
+            this["description"] = (new Description());
+        }
+        if (!("givenName" in $$source)) {
+            /**
+             * GivenName is the name a person gave the chat; "" when none did.
+             * @member
+             * @type {string}
+             */
+            this["givenName"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["modified"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ChatFacts instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ChatFacts}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType8;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("description" in $$parsedSource) {
+            $$parsedSource["description"] = $$createField0_0($$parsedSource["description"]);
+        }
+        return new ChatFacts(/** @type {Partial<ChatFacts>} */($$parsedSource));
+    }
+}
+
+/**
  * ChatGroup is the chats of a ChatList that last changed on one ChatDay.
  */
 export class ChatGroup {
@@ -397,7 +447,7 @@ export class ChatGroup {
      * @returns {ChatGroup}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType9;
+        const $$createField1_0 = $$createType10;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("chats" in $$parsedSource) {
             $$parsedSource["chats"] = $$createField1_0($$parsedSource["chats"]);
@@ -450,7 +500,7 @@ export class ChatList {
      * @returns {ChatList}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType11;
+        const $$createField2_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("groups" in $$parsedSource) {
             $$parsedSource["groups"] = $$createField2_0($$parsedSource["groups"]);
@@ -568,7 +618,7 @@ export class CommandResult {
      * @returns {CommandResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType13;
+        const $$createField3_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("block" in $$parsedSource) {
             $$parsedSource["block"] = $$createField3_0($$parsedSource["block"]);
@@ -612,6 +662,122 @@ export class ContainerDeleted {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new ContainerDeleted(/** @type {Partial<ContainerDeleted>} */($$parsedSource));
+    }
+}
+
+/**
+ * ContainerPanel is a container as the panel beside the editor shows it: what
+ * its kind says of itself, its earlier versions and the files kept beside it.
+ * Of Document, Chat and Notebook the one of its Kind is set.
+ */
+export class ContainerPanel {
+    /**
+     * Creates a new ContainerPanel instance.
+     * @param {Partial<ContainerPanel>} [$$source = {}] - The source object to create the ContainerPanel.
+     */
+    constructor($$source = {}) {
+        if (!("uuid" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["uuid"] = "";
+        }
+        if (!("kind" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.ContainerKind}
+             */
+            this["kind"] = domain$0.ContainerKind.$zero;
+        }
+        if (!("name" in $$source)) {
+            /**
+             * Name is a document's filename, else what the container is called; "" for
+             * one with neither.
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("document" in $$source)) {
+            /**
+             * @member
+             * @type {DocumentFacts | null}
+             */
+            this["document"] = null;
+        }
+        if (!("chat" in $$source)) {
+            /**
+             * @member
+             * @type {ChatFacts | null}
+             */
+            this["chat"] = null;
+        }
+        if (!("notebook" in $$source)) {
+            /**
+             * @member
+             * @type {NotebookFacts | null}
+             */
+            this["notebook"] = null;
+        }
+        if (!("versions" in $$source)) {
+            /**
+             * Versions are its snapshots, newest first, the first the one it stands at;
+             * empty, never nil, for a container that keeps none.
+             * @member
+             * @type {PanelVersion[]}
+             */
+            this["versions"] = [];
+        }
+        if (!("assets" in $$source)) {
+            /**
+             * Assets are the files kept beside it; never nil.
+             * @member
+             * @type {PanelAsset[]}
+             */
+            this["assets"] = [];
+        }
+        if (!("readOnly" in $$source)) {
+            /**
+             * ReadOnly is the container, held open, taking no writes from the page
+             * (domain.ContainerTraits.ReadOnly).
+             * @member
+             * @type {boolean}
+             */
+            this["readOnly"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ContainerPanel instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ContainerPanel}
+     */
+    static createFrom($$source = {}) {
+        const $$createField3_0 = $$createType16;
+        const $$createField4_0 = $$createType18;
+        const $$createField5_0 = $$createType20;
+        const $$createField6_0 = $$createType22;
+        const $$createField7_0 = $$createType24;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("document" in $$parsedSource) {
+            $$parsedSource["document"] = $$createField3_0($$parsedSource["document"]);
+        }
+        if ("chat" in $$parsedSource) {
+            $$parsedSource["chat"] = $$createField4_0($$parsedSource["chat"]);
+        }
+        if ("notebook" in $$parsedSource) {
+            $$parsedSource["notebook"] = $$createField5_0($$parsedSource["notebook"]);
+        }
+        if ("versions" in $$parsedSource) {
+            $$parsedSource["versions"] = $$createField6_0($$parsedSource["versions"]);
+        }
+        if ("assets" in $$parsedSource) {
+            $$parsedSource["assets"] = $$createField7_0($$parsedSource["assets"]);
+        }
+        return new ContainerPanel(/** @type {Partial<ContainerPanel>} */($$parsedSource));
     }
 }
 
@@ -683,7 +849,7 @@ export class ContainerUpdated {
      * @returns {ContainerUpdated}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType14;
+        const $$createField3_0 = $$createType25;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("meta" in $$parsedSource) {
             $$parsedSource["meta"] = $$createField3_0($$parsedSource["meta"]);
@@ -772,10 +938,10 @@ export class Content {
      * @returns {Content}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType15;
-        const $$createField4_0 = $$createType16;
-        const $$createField5_0 = $$createType17;
-        const $$createField6_0 = $$createType18;
+        const $$createField3_0 = $$createType26;
+        const $$createField4_0 = $$createType27;
+        const $$createField5_0 = $$createType28;
+        const $$createField6_0 = $$createType29;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("blocks" in $$parsedSource) {
             $$parsedSource["blocks"] = $$createField3_0($$parsedSource["blocks"]);
@@ -790,6 +956,237 @@ export class Content {
             $$parsedSource["traits"] = $$createField6_0($$parsedSource["traits"]);
         }
         return new Content(/** @type {Partial<Content>} */($$parsedSource));
+    }
+}
+
+/**
+ * Description is what an AI has said a chat or a notebook is about, and which
+ * CLI said it when: AIEvaluated as DocumentFacts.AIEvaluated is. Each is empty
+ * for one not described.
+ */
+export class Description {
+    /**
+     * Creates a new Description instance.
+     * @param {Partial<Description>} [$$source = {}] - The source object to create the Description.
+     */
+    constructor($$source = {}) {
+        if (!("summary" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["summary"] = "";
+        }
+        if (!("keywords" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["keywords"] = [];
+        }
+        if (!("categories" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["categories"] = [];
+        }
+        if (!("cli" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["cli"] = "";
+        }
+        if (!("aiEvaluated" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["aiEvaluated"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Description instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Description}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType4;
+        const $$createField2_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("keywords" in $$parsedSource) {
+            $$parsedSource["keywords"] = $$createField1_0($$parsedSource["keywords"]);
+        }
+        if ("categories" in $$parsedSource) {
+            $$parsedSource["categories"] = $$createField2_0($$parsedSource["categories"]);
+        }
+        return new Description(/** @type {Partial<Description>} */($$parsedSource));
+    }
+}
+
+/**
+ * DocumentFacts is what a document's .meta says of it. A text is "" when it is
+ * not set, a time absent when it is not known.
+ */
+export class DocumentFacts {
+    /**
+     * Creates a new DocumentFacts instance.
+     * @param {Partial<DocumentFacts>} [$$source = {}] - The source object to create the DocumentFacts.
+     */
+    constructor($$source = {}) {
+        if (!("status" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.FilingStatus}
+             */
+            this["status"] = domain$0.FilingStatus.$zero;
+        }
+        if (!("version" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["version"] = 0;
+        }
+        if (!("focusCount" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["focusCount"] = 0;
+        }
+        if (!("intent" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.UserIntent}
+             */
+            this["intent"] = domain$0.UserIntent.$zero;
+        }
+        if (!("aiKeep" in $$source)) {
+            /**
+             * AIKeep is whether the AI would keep the document; nil when it has not said.
+             * @member
+             * @type {boolean | null}
+             */
+            this["aiKeep"] = null;
+        }
+        if (!("aiEval" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["aiEval"] = "";
+        }
+        if (!("aiEvaluated" in $$source)) {
+            /**
+             * AIEvaluated is when the AI last did, as domain.MetaAiTimeLayout writes it,
+             * in this computer's zone.
+             * @member
+             * @type {string}
+             */
+            this["aiEvaluated"] = "";
+        }
+        if (!("aiFolder" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["aiFolder"] = "";
+        }
+        if (!("aiJustification" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["aiJustification"] = "";
+        }
+        if (!("displayName" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["displayName"] = "";
+        }
+        if (!("filename" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["filename"] = "";
+        }
+        if (!("givenName" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["givenName"] = "";
+        }
+        if (!("cli" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["cli"] = "";
+        }
+        if (!("summary" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["summary"] = "";
+        }
+        if (!("tags" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["tags"] = [];
+        }
+        if (!("densitySignals" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["densitySignals"] = [];
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["created"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["modified"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DocumentFacts instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {DocumentFacts}
+     */
+    static createFrom($$source = {}) {
+        const $$createField14_0 = $$createType4;
+        const $$createField15_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tags" in $$parsedSource) {
+            $$parsedSource["tags"] = $$createField14_0($$parsedSource["tags"]);
+        }
+        if ("densitySignals" in $$parsedSource) {
+            $$parsedSource["densitySignals"] = $$createField15_0($$parsedSource["densitySignals"]);
+        }
+        return new DocumentFacts(/** @type {Partial<DocumentFacts>} */($$parsedSource));
     }
 }
 
@@ -885,12 +1282,114 @@ export class Marks {
      * @returns {Marks}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType20;
+        const $$createField3_0 = $$createType31;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("blocks" in $$parsedSource) {
             $$parsedSource["blocks"] = $$createField3_0($$parsedSource["blocks"]);
         }
         return new Marks(/** @type {Partial<Marks>} */($$parsedSource));
+    }
+}
+
+/**
+ * NotebookFacts is what a notebook says of itself.
+ */
+export class NotebookFacts {
+    /**
+     * Creates a new NotebookFacts instance.
+     * @param {Partial<NotebookFacts>} [$$source = {}] - The source object to create the NotebookFacts.
+     */
+    constructor($$source = {}) {
+        if (!("description" in $$source)) {
+            /**
+             * Description is nil for a notebook that is never described, a diary's.
+             * @member
+             * @type {Description | null}
+             */
+            this["description"] = null;
+        }
+        if (!("describedSeq" in $$source)) {
+            /**
+             * DescribedSeq is the seq of the tablet's log the description is of; 0
+             * before there is one.
+             * @member
+             * @type {number}
+             */
+            this["describedSeq"] = 0;
+        }
+        if (!("tabletTitle" in $$source)) {
+            /**
+             * TabletTitle is the title its tablet wrote.
+             * @member
+             * @type {string}
+             */
+            this["tabletTitle"] = "";
+        }
+        if (!("device" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["device"] = "";
+        }
+        if (!("pages" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["pages"] = 0;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["created"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Written is when its newest stroke was begun, by the tablet's clock; absent
+             * for one never written on.
+             * @member
+             * @type {string | undefined}
+             */
+            this["written"] = undefined;
+        }
+        if (!("syncedSeq" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["syncedSeq"] = 0;
+        }
+        if (!("tagged" in $$source)) {
+            /**
+             * Tagged are the pages that have tags, in its order; never nil.
+             * @member
+             * @type {PageTags[]}
+             */
+            this["tagged"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new NotebookFacts instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {NotebookFacts}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType32;
+        const $$createField8_0 = $$createType34;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("description" in $$parsedSource) {
+            $$parsedSource["description"] = $$createField0_0($$parsedSource["description"]);
+        }
+        if ("tagged" in $$parsedSource) {
+            $$parsedSource["tagged"] = $$createField8_0($$parsedSource["tagged"]);
+        }
+        return new NotebookFacts(/** @type {Partial<NotebookFacts>} */($$parsedSource));
     }
 }
 
@@ -1017,9 +1516,9 @@ export class PageSession {
      * @returns {PageSession}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType22;
-        const $$createField3_0 = $$createType23;
-        const $$createField4_0 = $$createType24;
+        const $$createField1_0 = $$createType36;
+        const $$createField3_0 = $$createType37;
+        const $$createField4_0 = $$createType38;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tabs" in $$parsedSource) {
             $$parsedSource["tabs"] = $$createField1_0($$parsedSource["tabs"]);
@@ -1090,7 +1589,7 @@ export class PageSettings {
      * @returns {PageSettings}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType26;
+        const $$createField1_0 = $$createType40;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("commands" in $$parsedSource) {
             $$parsedSource["commands"] = $$createField1_0($$parsedSource["commands"]);
@@ -1197,6 +1696,192 @@ export class PageTab {
 }
 
 /**
+ * PageTags is a page of a notebook, by its address, and the tags it is found by.
+ */
+export class PageTags {
+    /**
+     * Creates a new PageTags instance.
+     * @param {Partial<PageTags>} [$$source = {}] - The source object to create the PageTags.
+     */
+    constructor($$source = {}) {
+        if (!("address" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["address"] = "";
+        }
+        if (!("tags" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["tags"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PageTags instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PageTags}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tags" in $$parsedSource) {
+            $$parsedSource["tags"] = $$createField1_0($$parsedSource["tags"]);
+        }
+        return new PageTags(/** @type {Partial<PageTags>} */($$parsedSource));
+    }
+}
+
+/**
+ * PanelAsset is a file kept beside a container.
+ */
+export class PanelAsset {
+    /**
+     * Creates a new PanelAsset instance.
+     * @param {Partial<PanelAsset>} [$$source = {}] - The source object to create the PanelAsset.
+     */
+    constructor($$source = {}) {
+        if (!("address" in $$source)) {
+            /**
+             * Address is the file's absolute sieve address, and URL where the app serves
+             * it.
+             * @member
+             * @type {string}
+             */
+            this["address"] = "";
+        }
+        if (!("url" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["url"] = "";
+        }
+        if (!("name" in $$source)) {
+            /**
+             * Name is what the block holding the file calls it, else what that block says
+             * the file is, else FileName.
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("detail" in $$source)) {
+            /**
+             * Detail is what the block says the file is, when Name does not already.
+             * @member
+             * @type {string}
+             */
+            this["detail"] = "";
+        }
+        if (!("fileName" in $$source)) {
+            /**
+             * FileName is its name on disk.
+             * @member
+             * @type {string}
+             */
+            this["fileName"] = "";
+        }
+        if (!("mimeType" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["mimeType"] = "";
+        }
+        if (!("image" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["image"] = false;
+        }
+        if (!("inUse" in $$source)) {
+            /**
+             * InUse is the container or a block of it holding the file, or its blocks not
+             * being readable to say otherwise.
+             * @member
+             * @type {boolean}
+             */
+            this["inUse"] = false;
+        }
+        if (!("holderId" in $$source)) {
+            /**
+             * HolderID is the id of a block holding the file whose own view a placement of
+             * it is built from (block.Registry.PlacesHeldAssets); "" when none does, and
+             * a placement is then of the file's address.
+             * @member
+             * @type {string}
+             */
+            this["holderId"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PanelAsset instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PanelAsset}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PanelAsset(/** @type {Partial<PanelAsset>} */($$parsedSource));
+    }
+}
+
+/**
+ * PanelVersion is a snapshot of a container: its id, when it was written and
+ * how many bytes its body is.
+ */
+export class PanelVersion {
+    /**
+     * Creates a new PanelVersion instance.
+     * @param {Partial<PanelVersion>} [$$source = {}] - The source object to create the PanelVersion.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("created" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["created"] = "0001-01-01T00:00:00.000Z";
+        }
+        if (!("size" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["size"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PanelVersion instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PanelVersion}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PanelVersion(/** @type {Partial<PanelVersion>} */($$parsedSource));
+    }
+}
+
+/**
  * Pasted is what a paste or a placement did: its outcome, and the changes it
  * made to the container's blocks, none unless the outcome is a block.
  */
@@ -1230,7 +1915,7 @@ export class Pasted {
      * @returns {Pasted}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType27;
+        const $$createField0_0 = $$createType41;
         const $$createField1_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("result" in $$parsedSource) {
@@ -1279,8 +1964,8 @@ export class SessionUpdated {
      * @returns {SessionUpdated}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType28;
-        const $$createField1_0 = $$createType29;
+        const $$createField0_0 = $$createType42;
+        const $$createField1_0 = $$createType43;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("parts" in $$parsedSource) {
             $$parsedSource["parts"] = $$createField0_0($$parsedSource["parts"]);
@@ -1412,7 +2097,7 @@ export class TreeEntry {
      * @returns {TreeEntry}
      */
     static createFrom($$source = {}) {
-        const $$createField6_0 = $$createType31;
+        const $$createField6_0 = $$createType45;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("children" in $$parsedSource) {
             $$parsedSource["children"] = $$createField6_0($$parsedSource["children"]);
@@ -1435,27 +2120,41 @@ var $$createType5 = /** @type {(...args: any[]) => any} */(function $$initCreate
 });
 const $$createType6 = Change.createFrom;
 const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = ChatRow.createFrom;
-const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = ChatGroup.createFrom;
-const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = command$0.Block.createFrom;
-const $$createType13 = $Create.Nullable($$createType12);
-const $$createType14 = $Create.Map($Create.Any, $Create.Any);
-const $$createType15 = $Create.Array($$createType0);
-const $$createType16 = domain$0.Tab.createFrom;
-const $$createType17 = $Create.Map($Create.Any, $Create.Any);
-const $$createType18 = domain$0.ContainerTraits.createFrom;
-const $$createType19 = domain$0.BlockMarks.createFrom;
-const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = PageTab.createFrom;
+const $$createType8 = Description.createFrom;
+const $$createType9 = ChatRow.createFrom;
+const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = ChatGroup.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = command$0.Block.createFrom;
+const $$createType14 = $Create.Nullable($$createType13);
+const $$createType15 = DocumentFacts.createFrom;
+const $$createType16 = $Create.Nullable($$createType15);
+const $$createType17 = ChatFacts.createFrom;
+const $$createType18 = $Create.Nullable($$createType17);
+const $$createType19 = NotebookFacts.createFrom;
+const $$createType20 = $Create.Nullable($$createType19);
+const $$createType21 = PanelVersion.createFrom;
 const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = PagePanels.createFrom;
-const $$createType24 = domain$0.PanelSizes.createFrom;
-const $$createType25 = command$0.Info.createFrom;
-const $$createType26 = $Create.Array($$createType25);
-const $$createType27 = block$0.PasteResult.createFrom;
-const $$createType28 = $Create.Array($Create.Any);
-const $$createType29 = PageSession.createFrom;
-const $$createType30 = TreeEntry.createFrom;
+const $$createType23 = PanelAsset.createFrom;
+const $$createType24 = $Create.Array($$createType23);
+const $$createType25 = $Create.Map($Create.Any, $Create.Any);
+const $$createType26 = $Create.Array($$createType0);
+const $$createType27 = domain$0.Tab.createFrom;
+const $$createType28 = $Create.Map($Create.Any, $Create.Any);
+const $$createType29 = domain$0.ContainerTraits.createFrom;
+const $$createType30 = domain$0.BlockMarks.createFrom;
 const $$createType31 = $Create.Array($$createType30);
+const $$createType32 = $Create.Nullable($$createType8);
+const $$createType33 = PageTags.createFrom;
+const $$createType34 = $Create.Array($$createType33);
+const $$createType35 = PageTab.createFrom;
+const $$createType36 = $Create.Array($$createType35);
+const $$createType37 = PagePanels.createFrom;
+const $$createType38 = domain$0.PanelSizes.createFrom;
+const $$createType39 = command$0.Info.createFrom;
+const $$createType40 = $Create.Array($$createType39);
+const $$createType41 = block$0.PasteResult.createFrom;
+const $$createType42 = $Create.Array($Create.Any);
+const $$createType43 = PageSession.createFrom;
+const $$createType44 = TreeEntry.createFrom;
+const $$createType45 = $Create.Array($$createType44);

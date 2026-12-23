@@ -27,7 +27,7 @@ and a description of the page in `tmp/e2e/results/`.
 |---|---|
 | `sieve-app.js` | One run of Sieve in a temporary folder that is also its home. Its `PATH` leads nowhere, so it can start no AI CLI |
 | `library.js` | What the library holds. `note`, `buffer`, `chat` and `folder` write through `tools/seedlibrary`, before Sieve starts or behind its back while it runs; `call` calls a bound method from the page |
-| `sidebar.js` | The sidebar as a reader finds it. The only file that may name an element id, class or attribute |
+| `sidebar.js`, `panel.js` | The sidebar, and the panel beside the editor, as a reader finds them. The only files that may name an element id, class or attribute |
 | `tablet.js` | `tools/inkcompanion`, paired over TCP |
 | `fixtures.js` | `app`, `library`, `sidebar` and `open`, new for each test |
 | `warm-up.js` | Runs once, before the rest: draws the menu and the dialogs, so the browser compiles its effects alone and not inside a test's time |

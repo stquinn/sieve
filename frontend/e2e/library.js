@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process'
 import { SieveApp } from './sieve-app.js'
 
-/** @typedef {{ name: string, folder?: string, text?: string, summary?: string, tags?: string[] }} Written */
+/** @typedef {{ name: string, folder?: string, text?: string, summary?: string, tags?: string[], files?: Record<string, string> }} Written files are kept beside it: their bytes in base64, by name */
 
 /**
  * What a test's library holds. `note`, `buffer`, `chat` and `folder` write it as

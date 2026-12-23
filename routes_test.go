@@ -64,7 +64,6 @@ func TestRouteTable(t *testing.T) {
 		"GET /ui/image-proxy",
 		"GET /ui/static/*",
 		"GET /ui/theme.css",
-		"GET /ui/views/meta",
 		"GET /ui/views/search",
 		"GET /ui/views/search/dialog",
 		"GET /ui/views/sidebar",

@@ -6,6 +6,7 @@ import path from 'node:path'
 import { SieveApp } from './sieve-app.js'
 import { Library } from './library.js'
 import { Sidebar } from './sidebar.js'
+import { Panel } from './panel.js'
 
 export { expect }
 
@@ -14,6 +15,7 @@ export { expect }
  * @property {SieveApp} app a Sieve of the test's own, not started
  * @property {Library} library what its library holds, empty at first
  * @property {Sidebar} sidebar the sidebar of its page
+ * @property {Panel} panel the panel beside its editor
  * @property {() => Promise<void>} open shows Sieve in `page`, started when it is not running
  */
 
@@ -29,6 +31,7 @@ export const test = /** @type {any} */ (base.extend({
   },
   library: async ({ app, page }, use) => { await use(new Library(app, page)) },
   sidebar: async ({ page }, use) => { await use(new Sidebar(page)) },
+  panel: async ({ page, library }, use) => { await use(new Panel(page, library)) },
   open: async ({ app, page, sidebar }, use) => {
     // HTMX draws markup a moment before it answers a click or a key. While what it drew is
     // marked so, every action waits.

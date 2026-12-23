@@ -182,6 +182,16 @@ func (f *fakeNotebooks) Load(uuid string) (*domain.Notebook, error) {
 	return domain.NewNotebook(held.ms, held.meta, clonedPages(held.entries)), nil
 }
 
+// Notebook is notebook uuid's facts as its .meta holds them.
+func (f *fakeNotebooks) Notebook(uuid string) (notebook.NotebookMeta, error) {
+	nb, err := f.Load(uuid)
+	if err != nil {
+		return notebook.NotebookMeta{}, err
+	}
+	meta := nb.NotebookMeta()
+	return notebook.NotebookMeta{SyncedNote: notebook.SyncedNote{UUID: uuid, Name: meta.Name(), Title: meta.Title()}, Abilities: nb.AIAbilities()}, nil
+}
+
 func (f *fakeNotebooks) OpenStored(ms store.MetaStorable) (domain.Container, error) {
 	nb, err := f.Load(ms.Key())
 	if err != nil {

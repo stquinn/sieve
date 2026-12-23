@@ -1,13 +1,9 @@
 // @ts-check
-// status-bar.test.js — the save state the bar and the Meta panel's dot show.
+// status-bar.test.js — the save state the bar shows, and the block last hovered.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { StatusBar } from '../src/static/shell/status-bar.js'
 import { SaveStates } from '../src/static/shell/save-states.js'
 import { FakeEvents } from './helpers/service-rig.js'
-
-
-/** The Meta panel as the server renders it: its dot always clean. */
-const PANEL = '<span id="meta-dirty-dot" class="bg-tn-green"></span>'
 
 describe('StatusBar save state', () => {
   /** The active tab: whether its lens holds an edit, and who hears that change. */
@@ -22,8 +18,7 @@ describe('StatusBar save state', () => {
   }
 
   beforeEach(() => {
-    document.body.innerHTML =
-      `<div class="status-bar__save"></div><div id="htmx-meta-panel">${PANEL}</div>`
+    document.body.innerHTML = '<div class="status-bar__save"></div>'
     held = false
     heldListeners = []
     switched = []
@@ -51,63 +46,47 @@ describe('StatusBar save state', () => {
     for (const fn of heldListeners) fn()
   }
 
-  /** The server swaps a fresh panel in, as any refetch of it does. */
-  const swapPanel = () => {
-    const panel = /** @type {HTMLElement} */ (document.getElementById('htmx-meta-panel'))
-    panel.innerHTML = PANEL
-    document.dispatchEvent(new CustomEvent('htmx:afterSettle', { detail: { target: panel } }))
-  }
+  const shown = () => (document.querySelector('.status-bar__save')?.textContent || '').toLowerCase()
 
-  /** @returns {{ dot: string, bar: string }} what the dot and the bar say */
-  const shown = () => ({
-    dot: document.getElementById('meta-dirty-dot')?.classList.contains('bg-tn-red') ? 'unsaved' : 'saved',
-    bar: (document.querySelector('.status-bar__save')?.textContent || '').toLowerCase(),
-  })
-
-  it.each([
-    ['an unsaved edit of the active tab stays unsaved', true, 'note-1', { dot: 'unsaved', bar: 'unsaved' }],
-    ['a saved one stays saved', false, 'note-1', { dot: 'saved', bar: 'saved' }],
-    ['an unsaved edit of another container is not this panel\'s', true, 'note-2', { dot: 'saved', bar: '' }],
-  ])('a refetched Meta panel: %s', (_, edited, uuid, want) => {
-    tell(uuid, edited)
-    swapPanel()
-    expect(shown()).toEqual(want)
+  it('says nothing of another container\'s edit', () => {
+    tell('note-2', true)
+    expect(shown()).toBe('')
   })
 
   it('shows what the editor said last', () => {
     tell('note-1', true)
-    expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
+    expect(shown()).toBe('unsaved')
     tell('note-1', false)
-    expect(shown()).toEqual({ dot: 'saved', bar: 'saved' })
+    expect(shown()).toBe('saved')
   })
 
   it('shows unsaved while the lens holds an edit the wire has not heard of, and the wire\'s word once it is handed over', () => {
     tell('note-1', false)
     hold(true)
-    expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
+    expect(shown()).toBe('unsaved')
     // The edit came to nothing: nothing reached the container, so no update follows.
     hold(false)
-    expect(shown()).toEqual({ dot: 'saved', bar: 'saved' })
+    expect(shown()).toBe('saved')
   })
 
   it('forgets what the app said when the page listens again, and takes the word that follows', () => {
     tell('note-1', true)
     resync()
-    expect(shown().bar).toBe('')
+    expect(shown()).toBe('')
     tell('note-1', true)
-    expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
+    expect(shown()).toBe('unsaved')
   })
 
   it('forgets what the app said of a container it tells is gone', () => {
     tell('note-1', true)
     deleted('note-1')
-    expect(shown().bar).toBe('')
+    expect(shown()).toBe('')
   })
 
   it('shows no save state once no tab is shown', () => {
     tell('note-1', true)
     switched.forEach((fn) => fn(null))
-    expect(shown().bar).toBe('')
+    expect(shown()).toBe('')
   })
 })
 
