@@ -52,6 +52,7 @@ type ServiceProvider struct {
 	Workspace   editor.WorkspaceService
 	Inspection  *editor.InspectionEngine
 	Spell       *editor.SpellInspector
+	Settings    SettingsService
 	Find        *editor.FindInspector
 	Jobs        *services.JobTracker
 	Engine      services.JobEngine
@@ -402,7 +403,38 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 		s.LibraryChanged(changes)
 	})
 	s.lifecycles = []domain.Lifecycle{s.Engine, s.Editor, s.Workspace, s.Notebooks, s.ChatNamer, s.Watcher}
+	s.Settings = s.newSettings()
 	return s, nil
+}
+
+// newSettings is the settings service over the provider's state, prompts and
+// spelling. Spelling is read when it is asked, since RegisterInspectors sets it
+// after the provider is made.
+func (s *ServiceProvider) newSettings() SettingsService {
+	return newSettingsService(settingsWiring{
+		load:   s.State.LoadSettings,
+		update: s.UpdateSettings,
+		prompts: func() []domain.PromptTimeout {
+			var rows []domain.PromptTimeout
+			for _, p := range s.Prompts.ListPrompts() {
+				rows = append(rows, domain.PromptTimeout{Name: p.Name, DisplayName: p.DisplayName})
+			}
+			return rows
+		},
+		learned: func() []string {
+			if s.Spell == nil {
+				return nil
+			}
+			return s.Spell.Learned()
+		},
+		unlearn: func(words ...string) {
+			if s.Spell != nil {
+				s.Spell.Unlearn(words...)
+			}
+		},
+		panel:     func() string { return s.State.LoadSession().LastSettingsPanel },
+		showPanel: s.State.ShowSettingsPanel,
+	})
 }
 
 // Start starts the provider's Lifecycle services in order, then submits the notebooks' reconciles
