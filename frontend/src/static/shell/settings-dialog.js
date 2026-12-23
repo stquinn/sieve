@@ -4,6 +4,7 @@
 
 import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.js'
 import { LinkPhase } from '../generated/bindings/sieve/sieve/ink/models.js'
+import { RefusalWords } from './refusal-words.js'
 
 /** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').SettingsPanel} SettingsPanel */
 /** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').SettingsForm} SettingsForm */
@@ -248,8 +249,7 @@ export class SettingsDialog {
 
   /** @param {unknown} err @returns {string} */
   static #reason(err) {
-    const message = err instanceof Error ? err.message : String(err ?? '')
-    return message || 'the settings were refused'
+    return RefusalWords.why(err) || 'the settings were refused'
   }
 
   // ── behaviour ─────────────────────────────────────────────────────────────

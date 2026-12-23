@@ -479,6 +479,8 @@ func TestStateService_SessionVerbsSaveAndTellTheirChange(t *testing.T) {
 			func(s domain.Session) bool { return s.SidebarWidth == 321 && s.MetaWidth == 300 }},
 		{"a settings panel shown", func(ss StateService) error { return ss.ShowSettingsPanel("ink") },
 			func(s domain.Session) bool { return s.LastSettingsPanel == "ink" }},
+		{"a folder expanded", func(ss StateService) error { return ss.SetFolderOpen("work", true) },
+			func(s domain.Session) bool { return s.FolderOpen("work") && !s.FolderOpen("play") }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			told := &eventtest.Recorder{}

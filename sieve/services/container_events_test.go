@@ -11,7 +11,8 @@ import (
 // Each container's service publishes every write it makes, as the write is:
 // a content write the editor holds is saved, and its .meta changed too when it changed what the
 // container is called or its facts; a .meta write is its .meta changed; a create is created; a
-// filing and a move are moved; a delete is deleted; a write that changes nothing is told nothing.
+// filing and a move are moved; a delete is deleted; a folder
+// made, renamed or deleted is the folders gone stale; a write that changes nothing is told nothing.
 func TestContainerEvents_EachServicePublishesEachWrite(t *testing.T) {
 	type write func(t *testing.T, r containersRig, uuid string)
 	buffer := func(t *testing.T, r containersRig) string { return r.buffer(t, "Draft").UUID() }
@@ -113,15 +114,24 @@ func TestContainerEvents_EachServicePublishesEachWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.heard.take()
-			if _, err := r.documents.DeleteFolder("Doomed"); err != nil {
+			if err := r.documents.DeleteFolder("Doomed"); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"deleted note"}},
+		}, []string{"deleted note", "stale folders"}},
 		{"a folder made", nil, func(t *testing.T, r containersRig, _ string) {
 			if err := r.documents.NewFolder("Work"); err != nil {
 				t.Fatal(err)
 			}
-		}, nil},
+		}, []string{"stale folders"}},
+		{"a folder renamed with a note in it", note, func(t *testing.T, r containersRig, uuid string) {
+			if _, err := r.documents.Move(uuid, "Work"); err != nil {
+				t.Fatal(err)
+			}
+			r.heard.take()
+			if err := r.documents.RenameFolder("Work", "Later"); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"stale folders"}},
 		{"a chat created", nil, func(t *testing.T, r containersRig, _ string) { chat()(t, r) }, []string{"created"}},
 		{"a chat asked first", chat(), asked, []string{"content", "meta"}},
 		{"a chat asked again", chat(askedChat("What is a chat?")), asked, []string{"content"}},

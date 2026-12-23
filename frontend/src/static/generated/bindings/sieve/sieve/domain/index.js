@@ -44,6 +44,7 @@ export {
     TextMark,
     ToolRow,
     Topic,
+    TreeItem,
     UserIntent
 } from "./models.js";
 

@@ -65,6 +65,8 @@ func (r *recordingAssets) Mint(owner, name string, data []byte) (string, error) 
 
 func (r *recordingAssets) OwnedKeys(string) ([]string, error) { return nil, nil }
 
+func (r *recordingAssets) Delete(string, string) error { return nil }
+
 func (r *recordingAssets) PageAssetAddress(string, string) string { return "" }
 
 // ServeAssetData satisfies the read half of AssetsPort. The diagram job only ever

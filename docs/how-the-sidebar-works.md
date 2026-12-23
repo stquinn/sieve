@@ -3,16 +3,29 @@
 The library tree has four items that are not folders of notes: **Notebooks** first, **Diary**
 directly after it, **Chats** directly after Diary, **Buffers** last. Each is a folder-like row rendered in place by
 `SideBarHandler.Render` (`requesthandlers/sidebar_handler.go`) inside its own element, and each
-keeps its expansion as a folder does: an id in `Session.OpenFolders`, set through
-`PATCH /api/folder/{id}`. The sidebar search view shows none of them; it lists
+keeps its expansion as a folder does: an id in `Session.OpenFolders` (a `domain.TreeItem` for the
+four), set through the bound `Workspace.SetFolderOpen`, which `PATCH /api/folder/{id}` calls. The sidebar search view shows none of them; it lists
 notes, notebooks, buffers and chats whose name, summary, tags or content hold the query.
+
+What the sidebar shows is typed data, answered by bound calls: order, headings, times, badges,
+refusals and which rows are expanded are decided there, and a template only draws the answer, in its own words. An
+item's rows are answered whether it is expanded or not; a folder's children only while it is. No list says
+which row is active: the page's session does.
+
+| Bound call | Answers | Decided in |
+|---|---|---|
+| `Workspace.FolderTree` | the library's folders and filed notes | `sieve/editor/sidebar_lists.go` |
+| `Workspace.ChatList` | the Chats item, by day | `sieve/editor/sidebar_lists.go` |
+| `Workspace.BufferList` | the Buffers item | `sieve/editor/sidebar_lists.go` |
+| `Notebooks.NotebookList` | the Notebooks item and its Live row | `sieve/notebook/sidebar_lists.go` |
+| `Notebooks.DiaryList` | the Diary item, by device | `sieve/notebook/sidebar_lists.go` |
 
 | Item | Present | Template | Element | Tree id | Refetches itself |
 |---|---|---|---|---|---|
-| Notebooks | while Ink is enabled | `ink_sidebar.html` | `#sidebar-ink` | `ink` (`inkTreeID`) | `GET /ui/views/sidebar/ink` on the `ink` topic and a notebook's container events |
-| Diary | while Ink is enabled and a diary chunk is held | `diary_sidebar.html` | `#sidebar-diary` | `diary` (`diaryTreeID`) | `GET /ui/views/sidebar/diary`, as Notebooks |
-| Chats | always | `chats_sidebar.html` | `#sidebar-chats` | `chats` (`chatsTreeID`) | `GET /ui/views/sidebar/chats` on a chat's container events and the containers' resync |
-| Buffers | always | `buffers_sidebar.html` | `#sidebar-buffers` | `buffers` (`buffersTreeID`) | no trigger of its own |
+| Notebooks | while Ink is enabled | `ink_sidebar.html` | `#sidebar-ink` | `ink` (`TreeNotebooks`) | `GET /ui/views/sidebar/ink` on the `ink` topic and a notebook's container events |
+| Diary | while Ink is enabled and a diary chunk is held | `diary_sidebar.html` | `#sidebar-diary` | `diary` (`TreeDiary`) | `GET /ui/views/sidebar/diary`, as Notebooks |
+| Chats | always | `chats_sidebar.html` | `#sidebar-chats` | `chats` (`TreeChats`) | `GET /ui/views/sidebar/chats` on a chat's container events and the containers' resync |
+| Buffers | always | `buffers_sidebar.html` | `#sidebar-buffers` | `buffers` (`TreeBuffers`) | no trigger of its own |
 
 Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 
@@ -27,12 +40,12 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   `data-ink-unreadable` with "needs a newer Sieve" (`.ink-tree__unreadable`) when it holds records
   this Sieve does not understand. The row is the only place that names such a notebook; Settings →
   Notebooks counts them.
-- Data: `inkSidebarView.show` in `requesthandlers/ink.go`; the fragment is served by
+- Data: `Status.NotebookList`; the fragment is served by
   `InkHandler.handleSidebar`.
 - It refetches ONLY itself, so ink changes never re-render the tree; the tree's own triggers
   re-render both.
-- Diary chunks are not in its list, but it still emits the hidden `data-ink-facts` markers for
-  every synced note, chunks too.
+- Diary chunks are not in its list. A notebook that may not be deleted or renamed has a hidden
+  `data-ink-facts` marker in its item, Notebooks or Diary, which its tab's menu reads.
 - Styles: `.ink-tree*`.
 
 ## Diary
@@ -43,7 +56,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 - Expanded: the chunks newest first, each named by its month (`November 2026`) and a notebook row
   to `WorkspaceMenus` (`ink_note_row`, shared with Notebooks). With several devices: a plain row
   per device opening that device's today, its chunks beneath.
-- Data: `diarySidebarView.show` in `requesthandlers/ink.go`. What a diary is and where it opens on
+- Data: `Status.DiaryList`. What a diary is and where it opens on
   a day is `docs/how-ink-works.md` §10.
 - It refetches ONLY itself.
 - Styles: the Ink item's `.ink-tree*` plus `.diary-tree*`.
@@ -54,25 +67,23 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   context menu (`data-ctx-type="chats"`) offers New Chat.
 - Expanded: a row per chat, most recently changed first, under quiet headings (`.chats-tree__group`)
   Today, Yesterday and Earlier, each shown only when it has rows, or "No chats yet". The grouping
-  is Go's: `chatsSidebarView.show` puts each hit under `chatsSidebarView.dayGroup` of its
+  is Go's: `ChatList.add` puts each chat in the `ChatDay` of its
   `Modified` at the reader's now (a chat that does not say is Earlier). At its right a row says,
   quietly (`.chats-tree__when`), when its chat last changed: the time on the day it is read, the
-  weekday on the six days before, the day and month before that (`chatsSidebarView.changedAt`).
+  weekday on the six days before, the day and month before that.
 - Each row is a CHAT row to `WorkspaceMenus` (`data-ctx-type="chat"`), opens the chat, and offers
   Open, Name now, Rename… and Delete; the chat's tab offers the same but Open, then every tab's
-  verbs. Each declares its action as data, which the shell's `ContainerActions` does through the
-  bound `Editor` (`EditorService`). Name now is the bound `Editor.NameNow`, which names a chat
-  through the `ChatNamer`, and Rename… the rename dialog (`type=chat`), whose form is
-  `data-action="rename"`: the bound `Editor.Rename`, which renames the chat (`ChatService.Rename`,
-  the chat's service) and its tabs; "Naming a chat" below. Delete asks first, in the delete
-  dialog's chat wording, and its form is `data-action="delete"`: the chat's tab is closed when it
-  has one, then the bound `Editor.Delete` removes the chat and its files (`ChatService.Delete`, the
-  chat's service) and ends its open instance. The bound services are `sieve/bound`'s,
+  verbs. Name now declares its action as data, which the shell's `ContainerActions` does: the bound
+  `NameNow`, which names a chat through the `ChatNamer`. Rename… and Delete open the page's dialogs (`ItemDialogs`,
+  `shell/item-dialogs.js`), which call the bound `Workspace.Rename` (`ChatService.Rename`, the
+  chat's service, and its tabs; "Naming a chat" below) and `Workspace.Delete`. Delete asks first, in the
+  chat's own words: it removes the chat and its files (`ChatService.Delete`, the chat's service),
+  ends its open instance and closes its tab. The bound services are `sieve/bound`'s,
   reached through `ServiceContext` (`docs/frontend-packages.md`).
 - Its list is a listing, not a search: `ChatService.Recent`, every chat by its `.meta`, most
   recently modified first (a body is opened only for an untitled chat's name), so a change to
   search ranking never moves it. Data:
-  `chatsSidebarView.show` in `requesthandlers/sidebar_handler.go`; `GET /ui/views/sidebar/chats`
+  `Workspace.ChatList`; `GET /ui/views/sidebar/chats`
   serves the item alone.
 - New Chat is `Workspace.newChat`: it creates an untitled chat through the bound
   `Editor.NewContainer('chat')` (`ChatService.New`), which returns the chat, then opens it in a tab
@@ -121,8 +132,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   (`data-ctx-type="note"`) and is not draggable.
 - Its list is a listing, not a search: `DocumentService.Buffers`, oldest created first (one with no created time last), so a row
   does not move when its buffer is edited and a change to search ranking never moves it. Data:
-  `buffersSidebarView.show` in
-  `requesthandlers/sidebar_handler.go`; a row's intent is read from its document, and shown while a tab shows it.
+  `Workspace.BufferList`; a row's intent is read from its document, and shown while a tab shows it.
 - It has no trigger of its own because every change to a buffer (creation, rename, intent, filing,
   deletion) is a document's `container-updated` or `container-deleted`, on which the whole tree
   already re-renders — a trigger of its own would fetch it twice. `GET /ui/views/sidebar/buffers`
@@ -155,7 +165,7 @@ made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (
 numbers, what a tablet offers, a sync's progress, the Live view). When the page begins to listen
 each topic is declared stale and `sieve:containers-resync` is published, for a view on no topic.
 A write of the session is a `session:updated` event, published as `sieve:session-updated` with `detail.parts`
-naming what it changed (`tabs`, `panels`, `layout`, `view`; `domain.Session.Changes`) and `detail.session`, the
+naming what it changed (`tabs`, `panels`, `layout`, `tree`, `view`; `domain.Session.Changes`) and `detail.session`, the
 session whole as the page paints it (`editor.PageSession`); a view filters on the parts it shows, and the page
 publishes it naming every part, with no session, when it begins to listen. It is also published, naming `tabs`,
 when a write of a container a tab shows changes what the tab paints, and when a removed container's tabs close.
@@ -163,7 +173,7 @@ Each session carries a `revision`, and the page takes none not newer than the on
 
 | View | Shows | Refetches on |
 |---|---|---|
-| The tree (`#htmx-sidebar`, `index.html`) | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`; `sieve:container-updated` (a `meta` or `location` change) and `sieve:container-deleted`, filtered `[detail.kind=='note'\|\|detail.kind=='buffer']` |
+| The tree (`#htmx-sidebar`, `index.html`) | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`, which `DocumentService` publishes when a folder is made, renamed or deleted; `sieve:container-updated` (a `meta` or `location` change) and `sieve:container-deleted`, filtered `[detail.kind=='note'\|\|detail.kind=='buffer']` |
 | Notebooks, Diary, Settings → Notebooks (`SettingsDialog`, while it is open) | the link, the last session, companions, the unreadable count; each notebook's name, pages, badges | `sieve:invalidate-ink`; both container events filtered `[detail.kind=='digital-note']`, an update on every `change` but `content` |
 | Chats | each chat's name, newest saved first | `sieve:containers-resync`; both container events filtered `[detail.kind=='chat']`, an update on every `change` but `content` |
 | The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:session-updated` of the `tabs`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
@@ -171,8 +181,7 @@ Each session carries a `revision`, and the page takes none not newer than the on
 | The tab strip (`TabStrip`, `shell/tab-strip.js`) | the open tabs, each container's name, kind, filed state, intent, mode | painted by the `Workspace` from each session it is given: the session of every `session:updated`, a session verb's answer, and the bound `Workspace.Session` it reads at boot. Its edited marks and the status bar's save state are painted in place from `SaveStates`, which hears `document:save-state` (`dirty`) |
 
 Every `sieve:container-updated` trigger names a `detail.change`: one that names none refetches on
-every save. Every trigger also names `from:document`, and the local `*:changed from:body` events a response's
-`HX-Trigger` raises stay as they are.
+every save. Every trigger also names `from:document`.
 
 ## How a new name reaches a tab
 

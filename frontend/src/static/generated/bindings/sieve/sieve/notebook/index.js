@@ -4,6 +4,9 @@
 
 export {
     CompanionView,
+    Deletion,
+    DiaryDevice,
+    DiaryList,
     DrawnPage,
     ExportPoint,
     ExportStroke,
@@ -18,6 +21,9 @@ export {
     InkLiveRecord,
     InkPageAnswer,
     InkPageExport,
+    LiveRow,
+    NotebookList,
+    NotebookRow,
     Opening,
     PageDrawRequest,
     SessionView,

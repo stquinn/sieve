@@ -37,12 +37,10 @@ func (reg Registry) Mount(r chi.Router) {
 
 	handlers := []RequestHandler{
 		&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl},
-		&ContextMenuHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&MetaHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&InkHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&SearchHandler{ServiceProvider: sp, Tmpl: tmpl},
 		NewAssetHandler(sp, reg.Themes),
-		&NoteHandler{ServiceProvider: sp, Tmpl: tmpl},
 	}
 	for _, h := range handlers {
 		h.RegisterPaths(r)

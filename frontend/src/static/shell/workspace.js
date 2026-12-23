@@ -52,6 +52,7 @@ import { LibraryChip } from './library-chip.js'
 import { HelpDialog } from './help-dialog.js'
 import { SettingsDialog } from './settings-dialog.js'
 import { ContainerActions } from './container-actions.js'
+import { ItemDialogs } from './item-dialogs.js'
 import { RunningJobs } from './running-jobs.js'
 import { JobsStatus } from './jobs-status.js'
 import { FocusDwell } from './focus-dwell.js'
@@ -195,6 +196,7 @@ export class SieveWorkspace {
     this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
     this.#help = new HelpDialog(typeof document !== 'undefined' ? document : null, services.desktop)
     this.#settingsDialog = new SettingsDialog(typeof document !== 'undefined' ? document : null, services)
+    this.#itemDialogs = new ItemDialogs(typeof document !== 'undefined' ? document : null, services, this)
     this.#lensHost = new WorkspaceLensHost(this, services.desktop, services.editor, typeof document !== 'undefined' ? document : null)
     this.#macroCatalog = new MacroCatalog()
     this.#toolbar = new WorkspaceToolbar(typeof document !== 'undefined' ? document.getElementById('editor-toolbar') : null)
@@ -205,7 +207,7 @@ export class SieveWorkspace {
       })
       this.#contextMenu = new ContextMenu(document)
       new EditorContextMenu(this.#documentService.spelling, SieveIcons).register(this.#contextMenu)
-      new WorkspaceMenus(this.#services, this, document).register(this.#contextMenu)
+      new WorkspaceMenus(this.#services, this, this.#itemDialogs, document).register(this.#contextMenu)
     }
   }
 
@@ -1164,6 +1166,8 @@ export class SieveWorkspace {
   /** @type {SettingsDialog} the settings dialog */
   #settingsDialog
 
+  /** @type {ItemDialogs} what is asked before an item is renamed, deleted, made or restored */
+  #itemDialogs
 
   /** @type {FindDialog|null} the find-and-replace bar child */
   #findDialog = null
@@ -1185,7 +1189,7 @@ export class SieveWorkspace {
   /** @type {AssetPlacement|null} the Assets tab's Insert and drag */
   #assetPlacement = null
 
-  /** @type {ContainerActions|null} what a rendered dialog or menu item declares done to a container */
+  /** @type {ContainerActions|null} what a clicked element declares done */
   #containerActions = null
 
   /** @type {ContextMenu|null} the one context menu, answering the editor's and the workspace's contexts */
@@ -1209,7 +1213,7 @@ export class SieveWorkspace {
     if (!this.#metaPanelParts) this.#metaPanelParts = new MetaPanelParts(this)
     if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this, this.#lensHost).attach()
-    if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.workspace, this).attach()
+    if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.workspace, this.#itemDialogs).attach()
     const layout = document.getElementById('session-layout')
     if (!this.#layout && layout) this.#layout = new SessionLayout(layout, this.#services.workspace, document).attach()
     const lib = /** @type {HTMLElement|null} */ (document.querySelector('.status-bar__lib'))

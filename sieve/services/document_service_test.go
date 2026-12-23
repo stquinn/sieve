@@ -447,10 +447,7 @@ func TestDocumentService_DeleteDropsHeldTexts(t *testing.T) {
 		delete func(ds *DocumentService, doc domain.Document) error
 	}{
 		{"Delete", func(ds *DocumentService, doc domain.Document) error { return ds.Delete(doc.UUID()) }},
-		{"DeleteFolder", func(ds *DocumentService, _ domain.Document) error {
-			_, err := ds.DeleteFolder("doomed")
-			return err
-		}},
+		{"DeleteFolder", func(ds *DocumentService, _ domain.Document) error { return ds.DeleteFolder("doomed") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ds, _, _ := newSearchedDocumentService(t, given)
@@ -512,18 +509,9 @@ func TestDocumentService_DeleteFolderStopsResolvingTheUUIDsItTook(t *testing.T) 
 		t.Fatal("the seeded folder is not in the tree")
 	}
 
-	deleted, err := ds.DeleteFolder(folder)
-	if err != nil {
+	if err := ds.DeleteFolder(folder); err != nil {
 		t.Fatalf("DeleteFolder: %v", err)
 	}
-	got := map[string]bool{}
-	for _, uuid := range deleted {
-		got[uuid] = true
-	}
-	if len(got) != len(buried) {
-		t.Fatalf("DeleteFolder reported %v, want everything buried %v", got, buried)
-	}
-
 	for uuid := range buried {
 		if _, err := fs.LoadByUUID(uuid); err == nil {
 			t.Errorf("uuid %s still resolves after the folder that held it was deleted", uuid)
@@ -576,12 +564,7 @@ func TestDocumentService_FolderContents_CountsEverythingBeneath(t *testing.T) {
 	if got.Folders != 1 {
 		t.Errorf("Folders = %d, want 1 (Deeper)", got.Folders)
 	}
-	if got.IsEmpty() {
-		t.Error("IsEmpty() on a folder holding three notes")
-	}
 
-	// An empty folder is the case the old copy described, and it must still read
-	// as empty rather than as "deletes 0 notes".
 	if err := ds.NewFolder("Vacant"); err != nil {
 		t.Fatalf("NewFolder: %v", err)
 	}
@@ -589,8 +572,59 @@ func TestDocumentService_FolderContents_CountsEverythingBeneath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FolderContents(empty): %v", err)
 	}
-	if !empty.IsEmpty() || empty.Notes != 0 || empty.Folders != 0 {
+	if empty != (FolderContents{}) {
 		t.Errorf("empty folder counted as %+v", empty)
+	}
+	if got, err := ds.FolderContents("nosuchfolder"); err == nil {
+		t.Errorf("a folder that is not there counted as %+v, want an error", got)
+	}
+}
+
+// A folder keeps its id and what is in it when it is renamed, its name taken without the space
+// around it. A folder is neither made with a blank name nor renamed to one.
+func TestDocumentService_FoldersAreNamedAndNeverBlank(t *testing.T) {
+	ds, _ := newTestDocumentService(t)
+	named := func() map[string]string {
+		t.Helper()
+		entries, err := ds.List()
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		names := map[string]string{}
+		for _, e := range entries {
+			if e.IsDir {
+				names[e.Name] = e.ID
+			}
+		}
+		return names
+	}
+	if err := ds.NewFolder(" Ideas "); err != nil {
+		t.Fatalf("NewFolder: %v", err)
+	}
+	id := named()["Ideas"]
+	if id == "" {
+		t.Fatalf("the folders are %v, want Ideas", named())
+	}
+	doc := seedFiledNote(t, ds, "First", "Ideas", nil, "", "body")
+	for _, blank := range []string{"", "  "} {
+		if err := ds.NewFolder(blank); !errors.Is(err, domain.RefusalBlankName) {
+			t.Errorf("NewFolder(%q): %v, want domain.RefusalBlankName", blank, err)
+		}
+		if err := ds.RenameFolder(id, blank); !errors.Is(err, domain.RefusalBlankName) {
+			t.Errorf("RenameFolder(%q): %v, want domain.RefusalBlankName", blank, err)
+		}
+	}
+	if err := ds.RenameFolder(id, " Later "); err != nil {
+		t.Fatalf("RenameFolder: %v", err)
+	}
+	if names := named(); len(names) != 1 || names["Later"] != id {
+		t.Errorf("the folders are %v, want Later alone, its id still %s", names, id)
+	}
+	if held, err := ds.FolderContents(id); err != nil || held.Notes != 1 {
+		t.Errorf("the renamed folder holds %+v, %v; want its note", held, err)
+	}
+	if _, err := ds.LoadByUUID(doc.UUID()); err != nil {
+		t.Errorf("the note in the renamed folder: %v", err)
 	}
 }
 

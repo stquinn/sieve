@@ -1,13 +1,7 @@
 package requesthandlers
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"slices"
 	"testing"
-
-	"github.com/go-chi/chi/v5"
 
 	"sieve/sieve"
 	"sieve/sieve/block"
@@ -243,99 +237,9 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 	}
 }
 
-// The delete endpoint removes only an asset no block holds, judged against the
-// blocks the editor holds now, and announces the removal so open panels re-render.
-func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
-	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-	rig := newContainerRig(t, fs, 0, nil, nil)
-	ds, es := rig.ds, rig.es
-	assets := services.NewAssetService(fs, "")
-	rig.registry.Register(processors.NewSmartImageProcessor(block.BlockServices{}))
-	rig.registry.Register(processors.NewWebClipBlockProcessor(block.BlockServices{}))
-	heard := &heardEvents{}
-	r := chi.NewRouter()
-	(&MetaHandler{
-		ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es, Events: services.NewEventBus(heard)},
-	}).RegisterPaths(r)
-	srv := httptest.NewServer(r)
-	t.Cleanup(srv.Close)
-
-	doc := newBuffer(t, ds)
-	uuid := doc.UUID()
-	for _, key := range []string{"held.png", "page-suzuka.html", "café.png", "placed.png"} {
-		if _, err := assets.Save(uuid, key, []byte{0x89, 0x50, 0x4E, 0x47}); err != nil {
-			t.Fatalf("seed %s: %v", key, err)
-		}
-	}
-	doc, _ = ds.LoadByUUID(uuid)
-	doc.SetBody([]byte(
-		"```smart-image\nid: img-1\nsrc: sieve://" + uuid + "/held.png\nstatus: COMPLETE\n```\n\n" +
-			"```web-clip\nid: clip-1\npage: sieve://" + uuid + "/page-suzuka.html\nstatus: COMPLETE\n```\n",
-	))
-	if _, err := ds.Save(doc); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-	if err := es.Open(uuid); err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	var sharing []string
-	for range 2 {
-		placed, err := es.ApplyOp(uuid, block.BlockOp{Type: block.OpCreateBlock, Kind: "smart-image",
-			Attrs: map[string]interface{}{"src": "sieve://" + uuid + "/placed.png", "summary": "s"}})
-		if err != nil {
-			t.Fatalf("place: %v", err)
-		}
-		sharing = append(sharing, placed.Changes[0].Block.ID)
-	}
-	removeBlock := func(id string) func(t *testing.T) {
-		return func(t *testing.T) {
-			if _, err := es.ApplyOp(uuid, block.BlockOp{Type: "delete-block", BlockID: id}); err != nil {
-				t.Fatalf("delete block: %v", err)
-			}
-		}
-	}
-
-	for _, tc := range []struct {
-		name, key  string
-		first      func(t *testing.T)
-		wantStatus int
-		wantGone   bool
-	}{
-		{"saved holder", "held.png", nil, http.StatusConflict, false},
-		{"held by web-clip page", "page-suzuka.html", nil, http.StatusConflict, false},
-		{"two holders not yet saved", "placed.png", nil, http.StatusConflict, false},
-		{"one of two sharing blocks deleted", "placed.png", removeBlock(sharing[0]), http.StatusConflict, false},
-		{"both sharing blocks deleted", "placed.png", removeBlock(sharing[1]), http.StatusNoContent, true},
-		{"unused, path-escaped", url.PathEscape("café.png"), nil, http.StatusNoContent, true},
-		{"no such asset", "missing.png", nil, http.StatusNotFound, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.first != nil {
-				tc.first(t)
-			}
-			status, body := do(t, http.MethodDelete, srv.URL+"/api/document/"+uuid+"/asset/"+tc.key, "", "")
-			if status != tc.wantStatus {
-				t.Fatalf("status = %d (%s), want %d", status, body, tc.wantStatus)
-			}
-			key, _ := url.PathUnescape(tc.key)
-			_, err := assets.ServeAssetData(uuid, key)
-			if gone := err != nil; gone != tc.wantGone && key != "missing.png" {
-				t.Errorf("asset gone = %v, want %v", gone, tc.wantGone)
-			}
-			if announced := slices.Contains(heard.drain(), any(viewEvent("assets"))); announced != tc.wantGone {
-				t.Errorf("announced = %v, want %v", announced, tc.wantGone)
-			}
-		})
-	}
-}
-
 // A notebook's assets are held by what names them: its strokes log by the notebook itself, its
 // facts naming it, and a page's image by that page, open or closed. The Assets tab shows both in
-// use with no holder to scroll to, and the delete endpoint refuses both and removes what nothing
-// holds.
+// use with no holder to scroll to.
 func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
@@ -346,10 +250,6 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	rig.registry.Register(notebook.NewInkPageKind(rig.registry))
 	assets := services.NewAssetService(fs, "")
 	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es, Events: rig.events}}
-	r := chi.NewRouter()
-	h.RegisterPaths(r)
-	srv := httptest.NewServer(r)
-	t.Cleanup(srv.Close)
 
 	const page = "019a0000-0000-7000-8000-000000000011"
 	nb := newStoredNotebook(t, fs, notebooks, nil)
@@ -381,13 +281,5 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 				t.Errorf("the %s notebook's %s in use %v, holder %q; want in use %v and no holder", state, v.FileName, v.InUse, v.HolderID, want)
 			}
 		}
-		for _, key := range []string{notebook.StrokesKey, "page-1.png"} {
-			if status, body := do(t, http.MethodDelete, srv.URL+"/api/document/"+uuid+"/asset/"+key, "", ""); status != http.StatusConflict {
-				t.Errorf("deleting the %s notebook's %s: %d %s, want 409", state, key, status, body)
-			}
-		}
-	}
-	if status, body := do(t, http.MethodDelete, srv.URL+"/api/document/"+uuid+"/asset/unused.png", "", ""); status != http.StatusNoContent {
-		t.Errorf("deleting what nothing holds: %d %s, want 204", status, body)
 	}
 }

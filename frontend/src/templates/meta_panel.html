@@ -225,10 +225,7 @@
     {{if .RenameType}}
     <button type="button" data-meta-rename
       class="bg-tn-bg-alt border border-solid border-tn-border-2 text-tn-text text-[13px] px-[0.6rem] py-[0.25rem] rounded-[4px] cursor-pointer hover:bg-tn-blue hover:border-tn-blue hover:text-white transition-colors"
-      hx-get="/ui/views/sidebar/dialog/rename?id={{.UUID | urlenc}}&name={{.Name | urlenc}}&type={{.RenameType | urlenc}}"
-      hx-target="#rename-dialog-content"
-      hx-swap="innerHTML"
-      hx-on::after-request="if (event.detail.successful) document.getElementById('rename-dialog').showModal()">Rename…</button>
+      data-action="rename" data-uuid="{{.UUID}}" data-name="{{.Name}}" data-kind="{{.RenameType}}">Rename…</button>
     {{end}}
   </div>
   {{end}}
@@ -251,7 +248,7 @@
     {{else}}
     <button
       class="bg-tn-bg-alt border border-solid border-tn-border-2 text-tn-text text-[13px] px-[0.6rem] py-[0.25rem] rounded-[4px] cursor-pointer hover:bg-tn-blue hover:border-tn-blue hover:text-white transition-colors"
-      onclick="htmx.ajax('GET','/ui/views/meta/dialog/restore?uuid={{.UUIDEnc}}&version={{.ID | urlenc}}',{target:'#restore-dialog-content',swap:'innerHTML'}).then(function(){document.getElementById('restore-dialog').showModal()})"
+      data-action="restore" data-uuid="{{$.UUID}}" data-version="{{.ID}}"
     >Restore</button>
     {{end}}
     </div>
@@ -297,15 +294,12 @@
         class="bg-tn-bg-alt border border-solid border-tn-border-2 text-tn-text text-[12px] px-[0.5rem] py-[0.15rem] rounded-[4px] cursor-pointer hover:bg-tn-blue hover:border-tn-blue hover:text-white transition-colors">Export</button>
       {{if $.ReadOnly}}
       {{else if .InUse}}
-      <button type="button" data-asset-delete disabled title="{{$.InUseHint}}"
+      <button type="button" data-asset-delete disabled title="Used in this document — delete the block that holds it first"
         class="bg-tn-bg-alt border border-solid border-tn-border-2 text-tn-muted text-[12px] px-[0.5rem] py-[0.15rem] rounded-[4px] cursor-not-allowed opacity-50">Delete</button>
       {{else}}
       <button type="button" data-asset-delete
         class="bg-tn-bg-alt border border-solid border-tn-border-2 text-tn-text text-[12px] px-[0.5rem] py-[0.15rem] rounded-[4px] cursor-pointer hover:bg-tn-red hover:border-tn-red hover:text-white transition-colors"
-        hx-get="/ui/views/meta/dialog/delete-asset?uuid={{$.UUID | urlenc}}&key={{.FileName | urlenc}}"
-        hx-target="#delete-dialog-content"
-        hx-swap="innerHTML"
-        hx-on::after-request="if (event.detail.successful) document.getElementById('delete-dialog').showModal()">Delete</button>
+        data-action="delete-asset" data-uuid="{{$.UUID}}" data-key="{{.FileName}}">Delete</button>
       {{end}}
     </div>
   </div>

@@ -77,6 +77,13 @@ test('Create Folder makes a folder', async ({ open, sidebar }) => {
   await expect(sidebar.row('Fresh')).toBeVisible()
 })
 
+test('Create Folder refuses a blank name, and says why', async ({ open, sidebar, page }) => {
+  await open()
+  await sidebar.root.getByRole('button', { name: 'Create Folder' }).click()
+  await sidebar.dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(page.getByText('A name cannot be blank.')).toBeVisible()
+})
+
 test.describe('Delete', () => {
   for (const [kind, asks] of /** @type {const} */ ([
     ['note', 'Are you sure you want to delete Doomed? This cannot be undone.'],

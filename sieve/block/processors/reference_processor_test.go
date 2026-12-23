@@ -47,6 +47,8 @@ func (f fakeAssets) Mint(string, string, []byte) (string, error) {
 
 func (f fakeAssets) OwnedKeys(string) ([]string, error) { return nil, nil }
 
+func (f fakeAssets) Delete(string, string) error { return nil }
+
 func (f fakeAssets) PageAssetAddress(string, string) string { return "" }
 
 func (f fakeAssets) ServeAssetData(docUUID, filename string) ([]byte, error) {

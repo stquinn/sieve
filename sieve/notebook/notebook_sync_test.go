@@ -302,7 +302,7 @@ func TestNotebookSync_MarksWhatTheTabletNoLongerOffersAndDeletesSievesCopyOnlyWh
 			t.Errorf("deletions while connected: Ideas %v, Board %v", notes["Ideas"].Deletion, notes["Board"].Deletion)
 		}
 		ideas, boardUUID := notes["Ideas"].UUID, notes["Board"].UUID
-		if err := rig.svc.Delete(ideas); !errors.Is(err, ErrStillOffered) {
+		if err := rig.svc.Delete(ideas); !errors.Is(err, domain.RefusalStillOffered) {
 			t.Errorf("deleting what the tablet offers: %v", err)
 		}
 		if _, err := reopen(t, rig.st).Load(ideas); err != nil {
@@ -672,7 +672,7 @@ func TestNotebookSync_ListenersHearEventsInOrderAndASlowOneStallsNothing(t *test
 		if live := rig.svc.Live(); live.Note != noteID || live.Page != page(1) || live.Container == "" {
 			t.Errorf("live while the companion shows the note: %+v", live)
 		}
-		if err := rig.svc.Delete(rig.svc.Live().Container); !errors.Is(err, ErrStillOffered) {
+		if err := rig.svc.Delete(rig.svc.Live().Container); !errors.Is(err, domain.RefusalStillOffered) {
 			t.Errorf("deleting the live note: %v", err)
 		}
 		late := &recordingListener{}
@@ -2598,7 +2598,7 @@ func TestNotebookSync_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 		rig.mu.Lock()
 		toldBefore := len(rig.updated)
 		rig.mu.Unlock()
-		if _, err := rig.svc.Rename(uuid, strings.Repeat("é", MaxNotebookNameBytes/2+1)); !errors.Is(err, ErrNotebookNameTooLong) {
+		if _, err := rig.svc.Rename(uuid, strings.Repeat("é", MaxNotebookNameBytes/2+1)); !errors.Is(err, domain.RefusalNameTooLong) {
 			t.Errorf("a name too long for META: %v", err)
 		}
 		if _, err := rig.svc.Rename(others[0]+"-not-held", "Mine"); !errors.Is(err, domain.ErrNotNotebook) {
@@ -2870,7 +2870,7 @@ func TestNotebookSync_ADiaryKeepsItsTabletsTitle(t *testing.T) {
 				if n := rig.svc.Status().Notes[0]; n.Name != "November" || n.NamedBy != NamedByTablet || !n.NameFixed {
 					t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
 				}
-				if _, err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, ErrNotebookNamedByTablet) {
+				if _, err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, domain.RefusalNamedByTablet) {
 					t.Errorf("renaming a diary: %v", err)
 				}
 				open := rig.svc.Status().Notes[0]
@@ -2910,7 +2910,7 @@ func TestNotebookSync_ANoteNamedOnlyByLiveIsOffered(t *testing.T) {
 				t.Errorf("the note being written: %+v", n)
 			}
 		}
-		if err := rig.svc.Delete(uuid); !errors.Is(err, ErrStillOffered) {
+		if err := rig.svc.Delete(uuid); !errors.Is(err, domain.RefusalStillOffered) {
 			t.Errorf("deleting the note being written: %v", err)
 		}
 		rig.stop()

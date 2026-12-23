@@ -11,13 +11,14 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
+	"sieve/sieve/eventtest"
 )
 
 // A held file whose EXTENSION says only "text" and whose CONTENT is unmistakably
 // Go: recognition on this path reads the bytes, never the file name.
 const heldGo = "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n"
 
-// stubAssets is the read half of AssetService: a held file's bytes keyed by the
+// stubAssets serves and deletes held files, their bytes keyed by the
 // name the block stores in src. The document uuid is ignored so a fixture can be
 // wired before the document it belongs to exists.
 type stubAssets struct{ files map[string][]byte }
@@ -31,6 +32,14 @@ func (s stubAssets) Mint(string, string, []byte) (string, error) {
 }
 
 func (s stubAssets) OwnedKeys(string) ([]string, error) { return nil, nil }
+
+func (s stubAssets) Delete(_, filename string) error {
+	if _, ok := s.files[filename]; !ok {
+		return errors.New("stubAssets: no such asset " + filename)
+	}
+	delete(s.files, filename)
+	return nil
+}
 
 func (s stubAssets) PageAssetAddress(string, string) string { return "" }
 
@@ -251,6 +260,64 @@ func TestEditorService_AssetHolders_everyHolderInDocumentOrder(t *testing.T) {
 		}
 		if got := es.AssetHolders(uuid, "nothing.png"); len(got) != 0 {
 			t.Errorf("%s: AssetHolders of an unheld key = %+v, want none", state, got)
+		}
+	}
+}
+
+// DeleteAsset removes an asset nothing holds and publishes the assets gone stale. One a block holds,
+// as the editor holds the document when it is open and as it was saved when it is not, is
+// domain.RefusalAssetInUse and stays, until the last block holding it is deleted.
+func TestEditorService_DeleteAsset_onlyWhatNothingHolds(t *testing.T) {
+	es, uuid, first := newEditorHoldingFile(t, "plan.md", []byte("# Ship it"))
+	files := map[string][]byte{"plan.md": []byte("# Ship it"), "unused.png": []byte("png")}
+	es.services.Assets = stubAssets{files: files}
+	stale := eventtest.Of[domain.Invalidation]{Recorder: &eventtest.Recorder{}}
+	es.events.Subscribe(stale.Recorder)
+	second, _, err := created(es, uuid, "reference", map[string]interface{}{
+		"uri": domain.NewLeafAddress(uuid, "plan.md").String(), "title": "plan.md", "mime": "text/markdown", "bytes": "9",
+	})
+	if err != nil {
+		t.Fatalf("creating a second holder: %v", err)
+	}
+	remove := func(id string) func() {
+		return func() {
+			if _, err := es.ApplyOp(uuid, block.BlockOp{Type: block.OpDeleteBlock, BlockID: id}); err != nil {
+				t.Fatalf("delete block: %v", err)
+			}
+		}
+	}
+	missing := errors.New("whatever the asset service says")
+	for _, tc := range []struct {
+		name, key string
+		first     func()
+		want      error
+	}{
+		{"held by two blocks, one unsaved", "plan.md", nil, domain.RefusalAssetInUse},
+		{"one of the two deleted", "plan.md", remove(second), domain.RefusalAssetInUse},
+		{"held in a closed document", "plan.md", func() { es.Close(uuid) }, domain.RefusalAssetInUse},
+		{"the last holder deleted", "plan.md", func() {
+			if err := es.Open(uuid); err != nil {
+				t.Fatal(err)
+			}
+			remove(first)()
+		}, nil},
+		{"never held", "unused.png", nil, nil},
+		{"no such asset", "missing.png", nil, missing},
+	} {
+		if tc.first != nil {
+			tc.first()
+		}
+		stale.Take()
+		_, before := files[tc.key]
+		err := es.DeleteAsset(uuid, tc.key)
+		if (err == nil) != (tc.want == nil) || (tc.want == domain.RefusalAssetInUse && err != domain.RefusalAssetInUse) {
+			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
+		}
+		if _, after := files[tc.key]; after != (before && tc.want != nil) {
+			t.Errorf("%s: the asset is kept %v", tc.name, after)
+		}
+		if told := slices.Equal(stale.Take(), []domain.Invalidation{{Topic: domain.TopicAssets}}); told != (tc.want == nil) {
+			t.Errorf("%s: the assets were told stale %v", tc.name, told)
 		}
 	}
 }
