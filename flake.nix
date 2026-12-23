@@ -202,6 +202,9 @@
 
             export SIEVE_LAUNCHER="${sieveRun}/bin/sieve-run"
             export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
+            # Mesa, for that browser alone: it draws nothing without an EGL driver,
+            # and a container has none.
+            export SIEVE_E2E_EGL_VENDOR="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
 
             echo "Sieve dev environment ready"
             echo "  go      $(go version)"

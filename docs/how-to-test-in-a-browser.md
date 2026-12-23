@@ -12,7 +12,8 @@ nix develop .. -c npm run e2e -- search            # one file
 nix develop .. -c npm run e2e -- -g "dragged"      # by name
 ```
 
-It needs `npm ci` once. The browser is in the devShell (`PLAYWRIGHT_BROWSERS_PATH`); never run
+It needs `npm ci` once. The browser is in the devShell (`PLAYWRIGHT_BROWSERS_PATH`), with the Mesa it
+draws with in software (`SIEVE_E2E_EGL_VENDOR`), so it needs no graphics card; never run
 `playwright install`. The run builds what it needs into `tmp/e2e/`. A failed test leaves a screenshot
 and a description of the page in `tmp/e2e/results/`.
 
