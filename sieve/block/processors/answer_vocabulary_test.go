@@ -46,7 +46,7 @@ func everyKind(t *testing.T, pending block.BlockProcessor) (string, *services.As
 		t.Fatalf("new document: %v", err)
 	}
 	assets := services.NewAssetService(fs, "")
-	svc := block.BlockServices{Nodes: citedNodes{assets: assets}, State: darkState(), Documents: ds, Assets: assets}
+	svc := block.BlockServices{Nodes: citedNodes{assets: assets}, State: darkState(), Documents: ds, Assets: assets, Holders: fakeHolders{}}
 	reg.Register(NewDiagramProcessor(svc))
 	reg.Register(NewSmartImageProcessor(svc))
 	reg.Register(NewSmartCardProcessor(svc))
