@@ -982,6 +982,137 @@ export class Pasted {
 }
 
 /**
+ * SearchHit is one row of a workspace search: the container it names, what the
+ * search found about it, and whether it is open in a tab of the session.
+ */
+export class SearchHit {
+    /**
+     * Creates a new SearchHit instance.
+     * @param {Partial<SearchHit>} [$$source = {}] - The source object to create the SearchHit.
+     */
+    constructor($$source = {}) {
+        if (!("container" in $$source)) {
+            /**
+             * Container is the uuid of the container the hit names.
+             * @member
+             * @type {string}
+             */
+            this["container"] = "";
+        }
+        if (!("title" in $$source)) {
+            /**
+             * Title is what the hit is called.
+             * @member
+             * @type {string}
+             */
+            this["title"] = "";
+        }
+        if (!("kind" in $$source)) {
+            /**
+             * Kind is the source's own noun: "note", "buffer", "chat", "digital-note", "ink-live".
+             * @member
+             * @type {string}
+             */
+            this["kind"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Type is what the hit is within its kind when its source says (e.g. "diary").
+             * @member
+             * @type {string | undefined}
+             */
+            this["type"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Folder is the folder the hit is filed in; empty at the library root and
+             * for anything not filed.
+             * @member
+             * @type {string | undefined}
+             */
+            this["folder"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Detail disambiguates hits (folder / match snippet).
+             * @member
+             * @type {string | undefined}
+             */
+            this["detail"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Matched is the fields the search's terms were found in; empty when the
+             * search had no terms.
+             * @member
+             * @type {domain$0.SearchFields | undefined}
+             */
+            this["matched"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * At is the address of the place inside the target where the search's terms
+             * were found, such as a notebook's page; empty when the hit is the target
+             * as a whole.
+             * @member
+             * @type {string | undefined}
+             */
+            this["at"] = undefined;
+        }
+        if (!("isOpen" in $$source)) {
+            /**
+             * IsOpen is whether Container is open in a tab of the session.
+             * @member
+             * @type {boolean}
+             */
+            this["isOpen"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SearchHit instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SearchHit}
+     */
+    static createFrom($$source = {}) {
+        const $$createField6_0 = $$createType22;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("matched" in $$parsedSource) {
+            $$parsedSource["matched"] = $$createField6_0($$parsedSource["matched"]);
+        }
+        return new SearchHit(/** @type {Partial<SearchHit>} */($$parsedSource));
+    }
+}
+
+/**
+ * SearchScope names which finding view is asking for hits: each scope asks the
+ * router for its own fields, kinds and ordering.
+ * @readonly
+ * @enum {string}
+ */
+export const SearchScope = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * SearchQuickSwitcher finds everything whose name, summary or tags hold the
+     * query (and everything when the query is empty), with open tabs first.
+     */
+    SearchQuickSwitcher: "quick-switcher",
+
+    /**
+     * SearchSidebar finds what the sidebar shows — filed notes, notebooks,
+     * buffers and chats — whose name, summary, tags or content hold the query;
+     * an empty query asks nothing.
+     */
+    SearchSidebar: "sidebar",
+};
+
+/**
  * SessionUpdated is a write of the session: the parts of it the write changed
  * (domain.Session.Changes), empty, never nil, for a write that changed none, and
  * the session written, as the page paints it, whole. A view that refetches what
@@ -1017,8 +1148,8 @@ export class SessionUpdated {
      * @returns {SessionUpdated}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType22;
-        const $$createField1_0 = $$createType23;
+        const $$createField0_0 = $$createType24;
+        const $$createField1_0 = $$createType25;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("parts" in $$parsedSource) {
             $$parsedSource["parts"] = $$createField0_0($$parsedSource["parts"]);
@@ -1104,5 +1235,12 @@ const $$createType18 = domain$0.PanelSizes.createFrom;
 const $$createType19 = command$0.Info.createFrom;
 const $$createType20 = $Create.Array($$createType19);
 const $$createType21 = block$0.PasteResult.createFrom;
-const $$createType22 = $Create.Array($Create.Any);
-const $$createType23 = PageSession.createFrom;
+var $$createType22 = /** @type {(...args: any[]) => any} */(function $$initCreateType22(...args) {
+    if ($$createType22 === $$initCreateType22) {
+        $$createType22 = $$createType23;
+    }
+    return $$createType22(...args);
+});
+const $$createType23 = $Create.Array($Create.Any);
+const $$createType24 = $Create.Array($Create.Any);
+const $$createType25 = PageSession.createFrom;

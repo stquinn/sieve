@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"sieve/ident"
 	"sieve/sieve/domain"
 )
 
@@ -463,5 +465,177 @@ func TestWorkspaceService_ResolveOpensThroughTheRouter(t *testing.T) {
 	}
 	if _, err := ws.Resolve("sieve://" + testMissingUUID); err == nil {
 		t.Error("an address resolving to nothing answered no error")
+	}
+}
+
+// Search asks the Router for what each scope shows, marks open tabs for the
+// quick switcher and leads with them in the search's order without cutting the
+// list, and answers a non-nil empty slice when nothing is asked.
+func TestWorkspaceService_SearchAsksForWhatEachScopeShows(t *testing.T) {
+	note, buffer, chat := ident.New(), ident.New(), ident.New()
+	page := ident.New()
+	at := domain.NewLeafAddress(note, page).String()
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	hits := []domain.Candidate{
+		{URI: domain.NewContainerAddress(note).String(), Title: "Auth Design", Kind: "note",
+			Detail: "design · the auth flow", Folder: "design", Matched: domain.SearchFields{domain.SearchName, domain.SearchContent}, At: at,
+			Modified: base.Add(3 * time.Minute).Format(time.RFC3339)},
+		{URI: domain.NewContainerAddress(buffer).String(), Title: "Scratch", Kind: "buffer",
+			Modified: base.Add(2 * time.Minute).Format(time.RFC3339)},
+		{URI: domain.NewContainerAddress(chat).String(), Title: "Auth chat", Kind: "chat",
+			Matched: domain.SearchFields{domain.SearchContent},
+			Modified: base.Add(1 * time.Minute).Format(time.RFC3339)},
+	}
+	all := domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags, domain.SearchContent}
+	switched := domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags}
+
+	// 60 notes + 3 buffers with descending Modified so Router.Search keeps them
+	// in creation order, proving open tabs lead in search order and nothing is cut.
+	var many []domain.Candidate
+	var notes, buffers []string
+	for i := range 60 {
+		id := ident.New()
+		notes = append(notes, id)
+		many = append(many, domain.Candidate{
+			URI: domain.NewContainerAddress(id).String(), Title: fmt.Sprintf("Note %d", i), Kind: "note",
+			Modified: base.Add(time.Duration(100-i) * time.Minute).Format(time.RFC3339),
+		})
+	}
+	for i := range 3 {
+		id := ident.New()
+		buffers = append(buffers, id)
+		many = append(many, domain.Candidate{
+			URI: domain.NewContainerAddress(id).String(), Title: fmt.Sprintf("Untitled %d", i+1), Kind: "buffer",
+			Modified: base.Add(time.Duration(40-i) * time.Minute).Format(time.RFC3339),
+		})
+	}
+
+	for _, tc := range []struct {
+		name     string
+		scope    SearchScope
+		q        string
+		hits     []domain.Candidate
+		open     []string
+		noRouter bool
+		noState  bool
+		asked    []domain.SearchCriteria
+		order    []string
+		wantOpen map[string]bool
+	}{
+		{
+			name:     "sidebar: what the sidebar shows, on every field, in search order",
+			scope:    SearchSidebar,
+			q:        "auth",
+			hits:     hits,
+			open:     []string{buffer},
+			asked:    []domain.SearchCriteria{{Terms: "auth", Fields: all, Kinds: []string{"note", "digital-note", "buffer", "chat"}}},
+			order:    []string{note, chat, buffer},
+			wantOpen: map[string]bool{},
+		},
+		{
+			name:  "sidebar: empty query asks nothing",
+			scope: SearchSidebar,
+			q:     "",
+			hits:  hits,
+			open:  []string{buffer},
+			asked: nil,
+			order: []string{},
+		},
+		{
+			name:     "quick switcher: everything by name, summary and tags, open tab first",
+			scope:    SearchQuickSwitcher,
+			q:        "Aut",
+			hits:     hits,
+			open:     []string{buffer},
+			asked:    []domain.SearchCriteria{{Terms: "Aut", Fields: switched}},
+			order:    []string{buffer, note, chat},
+			wantOpen: map[string]bool{buffer: true},
+		},
+		{
+			name:     "quick switcher: empty query lists everything",
+			scope:    SearchQuickSwitcher,
+			q:        "",
+			hits:     hits,
+			open:     []string{buffer},
+			asked:    []domain.SearchCriteria{{Fields: switched}},
+			order:    []string{buffer, note, chat},
+			wantOpen: map[string]bool{buffer: true},
+		},
+		{
+			name:     "quick switcher: open tabs lead in the search's order, and the list is not cut",
+			scope:    SearchQuickSwitcher,
+			q:        "",
+			hits:     many,
+			open:     []string{buffers[1], notes[57], notes[3]},
+			asked:    []domain.SearchCriteria{{Fields: switched}},
+			order:    slices.Concat([]string{notes[3], notes[57], buffers[1]}, notes[:3], notes[4:57], notes[58:], buffers[:1], buffers[2:]),
+			wantOpen: map[string]bool{notes[3]: true, notes[57]: true, buffers[1]: true},
+		},
+		{
+			name:     "quick switcher: no session state marks nothing open",
+			scope:    SearchQuickSwitcher,
+			q:        "",
+			hits:     hits,
+			noState:  true,
+			asked:    []domain.SearchCriteria{{Fields: switched}},
+			order:    []string{note, chat, buffer},
+			wantOpen: map[string]bool{},
+		},
+		{
+			name:  "unknown scope asks nothing",
+			scope: SearchScope("unknown"),
+			q:     "auth",
+			hits:  hits,
+			asked: nil,
+			order: []string{},
+		},
+		{
+			name:     "no router asks nothing",
+			scope:    SearchQuickSwitcher,
+			q:        "auth",
+			hits:     hits,
+			noRouter: true,
+			asked:    nil,
+			order:    []string{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := &fakeSource{name: "notes", candidates: tc.hits}
+			var wiring WorkspaceWiring
+			if !tc.noRouter {
+				wiring.Router = NewRouter(source)
+			}
+			if !tc.noState {
+				var tabs []domain.Tab
+				for _, id := range tc.open {
+					tabs = append(tabs, domain.Tab{ID: id})
+				}
+				wiring.State = &sessionHeld{session: domain.Session{Tabs: tabs}}
+			}
+
+			got := NewWorkspaceService(wiring).Search(tc.scope, tc.q)
+
+			if got == nil {
+				t.Fatal("Search returned nil, want non-nil slice")
+			}
+			if fmt.Sprint(source.searched) != fmt.Sprint(tc.asked) {
+				t.Errorf("asked %+v, want %+v", source.searched, tc.asked)
+			}
+			gotOrder := make([]string, len(got))
+			for i, h := range got {
+				gotOrder[i] = h.Container
+				if h.IsOpen != tc.wantOpen[h.Container] {
+					t.Errorf("hit %s IsOpen = %v, want %v", h.Container, h.IsOpen, tc.wantOpen[h.Container])
+				}
+			}
+			if !slices.Equal(gotOrder, tc.order) {
+				t.Errorf("order = %v, want %v", gotOrder, tc.order)
+			}
+			if tc.scope == SearchSidebar && len(got) > 0 {
+				if got[0].Title != "Auth Design" || got[0].Folder != "design" || got[0].Detail != "design · the auth flow" || got[0].At != at || !got[0].Matched.Has(domain.SearchName) || !got[0].Matched.Has(domain.SearchContent) {
+					t.Errorf("first sidebar hit = %+v, want candidate fields preserved", got[0])
+				}
+			}
+		})
 	}
 }

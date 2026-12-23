@@ -268,6 +268,22 @@ export function RunCommand(inv) {
 }
 
 /**
+ * Search finds containers for a finding view: SearchQuickSwitcher asks for
+ * everything by name, summary and tags (and everything when q is empty)
+ * with open tabs first; SearchSidebar asks for what the sidebar shows
+ * across name, summary, tags and content, asking nothing when q is empty.
+ * An unknown scope or an unwired router asks nothing. It is never nil.
+ * @param {editor$0.SearchScope} scope
+ * @param {string} q
+ * @returns {$CancellablePromise<editor$0.SearchHit[]>}
+ */
+export function Search(scope, q) {
+    return $Call.ByID(2832353022, scope, q).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType7($result);
+    }));
+}
+
+/**
  * Session is the session as it stands, as the page paints it.
  * @returns {$CancellablePromise<editor$0.PageSession>}
  */
@@ -367,3 +383,5 @@ const $$createType2 = $Create.Array($$createType1);
 const $$createType3 = editor$0.PageSettings.createFrom;
 const $$createType4 = domain$0.OpenTarget.createFrom;
 const $$createType5 = editor$0.CommandResult.createFrom;
+const $$createType6 = editor$0.SearchHit.createFrom;
+const $$createType7 = $Create.Array($$createType6);

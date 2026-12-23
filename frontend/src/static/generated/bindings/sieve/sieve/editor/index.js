@@ -18,6 +18,8 @@ export {
     PageSettings,
     PageTab,
     Pasted,
+    SearchHit,
+    SearchScope,
     SessionUpdated,
     TextReplaced
 } from "./models.js";
