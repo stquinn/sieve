@@ -95,3 +95,16 @@ test('the Diary follows Notebooks, opens today, and lists its months', async (/*
   await expect(sidebar.row(month)).toContainText('2 pages')
   await expect((await sidebar.menu(month)).item('Rename...')).toHaveCount(0)
 })
+
+test('the panel shows a notebook: what its tablet says of it, and that it is not described', async (/** @type {any} */ { tablet, open, sidebar, panel }) => {
+  await tablet.serve({ title: 'Field notes', pages: 3 })
+  await open()
+  await panel.show()
+  await sidebar.row('Notebooks').click()
+  await sidebar.row('Field notes').click()
+  await expect(panel.fact('Name')).toHaveText('Field notes')
+  await expect(panel.fact('Pages')).toHaveText('3')
+  await expect(panel.fact('Described as of')).toHaveText('not yet named')
+  await expect(panel.tab('History')).toHaveCount(0)
+  await expect(panel.button('Refresh name and summary')).toBeEnabled()
+})

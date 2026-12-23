@@ -37,6 +37,8 @@ type item struct {
 	// Summary and Tags are what a note's filing says of it.
 	Summary string   `json:"summary"`
 	Tags    []string `json:"tags"`
+	// Files are kept beside a note, buffer or chat: their bytes, base64 in the JSON, by name.
+	Files map[string][]byte `json:"files"`
 }
 
 // noRecents keeps no list of libraries.
@@ -51,6 +53,7 @@ func (noRecents) SetLastUsed(string)         {}
 type seeder struct {
 	documents *services.DocumentService
 	chats     *services.ChatService
+	assets    *services.AssetService
 }
 
 // newSeeder is the seeder of lib.
@@ -65,7 +68,7 @@ func newSeeder(lib services.Library) (*seeder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &seeder{documents: documents, chats: chats}, nil
+	return &seeder{documents: documents, chats: chats, assets: services.NewAssetService(lib.Store(), "")}, nil
 }
 
 // make makes i and returns its uuid.
@@ -118,6 +121,16 @@ func (s *seeder) document(i item) (string, error) {
 	return uuid, err
 }
 
+// keep keeps files beside container uuid.
+func (s *seeder) keep(uuid string, files map[string][]byte) error {
+	for name, data := range files {
+		if _, err := s.assets.Mint(uuid, name, data); err != nil {
+			return fmt.Errorf("file %q: %w", name, err)
+		}
+	}
+	return nil
+}
+
 // run makes the items in reads in the library at path and writes their uuids to out.
 func run(path string, in io.Reader, out io.Writer) error {
 	var items []item
@@ -136,6 +149,9 @@ func run(path string, in io.Reader, out io.Writer) error {
 	uuids := make([]string, 0, len(items))
 	for _, i := range items {
 		uuid, err := s.make(i)
+		if err == nil {
+			err = s.keep(uuid, i.Files)
+		}
 		if err != nil {
 			return fmt.Errorf("%s %q: %w", i.Kind, i.Name, err)
 		}

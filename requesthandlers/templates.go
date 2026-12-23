@@ -9,15 +9,8 @@ import (
 	"strings"
 )
 
-// MetaRow is a label/value pair rendered by the meta_row template. The metaRow
-// template func constructs it so templates can pass a single value.
-type MetaRow struct {
-	Label string
-	Value string
-}
-
 // NewTemplates parses the UI HTML templates from fsys and wires the template
-// FuncMap: layout indents, url-encoding and meta rows. Callers pass the embedded templates
+// FuncMap: layout indents and url-encoding. Callers pass the embedded templates
 // FS; the composition root owns the embed, this package owns the presentation.
 func NewTemplates(fsys fs.FS) (*template.Template, error) {
 	tmpl := template.New("").Funcs(template.FuncMap{
@@ -28,9 +21,6 @@ func NewTemplates(fsys fs.FS) (*template.Template, error) {
 			return fmt.Sprintf("%.2frem", 1.5+float64(depth)*1.0)
 		},
 		"urlenc": url.QueryEscape,
-		"metaRow": func(label, value string) MetaRow {
-			return MetaRow{Label: label, Value: value}
-		},
 		// trimUnit strips a CSS unit suffix so a stored value can populate a bare
 		// <input type="number">. LookAndFeel persists CSS-ready strings ("72ch"),
 		// which is what keeps the theme-var merge a plain map overlay — but a

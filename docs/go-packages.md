@@ -351,7 +351,8 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   `notebookFunctions` over `NotebookService`, `nodeFunctions` over the node resolver, which in the
   library is the Live view). It opens the kind, saves, closes, reloads, adopts a write its service
   told, removes, reads the stored container, answers the assets its blocks hold (`heldAssets`, a
-  stored one's `storedHeldAssets`, for `OwnHeldAssets`), states its traits, and holds the job rules that differ
+  stored one's `storedHeldAssets`), says what its kind alone does of itself in the panel beside the
+  editor (`describe`, for `EditorService.ContainerPanel`, `container_panel.go`), states its traits, and holds the job rules that differ
   (`admitRetry`, what a claim changed, what follows a settle, the stuck rule). None of it reaches back
   into `EditorService`: what an instance must be told or ended for comes back as a fact (`reloaded`:
   blocks to inspect, a block to tell, the container gone) and `EditorService` acts on it

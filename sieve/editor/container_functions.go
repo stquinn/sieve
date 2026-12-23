@@ -79,6 +79,10 @@ type ContainerFunctions interface {
 	// storedHeldAssets is heldAssets of c, a container of the kind, as stored.
 	storedHeldAssets(c domain.Container) []string
 
+	// describe adds to p, the panel of c, a container of the kind, as stored,
+	// what the kind alone says of itself.
+	describe(c domain.Container, p *ContainerPanel) error
+
 	// stuckAfter is how long a block must have been DISPATCHED, with no run of
 	// this process behind it, before it is taken as stuck and run again.
 	stuckAfter() time.Duration
@@ -601,5 +605,8 @@ func (f *nodeFunctions) settled(*ContainerInstance, bool) []string { return nil 
 func (f *nodeFunctions) heldAssets(*ContainerInstance) []string { return nil }
 
 func (f *nodeFunctions) storedHeldAssets(domain.Container) []string { return nil }
+
+// describe adds nothing: a node is no container and has no panel.
+func (f *nodeFunctions) describe(domain.Container, *ContainerPanel) error { return nil }
 
 func (f *nodeFunctions) stuckAfter() time.Duration { return 0 }

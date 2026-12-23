@@ -3,8 +3,8 @@
 // caret, or drag to a block boundary. Both send the SAME paste and differ only in
 // where it lands, which is the lens's to decide.
 //
-// The tab is server-rendered markup a swap replaces on every tab switch, so this
-// listens on a stable ancestor and reads each row's data attributes at the moment
+// ContainerPanel paints the tab's markup anew on every change, so this listens
+// on a stable ancestor and reads each row's data attributes at the moment
 // of the gesture:
 //
 //   [data-asset-document]  the document the listed assets belong to

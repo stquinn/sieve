@@ -212,6 +212,10 @@ type ImmediateVerbs interface {
 	// one item per file, each read under the attachment ceiling, and anything else
 	// is one item.
 	DraftPaste(container string, items [][]block.ContentEntry, native bool) []block.FrontendBlock
+	// ContainerPanel is container uuid as the panel beside the editor shows it,
+	// open or not: its .meta and versions as stored, its assets as its current
+	// blocks hold them. Nil when uuid names no container.
+	ContainerPanel(uuid string) (*ContainerPanel, error)
 	// Ordered names the verbs of OrderedVerbs, read from that interface itself,
 	// so the page queues exactly the calls Go declares ordered.
 	Ordered() []string
@@ -368,8 +372,8 @@ type EditorService interface {
 	// AssetHolder returns the id of what in container uuid holds asset key, and
 	// whether anything does: a block of it (Blocks), holding it itself or through
 	// its elements, else the container itself, answered as uuid, for an asset
-	// it holds itself (OwnHeldAssets). An open container is judged by what the
-	// editor holds now rather than by its last save.
+	// it holds itself. An open container is judged by what the editor holds now
+	// rather than by its last save.
 	AssetHolder(uuid, key string) (string, bool, error)
 	// AssetHolders are the blocks of container uuid, at any depth and in
 	// document order, whose own attrs hold asset key
@@ -377,11 +381,6 @@ type EditorService interface {
 	// block holding it (block.HoldersPort). None when no block holds it or uuid
 	// names nothing. An open container is read as the editor holds it now.
 	AssetHolders(uuid, key string) []domain.SieveBlock
-	// OwnHeldAssets are the keys of the assets container uuid holds itself rather
-	// than through one of its blocks, as its kind says (ContainerFunctions): a
-	// notebook's own (domain.Notebook.HeldAssets), as the open instance holds them
-	// when it is open and else as stored; none for any other container.
-	OwnHeldAssets(uuid string) []string
 	// ReplaceTextBatch applies several anchored edits to ONE block as a single
 	// write: the processor resolves every anchor against one reading before any of
 	// them is written, and the result reaches the document as one merge, one echo
@@ -1075,7 +1074,10 @@ func (es *editorService) Blocks(uuid string) ([]domain.SieveBlock, error) {
 	return c.Blocks(), nil
 }
 
-func (es *editorService) OwnHeldAssets(uuid string) []string {
+// ownHeldAssets is the keys of the assets container uuid holds itself rather
+// than through one of its blocks, open or not (ContainerFunctions.heldAssets);
+// none when uuid names no container.
+func (es *editorService) ownHeldAssets(uuid string) []string {
 	if inst := es.instanceFor(uuid); inst != nil {
 		return inst.functions.heldAssets(inst)
 	}
@@ -1123,7 +1125,7 @@ func (es *editorService) AssetHolder(uuid, key string) (string, bool, error) {
 			}
 		}
 	}
-	if slices.Contains(es.OwnHeldAssets(uuid), key) {
+	if slices.Contains(es.ownHeldAssets(uuid), key) {
 		return uuid, true, nil
 	}
 	return "", false, nil
