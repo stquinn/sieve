@@ -22,13 +22,21 @@ import { SearchScope } from '../generated/bindings/sieve/sieve/editor/models.js'
  * nothing.
  */
 export class QuickSwitcher {
+  static SEARCH_DELAY_MS = 50
+
   /** @type {Document|null} */ #doc
   /** @type {SearchSource} */ #workspace
   /** @type {(id: string) => unknown} */ #open
   /** @type {number} */ #seq = 0
   /** @type {number} */ #activeIndex = -1
   /** @type {HTMLElement|null} */ #list = null
+  /** @type {HTMLInputElement|null} */ #input = null
   /** @type {HTMLDialogElement|null} */ #boundDialog = null
+  /** @type {ReturnType<typeof setTimeout>|null} */ #timer = null
+  /** @type {boolean} */ #inFlight = false
+  /** @type {string|null} */ #inFlightQuery = null
+  /** @type {string|null} */ #paintedQuery = null
+  /** @type {boolean} */ #pendingEnter = false
 
   /**
    * @param {Document|null} doc the page the dialog is in; none shows nothing
@@ -52,6 +60,12 @@ export class QuickSwitcher {
     if (!dialog || !content) return Promise.resolve()
 
     this.#bindDialog(dialog)
+    this.#clearTimer()
+    this.#pendingEnter = false
+    this.#inFlight = false
+    this.#inFlightQuery = null
+    this.#paintedQuery = null
+
     content.innerHTML =
       '<div class="quick-switch" style="margin-top: 0; border: none; width: 100%; box-shadow: none; background: transparent;">' +
         '<input type="text" name="q" placeholder="Search files by name..." class="quick-switch__input" />' +
@@ -59,10 +73,11 @@ export class QuickSwitcher {
       '</div>'
 
     const input = /** @type {HTMLInputElement|null} */ (content.querySelector('.quick-switch__input'))
+    this.#input = input
     this.#list = /** @type {HTMLElement|null} */ (content.querySelector('#quick-switch-list'))
     this.#activeIndex = -1
 
-    input?.addEventListener('input', () => { this.#search(input.value) })
+    input?.addEventListener('input', () => { this.#scheduleSearch(input.value, dialog) })
     input?.addEventListener('keydown', (e) => { this.#onKeyDown(e, dialog) })
     this.#list?.addEventListener('click', (e) => {
       const target = /** @type {HTMLElement|null} */ (e.target)
@@ -72,29 +87,73 @@ export class QuickSwitcher {
 
     if (!dialog.open) dialog.showModal()
     input?.focus()
-    return this.#search('')
+    return this.#search('', dialog)
   }
 
   /** @param {HTMLDialogElement} dialog */
   #bindDialog(dialog) {
     if (this.#boundDialog === dialog) return
     this.#boundDialog = dialog
-    dialog.addEventListener('close', () => { this.#seq++ })
+    dialog.addEventListener('close', () => {
+      this.#clearTimer()
+      this.#pendingEnter = false
+      this.#inFlight = false
+      this.#inFlightQuery = null
+      this.#seq++
+    })
     dialog.addEventListener('click', (e) => {
       if (e.target === dialog) dialog.close()
     })
   }
 
-  /** @param {string} query @returns {Promise<void>} */
-  #search(query) {
+  #clearTimer() {
+    if (this.#timer !== null) {
+      clearTimeout(this.#timer)
+      this.#timer = null
+    }
+  }
+
+  /** @param {string} query @param {HTMLDialogElement} dialog */
+  #scheduleSearch(query, dialog) {
+    this.#clearTimer()
+    this.#pendingEnter = false
+    this.#inFlight = false
+    this.#inFlightQuery = null
+    this.#seq++
+    this.#timer = setTimeout(() => {
+      this.#timer = null
+      this.#search(query, dialog)
+    }, QuickSwitcher.SEARCH_DELAY_MS)
+  }
+
+  /** @param {string} query @param {HTMLDialogElement} dialog @returns {Promise<void>} */
+  #search(query, dialog) {
+    this.#clearTimer()
     const seq = ++this.#seq
+    this.#inFlight = true
+    this.#inFlightQuery = query
     return Promise.resolve()
       .then(() => this.#workspace.Search(SearchScope.SearchQuickSwitcher, query))
       .then((hits) => {
         if (seq !== this.#seq) return
-        this.#renderList(hits || [], query)
+        this.#inFlight = false
+        this.#inFlightQuery = null
+        this.#paintedQuery = query
+        const list = hits || []
+        this.#renderList(list, query)
+        if (this.#pendingEnter) {
+          this.#pendingEnter = false
+          if (list.length > 0 && list[0].container) this.#choose(list[0].container, dialog)
+        }
       })
-      .catch((err) => console.warn('[quick-switcher] search failed', err))
+      .catch((err) => {
+        if (seq === this.#seq) {
+          this.#inFlight = false
+          this.#inFlightQuery = null
+          this.#pendingEnter = false
+        }
+        console.warn('[quick-switcher] search failed', err)
+      })
   }
 
   /** @param {SearchHit[]} hits @param {string} query */
@@ -116,6 +175,30 @@ export class QuickSwitcher {
       dialog.close()
       return
     }
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      const query = this.#input ? this.#input.value : ''
+      if (this.#timer !== null) {
+        this.#pendingEnter = true
+        this.#search(query, dialog)
+        return
+      }
+      if (this.#inFlight) {
+        this.#pendingEnter = true
+        if (this.#inFlightQuery !== query) this.#search(query, dialog)
+        return
+      }
+      if (this.#paintedQuery !== query) {
+        this.#pendingEnter = true
+        this.#search(query, dialog)
+        return
+      }
+      if (!this.#list) return
+      const items = /** @type {NodeListOf<HTMLElement>} */ (this.#list.querySelectorAll('.quick-switch__item'))
+      const active = this.#activeIndex >= 0 ? items[this.#activeIndex] : null
+      if (active?.dataset.container) this.#choose(active.dataset.container, dialog)
+      return
+    }
     if (!this.#list) return
     const items = /** @type {NodeListOf<HTMLElement>} */ (this.#list.querySelectorAll('.quick-switch__item'))
     if (items.length === 0) return
@@ -126,10 +209,6 @@ export class QuickSwitcher {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       this.#moveActive(items, this.#activeIndex <= 0 ? items.length - 1 : this.#activeIndex - 1)
-    } else if (e.key === 'Enter') {
-      e.preventDefault()
-      const active = this.#activeIndex >= 0 ? items[this.#activeIndex] : null
-      if (active?.dataset.container) this.#choose(active.dataset.container, dialog)
     }
   }
 
@@ -145,6 +224,10 @@ export class QuickSwitcher {
 
   /** @param {string} container @param {HTMLDialogElement} dialog */
   #choose(container, dialog) {
+    this.#clearTimer()
+    this.#pendingEnter = false
+    this.#inFlight = false
+    this.#inFlightQuery = null
     this.#seq++
     dialog.close()
     this.#open(container)

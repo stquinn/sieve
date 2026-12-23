@@ -3,17 +3,19 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { QuickSwitcher } from '../src/static/shell/quick-switcher.js'
 import { ContainerKind } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { SearchScope } from '../src/static/generated/bindings/sieve/sieve/editor/models.js'
-import { deferred, settle } from './helpers/service-rig.js'
+import { deferred } from './helpers/service-rig.js'
 
 /** @param {Partial<import('../src/static/generated/bindings/sieve/sieve/editor/models.js').SearchHit>} fields */
 function hit(fields) {
   return {
+    uri: '',
     container: 'id-1',
     title: 'Untitled',
     kind: ContainerKind.KindNote,
     type: '',
     folder: '',
     detail: '',
+    summary: '',
     matched: [],
     at: '',
     isOpen: false,
@@ -56,7 +58,7 @@ function type(value) {
 }
 
 describe('QuickSwitcher — the quick switcher modal dialog over bound Workspace.Search', () => {
-  afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = '' })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); document.body.innerHTML = '' })
 
   it('shows modal, focuses the input, searches with empty query, and draws icons, open badge, folder and escaped text', async () => {
     const hits = [
@@ -140,10 +142,11 @@ describe('QuickSwitcher — the quick switcher modal dialog over bound Workspace
   })
 
   it('shows an escaped empty message when nothing matches, and Escape still closes', async () => {
+    vi.useFakeTimers()
     const { dialog, switcher } = rig(() => Promise.resolve([]))
     await switcher.show()
     type('<missing>')
-    await settle()
+    await vi.advanceTimersByTimeAsync(QuickSwitcher.SEARCH_DELAY_MS)
 
     expect(document.querySelector('.quick-switch__empty')?.textContent).toBe('No files found matching "<missing>"')
     press('ArrowDown')
@@ -152,7 +155,118 @@ describe('QuickSwitcher — the quick switcher modal dialog over bound Workspace
     expect(dialog.close).toHaveBeenCalledTimes(1)
   })
 
+  it('waits 50 ms after the last keystroke before searching', async () => {
+    vi.useFakeTimers()
+    const { workspace, switcher } = rig(() => Promise.resolve([hit({ container: 'auth', title: 'Auth' })]))
+    await switcher.show()
+    expect(workspace.Search).toHaveBeenCalledTimes(1)
+
+    type('a')
+    await vi.advanceTimersByTimeAsync(30)
+    type('au')
+    await vi.advanceTimersByTimeAsync(30)
+    type('auth')
+    await vi.advanceTimersByTimeAsync(49)
+    expect(workspace.Search).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(workspace.Search.mock.calls).toEqual([
+      [SearchScope.SearchQuickSwitcher, ''],
+      [SearchScope.SearchQuickSwitcher, 'auth'],
+    ])
+  })
+
+  it('Enter skips the debounce, waits for the typed query answer, and opens its first row instead of the old list', async () => {
+    vi.useFakeTimers()
+    const initial = deferred()
+    const roadmap = deferred()
+    const calls = [initial, roadmap]
+    let i = 0
+    const { dialog, workspace, open, switcher } = rig(() => calls[i++].promise)
+
+    const opening = switcher.show()
+    initial.resolve([
+      hit({ container: 'first-of-all', title: 'Alpha' }),
+      hit({ container: 'roadmap-id', title: 'Roadmap' }),
+    ])
+    await opening
+    expect(active()?.dataset.container).toBe('first-of-all')
+
+    type('roadmap')
+    expect(workspace.Search).toHaveBeenCalledTimes(1)
+
+    expect(press('Enter').defaultPrevented).toBe(true)
+    await Promise.resolve()
+    expect(open).not.toHaveBeenCalled()
+    expect(dialog.close).not.toHaveBeenCalled()
+    expect(workspace.Search.mock.calls).toEqual([
+      [SearchScope.SearchQuickSwitcher, ''],
+      [SearchScope.SearchQuickSwitcher, 'roadmap'],
+    ])
+
+    roadmap.resolve([hit({ container: 'roadmap-id', title: 'Roadmap' })])
+    await vi.runAllTimersAsync()
+    expect(open).toHaveBeenCalledWith('roadmap-id')
+    expect(dialog.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('Enter pressed while the typed query is in flight waits for that answer without re-searching', async () => {
+    vi.useFakeTimers()
+    const initial = deferred()
+    const pending = deferred()
+    const calls = [initial, pending]
+    let i = 0
+    const { dialog, workspace, open, switcher } = rig(() => calls[i++].promise)
+
+    const opening = switcher.show()
+    initial.resolve([hit({ container: 'first-of-all', title: 'Alpha' })])
+    await opening
+
+    type('roadmap')
+    await vi.advanceTimersByTimeAsync(QuickSwitcher.SEARCH_DELAY_MS)
+    expect(workspace.Search).toHaveBeenCalledTimes(2)
+
+    press('Enter')
+    expect(workspace.Search).toHaveBeenCalledTimes(2)
+    expect(open).not.toHaveBeenCalled()
+
+    pending.resolve([hit({ container: 'roadmap-id', title: 'Roadmap' })])
+    await vi.runAllTimersAsync()
+    expect(open).toHaveBeenCalledWith('roadmap-id')
+    expect(dialog.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('Enter waiting on an empty answer opens nothing and Escape cancels a pending Enter', async () => {
+    vi.useFakeTimers()
+    const initial = deferred()
+    const empty = deferred()
+    const cancelled = deferred()
+    const calls = [initial, empty, cancelled]
+    let i = 0
+    const { dialog, open, switcher } = rig(() => calls[i++].promise)
+
+    const opening = switcher.show()
+    initial.resolve([hit({ container: 'first-of-all', title: 'Alpha' })])
+    await opening
+
+    type('nope')
+    press('Enter')
+    empty.resolve([])
+    await vi.runAllTimersAsync()
+    expect(open).not.toHaveBeenCalled()
+    expect(dialog.close).not.toHaveBeenCalled()
+
+    type('late')
+    press('Enter')
+    press('Escape')
+    cancelled.resolve([hit({ container: 'late-id', title: 'Late' })])
+    await vi.runAllTimersAsync()
+    expect(open).not.toHaveBeenCalled()
+    expect(dialog.close).toHaveBeenCalledTimes(1)
+  })
+
   it('drops a slow answer when a newer query has already been issued', async () => {
+    vi.useFakeTimers()
     const initial = deferred()
     const slow = deferred()
     const fast = deferred()
@@ -166,14 +280,16 @@ describe('QuickSwitcher — the quick switcher modal dialog over bound Workspace
     expect(items().map((r) => r.dataset.container)).toEqual(['init'])
 
     type('a')
+    await vi.advanceTimersByTimeAsync(QuickSwitcher.SEARCH_DELAY_MS)
     type('auth')
+    await vi.advanceTimersByTimeAsync(QuickSwitcher.SEARCH_DELAY_MS)
 
     fast.resolve([hit({ container: 'newer', title: 'Auth Design' })])
-    await settle()
+    await vi.runAllTimersAsync()
     expect(items().map((r) => r.dataset.container)).toEqual(['newer'])
 
     slow.resolve([hit({ container: 'stale', title: 'All Notes' })])
-    await settle()
+    await vi.runAllTimersAsync()
     expect(items().map((r) => r.dataset.container)).toEqual(['newer'])
   })
 
