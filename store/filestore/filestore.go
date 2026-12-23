@@ -118,7 +118,7 @@ func NewFileStore(root, hostname string) (*FileStore, error) {
 		writtenAt:   make(map[string]readMark),
 		categories:  make(map[string]store.Category),
 	}
-	if err := fs.ensureStoreMarker(); err != nil {
+	if _, err := fs.readStoreMarker(); err != nil {
 		return nil, err
 	}
 	return fs, nil

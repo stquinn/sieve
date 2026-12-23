@@ -2,6 +2,7 @@ package filestore_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -94,6 +95,200 @@ func plantTarget(t *testing.T, target string) {
 	if err := os.WriteFile(filepath.Join(target, "already-here"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// writeStoreFile writes body at the slash path rel under root.
+func writeStoreFile(t *testing.T, root, rel, body string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// storeFiles is every file under root by its slash path, with its content.
+func storeFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, err := os.ReadFile(path)
+		rel, _ := filepath.Rel(root, path)
+		files[filepath.ToSlash(rel)] = string(body)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// marker is the content of a library's .sieve file.
+type marker struct {
+	Version   int    `json:"version"`
+	Migration string `json:"migration"`
+	Name      string `json:"name"`
+}
+
+// assertMarker reports whether root's marker is want.
+func assertMarker(t *testing.T, root string, want marker) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(root, ".sieve"))
+	if err != nil {
+		t.Errorf("the marker: %v", err)
+		return
+	}
+	var got marker
+	if err := json.Unmarshal(raw, &got); err != nil || got != want {
+		t.Errorf("the marker is %+v, %v; want %+v", got, err, want)
+	}
+}
+
+// migrateStore opens the library at root and runs its migrations over the
+// library and the working copy.
+func migrateStore(t *testing.T, root string) (*filestore.FileStore, error) {
+	t.Helper()
+	fs, err := filestore.NewFileStore(root, "testhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fs, fs.RunMigrationIfNeeded([]store.Category{testLibrary, testWorkingCopy})
+}
+
+// A library runs the migration steps above the version its marker records, and
+// no others whatever files lie in it.
+func TestRunMigrationIfNeeded(t *testing.T) {
+	const (
+		current     = `{"version": 1, "migration": "complete", "name": "Mine"}`
+		interrupted = `{"version": 1, "migration": "partial", "name": "Mine"}`
+		topID       = "11111111-1111-4111-8111-111111111111"
+		subID       = "22222222-2222-4222-8222-222222222222"
+	)
+	writeOldLayout := func(t *testing.T, root string) {
+		writeStoreFile(t, root, "store/Top.md", "---\nuuid: "+topID+"\n---\n![](store/.assets/Top-pic.png)\n")
+		writeStoreFile(t, root, "store/.assets/Top-pic.png", "png")
+		writeStoreFile(t, root, "store/.history/"+topID+".1.md", "earlier\n")
+		writeStoreFile(t, root, "store/Folder/Sub.md", "---\nuuid: "+subID+"\n---\nsub\n")
+	}
+	assertMigrated := func(t *testing.T, fs *filestore.FileStore) {
+		t.Helper()
+		files := storeFiles(t, fs.Root())
+		for rel, body := range map[string]string{
+			"store/Top/" + topID + ".md":            "![](store/Top/" + topID + "-pic.png)\n",
+			"store/Top/" + topID + "-pic.png":       "png",
+			"store/Top/.history/" + topID + ".1.md": "earlier\n",
+			"store/Folder/Sub/" + subID + ".md":     "sub\n",
+		} {
+			if got, ok := files[rel]; !ok || got != body {
+				t.Errorf("%s holds %q (there: %v), want %q", rel, got, ok, body)
+			}
+		}
+		for _, id := range []string{topID, subID} {
+			if _, err := fs.LoadByUUID(id); err != nil {
+				t.Errorf("LoadByUUID(%s): %v", id, err)
+			}
+		}
+		listed, err := fs.List(testLibrary, "")
+		if err != nil || len(listed) != 2 {
+			t.Errorf("the library lists %d, %v; want the note and the folder", len(listed), err)
+		}
+	}
+
+	t.Run("a stray .md in a current library migrates nothing", func(t *testing.T) {
+		root := t.TempDir()
+		writeStoreFile(t, root, ".sieve", current)
+		buffer := mustCreate(t, openTestStore(t, root), testWorkingCopy, "buf-1", []byte("draft\n"))
+		writeStoreFile(t, root, "store/Mention Target.md", "by hand\n")
+		before := storeFiles(t, root)
+
+		fs, err := migrateStore(t, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after := storeFiles(t, root); !maps.Equal(before, after) {
+			t.Errorf("the library changed:\n%v\nwas\n%v", after, before)
+		}
+		if _, err := fs.LoadByUUID(buffer.Key()); err != nil {
+			t.Errorf("the buffer lost its uuid: %v", err)
+		}
+	})
+
+	t.Run("an old-layout library with no marker reaches version 1", func(t *testing.T) {
+		root := t.TempDir()
+		writeOldLayout(t, root)
+		fs, err := migrateStore(t, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertMigrated(t, fs)
+		assertMarker(t, root, marker{Version: 1, Migration: "complete"})
+	})
+
+	t.Run("a new library is given its marker and nothing else", func(t *testing.T) {
+		root := t.TempDir()
+		if _, err := filestore.NewFileStore(root, "testhost"); err != nil {
+			t.Fatal(err)
+		}
+		if files := storeFiles(t, root); len(files) != 0 {
+			t.Errorf("opened but not migrated, it holds %v", files)
+		}
+		if _, err := migrateStore(t, root); err != nil {
+			t.Fatal(err)
+		}
+		assertMarker(t, root, marker{Version: 1, Migration: "complete"})
+		if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 {
+			t.Errorf("the library holds %v, %v; want the marker alone", entries, err)
+		}
+	})
+
+	t.Run("an interrupted step runs again over what it had done", func(t *testing.T) {
+		root := t.TempDir()
+		writeOldLayout(t, root)
+		if _, err := migrateStore(t, root); err != nil {
+			t.Fatal(err)
+		}
+		buffer := mustCreate(t, openTestStore(t, root), testWorkingCopy, "buf-1", []byte("draft\n"))
+		writeStoreFile(t, root, "store/Folder/Left.md", "left\n")
+		writeStoreFile(t, root, ".sieve", interrupted)
+
+		fs, err := migrateStore(t, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertMigrated(t, fs)
+		assertMarker(t, root, marker{Version: 1, Migration: "complete", Name: "Mine"})
+		if _, err := os.Stat(filepath.Join(root, "store", "Folder", "Left", ".meta")); err != nil {
+			t.Errorf("what was left of the step was not done: %v", err)
+		}
+		if _, err := fs.LoadByUUID(buffer.Key()); err != nil {
+			t.Errorf("the buffer lost its uuid: %v", err)
+		}
+	})
+
+	t.Run("a step that fails on a note is run again", func(t *testing.T) {
+		root := t.TempDir()
+		writeOldLayout(t, root)
+		// A file where the note's directory goes.
+		writeStoreFile(t, root, "store/Top", "in the way")
+		if _, err := migrateStore(t, root); err == nil {
+			t.Error("the failure was not reported")
+		}
+		assertMarker(t, root, marker{Version: 1, Migration: "partial"})
+		if err := os.Remove(filepath.Join(root, "store", "Top")); err != nil {
+			t.Fatal(err)
+		}
+		fs, err := migrateStore(t, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertMigrated(t, fs)
+		assertMarker(t, root, marker{Version: 1, Migration: "complete"})
+	})
 }
 
 func TestMoveFromMachineFolder(t *testing.T) {

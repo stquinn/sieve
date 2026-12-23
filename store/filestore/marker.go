@@ -5,20 +5,33 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"sieve/logger"
 )
-
-const currentStoreVersion = 1
 
 // storeMeta is the content of the {root}/.sieve marker file.
 // It is a general-purpose library-level state file: version/migration tracking
 // today, extensible for any future per-library metadata.
+//
+// Version numbers the last migration step begun on the library, and Migration
+// says whether that step finished. A library with no marker has begun none.
 type storeMeta struct {
 	Version   int    `json:"version"`
 	Created   string `json:"created"`
-	Migration string `json:"migration"` // "complete" | "pending" | "partial"
+	Migration string `json:"migration"` // migrationComplete | migrationPartial
 	Name      string `json:"name,omitempty"`
+}
+
+const (
+	migrationComplete = "complete"
+	migrationPartial  = "partial"
+)
+
+// reached is the version the library has reached: every step up to it has
+// finished.
+func (m storeMeta) reached() int {
+	if m.Migration == migrationPartial {
+		return m.Version - 1
+	}
+	return m.Version
 }
 
 // LibraryName returns the human-readable library name stored in the .sieve
@@ -35,10 +48,14 @@ func (fs *FileStore) sieveMarkerPath() string {
 	return filepath.Join(fs.root, ".sieve")
 }
 
+// readStoreMarker reads the marker. A library with none is at version 0.
 func (fs *FileStore) readStoreMarker() (storeMeta, error) {
 	data, err := os.ReadFile(fs.sieveMarkerPath())
+	if os.IsNotExist(err) {
+		return storeMeta{}, nil
+	}
 	if err != nil {
-		return storeMeta{}, err
+		return storeMeta{}, fmt.Errorf("filestore: read .sieve marker: %w", err)
 	}
 	var m storeMeta
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -53,25 +70,4 @@ func (fs *FileStore) writeStoreMarker(m storeMeta) error {
 		return err
 	}
 	return os.WriteFile(fs.sieveMarkerPath(), data, 0o644)
-}
-
-// ensureStoreMarker reads the marker and handles startup logic:
-//   - No marker → brand-new store, write and proceed.
-//   - "partial" migration → refuse to open.
-//   - Version mismatch → run migrations (none defined yet beyond v1).
-func (fs *FileStore) ensureStoreMarker() error {
-	m, err := fs.readStoreMarker()
-	if os.IsNotExist(err) {
-		return fs.writeStoreMarker(storeMeta{
-			Version:   currentStoreVersion,
-			Migration: "complete",
-		})
-	}
-	if err != nil {
-		return fmt.Errorf("filestore: read .sieve marker: %w", err)
-	}
-	if m.Migration == "partial" {
-		logger.Warn("filestore: partial migration detected — will re-run on startup", "root", fs.root)
-	}
-	return nil
 }

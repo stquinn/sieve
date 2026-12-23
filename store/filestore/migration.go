@@ -2,6 +2,7 @@ package filestore
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,98 +13,83 @@ import (
 	"sieve/store"
 )
 
-// RunMigrationIfNeeded checks whether any .md files at the category root level
-// need to be migrated to the document-as-directory format and runs the migration
-// if so. Idempotent: already-migrated directories are skipped.
+// migrationStep brings a library from the version below its own to version.
 //
-// Migration marker write-fence:
-//  1. Write marker with migration="partial" before touching any files.
-//  2. Migrate all documents.
-//  3. Write marker with migration="complete".
+// run may be run again over a library it was interrupted on or failed on, so it
+// leaves alone what it has already done.
+type migrationStep struct {
+	version int
+	name    string
+	run     func(categories []store.Category) error
+}
+
+// migrationSteps are the steps of the store's layout in version order. A new
+// layout is a new step at the end; a step that has been released never changes
+// its number.
+func (fs *FileStore) migrationSteps() []migrationStep {
+	return []migrationStep{
+		{version: 1, name: "document-as-directory", run: fs.migrateToDocumentDirectories},
+	}
+}
+
+// RunMigrationIfNeeded runs, in order, every migration step above the version
+// the library's marker records, over categories. The marker alone decides: what
+// files lie in the library does not.
 //
-// If the process crashes during migration, the next startup will refuse to
-// open the store (ensureStoreMarker returns an error for "partial").
+// The marker is written before a step as "partial" and after it as "complete".
+// A step that was interrupted or that fails leaves it "partial", and the next
+// call runs that step again. A failure stops the steps after it.
 func (fs *FileStore) RunMigrationIfNeeded(categories []store.Category) error {
-	needsMigration := false
-
-	// Re-run if a previous migration was interrupted.
-	if m, err := fs.readStoreMarker(); err == nil && m.Migration == "partial" {
-		needsMigration = true
-	}
-
-	if !needsMigration {
-		for _, cat := range categories {
-			if fs.categoryHasLegacyFiles(cat) {
-				needsMigration = true
-				break
-			}
-		}
-	}
-	if !needsMigration {
-		return nil
-	}
-
-	logger.Info("filestore: running document-as-directory migration")
-
-	if err := fs.writeStoreMarker(storeMeta{
-		Version:   currentStoreVersion,
-		Migration: "partial",
-	}); err != nil {
+	m, err := fs.readStoreMarker()
+	if err != nil {
 		return err
 	}
-
-	for _, cat := range categories {
-		if err := fs.migrateCategory(cat); err != nil {
-			logger.Error("filestore: migration failed for category %s: %v", cat.Key, err)
-			// Leave marker as "partial" — startup will refuse and surface the error.
+	reached := m.reached()
+	for _, step := range fs.migrationSteps() {
+		if step.version <= reached {
+			continue
+		}
+		logger.Info("filestore: running migration", "version", step.version, "name", step.name, "root", fs.root)
+		m.Version, m.Migration = step.version, migrationPartial
+		if err := fs.writeStoreMarker(m); err != nil {
+			return err
+		}
+		if err := step.run(categories); err != nil {
+			return fmt.Errorf("filestore: migration %d (%s): %w", step.version, step.name, err)
+		}
+		m.Migration = migrationComplete
+		if err := fs.writeStoreMarker(m); err != nil {
 			return err
 		}
 	}
-
-	logger.Info("filestore: migration complete")
-	return fs.writeStoreMarker(storeMeta{
-		Version:   currentStoreVersion,
-		Migration: "complete",
-	})
+	return nil
 }
 
-func (fs *FileStore) categoryHasLegacyFiles(cat store.Category) bool {
-	catDir := fs.categoryDir(cat)
-	pattern := filepath.Join(catDir, "*.md")
-	matches, _ := filepath.Glob(pattern)
-	if len(matches) > 0 {
-		return true
+// migrateToDocumentDirectories turns each loose {name}.md at the root of a
+// category, or one folder down, into a document directory. A file that cannot
+// be migrated stays where it is and does not stop the rest; the failures are
+// returned together.
+func (fs *FileStore) migrateToDocumentDirectories(categories []store.Category) error {
+	var failures []error
+	for _, cat := range categories {
+		failures = append(failures, fs.migrateCategory(cat))
 	}
-	// Also check one level deep (sub-folders).
-	entries, _ := os.ReadDir(catDir)
-	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		hasMeta := filepath.Join(catDir, e.Name(), ".meta")
-		metaMatches, _ := filepath.Glob(hasMeta)
-		if len(metaMatches) > 0 {
-			logger.Debug("Already a Document Folder Format", "folder", e.Name())
-			continue
-		}
-		subPattern := filepath.Join(catDir, e.Name(), "*.md")
-		subMatches, _ := filepath.Glob(subPattern)
-		if len(subMatches) > 0 {
-			return true
-		}
-	}
-	return false
+	return errors.Join(failures...)
 }
 
 func (fs *FileStore) migrateCategory(cat store.Category) error {
 	catDir := fs.categoryDir(cat)
+	var failures []error
+	migrate := func(mdPath string) {
+		if err := fs.migrateDocument(cat, mdPath); err != nil {
+			failures = append(failures, fmt.Errorf("migrate %s: %w", mdPath, err))
+		}
+	}
 
 	// Migrate top-level .md files.
 	topMatches, _ := filepath.Glob(filepath.Join(catDir, "*.md"))
 	for _, mdPath := range topMatches {
-		if err := fs.migrateDocument(cat, mdPath); err != nil {
-			logger.Error("filestore: migrate %s: %v", mdPath, err)
-		}
+		migrate(mdPath)
 	}
 
 	// Migrate one level of sub-folders.
@@ -115,18 +101,26 @@ func (fs *FileStore) migrateCategory(cat store.Category) error {
 		subDir := filepath.Join(catDir, e.Name())
 
 		if err := fs.ensureFolderMeta(cat, e.Name()); err != nil {
-			logger.Error("filestore: migrate ensure folder meta %s: %v", e.Name(), err)
+			failures = append(failures, err)
 		}
 
 		subMatches, _ := filepath.Glob(filepath.Join(subDir, "*.md"))
 		for _, mdPath := range subMatches {
-			if err := fs.migrateDocument(cat, mdPath); err != nil {
-				logger.Error("filestore: migrate %s: %v", mdPath, err)
+			if !fs.belongsToDocumentDir(mdPath) {
+				migrate(mdPath)
 			}
 		}
 	}
 
-	return nil
+	return errors.Join(failures...)
+}
+
+// belongsToDocumentDir reports whether the file at path is part of the document
+// whose directory it lies in: its content file or a migrated asset, each named
+// from the uuid in the directory's .meta.
+func (fs *FileStore) belongsToDocumentDir(path string) bool {
+	dm, err := readMetaJSONFromPath(filepath.Join(filepath.Dir(path), ".meta"))
+	return err == nil && dm.UUID != "" && strings.HasPrefix(filepath.Base(path), dm.UUID)
 }
 
 func (fs *FileStore) migrateDocument(cat store.Category, mdPath string) error {
