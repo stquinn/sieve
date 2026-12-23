@@ -16,7 +16,7 @@ import path from 'node:path'
 import { Schema } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
-import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
+import { Feature, Refusal } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { fakeServices } from './helpers/service-rig.js'
 import { ContextMenu } from '../src/static/renderers/context-menu.js'
 import { WorkspaceMenus } from '../src/static/shell/workspace-menus.js'
@@ -912,9 +912,9 @@ describe('the notebook and Live menus', () => {
   })
 
   it('Delete on a notebook the tablet still offers is disabled and says why: a row from its own word, a tab from the Notebooks item\'s marker, expanded or collapsed', () => {
-    const why = 'The tablet still has this notebook.'
+    const why = 'The tablet still has this notebook. Delete it there, or stop sharing it, first.'
     const refusedDelete = (/** @type {object} */ context) => itemNamed(openOn(context), 'Delete Notebook...')
-    const row = refusedDelete({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: false, deleteRefused: why })
+    const row = refusedDelete({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: false, deleteRefused: Refusal.RefusalStillOffered })
     expect(row.hasAttribute('disabled')).toBe(true)
     expect([row.querySelector('.ctx-item__hint')?.textContent, row.title]).toEqual([why, why])
 
@@ -922,7 +922,7 @@ describe('the notebook and Live menus', () => {
     const marker = document.createElement('span')
     marker.hidden = true
     marker.setAttribute('data-ink-facts', 'n1')
-    marker.setAttribute('data-ctx-delete-refused', why)
+    marker.setAttribute('data-ctx-delete-refused', Refusal.RefusalStillOffered)
     document.body.appendChild(marker)
     const tab = refusedDelete({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: true })
     expect([tab.hasAttribute('disabled'), tab.querySelector('.ctx-item__hint')?.textContent]).toEqual([true, why])

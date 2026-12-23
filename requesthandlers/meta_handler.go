@@ -11,7 +11,6 @@ import (
 
 	"sieve/sieve"
 	"sieve/sieve/domain"
-	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
 	"sieve/store"
 
@@ -43,8 +42,6 @@ type metaPanelData struct {
 	// ReadOnly reports that the container, held open, takes no writes from a
 	// client, so its assets offer no Insert, drag or Delete.
 	ReadOnly bool
-	// InUseHint is why an in-use asset's Delete is disabled.
-	InUseHint string
 	// Container is the container shown that is not a document (a synced Digital Note, a chat), nil
 	// for anything else. It shows its Meta and Assets tabs only.
 	Container *metaContainerView
@@ -216,10 +213,9 @@ func (h *MetaHandler) handleMeta(w http.ResponseWriter, r *http.Request) {
 
 func (h *MetaHandler) buildMetaPanelData(uuid, tab string) metaPanelData {
 	data := metaPanelData{
-		UUID:      uuid,
-		Tab:       tab,
-		Now:       metaFmtTime(time.Now()),
-		InUseHint: editor.ErrAssetInUse.Error(),
+		UUID: uuid,
+		Tab:  tab,
+		Now:  metaFmtTime(time.Now()),
 	}
 	if h.ServiceProvider.State != nil {
 		session := h.ServiceProvider.State.LoadSession()

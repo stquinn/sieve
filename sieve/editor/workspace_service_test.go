@@ -106,7 +106,7 @@ func TestWorkspaceService_RenameRenamesTheContainerAndItsTab(t *testing.T) {
 		{"a chat named by hand", chat.UUID(), "  Mine  ", nil, "Mine"},
 		{"a chat named blank", chat.UUID(), "", nil, "What errors can a parser raise?"},
 		{"a buffer named by hand", buffer.UUID(), "Plans", nil, "Plans"},
-		{"a buffer named blank", buffer.UUID(), " ", services.ErrBlankDocumentName, ""},
+		{"a buffer named blank", buffer.UUID(), " ", domain.RefusalBlankName, ""},
 		{"a notebook named by hand", nb, "Mine", nil, "Mine"},
 		{"nothing", ident.New(), "x", domain.ErrNotContainer, ""},
 	} {

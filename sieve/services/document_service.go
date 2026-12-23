@@ -2,7 +2,6 @@ package services
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -31,22 +30,16 @@ type DocumentFormat interface {
 	Texts(blocks []domain.SieveBlock) []domain.BlockText
 }
 
-// ErrBlankDocumentName is a document renamed to a blank name.
-var ErrBlankDocumentName = errors.New("a document's name cannot be blank")
-
-// ErrBlankFolderName is a folder made with, or renamed to, a blank name.
-var ErrBlankFolderName = errors.New("a folder's name cannot be blank")
-
 // PageFolders is what the page may call of DocumentService: the library's
 // folders, made, renamed and deleted, and a note moved between them. Each
 // folder is named by its id, as List answers it. A folder made, renamed or
 // deleted is told as the folders topic gone stale (domain.TopicFolders).
 type PageFolders interface {
 	// NewFolder makes the folder name at the LibraryCategory's root; one already
-	// there is left as it is. A blank name is ErrBlankFolderName.
+	// there is left as it is. A blank name is domain.RefusalBlankName.
 	NewFolder(name string) error
 	// RenameFolder gives folder id the name name; its id stays, and so does
-	// everything in it. A blank name is ErrBlankFolderName.
+	// everything in it. A blank name is domain.RefusalBlankName.
 	RenameFolder(id, name string) error
 	// FolderContents counts what lives beneath folder id, at every depth: what
 	// DeleteFolder would destroy.
@@ -292,7 +285,7 @@ func countBeneath(children []store.Storable) FolderContents {
 func (ns *DocumentService) RenameFolder(id, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return ErrBlankFolderName
+		return domain.RefusalBlankName
 	}
 	folder, err := ns.store.LoadFolder(domain.LibraryCategory, id)
 	if err != nil {
@@ -429,11 +422,11 @@ func (ds *DocumentService) ReplaceWithVersion(doc domain.Document, ref store.Ver
 
 // Rename gives document uuid name, trimmed, as its display name, in its .meta. A
 // note's directory is also renamed to the name's kebab form; a buffer's is not.
-// A blank name is refused. It returns the document as stored after the write,
+// A blank name is domain.RefusalBlankName. It returns the document as stored after the write,
 // and is told as MetaChanged.
 func (ds *DocumentService) Rename(uuid, name string) (domain.Container, error) {
 	if name = strings.TrimSpace(name); name == "" {
-		return nil, fmt.Errorf("%w: %s", ErrBlankDocumentName, uuid)
+		return nil, domain.RefusalBlankName
 	}
 	ds.writes.Lock()
 	defer ds.writes.Unlock()
@@ -484,7 +477,7 @@ func (ds *DocumentService) New(kind domain.ContainerKind) (domain.Container, err
 func (ds *DocumentService) NewFolder(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return ErrBlankFolderName
+		return domain.RefusalBlankName
 	}
 	if _, err := ds.store.CreateOrLoadFolder(domain.LibraryCategory, name); err != nil {
 		return fmt.Errorf("document: couldnt create folder: %w", err)

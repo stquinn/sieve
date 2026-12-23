@@ -93,8 +93,8 @@ type inkNoteItem struct {
 	Absent bool
 	// Unreadable is the note holding records this Sieve does not understand (notebook.SyncedNote.Unreadable).
 	Unreadable bool
-	// DeleteRefused is why Delete is refused now, "" when it is allowed.
-	DeleteRefused string
+	// DeleteRefused is why Delete is refused now, the zero Refusal when it is allowed.
+	DeleteRefused domain.Refusal
 	// NameFixed is the note a person may not rename (notebook.SyncedNote.NameFixed).
 	NameFixed bool
 	// Diary is the note being a diary chunk.
@@ -193,9 +193,9 @@ func (it *inkNoteItem) show(n notebook.SyncedNote, active string, depth int) {
 	if title == "" {
 		title = notebook.UntitledNotebook
 	}
-	refused := ""
+	var refused domain.Refusal
 	if n.Deletion == notebook.DeleteRefused {
-		refused = notebook.ErrStillOffered.Error()
+		refused = domain.RefusalStillOffered
 	}
 	*it = inkNoteItem{UUID: n.UUID, Title: title, Pages: n.Pages, Active: n.UUID == active, Whiteboard: n.Whiteboard,
 		Absent: n.Absent, Unreadable: n.Unreadable, DeleteRefused: refused, NameFixed: n.NameFixed, Diary: n.DiaryChunk(), Depth: depth}

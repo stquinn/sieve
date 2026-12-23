@@ -72,8 +72,8 @@ following, catching up or rewound.
   stands (`link.ErrRewound`, `Session.Reopen`).
 - **Resync** is the bound `Notebooks.Resync` and Resync on the notebook menus. It answers
   `ErrNotOffered` unless the note's tablet is connected and lists it.
-- **Delete** (Delete on the notebook menus, the bound `Workspace.Delete`) is `NotebookService.Delete`: refused with `ErrStillOffered` while the note's tablet offers it
-  (`NotebookService.Deletion` is `DeleteRefused` with that error, read from `InkService.Offering`; the page's dialog asks it first), otherwise made once the open replica is forgotten,
+- **Delete** (Delete on the notebook menus, the bound `Workspace.Delete`) is `NotebookService.Delete`: refused with `domain.RefusalStillOffered` while the note's tablet offers it
+  (`NotebookService.Deletion` is then `DeleteRefused`, read from `InkService.Offering`; the page's dialog asks it first), otherwise made once the open replica is forgotten,
   which is put back if the removal fails. Nothing remembers it: a note the tablet still has is synced
   again whole at its next listing.
 - **Page logs** (`PageLogs`, `page_logs.go`). Each page present
@@ -248,11 +248,11 @@ order, and a page's changes the open notebook adopts re-inspect it.
   namer. A title with no mark does not name a note: the tablet writes `Untitled dd/MM` for every new
   one. A tablet-named note that is not a diary is described as the rest are, its `META` title and
   `namedBy` empty, and its name is `note_title`. A diary chunk is never described: it refuses both
-  Rename (`ErrNotebookNamedByTablet`) and `NameNow` (`ErrDiaryNotDescribed`), and its Meta tab offers no
+  Rename (`domain.RefusalNamedByTablet`) and `NameNow` (`ErrDiaryNotDescribed`), and its Meta tab offers no
   refresh. What a person does to the name on the tablet takes it back from a person who
   named the note in Sieve (`NotebookMeta.Laid`, applied wherever facts are laid over a `.meta`,
   reading the mark from the facts): a marked title new to the note, and the mark removed, which
-  hands naming back to the namer. Only a diary refuses Rename (`services.ErrNotebookNamedByTablet`) and is not offered it. A sync
+  hands naming back to the namer. Only a diary refuses Rename (`domain.RefusalNamedByTablet`) and is not offered it. A sync
   that moves a name shows it as `metaChanged` does: open tabs (`showName`), the Live view and the
   listing.
 

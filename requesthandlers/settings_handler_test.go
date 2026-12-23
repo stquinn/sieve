@@ -937,7 +937,7 @@ func TestInkSidebar_RendersEachState(t *testing.T) {
 			append([]string{`aria-expanded="false"`, `{"open": true}`}, row...),
 			[]string{"data-ink-note", "data-ink-live", "data-ink-live-dot", "No synced notebooks yet", "data-ctx-id"}},
 		{"collapsed with a delete refused", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{{UUID: "n-ideas", Name: "Ideas", Pages: 2, Deletion: notebook.DeleteRefused}}}, collapsed,
-			append([]string{`<span hidden data-ink-facts="n-ideas" data-ctx-delete-refused="` + notebook.ErrStillOffered.Error() + `">`}, row...),
+			append([]string{`<span hidden data-ink-facts="n-ideas" data-ctx-delete-refused="` + string(domain.RefusalStillOffered) + `">`}, row...),
 			[]string{"data-ink-note", "data-ctx-id", "data-ctx-name-fixed"}},
 		{"collapsed with a diary chunk", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{diaryChunk}}, collapsed,
 			append([]string{`<span hidden data-ink-facts="n-diary" data-ctx-name-fixed="true">`}, row...),
@@ -1045,7 +1045,7 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 		{"one device", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{oct, ideas, nameless, nov}}, expanded,
 			append([]string{`aria-expanded="true"`, `{"open": false}`, `DiaryToday(&#34;air&#34;)`,
 				`data-ink-note="d-nov"
-  data-ctx-delete-refused="` + notebook.ErrStillOffered.Error() + `"
+  data-ctx-delete-refused="` + string(domain.RefusalStillOffered) + `"
   data-ctx-name-fixed="true"
   data-ctx-id="d-nov"
   data-ctx-type="notebook"

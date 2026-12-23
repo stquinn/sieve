@@ -35,10 +35,6 @@ var ErrNoNamer = errors.New("nothing names this kind of container")
 // ErrNoService is a container kind no service the editor holds owns.
 var ErrNoService = errors.New("no service owns this kind of container")
 
-// ErrAssetInUse is why an asset its container holds is not deleted, and what to
-// do instead, in words a person is shown.
-var ErrAssetInUse = errors.New("Used in this document — delete the block that holds it first")
-
 // PageEditor is what the page may call of EditorService: the content of one
 // container, open or opened for the call, by its uuid. A container it returns is
 // written as its domain.ContainerReport, and every write is announced as the
@@ -155,7 +151,7 @@ type OrderedVerbs interface {
 	ExportAs(uuid string, format domain.ExportFormat) (string, error)
 	// DeleteAsset removes asset key of container uuid, irreversibly, and publishes
 	// the assets topic gone stale (domain.TopicAssets). An asset something in the
-	// container holds (AssetHolder) is ErrAssetInUse and stays.
+	// container holds (AssetHolder) is domain.RefusalAssetInUse and stays.
 	DeleteAsset(uuid, key string) error
 	// SetFeature switches a feature of container uuid's alone (ScopeDocument), as
 	// find is switched for the dialog asking, and returns the changes an imperative
@@ -1139,7 +1135,7 @@ func (es *editorService) DeleteAsset(uuid, key string) error {
 		return err
 	}
 	if held {
-		return ErrAssetInUse
+		return domain.RefusalAssetInUse
 	}
 	if err := es.services.Assets.Delete(uuid, key); err != nil {
 		return err

@@ -832,7 +832,8 @@ lenses and the chat lens draw it in the toolbar.
   (`Workspace.Rename`/`Delete`, `Library`'s folder verbs, `Editor.DeleteAsset`) and repaints
   nothing: a view hears what changed. What a delete takes with it it reads from Go first
   (`Library.FolderContents`, `Notebooks.Deletion`); a read that fails says why and offers no
-  Delete. A refusal is said in the status bar, and an asset's in its dialog, which stays open.
+  Delete. Go refuses with a code, a `domain.Refusal`, and `RefusalWords`
+  (`shell/refusal-words.js`) holds the words of each. A refusal is said in the status bar, and an asset's in its dialog, which stays open.
   `WorkspaceMenus` and `ContainerActions` open it.
 - `DesktopBridge` (`shell/desktop-bridge.js`): `ServiceContext.events`, what the desktop app tells
   the page. `on(name, handler)` hears one event, named by the generated `events` module

@@ -266,7 +266,7 @@ func TestEditorService_AssetHolders_everyHolderInDocumentOrder(t *testing.T) {
 
 // DeleteAsset removes an asset nothing holds and publishes the assets gone stale. One a block holds,
 // as the editor holds the document when it is open and as it was saved when it is not, is
-// ErrAssetInUse and stays, until the last block holding it is deleted.
+// domain.RefusalAssetInUse and stays, until the last block holding it is deleted.
 func TestEditorService_DeleteAsset_onlyWhatNothingHolds(t *testing.T) {
 	es, uuid, first := newEditorHoldingFile(t, "plan.md", []byte("# Ship it"))
 	files := map[string][]byte{"plan.md": []byte("# Ship it"), "unused.png": []byte("png")}
@@ -292,9 +292,9 @@ func TestEditorService_DeleteAsset_onlyWhatNothingHolds(t *testing.T) {
 		first     func()
 		want      error
 	}{
-		{"held by two blocks, one unsaved", "plan.md", nil, ErrAssetInUse},
-		{"one of the two deleted", "plan.md", remove(second), ErrAssetInUse},
-		{"held in a closed document", "plan.md", func() { es.Close(uuid) }, ErrAssetInUse},
+		{"held by two blocks, one unsaved", "plan.md", nil, domain.RefusalAssetInUse},
+		{"one of the two deleted", "plan.md", remove(second), domain.RefusalAssetInUse},
+		{"held in a closed document", "plan.md", func() { es.Close(uuid) }, domain.RefusalAssetInUse},
 		{"the last holder deleted", "plan.md", func() {
 			if err := es.Open(uuid); err != nil {
 				t.Fatal(err)
@@ -310,7 +310,7 @@ func TestEditorService_DeleteAsset_onlyWhatNothingHolds(t *testing.T) {
 		stale.Take()
 		_, before := files[tc.key]
 		err := es.DeleteAsset(uuid, tc.key)
-		if (err == nil) != (tc.want == nil) || (tc.want == ErrAssetInUse && err != ErrAssetInUse) {
+		if (err == nil) != (tc.want == nil) || (tc.want == domain.RefusalAssetInUse && err != domain.RefusalAssetInUse) {
 			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
 		}
 		if _, after := files[tc.key]; after != (before && tc.want != nil) {

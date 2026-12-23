@@ -62,7 +62,7 @@ export function ApplyOp(uuid, op) {
 /**
  * DeleteAsset removes asset key of container uuid, irreversibly, and publishes
  * the assets topic gone stale (domain.TopicAssets). An asset something in the
- * container holds (AssetHolder) is ErrAssetInUse and stays.
+ * container holds (AssetHolder) is domain.RefusalAssetInUse and stays.
  * @param {string} uuid
  * @param {string} key
  * @returns {$CancellablePromise<void>}

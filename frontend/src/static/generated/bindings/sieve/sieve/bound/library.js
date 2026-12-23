@@ -76,7 +76,7 @@ export function Move(uuid, folder) {
 
 /**
  * NewFolder makes the folder name at the LibraryCategory's root; one already
- * there is left as it is. A blank name is ErrBlankFolderName.
+ * there is left as it is. A blank name is domain.RefusalBlankName.
  * @param {string} name
  * @returns {$CancellablePromise<void>}
  */
@@ -96,7 +96,7 @@ export function OpenLibrary(path) {
 
 /**
  * RenameFolder gives folder id the name name; its id stays, and so does
- * everything in it. A blank name is ErrBlankFolderName.
+ * everything in it. A blank name is domain.RefusalBlankName.
  * @param {string} id
  * @param {string} name
  * @returns {$CancellablePromise<void>}

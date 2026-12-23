@@ -3,6 +3,8 @@
 // makes or restores something of the library.
 
 import { Deletion } from '../generated/bindings/sieve/sieve/notebook/models.js'
+import { Refusal } from '../generated/bindings/sieve/sieve/domain/models.js'
+import { RefusalWords } from './refusal-words.js'
 
 /**
  * The item a dialog is about.
@@ -113,7 +115,7 @@ export class ItemDialogs {
       try {
         return { title, tone: 'danger', verb: 'Delete', ...await this.#deletion(item) }
       } catch (err) {
-        return { title, tone: 'danger', says: [ItemDialogs.#words(err)] }
+        return { title, tone: 'danger', says: [RefusalWords.why(err)] }
       }
     })
   }
@@ -153,7 +155,9 @@ export class ItemDialogs {
     switch (item.kind) {
       case 'folder': return this.#folderDeletion(item, name, await library.FolderContents(item.id))
       case 'notebook': {
-        const last = await notebooks.Deletion(item.id) === Deletion.DeleteLast
+        const means = await notebooks.Deletion(item.id)
+        if (means === Deletion.DeleteRefused) return { verb: undefined, says: [RefusalWords.of(Refusal.RefusalStillOffered)] }
+        const last = means === Deletion.DeleteLast
         return { act, says: ["This deletes Sieve's copy of ", name, ': its pages, its name and its transcripts. ' +
           'Documents made from its transcripts are kept. ' + (last
           ? 'The tablet no longer has this notebook, so this copy is the last one and cannot be recovered.'
@@ -237,8 +241,8 @@ export class ItemDialogs {
           () => { if (q.holds && form.isConnected) dialog.close() },
           (err) => {
             submit.disabled = false
-            if (!q.holds || !form.isConnected || !dialog.open) return this.#say(ItemDialogs.#words(err))
-            refusal.textContent = ItemDialogs.#words(err)
+            if (!q.holds || !form.isConnected || !dialog.open) return this.#say(RefusalWords.why(err))
+            refusal.textContent = RefusalWords.why(err)
             refusal.hidden = false
           })
       })
@@ -285,7 +289,4 @@ export class ItemDialogs {
   #say(text) {
     this.#doc?.dispatchEvent(new CustomEvent('sieve:status-message', { detail: { text, error: true } }))
   }
-
-  /** @param {unknown} err @returns {string} */
-  static #words(err) { return err instanceof Error ? err.message : String(err ?? '') }
 }
