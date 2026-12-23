@@ -234,6 +234,7 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'document-editor', 'surfaces', 'prose-link.js'),
       path.join('lens', 'document-editor', 'surfaces', 'prose-markers.js'),
       path.join('lens', 'document-editor', 'surfaces', 'prose-text.js'),
+      path.join('lens', 'document-editor', 'surfaces', 'read-only-task-item.js'),
       path.join('lens', 'document-editor', 'surfaces', 'render-empty.js'),
       path.join('lens', 'document-editor', 'surfaces', 'sieve-block-extension.js'),
       path.join('lens', 'document-editor', 'surfaces', 'slide-focus.js'),
