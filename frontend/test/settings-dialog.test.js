@@ -109,6 +109,18 @@ describe('SettingsDialog — the settings dialog, drawn by the page and saved by
     expect(services.workspace.ShowSettingsPanel.mock.calls).toEqual([['aiaccess']])
   })
 
+  it('opened again, it acts once a click', async () => {
+    const { dialog, services, settings } = rig()
+    await settings.show()
+    dialog.close()
+    await settings.show()
+    click('[data-add="parser"]')
+    expect(content().querySelectorAll('[data-row="parser"]').length).toBe(2)
+    click('[data-action="save"]')
+    await vi.waitFor(() => expect(dialog.open).toBe(false))
+    expect(services.settings.SaveSettings).toHaveBeenCalledTimes(1)
+  })
+
   it('a save that is refused leaves the dialog open with what was typed, and says why', async () => {
     const { dialog, settings } = rig(() => Promise.reject(new Error('editor_scale "3" is not a step')))
     await settings.show()

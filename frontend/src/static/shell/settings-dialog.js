@@ -124,6 +124,7 @@ export class SettingsDialog {
   /** @type {string} */ #panel = ''
   /** @type {Set<string>} the `--theme-*` properties the preview has written */ #previewed = new Set()
   /** @type {(() => void)|null} stops hearing the ink */ #unhear = null
+  /** @type {Element|null} the content element its listeners are on, which outlives each drawing */ #wired = null
 
   /**
    * @param {Document|null} doc the page the dialog is in; none shows nothing
@@ -256,6 +257,8 @@ export class SettingsDialog {
     dialog.addEventListener('close', () => { this.#clearPreview(); this.#stopHearing() }, { once: true })
     this.#hearInk(content)
     this.#paintInk(content, '')
+    if (this.#wired === content) return
+    this.#wired = content
     content.addEventListener('click', (e) => {
       const target = /** @type {Element} */ (e.target)
       const button = /** @type {HTMLElement|null} */ (target.closest('[data-action]'))
