@@ -4,8 +4,7 @@
 // draw, is handed: the bound desktop and editor themselves, and services over
 // the workspace.
 
-import { MenuCommands } from './menu-commands.js'
-import { MenuVerb, Topic } from './service-context.js'
+import { Topic } from './service-context.js'
 import { InvalidationService } from './invalidation-service.js'
 
 /** @typedef {import('../contract/lens-host.js').RedrawListener} RedrawListener */
@@ -15,6 +14,7 @@ import { InvalidationService } from './invalidation-service.js'
  * @typedef {object} LensHostWorkspace
  * @property {(address: string, seek?: string) => Promise<boolean>} openAddress
  * @property {{open: () => unknown}|null} askPanel
+ * @property {{showShortcuts: () => unknown}} help the help dialog
  */
 
 /**
@@ -81,7 +81,7 @@ export class WorkspaceLensHost {
     })
     this.#look = new WorkspaceLook(invalidations)
     this.#ask = Object.freeze({ open: () => { this.#workspace.askPanel?.open() } })
-    this.#help = Object.freeze({ show: () => { MenuCommands.showDialog(MenuVerb.MenuShortcuts) } })
+    this.#help = Object.freeze({ show: () => { this.#workspace.help.showShortcuts() } })
   }
 
   get desktop() { return this.#desktop }

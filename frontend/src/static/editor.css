@@ -608,7 +608,7 @@ textarea::selection {
   z-index: 10;
 }
 
-/* Line numbers off (session_layout.html) or presenting: the rail, its rule and its
+/* Line numbers off (#session-layout) or presenting: the rail, its rule and its
    padding go. padding-left is set directly because BlockChrome writes --chrome-w
    inline. */
 #session-layout[data-line-numbers="off"] ~ * .block-chrome-host,

@@ -19,4 +19,10 @@ export class ModKey {
 
   /** @returns {string} the modifier's name as a key hint shows it */
   static get label() { return ModKey.#mac() ? '⌘' : 'Ctrl' }
+
+  /** @returns {string} the modifier's name written out, as a table of shortcuts shows it */
+  static get word() { return ModKey.#mac() ? 'Cmd' : 'Ctrl' }
+
+  /** @returns {string} the Alt key's name written out: Option on a Mac */
+  static get altWord() { return ModKey.#mac() ? 'Option' : 'Alt' }
 }

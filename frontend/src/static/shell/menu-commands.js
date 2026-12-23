@@ -21,6 +21,8 @@ import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
  * @property {{toggleMode: () => any, toggleAiBlocks: () => any, createBlock: (kind: string, attrs: object) => any}|null} activeEditor
  * @property {() => ({insertWebClip: () => void, insertLinkCard: () => void}|null)} activeBlockEditor
  *   the active lens when it makes blocks, whose own insert verbs the Insert menu runs
+ * @property {{showShortcuts: () => Promise<void>, showLicenses: () => Promise<void>}} help
+ *   the help dialog, which draws what it shows itself
  */
 
 /**
@@ -40,15 +42,13 @@ import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
 /**
  * MenuCommands — does what each click of a menu item the page acts on asks
  * (ServiceContext's `events`, `AppEvent.MenuCommand`): a workspace verb, a library
- * action, or a dialog shown. A verb it does not know does nothing.
+ * action, the help dialog, or a dialog rendered from its view and shown. A verb it does not know does nothing.
  */
 export class MenuCommands {
   /** @type {Readonly<Record<string, MenuDialog>>} */
   static #DIALOGS = Object.freeze({
     [MenuVerb.MenuSettings]: Object.freeze({ view: '/ui/views/settings', dialog: 'settings-dialog' }),
     [MenuVerb.MenuQuickSwitcher]: Object.freeze({ view: '/ui/views/search/dialog', dialog: 'quickswitcher-dialog' }),
-    [MenuVerb.MenuShortcuts]: Object.freeze({ view: '/ui/views/help', dialog: 'help-dialog' }),
-    [MenuVerb.MenuLicenses]: Object.freeze({ view: '/ui/views/licenses', dialog: 'help-dialog' }),
   })
 
   /** @type {Pick<import('./service-context.js').ServiceContext, 'events'>} */ #services
@@ -110,6 +110,8 @@ export class MenuCommands {
       case MenuVerb.MenuInsertWebClip: return ws.activeBlockEditor()?.insertWebClip()
       case MenuVerb.MenuInsertURLCard: return ws.activeBlockEditor()?.insertLinkCard()
       case MenuVerb.MenuInsertDiagram: return ws.activeEditor?.createBlock('diagram', {})
+      case MenuVerb.MenuShortcuts: return ws.help.showShortcuts()
+      case MenuVerb.MenuLicenses: return ws.help.showLicenses()
     }
     return MenuCommands.showDialog(command.verb)
   }

@@ -16,7 +16,7 @@ html, body {
 }
 
 /* ── Session layout ──────────────────────────────────────────────────────
-   #session-layout (session_layout.html) is #app-root's first child and carries
+   #session-layout (shell/session-layout.js) is #app-root's first child and carries
    the session's panel flags as data-* attributes; every panel is a later sibling
    of it or a descendant of one, so each "off" rule is a subsequent-sibling
    selector. The sizes are custom properties on #app-root; a hidden panel keeps
