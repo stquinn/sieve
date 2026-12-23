@@ -42,7 +42,8 @@ import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
 /**
  * MenuCommands — does what each click of a menu item the page acts on asks
  * (ServiceContext's `events`, `AppEvent.MenuCommand`): a workspace verb, a library
- * action, the help dialog, or a dialog rendered from its view and shown. A verb it does not know does nothing.
+ * action, the help dialog, or a dialog rendered from its view and shown. A verb
+ * it does not know does nothing.
  */
 export class MenuCommands {
   /** @type {Readonly<Record<string, MenuDialog>>} */
