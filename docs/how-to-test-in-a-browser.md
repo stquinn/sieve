@@ -8,13 +8,15 @@ here.
 ```bash
 cd frontend
 nix develop .. -c npm run e2e                      # everything
-nix develop .. -c npm run e2e -- search            # one file
+nix develop .. -c npm run e2e -- search.spec       # one file
 nix develop .. -c npm run e2e -- -g "dragged"      # by name
+nix develop .. -c npm run e2e -- --ui-port 9323    # pick, run and replay tests at http://localhost:9323
 ```
 
 It needs `npm ci` once. The browser is in the devShell (`PLAYWRIGHT_BROWSERS_PATH`), with the Mesa it
 draws with in software (`SIEVE_E2E_EGL_VENDOR`), so it needs no graphics card; never run
-`playwright install`. The run builds what it needs into `tmp/e2e/`. A failed test leaves a screenshot
+`playwright install`. The run builds what it needs into `tmp/e2e/`. A run opens no window: the devShell's WebKit
+has none, so `--headed` and `--debug` fail, and `--ui-port` is the way to watch. A failed test leaves a screenshot
 and a description of the page in `tmp/e2e/results/`.
 
 ## The parts
