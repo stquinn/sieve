@@ -179,6 +179,8 @@ quarantine list names the couplings still to be removed.
   surface answers `findMarkShown` from and Replace asks before it writes. A surface that draws only some of its blocks gives it a
   `bring(blockId)`, called just before a mark in that block is revealed. The surfaces' find verbs
   delegate to one, under the generated `Feature.FeatureFind`.
+- `lens/document-editor/surfaces/read-only-task-item.js` — `ReadOnlyTaskItem`, the shipping `taskItem`:
+  its checkbox is disabled while an ancestor is a read-only region (`isReadOnlyRegion`).
 - `extensions.js` — custom TipTap extensions (vanilla JS, not in the vendor bundle). Imported by
   `lens/document-editor/note-editor.js`, `lens/document-editor/context-menu.js` and
   `lens/document-editor/surfaces/wysiwyg-surface.js`.
@@ -574,9 +576,15 @@ that classifies them); `action-label.js`; `address-status.js`.
 ### Shared utilities
 
 - `html-escape.js`, `job-status.js`, `sanctioned-markdown.js`, `highlighting.js`.
-- `sanctioned-markdown.js` runs `html: false`; its `TableSkeletonRule` admits live exactly the raw HTML
-  `TableMarkdown` writes — whole lines of `table`/`tr`/`td`/`th` tags with numeric `colspan`/`rowspan`,
-  and a bare `<br>` — and escapes every other tag.
+- `sanctioned-markdown.js` runs `html: false` and must read everything the note's editor writes, since a
+  question is the composer's markdown drawn by it. Its `EditorHtmlRule` admits live exactly the raw HTML
+  the editor writes — whole lines of `table`/`tr`/`td`/`th` tags with numeric `colspan`/`rowspan`
+  (`TableMarkdown`), a bare `<br>`, and a bare `<u>…</u>` pair within one inline run — and escapes every
+  other tag. Its `TaskListRule` draws a bullet list whose every item opens with `[ ]`/`[x]` in the
+  editor's task-list markup (`ul[data-type="taskList"]`, `li[data-type="taskItem"][data-checked]`, a
+  `label` with a disabled checkbox, a `div` of content), so `.sieve-typeset` styles it and the editor
+  parses it as a task list; a mixed list stays bullets. `note-find.test.js` walks every node and mark of
+  the shipping schema, writes it and draws it here: a node the editor gains without a case fails it.
 - `quote-anchor.js`: PM-free quote+occurrence text resolution — the marks anchor that
   `TextMarkDecorations` (the base under the spell decorations) resolves every pushed mark through,
   against top-level blocks, and that `TextHighlights` resolves find's marks through.
