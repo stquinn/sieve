@@ -164,12 +164,12 @@ export class ContainerPanel {
     if (data) tabs.push(['assets', 'Assets'])
     if (!tabs.some(([id]) => id === this.#open)) this.#open = 'meta'
     return '<div class="flex flex-col h-full overflow-hidden">' +
-      '<div class="flex items-center justify-between text-[13px] font-semibold uppercase tracking-[0.05em] text-tn-text px-[0.9rem] h-[44px] border-b border-solid border-tn-border shrink-0 bg-tn-bg-dark">' +
+      '<div class="flex items-center justify-between text-[13px] font-semibold uppercase tracking-[0.05em] text-tn-text px-[0.9rem] h-[44px] border-0 border-b border-solid border-tn-border shrink-0 bg-tn-bg-dark">' +
       '<div class="flex gap-[1.2rem] h-full">' + tabs.map(([id, label]) => this.#tab(id, label)).join('') + '</div>' +
       '<span id="meta-thinking-spinner" class="flex items-center gap-[5px] text-[10.5px] font-medium text-tn-cyan opacity-90 mr-2 hidden">' +
       '<span class="w-[7px] h-[7px] shrink-0 rounded-full border-[1.5px] border-solid border-tn-cyan border-t-transparent animate-spin"></span>Thinking</span>' +
       '</div>' +
-      '<div class="flex items-center gap-[0.5rem] px-[0.9rem] py-2 border-b border-solid border-tn-border shrink-0 bg-tn-bg-dark">' +
+      '<div class="flex items-center gap-[0.5rem] px-[0.9rem] py-2 border-0 border-b border-solid border-tn-border shrink-0 bg-tn-bg-dark">' +
       '<span data-panel-edited class="w-2 h-2 rounded-full shrink-0 bg-tn-green"></span>' +
       '<span data-panel-name class="font-mono text-[11px] text-tn-text-dim overflow-hidden text-ellipsis whitespace-nowrap min-w-0">' +
       ContainerPanel.#escape(data ? ContainerPanel.#name(data) : '') + '</span></div>' +
@@ -279,7 +279,7 @@ export class ContainerPanel {
     const P = ContainerPanel
     return '<div class="py-[0.3rem]">' + data.versions.map((v, i) => {
       const id = P.#escape(v.id)
-      return '<div data-panel-version="' + id + '" class="flex justify-between items-center px-[0.9rem] py-[0.6rem] border-b border-solid border-tn-border">' +
+      return '<div data-panel-version="' + id + '" class="flex justify-between items-center px-[0.9rem] py-[0.6rem] border-0 border-b border-solid border-tn-border">' +
         '<div class="flex flex-col gap-[0.2rem]"><span class="text-tn-text font-semibold text-[14px]">' + id + '</span>' +
         '<span class="text-tn-text-dim text-[12px]">' + P.#stamp(v.created) + ' - ' + P.#size(v.size) + '</span></div>' +
         '<div class="flex flex-col gap-[0.2rem]">' +
