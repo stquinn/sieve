@@ -31,3 +31,13 @@ test('Cancel closes Settings and keeps nothing typed', async ({ open, sidebar })
   await sidebar.settings.click()
   await expect(sidebar.dialog.getByLabel('Model Override (Optional)')).toHaveValue('')
 })
+
+test('Enter in a field saves Settings and closes it', async ({ open, sidebar }) => {
+  await open()
+  await sidebar.settings.click()
+  await sidebar.dialog.getByLabel('Model Override (Optional)').fill('enter-saved')
+  await sidebar.dialog.getByLabel('Model Override (Optional)').press('Enter')
+  await expect(sidebar.dialog).toHaveCount(0)
+  await sidebar.settings.click()
+  await expect(sidebar.dialog.getByLabel('Model Override (Optional)')).toHaveValue('enter-saved')
+})

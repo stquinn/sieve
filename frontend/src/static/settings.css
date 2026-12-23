@@ -80,7 +80,7 @@
 .settings-dialog__subtabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--theme-border); margin-bottom: 1.25rem; }
 .settings-dialog__subtab { padding: 0.5rem 1rem; font-size: 0.8rem; font-weight: 600; border: none; border-bottom: 2px solid transparent; background: transparent; color: var(--theme-textDim); cursor: pointer; }
 .settings-dialog__subtab.is-active { border-bottom-color: var(--theme-accentPrimary); color: var(--theme-accentPrimary); }
-.settings-dialog__typography { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.75rem; align-items: start; }
+.settings-dialog__typography { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.75rem; align-items: start; margin-top: 1.25rem; }
 .settings-dialog__quad { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
 .settings-dialog__sticky { position: sticky; top: 0; }
 .settings-dialog__scale { display: flex; align-items: center; gap: 0.85rem; }

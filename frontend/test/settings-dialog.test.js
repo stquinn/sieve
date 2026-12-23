@@ -97,7 +97,7 @@ describe('SettingsDialog — the settings dialog, drawn by the page and saved by
     const added = /** @type {HTMLElement} */ (content().querySelector('[data-list="parser"] [data-row="parser"]:last-child'))
     type(/** @type {HTMLElement} */ (added.querySelector('[data-cell="name"]')), 'Mine')
     click('[data-row="learned"] [data-action="remove"]')
-    click('[data-action="save"]')
+    click('.settings-dialog__save')
     await vi.waitFor(() => expect(dialog.open).toBe(false))
     const [save] = services.settings.SaveSettings.mock.calls[0]
     expect(save.panel).toBe('aiaccess')
@@ -117,9 +117,24 @@ describe('SettingsDialog — the settings dialog, drawn by the page and saved by
     await settings.show()
     click('[data-add="parser"]')
     expect(content().querySelectorAll('[data-row="parser"]').length).toBe(2)
-    click('[data-action="save"]')
+    click('.settings-dialog__save')
     await vi.waitFor(() => expect(dialog.open).toBe(false))
     expect(services.settings.SaveSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('every field is in one form whose submit button is Save Changes, and submitting it saves', async () => {
+    const { dialog, services, settings } = rig()
+    await settings.show()
+    const model = input('[data-field="model"]')
+    const form = /** @type {HTMLFormElement} */ (model.form)
+    expect(form).not.toBeNull()
+    expect([...content().querySelectorAll('[data-field]')].every((el) => /** @type {HTMLInputElement} */ (el).form === form)).toBe(true)
+    expect([...form.querySelectorAll('button[type="submit"]')].map((b) => b.textContent)).toEqual(['Save Changes'])
+    type(model, 'opus')
+    form.requestSubmit()
+    await vi.waitFor(() => expect(dialog.open).toBe(false))
+    expect(services.settings.SaveSettings).toHaveBeenCalledTimes(1)
+    expect(services.settings.SaveSettings.mock.calls[0][0].form.model).toBe('opus')
   })
 
   it('a save that is refused leaves the dialog open with what was typed, and says why', async () => {

@@ -40,7 +40,8 @@ import { LinkPhase } from '../generated/bindings/sieve/sieve/ink/models.js'
  * saved. The Notebooks tab shows the sync as `SyncStatus` says it, and paints
  * it again, touching no other field, whenever the page hears the ink or a
  * notebook change while the dialog is open; its switch (`SetSyncEnabled`) and
- * New key (`NewKey`) act at once, apart from Save. `save` sends what the dialog holds (`SaveSettings`): one that
+ * New key (`NewKey`) act at once, apart from Save. The tabs are one form whose
+ * submit (Save Changes, or Enter in a field) saves. `save` sends what the dialog holds (`SaveSettings`): one that
  * succeeds closes the dialog, one that is refused leaves it open with what was
  * typed and shows the reason. Every value the dialog prints is escaped. A page
  * without the dialog shows nothing.
@@ -272,9 +273,9 @@ export class SettingsDialog {
       else if (action === 'add') this.#add(content, button.dataset.add || '')
       else if (action === 'scale-reset') this.#setScale(content, '')
       else if (action === 'cancel') dialog.close()
-      else if (action === 'save') this.save()
       else if (action === 'ink-key') this.#inkAct(content, () => this.#services.notebooks.NewKey(), 'Could not make a new key: ')
     })
+    content.addEventListener('submit', (e) => { e.preventDefault(); this.save() })
     content.addEventListener('change', (e) => this.#changed(content, /** @type {HTMLInputElement} */ (e.target), e.type))
     content.addEventListener('input', (e) => this.#changed(content, /** @type {HTMLInputElement} */ (e.target), e.type))
   }
@@ -519,10 +520,10 @@ export class SettingsDialog {
       (t.id === this.#panel ? '' : ' hidden') + '>' + panels[t.id] + '</section>').join('')
     return '<div class="settings-container settings-dialog">' +
       '<nav class="settings-dialog__tabs" role="tablist"><h2 class="settings-dialog__title">Settings</h2>' + tabs + '</nav>' +
-      '<div class="settings-dialog__main"><div class="settings-dialog__scroll">' + body + '</div>' +
+      '<form class="settings-dialog__main" novalidate><div class="settings-dialog__scroll">' + body + '</div>' +
       '<div class="settings-dialog__footer"><span class="settings-dialog__error" role="alert"></span>' +
       '<button type="button" class="settings-dialog__cancel" data-action="cancel">Cancel</button>' +
-      '<button type="button" class="settings-dialog__save" data-action="save">Save Changes</button></div></div></div>'
+      '<button type="submit" class="settings-dialog__save">Save Changes</button></div></form></div>'
   }
 
   /** @param {SettingsForm} f @returns {string} */
