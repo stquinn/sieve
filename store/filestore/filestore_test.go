@@ -22,7 +22,7 @@ import (
 // They are defined here rather than imported from sieve/ to avoid a circular
 // dependency (sieve imports store; filestore is a sub-package of store).
 var (
-	testLibrary     = store.Category{Key: "store", DisplayName: "Library", Isolation: store.Shared}
+	testLibrary     = store.Category{Key: "documents", DisplayName: "Library", Isolation: store.Shared}
 	testWorkingCopy = store.Category{Key: "buffers", DisplayName: "Working Copy", Isolation: store.Isolated}
 	testChats       = store.Category{Key: "chats", DisplayName: "Chats", MetaEnabled: true, Isolation: store.Shared, NoHistory: true}
 )
@@ -151,7 +151,7 @@ func TestPrepareCategoryCreatesDirectories(t *testing.T) {
 	}
 
 	required := []string{
-		filepath.Join(dir, "store"),
+		filepath.Join(dir, "documents"),
 		filepath.Join(dir, "host1", "buffers"),
 	}
 	for _, d := range required {
@@ -250,8 +250,8 @@ func TestCreateLibraryNote(t *testing.T) {
 	if ms.Meta()["uuid"] == "" {
 		t.Error("uuid must be stamped")
 	}
-	if s.ExternalRef() != "store/my-note" {
-		t.Errorf("ExternalRef = %q, want store/my-note", s.ExternalRef())
+	if s.ExternalRef() != "documents/my-note" {
+		t.Errorf("ExternalRef = %q, want documents/my-note", s.ExternalRef())
 	}
 }
 
@@ -965,8 +965,8 @@ func TestRenameFolderContainingANote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadByUUID(note) after folder rename: %v", err)
 	}
-	if !strings.HasPrefix(loadedNote.ExternalRef(), "store/new-folder/") {
-		t.Errorf("note ExternalRef after folder rename = %q, want prefix store/new-folder/", loadedNote.ExternalRef())
+	if !strings.HasPrefix(loadedNote.ExternalRef(), "documents/new-folder/") {
+		t.Errorf("note ExternalRef after folder rename = %q, want prefix documents/new-folder/", loadedNote.ExternalRef())
 	}
 
 	if _, err := fs.LoadFolder(testLibrary, "old-folder"); err == nil {
@@ -1308,7 +1308,7 @@ func TestABlockLivesOnTheShelfOfItsKindInTheBlocksCategory(t *testing.T) {
 func TestExistingMarkdownStoreIsUntouched(t *testing.T) {
 	fs := newTestStore(t)
 	const uuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
-	dir := filepath.Join(fs.Root(), "store", "legacy-note")
+	dir := filepath.Join(fs.Root(), "documents", "legacy-note")
 	if err := os.MkdirAll(filepath.Join(dir, ".history"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1475,7 +1475,7 @@ func TestAssetIsColocatedInDocDir(t *testing.T) {
 
 	// Asset file must exist inside the document directory.
 	root := fs.Root()
-	docDir := filepath.Join(root, "store", "my-note")
+	docDir := filepath.Join(root, "documents", "my-note")
 	entries, err := os.ReadDir(docDir)
 	if err != nil {
 		t.Fatalf("ReadDir %s: %v", docDir, err)
@@ -1768,7 +1768,7 @@ func TestAssetStorableIsBackedByItsFile(t *testing.T) {
 					t.Errorf("Size = %d, want %d", as.Size(), len(af.data))
 				}
 
-				path := filepath.Join(fs.Root(), "store", "my-note", af.key)
+				path := filepath.Join(fs.Root(), "documents", "my-note", af.key)
 				if err := os.WriteFile(path, []byte("changed on disk"), 0o644); err != nil {
 					t.Fatal(err)
 				}

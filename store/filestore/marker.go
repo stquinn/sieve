@@ -34,6 +34,13 @@ func (m storeMeta) reached() int {
 	return m.Version
 }
 
+// HasMarker reports whether the root holds a marker, which is what makes a
+// folder a library, whatever else lies in it.
+func (fs *FileStore) HasMarker() bool {
+	info, err := os.Stat(fs.sieveMarkerPath())
+	return err == nil && info.Mode().IsRegular()
+}
+
 // LibraryName returns the human-readable library name stored in the .sieve
 // marker. Returns "" if absent or unreadable.
 func (fs *FileStore) LibraryName() string {
@@ -64,10 +71,12 @@ func (fs *FileStore) readStoreMarker() (storeMeta, error) {
 	return m, nil
 }
 
+// writeStoreMarker replaces the marker whole: one that cannot be written leaves
+// the last one as it was.
 func (fs *FileStore) writeStoreMarker(m storeMeta) error {
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(fs.sieveMarkerPath(), data, 0o644)
+	return writeAtomic(fs.sieveMarkerPath(), data)
 }

@@ -756,7 +756,7 @@ func (a *App) ShowInFiles(id string) error {
 			}
 		}
 	}
-	// Folder: id is an ExternalRef (e.g. "store/my-folder") — resolvePath handles it.
+	// Folder: id is an ExternalRef (e.g. "documents/my-folder") — resolvePath handles it.
 	return a.showInFiles(id)
 }
 

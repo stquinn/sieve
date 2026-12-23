@@ -562,6 +562,9 @@ func TestBuildMenu_NewChatSitsUnderNewNote(t *testing.T) {
 func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	dir := t.TempDir()
 	alpha, beta := filepath.Join(dir, "alpha-library"), filepath.Join(dir, "beta-library")
+	if err := os.Mkdir(alpha, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	libraries := services.NewLibraryService(noRecents{}, nil)
 	app := NewApp(libraries)
 	told := hearEvents(t, app)
@@ -577,6 +580,9 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	app.markStarted()
 	t.Cleanup(app.orch.Close)
 	old := app.orch.Current()
+	if old == nil || old.Library.Ref != alpha {
+		t.Fatalf("started on %+v, want %s", old, alpha)
+	}
 
 	seeded, err := libraries.Open(beta)
 	if err != nil {
@@ -629,7 +635,7 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 		return e.Name == string(editor.EventContainerUpdated) && ok && u.UUID == made.UUID()
 	})
 
-	folder := filepath.Join(beta, "store", "a-folder")
+	folder := filepath.Join(beta, domain.LibraryCategory.Key, "a-folder")
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		t.Fatal(err)
 	}

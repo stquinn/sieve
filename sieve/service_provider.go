@@ -395,7 +395,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	// What changed on disk, read by the store, is handed to the service that owns
 	// the container it names, which publishes it as it publishes its own writes,
 	// and the rest is published as the topics it puts stale (LibraryChanged).
-	s.Watcher = watcher.New(filepath.Join(storePath, "store"), func(paths []string) {
+	s.Watcher = watcher.New(filepath.Join(storePath, domain.LibraryCategory.Key), func(paths []string) {
 		changes := st.Changes(paths)
 		logger.Debug("notes changed on disk", "paths", len(paths), "changes", len(changes))
 		s.Containers.Changed(changes)

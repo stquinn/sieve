@@ -634,12 +634,12 @@ func (s *Server) metaOf(n scannedNote) NoteMeta {
 }
 
 // folderOf derives a note's folder path from its store external ref by stripping
-// the leading category-key segment (e.g. "store/") and taking the parent dir.
+// the leading category-key segment (e.g. "documents/") and taking the parent dir.
 // A note at the library root returns "".
 func (s *Server) folderOf(doc domain.Document) string {
 	ref := filepath.ToSlash(doc.Storable().ExternalRef())
 	if i := strings.IndexByte(ref, '/'); i >= 0 {
-		ref = ref[i+1:] // drop the category key ("store/")
+		ref = ref[i+1:] // drop the category key ("documents/")
 	}
 	if dir := path.Dir(ref); dir != "." && dir != "/" && dir != "" {
 		return dir

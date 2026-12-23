@@ -6,18 +6,15 @@ import "sieve/store"
 //
 //	Constant     Isolation  Key          FileStore resolved path
 //	──────────   ─────────  ───          ──────────────────────────────────
-//	Library      Shared     "store"      {root}/store/
+//	Library      Shared     "documents"  {root}/documents/
 //	WorkingCopy  Isolated   "buffers"    {root}/{hostname}/buffers/
 //	State        Isolated   "config"     {root}/{hostname}/config/
 //	Blocks       Shared     "blocks"     {root}/blocks/
 //	DigitalInk   Shared     "digitalink" {root}/digitalink/
 //	Chats        Shared     "chats"      {root}/chats/
-//
-// Note: Library uses Key "store" rather than "library" to match the existing
-// on-disk layout. Renaming requires a storage migration — decision deferred.
 var (
 	// LibraryCategory holds filed notes. Shared across all hosts.
-	LibraryCategory = store.Category{Key: "store", DisplayName: "Library", MetaEnabled: true, Isolation: store.Shared}
+	LibraryCategory = store.Category{Key: "documents", DisplayName: "Library", MetaEnabled: true, Isolation: store.Shared}
 	// WorkingCopy holds in-progress buffers. Scoped to the current host.
 	WorkingCopy = store.Category{Key: "buffers", DisplayName: "Working Copy", MetaEnabled: true, Isolation: store.Isolated}
 	// Blocks is where a notebook was born before DigitalInk, and where

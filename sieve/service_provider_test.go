@@ -344,7 +344,7 @@ func TestServiceProvider_TellsWhatChangesOnTheLibrarysDisk(t *testing.T) {
 	if err := s.Start(); err != nil {
 		t.Fatal(err)
 	}
-	folder := filepath.Join(s.Library.Ref, "store", "a-folder")
+	folder := filepath.Join(s.Library.Ref, domain.LibraryCategory.Key, "a-folder")
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		t.Fatal(err)
 	}

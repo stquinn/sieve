@@ -17,7 +17,7 @@ func TestCategories(t *testing.T) {
 		metaEnabled bool
 		noHistory   bool
 	}{
-		{domain.LibraryCategory, "store", "Library", store.Shared, true, false},
+		{domain.LibraryCategory, "documents", "Library", store.Shared, true, false},
 		{domain.WorkingCopy, "buffers", "Working Copy", store.Isolated, true, false},
 		{domain.State, "config", "State", store.Isolated, false, false},
 		{domain.Blocks, "blocks", "Blocks", store.Shared, true, false},
