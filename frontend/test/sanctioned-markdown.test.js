@@ -89,11 +89,59 @@ describe('sanctioned-markdown', () => {
     ['a script beside a skeleton tag', '<tr><script>window.__pwned = true</script>', '&lt;script&gt;'],
     ['a br carrying a handler', 'a<br onclick="x">b', '&lt;br onclick'],
     ['other inline HTML', '<b>hi</b> <table>', '&lt;b&gt;hi&lt;/b&gt; &lt;table&gt;'],
-  ])('SECURITY (DEFECT SEC-B, #48): %s stays escaped — only the bare skeleton and <br> are admitted', async (_name, markdown, escaped) => {
+    ['a u carrying a handler', '<u onclick="x">hi</u>', '&lt;u onclick'],
+    ['an unmatched u', 'a <u>b', 'a &lt;u&gt;b'],
+    ['a u closed only in the next paragraph', 'a <u>b\n\nc</u>', 'a &lt;u&gt;b'],
+  ])('SECURITY (DEFECT SEC-B, #48): %s stays escaped — only the bare skeleton, <br> and a <u> pair are admitted', async (_name, markdown, escaped) => {
     const { renderSanctionedMarkdown } = await import('../src/static/renderers/sanctioned-markdown.js')
     const html = renderSanctionedMarkdown(markdown)
     expect(html).toContain(escaped)
     expect(html).not.toMatch(/<(script|b>|[a-z]+ (onclick|style))/)
+  })
+
+  it.each([
+    ['a tight list', '- [ ] buy milk\n- [x] eggs', [false, true]],
+    ['a loose list', '- [ ] buy milk\n\n- [X] eggs', [false, true]],
+    ['an empty item', '- [ ]\n- [x] eggs', [false, true]],
+  ])('draws %s of boxed items as the editor\'s task list, each box disabled', async (_name, markdown, checked) => {
+    const { renderSanctionedMarkdown } = await import('../src/static/renderers/sanctioned-markdown.js')
+    const host = document.createElement('div')
+    host.innerHTML = renderSanctionedMarkdown(markdown)
+    expect(host.querySelector('ul')?.getAttribute('data-type')).toBe('taskList')
+    const items = [...host.querySelectorAll('li[data-type="taskItem"]')]
+    expect(items.map((li) => li.getAttribute('data-checked'))).toEqual(checked.map(String))
+    const boxes = /** @type {HTMLInputElement[]} */ ([...host.querySelectorAll('li > label > input[type="checkbox"]')])
+    expect(boxes.map((b) => b.checked)).toEqual(checked)
+    expect(boxes.every((b) => b.disabled)).toBe(true)
+    expect(host.querySelectorAll('li > div').length).toBe(checked.length)
+    expect(host.textContent).not.toMatch(/\[[ xX]\]/)
+  })
+
+  it('judges a nested list on its own items, and keeps an item\'s text markdown', async () => {
+    const { renderSanctionedMarkdown } = await import('../src/static/renderers/sanctioned-markdown.js')
+    const host = document.createElement('div')
+    host.innerHTML = renderSanctionedMarkdown('- plain\n  - [x] **done**\n  - [ ] todo')
+    const [outer, inner] = host.querySelectorAll('ul')
+    expect(outer.hasAttribute('data-type')).toBe(false)
+    expect(inner.getAttribute('data-type')).toBe('taskList')
+    expect(inner.querySelector('li > div strong')?.textContent).toBe('done')
+  })
+
+  it('leaves a mixed list as bullets, its boxes as text', async () => {
+    const { renderSanctionedMarkdown } = await import('../src/static/renderers/sanctioned-markdown.js')
+    const host = document.createElement('div')
+    host.innerHTML = renderSanctionedMarkdown('- [ ] buy milk\n- eggs')
+    expect(host.querySelector('[data-type]')).toBeNull()
+    expect(host.querySelector('input')).toBeNull()
+    expect(host.textContent).toContain('[ ] buy milk')
+  })
+
+  it('draws a bare <u>…</u> pair as underline, its text still markdown', async () => {
+    const { renderSanctionedMarkdown } = await import('../src/static/renderers/sanctioned-markdown.js')
+    const host = document.createElement('div')
+    host.innerHTML = renderSanctionedMarkdown('a <u>very **bold**</u> word')
+    expect(host.querySelector('u strong')?.textContent).toBe('bold')
+    expect(host.querySelector('u')?.textContent).toBe('very bold')
   })
 
   it('falls back to HTML-escaped plain text when the vendor MarkdownIt export is unavailable', async () => {
