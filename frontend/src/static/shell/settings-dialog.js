@@ -2,18 +2,23 @@
 // settings-dialog.js — SettingsDialog: the settings dialog, drawn from the bound
 // settings read and saved by the one bound save.
 
+import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.js'
+
 /** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').SettingsPanel} SettingsPanel */
 /** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').SettingsForm} SettingsForm */
 /** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').SettingsSave} SettingsSave */
 /** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').ToolRow} ToolRow */
 /** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').ServerRow} ServerRow */
+/** @typedef {import('../generated/bindings/sieve/sieve/notebook/models.js').SyncView} SyncView */
 
 /**
  * What the dialog asks of the bound services: the settings read and save, the
- * workspace that remembers the open panel, and the desktop's directory picker.
+ * workspace that remembers the open panel, the notebooks' sync, and the
+ * desktop's directory picker.
  * @typedef {object} SettingsServices
  * @property {{Settings: () => Promise<SettingsPanel>, SaveSettings: (save: SettingsSave) => Promise<void>}} settings
  * @property {{ShowSettingsPanel: (panel: string) => Promise<void>}} workspace
+ * @property {{SyncStatus: () => Promise<SyncView>, SetSyncEnabled: (on: boolean) => Promise<void>, NewKey: () => Promise<void>}} notebooks
  * @property {{ChooseDirectory: (title: string) => Promise<string>}} desktop
  */
 
@@ -31,7 +36,10 @@
  * typography controls preview on the page as they change, by writing the
  * `--theme-*` property each one overrides on the document element; closing the
  * dialog takes those back off, and a save's reloaded theme carries what was
- * saved. `save` sends what the dialog holds (`SaveSettings`): one that
+ * saved. The Notebooks tab shows the sync as `SyncStatus` says it, and paints
+ * it again, touching no other field, whenever the page hears the ink or a
+ * notebook change while the dialog is open; its switch (`SetSyncEnabled`) and
+ * New key (`NewKey`) act at once, apart from Save. `save` sends what the dialog holds (`SaveSettings`): one that
  * succeeds closes the dialog, one that is refused leaves it open with what was
  * typed and shows the reason. Every value the dialog prints is escaped. A page
  * without the dialog shows nothing.
@@ -115,6 +123,7 @@ export class SettingsDialog {
   /** @type {SettingsForm|null} the form as read when the dialog opened */ #form = null
   /** @type {string} */ #panel = ''
   /** @type {Set<string>} the `--theme-*` properties the preview has written */ #previewed = new Set()
+  /** @type {(() => void)|null} stops hearing the ink */ #unhear = null
 
   /**
    * @param {Document|null} doc the page the dialog is in; none shows nothing
@@ -244,7 +253,9 @@ export class SettingsDialog {
 
   /** @param {Element} content @param {HTMLDialogElement} dialog */
   #wire(content, dialog) {
-    dialog.addEventListener('close', () => this.#clearPreview(), { once: true })
+    dialog.addEventListener('close', () => { this.#clearPreview(); this.#stopHearing() }, { once: true })
+    this.#hearInk(content)
+    this.#paintInk(content, '')
     content.addEventListener('click', (e) => {
       const target = /** @type {Element} */ (e.target)
       const button = /** @type {HTMLElement|null} */ (target.closest('[data-action]'))
@@ -258,13 +269,18 @@ export class SettingsDialog {
       else if (action === 'scale-reset') this.#setScale(content, '')
       else if (action === 'cancel') dialog.close()
       else if (action === 'save') this.save()
+      else if (action === 'ink-key') this.#inkAct(content, () => this.#services.notebooks.NewKey(), 'Could not make a new key: ')
     })
-    content.addEventListener('change', (e) => this.#changed(content, /** @type {HTMLInputElement} */ (e.target)))
-    content.addEventListener('input', (e) => this.#changed(content, /** @type {HTMLInputElement} */ (e.target)))
+    content.addEventListener('change', (e) => this.#changed(content, /** @type {HTMLInputElement} */ (e.target), e.type))
+    content.addEventListener('input', (e) => this.#changed(content, /** @type {HTMLInputElement} */ (e.target), e.type))
   }
 
-  /** @param {Element} content @param {HTMLInputElement} el */
-  #changed(content, el) {
+  /** @param {Element} content @param {HTMLInputElement} el @param {string} type the event's type */
+  #changed(content, el, type) {
+    if (el.id === 'settings-ink-enabled') {
+      if (type === 'change') this.#inkAct(content, () => this.#services.notebooks.SetSyncEnabled(el.checked), 'Could not switch Notebooks: ')
+      return
+    }
     if (el.id === 'settings-scale-slider') {
       this.#setScale(content, SettingsDialog.#SCALES[parseInt(el.value, 10)] || '1.0')
       return
@@ -362,6 +378,92 @@ export class SettingsDialog {
     const root = this.#doc?.documentElement
     for (const prop of this.#previewed) root?.style.removeProperty(prop)
     this.#previewed.clear()
+  }
+
+  // ── the Notebooks tab's sync ─────────────────────────────────────────────
+
+  /** @param {Element} content */
+  #hearInk(content) {
+    const doc = this.#doc
+    if (!doc) return
+    this.#stopHearing()
+    /** @param {Event} e */
+    const notebook = (e) => {
+      if (/** @type {CustomEvent} */ (e).detail?.kind === ContainerKind.NotebookKind) this.#paintInk(content, '')
+    }
+    const ink = () => this.#paintInk(content, '')
+    doc.addEventListener('sieve:invalidate-ink', ink)
+    doc.addEventListener('sieve:container-updated', notebook)
+    doc.addEventListener('sieve:container-deleted', notebook)
+    this.#unhear = () => {
+      doc.removeEventListener('sieve:invalidate-ink', ink)
+      doc.removeEventListener('sieve:container-updated', notebook)
+      doc.removeEventListener('sieve:container-deleted', notebook)
+    }
+  }
+
+  #stopHearing() {
+    if (this.#unhear) this.#unhear()
+    this.#unhear = null
+  }
+
+  /**
+   * Paints the sync status into the Notebooks tab, with `error` above it.
+   * @param {Element} content @param {string} error "" for none @returns {Promise<void>}
+   */
+  #paintInk(content, error) {
+    return Promise.resolve()
+      .then(() => this.#services.notebooks.SyncStatus())
+      .then((view) => {
+        const box = content.querySelector('.settings-dialog__ink-status')
+        if (box) box.innerHTML = SettingsDialog.#inkStatus(view, error)
+      })
+      .catch((err) => console.warn('[settings] the sync status was not read', err))
+  }
+
+  /**
+   * Runs a sync action, then paints the status again, with `failed` and the
+   * reason when it fails.
+   * @param {Element} content @param {() => Promise<void>} act @param {string} failed
+   * @returns {Promise<void>}
+   */
+  #inkAct(content, act, failed) {
+    return Promise.resolve()
+      .then(act)
+      .then(() => '', (err) => failed + SettingsDialog.#reason(err))
+      .then((error) => this.#paintInk(content, error))
+  }
+
+  /** @param {SyncView} v @param {string} error @returns {string} */
+  static #inkStatus(v, error) {
+    const esc = SettingsDialog.#esc
+    const label = (/** @type {string} */ s) => '<label class="settings-dialog__label">' + s + '</label>'
+    const row = (/** @type {string} */ k, /** @type {string} */ val) => val !== '' ? '<span class="is-dim">' + k + '</span><span>' + esc(val) + '</span>' : ''
+    let html = '<div class="settings-dialog__check settings-dialog__field"><input type="checkbox" id="settings-ink-enabled"' + (v.enabled ? ' checked' : '') +
+      '><label for="settings-ink-enabled">Sync notebooks from SieveInk on a Boox</label></div>'
+    if (error) html += '<p class="settings-dialog__field settings-dialog__alarm" data-ink="error">' + esc(error) + '</p>'
+    if (v.unreadable) html += '<div class="settings-dialog__field">' + label('Needs Attention') + '<p class="settings-dialog__alarm">' + esc(v.unreadable) + '</p></div>'
+    if (v.enabled) {
+      const s = v.session
+      html += '<div class="settings-dialog__field">' + label('Pairing Key') +
+        '<div class="settings-dialog__line"><span class="settings-dialog__key" data-ink="key">' + esc(v.key) + '</span>' +
+        '<button type="button" class="settings-dialog__button" data-action="ink-key">New key</button></div>' +
+        '<p class="settings-dialog__hint">Type this key into SieveInk under Pair new. This Sieve is named ' + esc(v.sieveId) + ' there.</p>' +
+        '<p class="settings-dialog__hint">A new key unpairs every tablet: each one must be paired again with the new key.</p></div>' +
+        '<div class="settings-dialog__field">' + label('Link') +
+        (v.supported
+          ? '<p class="settings-dialog__plain" data-ink="link">' + esc(v.link) + '</p>' + (v.problem ? '<p class="settings-dialog__alarm">' + esc(v.problem) + '</p>' : '')
+          : '<p class="settings-dialog__plain is-dim" data-ink="link">Bluetooth ink is not supported on this computer.</p>') + '</div>' +
+        '<div class="settings-dialog__field">' + label('Last Session') +
+        (s
+          ? '<div class="settings-dialog__session">' + row('Companion', s.companion) + row('Time to connect', s.connect) +
+            row('Records caught up', String(s.records)) + row('Received', s.received) + row('Catch-up took', s.catchUp) + row('Throughput', s.throughput) + '</div>'
+          : '<p class="settings-dialog__plain is-dim">No session yet.</p>') + '</div>'
+    }
+    const companions = (v.companions || []).map((c) => '<div class="settings-dialog__companion"><span class="settings-dialog__grow">' + esc(c.name) +
+      '</span><span class="is-dim">' + esc(c.notes) + '</span></div>').join('')
+    return html + '<div class="settings-dialog__field">' + label('Companions') + '<div class="settings-dialog__rows" data-ink="companions">' +
+      (companions || '<p class="settings-dialog__plain is-dim">No notebooks have come from a companion yet.</p>') + '</div></div>'
   }
 
   // ── drawing ───────────────────────────────────────────────────────────────

@@ -26,6 +26,16 @@ function panelRead() {
   }
 }
 
+/** What the notebooks' sync says; a test changes it to see it painted again. */
+let sync = syncView('Linked to Boox <Note>')
+
+/** @param {string} link */
+function syncView(link) {
+  return { enabled: true, supported: true, key: 'ABCD EFGH', sieveId: 'desk', link, problem: '', unreadable: '',
+    session: { companion: '', connect: '1s', records: 0, received: '12 KB', catchUp: '2s', throughput: '' },
+    companions: [{ name: 'Boox', notes: '1 notebook' }] }
+}
+
 /** The settings dialog in an otherwise empty page, over bound services that answer `read` and save by `save`. */
 function rig(save = () => Promise.resolve()) {
   document.body.innerHTML = '<dialog id="settings-dialog"><div id="settings-dialog-content"></div></dialog>'
@@ -35,6 +45,11 @@ function rig(save = () => Promise.resolve()) {
   const services = {
     settings: { Settings: vi.fn(() => Promise.resolve(/** @type {any} */ (panelRead()))), SaveSettings: vi.fn(save) },
     workspace: { ShowSettingsPanel: vi.fn(() => Promise.resolve()) },
+    notebooks: {
+      SyncStatus: vi.fn(() => Promise.resolve(/** @type {any} */ (sync))),
+      SetSyncEnabled: vi.fn(() => Promise.resolve()),
+      NewKey: vi.fn(() => Promise.reject(new Error('the key store is read-only'))),
+    },
     desktop: { ChooseDirectory: vi.fn(() => Promise.resolve('/picked')) },
   }
   return { dialog, services, settings: new SettingsDialog(document, services) }
@@ -114,6 +129,33 @@ describe('SettingsDialog — the settings dialog, drawn by the page and saved by
     click('[data-add="dir"]')
     await vi.waitFor(() => expect(content().querySelectorAll('[data-row="dir"]').length).toBe(2))
     expect(services.desktop.ChooseDirectory).toHaveBeenCalledTimes(1)
+  })
+
+  it('the Notebooks tab paints the sync and paints it again on the ink or a notebook, keeping what was typed; its switch and key act at once', async () => {
+    sync = syncView('Linked to Boox <Note>')
+    const { services, settings, dialog } = rig()
+    await settings.show()
+    const ink = (/** @type {string} */ sel) => content().querySelector('.settings-dialog__ink-status ' + sel)
+    await vi.waitFor(() => expect(ink('[data-ink="link"]')?.innerHTML).toBe('Linked to Boox &lt;Note&gt;'))
+    expect(ink('.settings-dialog__session')?.textContent).toContain('Records caught up0')
+    type(input('[data-field="inkSettleSeconds"]'), '42')
+    sync = syncView('Waiting for a companion')
+    document.dispatchEvent(new CustomEvent('sieve:container-updated', { detail: { kind: 'chat' } }))
+    document.dispatchEvent(new CustomEvent('sieve:container-updated', { detail: { kind: 'digital-note' } }))
+    await vi.waitFor(() => expect(ink('[data-ink="link"]')?.textContent).toBe('Waiting for a companion'))
+    expect(services.notebooks.SyncStatus).toHaveBeenCalledTimes(2)
+    expect(input('[data-field="inkSettleSeconds"]').value).toBe('42')
+    const enabled = input('#settings-ink-enabled')
+    enabled.checked = false
+    enabled.dispatchEvent(new Event('input', { bubbles: true }))
+    enabled.dispatchEvent(new Event('change', { bubbles: true }))
+    await vi.waitFor(() => expect(services.notebooks.SetSyncEnabled.mock.calls).toEqual([[false]]))
+    await vi.waitFor(() => expect(services.notebooks.SyncStatus).toHaveBeenCalledTimes(3))
+    click('[data-action="ink-key"]')
+    await vi.waitFor(() => expect(ink('[data-ink="error"]')?.textContent).toBe('Could not make a new key: the key store is read-only'))
+    dialog.close()
+    document.dispatchEvent(new Event('sieve:invalidate-ink'))
+    expect(services.notebooks.SyncStatus).toHaveBeenCalledTimes(4)
   })
 
   it('typography previews on the page as it changes, and closing takes the preview back off', async () => {
