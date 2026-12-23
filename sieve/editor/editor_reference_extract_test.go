@@ -3,6 +3,7 @@ package editor
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -223,5 +224,33 @@ func TestDetectExtractions_referenceHoldingSQL_offersCodeExtract(t *testing.T) {
 	}
 	if _, survived := es.shadowFor(uuid).SnapshotBlock(blockID); !survived {
 		t.Error("the reference must survive the extraction")
+	}
+}
+
+// AssetHolders names every block holding an asset, in document order and of any
+// kind, the editor preferring none of them; a key no block holds has none. An open
+// document is read as the editor holds it, a closed one as it was saved.
+func TestEditorService_AssetHolders_everyHolderInDocumentOrder(t *testing.T) {
+	es, uuid, first := newEditorHoldingFile(t, "plan.md", []byte("# Ship it"))
+	second, _, err := created(es, uuid, "reference", map[string]interface{}{
+		"uri": domain.NewLeafAddress(uuid, "plan.md").String(), "title": "plan.md", "mime": "text/markdown", "bytes": "9",
+	})
+	if err != nil {
+		t.Fatalf("creating a second holder: %v", err)
+	}
+	for _, state := range []string{"open", "closed"} {
+		if state == "closed" {
+			es.Close(uuid)
+		}
+		var ids []string
+		for _, b := range es.AssetHolders(uuid, "plan.md") {
+			ids = append(ids, b.ID)
+		}
+		if !slices.Equal(ids, []string{first, second}) {
+			t.Errorf("%s: AssetHolders = %v, want %v in document order", state, ids, []string{first, second})
+		}
+		if got := es.AssetHolders(uuid, "nothing.png"); len(got) != 0 {
+			t.Errorf("%s: AssetHolders of an unheld key = %+v, want none", state, got)
+		}
 	}
 }

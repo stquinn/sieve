@@ -156,12 +156,20 @@ func TestSmartImageProcessor_IsSupportedContent_htmlClaimedOnlyWhenItIsAnImage(t
 	}
 }
 
+// fakeHolders answers block.HoldersPort from memory: the blocks holding each
+// asset key, in document order, whatever the document.
+type fakeHolders map[string][]domain.SieveBlock
+
+func (h fakeHolders) AssetHolders(_, key string) []domain.SieveBlock { return h[key] }
+
 // imageFixture is a smart-image processor over a real store holding two
 // documents: source, which owns one PNG asset minted as chart.png (sourceKey),
-// and target, which owns nothing.
+// and target, which owns nothing. holders is what the processor is told holds
+// each key; it starts empty.
 type imageFixture struct {
 	p              *SmartImageProcessor
 	assets         *services.AssetService
+	holders        fakeHolders
 	source, target string
 	sourceKey      string
 	png            []byte
@@ -171,8 +179,9 @@ func newImageFixture(t *testing.T) imageFixture {
 	t.Helper()
 	ds, fs := newTestDocumentService(t, newTestRegistry())
 	assets := services.NewAssetService(fs, "")
-	svc := block.BlockServices{Documents: ds, Assets: assets}
-	f := imageFixture{p: NewSmartImageProcessor(svc), assets: assets, png: testPNG(t, 4, 3)}
+	holders := fakeHolders{}
+	svc := block.BlockServices{Documents: ds, Assets: assets, Holders: holders}
+	f := imageFixture{p: NewSmartImageProcessor(svc), assets: assets, holders: holders, png: testPNG(t, 4, 3)}
 	for _, uuid := range []*string{&f.source, &f.target} {
 		doc, err := ds.New(domain.KindBuffer)
 		if err != nil {
@@ -208,10 +217,16 @@ func (f imageFixture) heldCopy(t *testing.T, ref string) string {
 }
 
 // acquire's stored-asset branch takes every spelling of an asset Sieve holds. An
-// asset of the target document stays a pure reference, in its absolute form; one held by another
-// document is copied in, so a smart-image src never names a foreign asset.
+// asset of the target document no other block holds stays a pure reference, in its
+// absolute form, and so does any asset of the target under a placement; one another
+// block of the target holds, or one of another document, comes back as its bytes to
+// be saved afresh, so a smart-image src never names a foreign or a shared asset.
 func TestSmartImageProcessor_acquire_storedAsset(t *testing.T) {
 	f := newImageFixture(t)
+	if _, err := f.assets.Save(f.target, "held.png", f.png); err != nil {
+		t.Fatal(err)
+	}
+	f.holders["held.png"] = []domain.SieveBlock{domain.NewSieveBlock("smart-image", "other", map[string]interface{}{"src": "sieve://" + f.target + "/held.png"})}
 	img := func(src string) block.ContentEntry {
 		return block.ContentEntry{MIMEType: "text/html", Content: `<img src="` + src + `">`}
 	}
@@ -219,47 +234,59 @@ func TestSmartImageProcessor_acquire_storedAsset(t *testing.T) {
 	cases := []struct {
 		name    string
 		entry   func(f imageFixture) block.ContentEntry
-		wantRef string // "" = the source asset's bytes, to be saved by the caller
+		wantRef string // "" = the asset's bytes, to be saved by the caller
+		action  block.Action
 	}{
-		{"relative reference", func(f imageFixture) block.ContentEntry { return block.ContentEntry{Content: "/shot.png"} }, own + "shot.png"},
+		{"relative reference", func(f imageFixture) block.ContentEntry { return block.ContentEntry{Content: "/shot.png"} }, own + "shot.png", ""},
 		{"own served route", func(f imageFixture) block.ContentEntry {
 			return block.ContentEntry{Content: "/ui/assets/" + f.target + "/im-1.png"}
-		}, own + "im-1.png"},
+		}, own + "im-1.png", ""},
 		{"own legacy route", func(f imageFixture) block.ContentEntry {
 			return block.ContentEntry{Content: "/sieve/" + f.target + "/im-1.png"}
-		}, own + "im-1.png"},
+		}, own + "im-1.png", ""},
 		{"own route under the desktop origin", func(f imageFixture) block.ContentEntry {
 			return block.ContentEntry{Content: "wails://wails/ui/assets/" + f.target + "/im-1.png"}
-		}, own + "im-1.png"},
+		}, own + "im-1.png", ""},
 		{"own sieve URI", func(f imageFixture) block.ContentEntry {
 			return block.ContentEntry{Content: "sieve://" + f.target + "/shot.png"}
-		}, own + "shot.png"},
-		{"own route in an html <img>", func(f imageFixture) block.ContentEntry { return img("/ui/assets/" + f.target + "/im-1.png") }, own + "im-1.png"},
+		}, own + "shot.png", ""},
+		{"own route in an html <img>", func(f imageFixture) block.ContentEntry { return img("/ui/assets/" + f.target + "/im-1.png") }, own + "im-1.png", ""},
 		{"foreign served route", func(f imageFixture) block.ContentEntry {
 			return block.ContentEntry{Content: "/ui/assets/" + f.source + "/" + f.sourceKey}
-		}, ""},
+		}, "", ""},
 		{"foreign sieve URI", func(f imageFixture) block.ContentEntry {
 			return block.ContentEntry{Content: "sieve://" + f.source + "/" + f.sourceKey}
-		}, ""},
-		{"foreign route in an html <img>", func(f imageFixture) block.ContentEntry { return img("/ui/assets/" + f.source + "/" + f.sourceKey) }, ""},
+		}, "", ""},
+		{"foreign route in an html <img>", func(f imageFixture) block.ContentEntry { return img("/ui/assets/" + f.source + "/" + f.sourceKey) }, "", ""},
+		{"own sieve URI another block holds", func(f imageFixture) block.ContentEntry {
+			return block.ContentEntry{Content: "sieve://" + f.target + "/held.png"}
+		}, "", ""},
+		{"own route another block holds", func(f imageFixture) block.ContentEntry { return img("/ui/assets/" + f.target + "/held.png") }, "", ""},
+		{"own sieve URI another block holds, placed", func(f imageFixture) block.ContentEntry {
+			return block.ContentEntry{Content: "sieve://" + f.target + "/held.png"}
+		}, own + "held.png", block.ActionPlace},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			data, ref, err := f.p.acquire(tc.entry(f), f.target, "blk-1")
+			action := tc.action
+			if action == "" {
+				action = block.ActionPaste
+			}
+			got, err := f.p.acquire(tc.entry(f), f.target, "blk-1", action)
 			if err != nil {
 				t.Fatalf("acquire: %v", err)
 			}
 			if tc.wantRef == "" {
-				if ref != "" || !bytes.Equal(data, f.png) {
-					t.Fatalf("foreign asset: ref = %q, %d bytes; want the source's bytes and no ref", ref, len(data))
+				if got.ref != "" || !bytes.Equal(got.data, f.png) {
+					t.Fatalf("ref = %q, %d bytes; want the asset's bytes and no ref", got.ref, len(got.data))
 				}
 				return
 			}
-			if data != nil {
-				t.Fatalf("an asset this document holds must not come back as bytes to ingest (%d bytes)", len(data))
+			if got.data != nil {
+				t.Fatalf("an asset adopted by address must not come back as bytes to ingest (%d bytes)", len(got.data))
 			}
-			if ref != tc.wantRef {
-				t.Errorf("ref = %q, want %q", ref, tc.wantRef)
+			if got.ref != tc.wantRef {
+				t.Errorf("ref = %q, want %q", got.ref, tc.wantRef)
 			}
 		})
 	}
@@ -375,9 +402,9 @@ func TestSmartImageProcessor_preferredName_urlWithoutExtension(t *testing.T) {
 // and never stored as a pointer at the other document.
 func TestSmartImageProcessor_acquire_unreadableForeignAssetFails(t *testing.T) {
 	f := newImageFixture(t)
-	_, ref, err := f.p.acquire(block.ContentEntry{Content: "sieve://" + f.source + "/missing.png"}, f.target, "blk-1")
+	got, err := f.p.acquire(block.ContentEntry{Content: "sieve://" + f.source + "/missing.png"}, f.target, "blk-1", block.ActionPaste)
 	if err == nil {
-		t.Fatalf("acquire succeeded with ref %q, want an error", ref)
+		t.Fatalf("acquire succeeded with ref %q, want an error", got.ref)
 	}
 }
 
@@ -464,6 +491,79 @@ func TestSmartImageProcessor_Transform_copiedBlock(t *testing.T) {
 			t.Errorf("Transform = %v, want nil — a block must never point at the source", attrs)
 		}
 	})
+}
+
+// A pasted address of an asset of the target document, in any URL form, gives a
+// block its own file when another block already holds that asset: a new key beside
+// it, measured afresh, described by the holder when that is a smart-image with a
+// summary (taken before an earlier holder of another kind), so it lands COMPLETE.
+// An asset no other block holds is adopted by its address and described afresh.
+func TestSmartImageProcessor_Transform_pastedAddressOfAHeldAsset(t *testing.T) {
+	const blockID = "pasted"
+	image := func(id string, attrs map[string]interface{}) domain.SieveBlock {
+		return domain.NewSieveBlock("smart-image", id, attrs)
+	}
+	described := image("img", map[string]interface{}{"alt": "a beach", "summary": "Q3 holiday", "detect": "beach", "width": "99", "height": "99", "showSummary": true})
+	reference := domain.NewSieveBlock("reference", "ref", map[string]interface{}{"title": "holiday.png"})
+	forms := map[string]func(target string) block.ContentEntry{
+		"sieve URI": func(target string) block.ContentEntry {
+			return block.ContentEntry{Content: "sieve://" + target + "/holiday.png"}
+		},
+		"served route": func(target string) block.ContentEntry {
+			return block.ContentEntry{Content: "/ui/assets/" + target + "/holiday.png"}
+		},
+		"html <img>": func(target string) block.ContentEntry {
+			return block.ContentEntry{MIMEType: "text/html", Content: `<img src="/ui/assets/` + target + `/holiday.png">`}
+		},
+	}
+	for _, tc := range []struct {
+		name          string
+		holders       []domain.SieveBlock
+		wantKey       string
+		wantDescribed bool
+		wantStatus    domain.BlockStatus
+	}{
+		{"a described smart-image holds it", []domain.SieveBlock{described}, "holiday-2.png", true, domain.BlockStatusComplete},
+		{"a reference holds it", []domain.SieveBlock{reference}, "holiday-2.png", false, domain.BlockStatusPending},
+		{"a reference before a described smart-image", []domain.SieveBlock{reference, described}, "holiday-2.png", true, domain.BlockStatusComplete},
+		{"no block holds it", nil, "holiday.png", false, domain.BlockStatusPending},
+		{"only the block being made holds it", []domain.SieveBlock{image(blockID, map[string]interface{}{"summary": "Q3 holiday"})}, "holiday.png", false, domain.BlockStatusPending},
+	} {
+		for form, entry := range forms {
+			t.Run(tc.name+", "+form, func(t *testing.T) {
+				f := newImageFixture(t)
+				if _, err := f.assets.Save(f.target, "holiday.png", f.png); err != nil {
+					t.Fatal(err)
+				}
+				f.holders["holiday.png"] = tc.holders
+				attrs := f.p.Transform([]block.ContentEntry{entry(f.target)}, f.target, blockID, block.ActionPaste)
+				if want := "sieve://" + f.target + "/" + tc.wantKey; attrs == nil || attrs["src"] != want {
+					t.Fatalf("Transform = %v, want src %s", attrs, want)
+				}
+				if got, err := f.assets.ServeAssetData(f.target, tc.wantKey); err != nil || !bytes.Equal(got, f.png) {
+					t.Errorf("asset %s = %d bytes, %v; want the held bytes", tc.wantKey, len(got), err)
+				}
+				if tc.wantKey != "holiday.png" && (attrs["width"] != "4" || attrs["height"] != "3") {
+					t.Errorf("size = %vx%v, want the paste's own 4x3", attrs["width"], attrs["height"])
+				}
+				if _, carried := attrs["showSummary"]; carried {
+					t.Error("showSummary is the holder's presentation and must not be carried")
+				}
+				for _, k := range describedAttrs {
+					want := interface{}(nil)
+					if tc.wantDescribed {
+						want = described.Attrs[k]
+					}
+					if attrs[k] != want {
+						t.Errorf("%s = %v, want %v", k, attrs[k], want)
+					}
+				}
+				if got := f.p.InitAttrs(blockID, attrs)["status"]; got != string(tc.wantStatus) {
+					t.Errorf("status = %v, want %s", got, tc.wantStatus)
+				}
+			})
+		}
+	}
 }
 
 // --- measure: the ONE sizing rule every ingest path shares (#53) -------------

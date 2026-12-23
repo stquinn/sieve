@@ -367,6 +367,12 @@ type EditorService interface {
 	// it holds itself (OwnHeldAssets). An open container is judged by what the
 	// editor holds now rather than by its last save.
 	AssetHolder(uuid, key string) (string, bool, error)
+	// AssetHolders are the blocks of container uuid, at any depth and in
+	// document order, whose own attrs hold asset key
+	// (domain.SieveBlock.OwnHeldAssets), each itself rather than the top-level
+	// block holding it (block.HoldersPort). None when no block holds it or uuid
+	// names nothing. An open container is read as the editor holds it now.
+	AssetHolders(uuid, key string) []domain.SieveBlock
 	// OwnHeldAssets are the keys of the assets container uuid holds itself rather
 	// than through one of its blocks, as its kind says (ContainerFunctions): a
 	// notebook's own (domain.Notebook.HeldAssets), as the open instance holds them
@@ -1116,6 +1122,21 @@ func (es *editorService) AssetHolder(uuid, key string) (string, bool, error) {
 		return uuid, true, nil
 	}
 	return "", false, nil
+}
+
+func (es *editorService) AssetHolders(uuid, key string) []domain.SieveBlock {
+	blocks, err := es.Blocks(uuid)
+	if err != nil {
+		return nil
+	}
+	self := domain.NewContainerAddress(uuid)
+	var holders []domain.SieveBlock
+	for b := range es.registry.Walk(blocks) {
+		if slices.Contains(b.OwnHeldAssets(self), key) {
+			holders = append(holders, *b)
+		}
+	}
+	return holders
 }
 
 // updateJobs brings the jobs of inst's blocks up to date (JobHolder.UpdateJobs:

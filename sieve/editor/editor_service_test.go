@@ -2038,6 +2038,9 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 					if holding, held, err := es.AssetHolder(uuid, addr.Leaf); err != nil || !held || holding != host {
 						t.Errorf("%s: AssetHolder = %q, %v, %v; want the host", state, holding, held, err)
 					}
+					if holders := es.AssetHolders(uuid, addr.Leaf); len(holders) != 1 || holders[0].ID != el.ID {
+						t.Errorf("%s: AssetHolders = %+v; want the answer element itself, not its host", state, holders)
+					}
 				}
 			})
 		}

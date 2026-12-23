@@ -251,7 +251,7 @@ func (p *SmartImageProcessor) Acquire(entries []block.ContentEntry, uuid string,
 		return attrs, nil
 	}
 	for _, e := range entries {
-		data, ref, err := p.acquire(e, uuid, blockID)
+		got, err := p.acquire(e, uuid, blockID, action)
 		if errors.Is(err, errEntryNotImage) {
 			continue
 		}
@@ -265,13 +265,13 @@ func (p *SmartImageProcessor) Acquire(entries []block.ContentEntry, uuid string,
 		name, _ := e.Context["filename"].(string)
 		name = strings.TrimSpace(name)
 
-		src, width, height := ref, 0, 0
+		src, width, height := got.ref, 0, 0
 		if src == "" {
 			var ok bool
-			if width, height, ok = p.measure(data); !ok {
-				return nil, fmt.Errorf("its %d bytes are not an image this note can show", len(data))
+			if width, height, ok = p.measure(got.data); !ok {
+				return nil, fmt.Errorf("its %d bytes are not an image this note can show", len(got.data))
 			}
-			if src, err = p.assets.mint(uuid, p.preferredName(e), data); err != nil {
+			if src, err = p.assets.mint(uuid, p.preferredName(e), got.data); err != nil {
 				return nil, fmt.Errorf("the image could not be saved: %w", err)
 			}
 		}
@@ -285,6 +285,9 @@ func (p *SmartImageProcessor) Acquire(entries []block.ContentEntry, uuid string,
 		}
 		if height > 0 {
 			attrs["height"] = strconv.Itoa(height)
+		}
+		for k, v := range got.described {
+			attrs[k] = v
 		}
 		return attrs, nil
 	}
@@ -329,6 +332,11 @@ func (p *SmartImageProcessor) entryImageURL(e block.ContentEntry) string {
 // copiedAttrs are the attrs a copied smart-image carries over: they describe the
 // bytes, and the copy holds the same bytes.
 var copiedAttrs = [...]string{"width", "height", "title", "alt", "summary", "detect", "showSummary"}
+
+// describedAttrs are the attrs a paste of an asset that another smart-image of
+// the document already holds takes from that block: they describe the bytes.
+// Its size is measured afresh and its presentation is not taken.
+var describedAttrs = [...]string{"alt", "summary", "detect"}
 
 // storedSource reads a smart-image's own sieve view: its attrs, and the address
 // of the asset its src names, resolved against the document it came from.
@@ -402,53 +410,110 @@ func (p *SmartImageProcessor) copyStored(e block.ContentEntry, uuid, blockID str
 	return p.carried(map[string]interface{}{"src": ref}, source)
 }
 
-// acquire resolves ONE content entry to the image it denotes. Exactly one result is
-// meaningful: `data` is freshly ingested bytes the caller must persist, `ref` is an
-// asset already stored under this document (an asset of another document comes
-// back as `data`, so it is saved and measured like any ingested bytes). errEntryNotImage means the entry is not
-// this processor's to take (try the next one); any other error aborts the transform.
-func (p *SmartImageProcessor) acquire(e block.ContentEntry, targetUUID, blockID string) (data []byte, ref string, err error) {
+// acquired is one content entry resolved to the image it denotes (acquire).
+// Exactly one of data and ref is set: data is bytes the caller must persist as
+// a new asset, ref the absolute address of an asset of the target the new block
+// adopts. described is the describedAttrs of the smart-image that already holds
+// the bytes in data; nil when no smart-image does.
+type acquired struct {
+	data      []byte
+	ref       string
+	described map[string]interface{}
+}
+
+// acquire resolves ONE content entry, pasted under action as block blockID, to
+// the image it denotes. errEntryNotImage means the entry is not this
+// processor's to take (try the next one); any other error aborts the transform.
+func (p *SmartImageProcessor) acquire(e block.ContentEntry, targetUUID, blockID string, action block.Action) (acquired, error) {
 	// Data URI (paste from clipboard) — raster OR svg; naturalSize sniffs which.
 	if strings.HasPrefix(e.MIMEType, "image/") && strings.HasPrefix(e.Content, "data:image/") {
 		raw, err := e.DecodeDataURI()
 		if err != nil {
-			return nil, "", fmt.Errorf("data URI decode: %w", err)
+			return acquired{}, fmt.Errorf("data URI decode: %w", err)
 		}
-		return raw, "", nil
+		return acquired{data: raw}, nil
 	}
 	// Raw SVG rendered locally by the JS frontend via resolveEntries
 	if e.MIMEType == "image/svg+xml" {
-		return []byte(e.Content), "", nil
+		return acquired{data: []byte(e.Content)}, nil
 	}
 	// An image URL, pasted alone or as the html of one <img>
 	if s := p.entryImageURL(e); s != "" {
 		if addr, err := domain.ResolveAssetReference(s, domain.NewContainerAddress(targetUUID)); err == nil {
-			return p.storedAsset(addr, targetUUID)
+			return p.storedAsset(addr, targetUUID, blockID, action)
 		}
 		raw, err := p.downloadImage(s, blockID)
 		if err != nil {
-			return nil, "", fmt.Errorf("download %s: %w", s, err)
+			return acquired{}, fmt.Errorf("download %s: %w", s, err)
 		}
-		return raw, "", nil
+		return acquired{data: raw}, nil
 	}
 	// Mermaid source arriving without JS pre-processing — cannot render server-side.
 	// resolveEntries in SmartImageRenderer must convert mermaid to SVG before this is called.
 	if block.MermaidFenceRe.MatchString(e.Content) {
-		return nil, "", errors.New("mermaid source reached Transform unresolved; resolveEntries must render SVG locally")
+		return acquired{}, errors.New("mermaid source reached Transform unresolved; resolveEntries must render SVG locally")
 	}
-	return nil, "", errEntryNotImage
+	return acquired{}, errEntryNotImage
 }
 
-// storedAsset resolves an asset Sieve already holds: its canonical absolute
-// address when targetUUID holds it, else its bytes, which the caller saves into
-// targetUUID. A smart-image src therefore always names an asset of its own
-// document.
-func (p *SmartImageProcessor) storedAsset(addr domain.Address, targetUUID string) (data []byte, ref string, err error) {
-	if addr.Container == domain.NewContainerAddress(targetUUID).Container {
-		return nil, addr.String(), nil
+// storedAsset resolves an asset Sieve already holds, for block blockID pasted
+// under action. An asset of another document comes back as its bytes, which the
+// caller saves into targetUUID, so a smart-image src always names an asset of
+// its own document. An asset of targetUUID that another block already holds
+// (heldBy) comes back as its bytes too, so two blocks never share one file,
+// with that holder's description when it is a smart-image. An asset of
+// targetUUID no other block holds, or any asset of targetUUID under
+// ActionPlace, is adopted by its canonical absolute address.
+func (p *SmartImageProcessor) storedAsset(addr domain.Address, targetUUID, blockID string, action block.Action) (acquired, error) {
+	if addr.Container != domain.NewContainerAddress(targetUUID).Container {
+		data, err := p.assets.read(addr)
+		return acquired{data: data}, err
 	}
-	data, err = p.assets.read(addr)
-	return data, "", err
+	if action == block.ActionPlace {
+		return acquired{ref: addr.String()}, nil
+	}
+	holder, held := p.heldBy(addr, blockID)
+	if !held {
+		return acquired{ref: addr.String()}, nil
+	}
+	data, err := p.assets.read(addr)
+	if err != nil {
+		return acquired{}, err
+	}
+	got := acquired{data: data}
+	if holder.Kind == p.Kind() {
+		got.described = map[string]interface{}{}
+		for _, k := range describedAttrs {
+			if v, present := holder.Attrs[k]; present {
+				got.described[k] = v
+			}
+		}
+	}
+	return got, nil
+}
+
+// heldBy is the block, other than blockID, of the document addr names that
+// already holds the asset addr names (block.HoldersPort): the first smart-image
+// with a summary, else the first holder of any kind. False when no other block
+// holds it, or no HoldersPort is wired.
+func (p *SmartImageProcessor) heldBy(addr domain.Address, blockID string) (domain.SieveBlock, bool) {
+	if p.svc.Holders == nil {
+		return domain.SieveBlock{}, false
+	}
+	var others []domain.SieveBlock
+	for _, b := range p.svc.Holders.AssetHolders(addr.Container, addr.Leaf) {
+		if b.ID == blockID {
+			continue
+		}
+		if b.Kind == p.Kind() && strings.TrimSpace(b.StringAttr("summary")) != "" {
+			return b, true
+		}
+		others = append(others, b)
+	}
+	if len(others) == 0 {
+		return domain.SieveBlock{}, false
+	}
+	return others[0], true
 }
 
 // measure is THE sizing rule, and it reports the image's OWN dimensions — never a
