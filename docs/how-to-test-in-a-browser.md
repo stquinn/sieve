@@ -16,7 +16,9 @@ nix develop .. -c npm run e2e -- --ui-port 9323    # pick, run and replay tests 
 It needs `npm ci` once. The browser is in the devShell (`PLAYWRIGHT_BROWSERS_PATH`), with the Mesa it
 draws with in software (`SIEVE_E2E_EGL_VENDOR`), so it needs no graphics card; never run
 `playwright install`. The run builds what it needs into `tmp/e2e/`. A run opens no window: the devShell's WebKit
-has none, so `--headed` and `--debug` fail, and `--ui-port` is the way to watch. A failed test leaves a screenshot
+has none, so `--headed` and `--debug` fail, and `--ui-port` is the way to watch: select a test in
+the list, press the triangle on its row, and the preview follows it. Then click its steps under Actions. With no
+test selected the preview stays empty. A failed test leaves a screenshot
 and a description of the page in `tmp/e2e/results/`.
 
 ## The parts
