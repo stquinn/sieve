@@ -404,3 +404,238 @@ func TestDetectByHeuristics_javascriptHoldingAQuery_notSQL(t *testing.T) {
 		t.Errorf("a query held in a string literal must not make the file sql; got %q/%v", lang, ok)
 	}
 }
+
+// ── Block comments & JSDoc ───────────────────────────────────────────────────
+
+func TestDetectByHeuristics_jsdoc(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{
+			name:  "JSDoc typedef with properties",
+			input: "/**\n * @typedef {Object} User\n * @property {string} id\n * @property {string} name\n */",
+		},
+		{
+			name:  "JSDoc param and returns",
+			input: "/**\n * Adds two numbers.\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */",
+		},
+		{
+			name:  "JSDoc continuation-only fragment",
+			input: " * @typedef {Object} Item\n * @property {string} sku\n * @property {number} qty",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if lang, ok := DetectByHeuristics(tc.input, ""); !ok || lang != "javascript" {
+				t.Errorf("expected javascript/true, got %q/%v", lang, ok)
+			}
+		})
+	}
+}
+
+func TestDetectByHeuristics_blockCommentHeadersPreserveLanguage(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		wantLang string
+	}{
+		{
+			name:     "Java with leading JavaDoc",
+			input:    "/**\n * Greets a user.\n * @param name the user name\n */\npublic class Greeter {\n\tprivate final String name;\n}",
+			wantLang: "java",
+		},
+		{
+			name:     "TypeScript with leading JSDoc",
+			input:    "/**\n * User shape.\n * @property {string} id\n */\nexport interface User {\n  id: string;\n}",
+			wantLang: "typescript",
+		},
+		{
+			name:     "JavaScript with leading plain block comment header",
+			input:    "/*\n * License header\n * All rights reserved.\n */\nconst greet = (name) => {\n  console.log(name);\n};",
+			wantLang: "javascript",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if lang, ok := DetectByHeuristics(tc.input, ""); !ok || lang != tc.wantLang {
+				t.Errorf("expected %s/true, got %q/%v", tc.wantLang, lang, ok)
+			}
+		})
+	}
+}
+
+func TestDetectByHeuristics_plainBlockCommentsAreCodeNotMarkdown(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{
+			name:  "closed C-style block comment",
+			input: "/*\n * Computes the checksum.\n * Returns zero on empty input.\n */",
+		},
+		{
+			name:  "unclosed C-style block comment",
+			input: "/*\n * Work in progress\n * Second comment line",
+		},
+		{
+			name:  "unclosed JSDoc opener without tags",
+			input: "/**\n * Summary line\n * More details here",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if lang, ok := DetectByHeuristics(tc.input, ""); ok || lang != "" {
+				t.Errorf("plain block comment must not detect as a language (especially markdown), got %q/%v", lang, ok)
+			}
+			if !LooksLikeCode(tc.input) {
+				t.Errorf("plain block comment must read as code via LooksLikeCode: %q", tc.input)
+			}
+		})
+	}
+}
+
+// ── YAML ─────────────────────────────────────────────────────────────────────
+
+func TestDetectByHeuristics_yaml(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{
+			name:  "key with indented sequence",
+			input: "fruits:\n  - apple\n  - banana",
+		},
+		{
+			name:  "compose-style services with ports",
+			input: "services:\n  web:\n    image: nginx\n    ports:\n      - \"80:80\"\n      - \"443:443\"",
+		},
+		{
+			name:  "key with indented sequence of maps",
+			input: "servers:\n  - name: web\n    port: 80\n  - name: api\n    port: 8080",
+		},
+		{
+			name:  "top-level sequence of maps",
+			input: "- name: web\n  port: 80\n- name: api\n  port: 8080",
+		},
+		{
+			name:  "flat lowercase mapping",
+			input: "name: sieve\nversion: 1\nauthor: stephen",
+		},
+		{
+			name:  "multi-document YAML",
+			input: "---\nname: a\nport: 80\n---\nname: b\nport: 81",
+		},
+		{
+			name:  "nested mapping with capitalised keys",
+			input: "Services:\n  Web:\n    Port: 80",
+		},
+		{
+			name:  "sequence of maps with capitalised keys",
+			input: "Servers:\n  - Name: web\n    Port: 80",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if lang, ok := DetectByHeuristics(tc.input, ""); !ok || lang != "yaml" {
+				t.Errorf("expected yaml/true, got %q/%v", lang, ok)
+			}
+		})
+	}
+}
+
+func TestDetectByHeuristics_markdownPreservedOverYAML(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{
+			name:  "prose heading with column-0 list",
+			input: "Things to do:\n- buy milk\n- call Dave",
+		},
+		{
+			name:  "prose heading with indented list",
+			input: "Things to do:\n  - buy milk\n  - call Dave",
+		},
+		{
+			name:  "single identifier key with column-0 scalar list",
+			input: "Steps:\n- install\n- run",
+		},
+		{
+			name:  "1-key scalar mapping bullets",
+			input: "- Name: Stephen\n- Role: architect",
+		},
+		{
+			name:  "nested markdown list",
+			input: "- Parent\n  - Child a\n  - Child b",
+		},
+		{
+			name:  "numbered list",
+			input: "1. First\n2. Second",
+		},
+		{
+			name:  "markdown with single-key YAML frontmatter",
+			input: "---\ntitle: Note\n---\n\n# Note\n\n- a\n- b",
+		},
+		{
+			name:  "markdown with two-key YAML frontmatter",
+			input: "---\ntitle: Note\ndate: 2026-12-23\n---\n\n# Note\n\n- a\n- b",
+		},
+		{
+			name:  "capitalised key over indented plain list",
+			input: "Groceries:\n  - milk\n  - bread",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if lang, ok := DetectByHeuristics(tc.input, ""); !ok || lang != "markdown" {
+				t.Errorf("expected markdown/true, got %q/%v", lang, ok)
+			}
+		})
+	}
+}
+
+func TestDetectByHeuristics_nonYAMLGuards(t *testing.T) {
+	cases := []struct {
+		name              string
+		input             string
+		mustNotLookCode   bool
+	}{
+		{
+			name:  "markdown heading with flat key-value lines",
+			input: "## Meeting Notes\nDate: 2026-12-23\nAuthor: Stephen",
+		},
+		{
+			name:  "JS object literal (flow-style)",
+			input: `{ name: "a", version: 1 }`,
+		},
+		{
+			name:  "CSS declarations",
+			input: "color: red;\nmargin: 0;",
+		},
+		{
+			name:  "empty headings",
+			input: "Notes:\nSummary:",
+		},
+		{
+			name:            "contact lines",
+			input:           "Name: Stephen Quinn\nPhone: 555 0100\nRole: architect",
+			mustNotLookCode: true,
+		},
+		{
+			name:            "email headers",
+			input:           "From: dave@example.com\nTo: aggy@example.com\nDate: 23 December",
+			mustNotLookCode: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if lang, ok := DetectByHeuristics(tc.input, ""); ok && lang == "yaml" {
+				t.Errorf("must not detect as yaml, got %q/%v", lang, ok)
+			}
+			if tc.mustNotLookCode && LooksLikeCode(tc.input) {
+				t.Errorf("must not read as code via LooksLikeCode: %q", tc.input)
+			}
+		})
+	}
+}
