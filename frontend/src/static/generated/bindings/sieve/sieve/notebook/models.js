@@ -46,6 +46,126 @@ export const Deletion = {
 };
 
 /**
+ * DiaryDevice is one device's diary as the sidebar lists it.
+ */
+export class DiaryDevice {
+    /**
+     * Creates a new DiaryDevice instance.
+     * @param {Partial<DiaryDevice>} [$$source = {}] - The source object to create the DiaryDevice.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            /**
+             * Name is what the device is called, "" when none of its chunks says.
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("chunks" in $$source)) {
+            /**
+             * Chunks are the diary's chunks, newest first.
+             * @member
+             * @type {NotebookRow[]}
+             */
+            this["chunks"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DiaryDevice instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {DiaryDevice}
+     */
+    static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("chunks" in $$parsedSource) {
+            $$parsedSource["chunks"] = $$createField2_0($$parsedSource["chunks"]);
+        }
+        return new DiaryDevice(/** @type {Partial<DiaryDevice>} */($$parsedSource));
+    }
+}
+
+/**
+ * DiaryList is the sidebar's Diary item: the diary chunks held, by the device they were written on.
+ */
+export class DiaryList {
+    /**
+     * Creates a new DiaryList instance.
+     * @param {Partial<DiaryList>} [$$source = {}] - The source object to create the DiaryList.
+     */
+    constructor($$source = {}) {
+        if (!("shown" in $$source)) {
+            /**
+             * Shown is whether the sidebar has the item: Ink is enabled and a chunk is held. The list is
+             * otherwise empty.
+             * @member
+             * @type {boolean}
+             */
+            this["shown"] = false;
+        }
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.TreeItem}
+             */
+            this["id"] = domain$0.TreeItem.$zero;
+        }
+        if (!("open" in $$source)) {
+            /**
+             * Open is the item being expanded. The list holds its rows either way.
+             * @member
+             * @type {boolean}
+             */
+            this["open"] = false;
+        }
+        if (!("today" in $$source)) {
+            /**
+             * Today is the device the item's own row opens today for (DiaryToday): the one device, or ""
+             * when there are several.
+             * @member
+             * @type {string}
+             */
+            this["today"] = "";
+        }
+        if (!("devices" in $$source)) {
+            /**
+             * Devices is each device's diary in the order of Status.Diaries; never nil.
+             * @member
+             * @type {DiaryDevice[]}
+             */
+            this["devices"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DiaryList instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {DiaryList}
+     */
+    static createFrom($$source = {}) {
+        const $$createField4_0 = $$createType3;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("devices" in $$parsedSource) {
+            $$parsedSource["devices"] = $$createField4_0($$parsedSource["devices"]);
+        }
+        return new DiaryList(/** @type {Partial<DiaryList>} */($$parsedSource));
+    }
+}
+
+/**
  * DrawnPage is what the page answers a drawing asked of it with: the page as a PNG, or why it
  * could not be drawn.
  */
@@ -221,7 +341,7 @@ export class ExportStroke {
      * @returns {ExportStroke}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType1;
+        const $$createField4_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("points" in $$parsedSource) {
             $$parsedSource["points"] = $$createField4_0($$parsedSource["points"]);
@@ -357,8 +477,8 @@ export class InkEvent {
      * @returns {InkEvent}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType3;
-        const $$createField6_0 = $$createType5;
+        const $$createField4_0 = $$createType7;
+        const $$createField6_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("stroke" in $$parsedSource) {
             $$parsedSource["stroke"] = $$createField4_0($$parsedSource["stroke"]);
@@ -488,9 +608,9 @@ export class InkExportNote {
      * @returns {InkExportNote}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType7;
-        const $$createField5_0 = $$createType8;
-        const $$createField6_0 = $$createType10;
+        const $$createField4_0 = $$createType11;
+        const $$createField5_0 = $$createType12;
+        const $$createField6_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("template" in $$parsedSource) {
             $$parsedSource["template"] = $$createField4_0($$parsedSource["template"]);
@@ -540,7 +660,7 @@ export class InkExportPage {
      * @returns {InkExportPage}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType10;
+        const $$createField1_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("properties" in $$parsedSource) {
             $$parsedSource["properties"] = $$createField1_0($$parsedSource["properties"]);
@@ -680,7 +800,7 @@ export class InkExportStroke {
      * @returns {InkExportStroke}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType12;
+        const $$createField4_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("points" in $$parsedSource) {
             $$parsedSource["points"] = $$createField4_0($$parsedSource["points"]);
@@ -722,7 +842,7 @@ export class InkExportTemplate {
      * @returns {InkExportTemplate}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType13;
+        const $$createField1_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("params" in $$parsedSource) {
             $$parsedSource["params"] = $$createField1_0($$parsedSource["params"]);
@@ -913,7 +1033,7 @@ export class InkPageAnswer {
      * @returns {InkPageAnswer}
      */
     static createFrom($$source = {}) {
-        const $$createField5_0 = $$createType15;
+        const $$createField5_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("after" in $$parsedSource) {
             $$parsedSource["after"] = $$createField5_0($$parsedSource["after"]);
@@ -963,9 +1083,9 @@ export class InkPageExport {
      * @returns {InkPageExport}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType16;
-        const $$createField1_0 = $$createType17;
-        const $$createField2_0 = $$createType19;
+        const $$createField0_0 = $$createType20;
+        const $$createField1_0 = $$createType21;
+        const $$createField2_0 = $$createType23;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("note" in $$parsedSource) {
             $$parsedSource["note"] = $$createField0_0($$parsedSource["note"]);
@@ -977,6 +1097,227 @@ export class InkPageExport {
             $$parsedSource["strokes"] = $$createField2_0($$parsedSource["strokes"]);
         }
         return new InkPageExport(/** @type {Partial<InkPageExport>} */($$parsedSource));
+    }
+}
+
+/**
+ * LiveRow is the Live view as the sidebar lists it.
+ */
+export class LiveRow {
+    /**
+     * Creates a new LiveRow instance.
+     * @param {Partial<LiveRow>} [$$source = {}] - The source object to create the LiveRow.
+     */
+    constructor($$source = {}) {
+        if (!("uuid" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["uuid"] = "";
+        }
+        if (!("device" in $$source)) {
+            /**
+             * Device is the name of the device being written on, "" when it is not known.
+             * @member
+             * @type {string}
+             */
+            this["device"] = "";
+        }
+        if (!("note" in $$source)) {
+            /**
+             * Note is what the mirrored note is called, "" when nothing names it.
+             * @member
+             * @type {string}
+             */
+            this["note"] = "";
+        }
+        if (!("waiting" in $$source)) {
+            /**
+             * Waiting is the tablet not live, the view still there for it to come back.
+             * @member
+             * @type {boolean}
+             */
+            this["waiting"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LiveRow instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {LiveRow}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LiveRow(/** @type {Partial<LiveRow>} */($$parsedSource));
+    }
+}
+
+/**
+ * NotebookList is the sidebar's Notebooks item: the Live view and the synced notebooks.
+ */
+export class NotebookList {
+    /**
+     * Creates a new NotebookList instance.
+     * @param {Partial<NotebookList>} [$$source = {}] - The source object to create the NotebookList.
+     */
+    constructor($$source = {}) {
+        if (!("shown" in $$source)) {
+            /**
+             * Shown is whether the sidebar has the item: Ink is enabled. The list is otherwise empty.
+             * @member
+             * @type {boolean}
+             */
+            this["shown"] = false;
+        }
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.TreeItem}
+             */
+            this["id"] = domain$0.TreeItem.$zero;
+        }
+        if (!("open" in $$source)) {
+            /**
+             * Open is the item being expanded. The list holds its rows either way.
+             * @member
+             * @type {boolean}
+             */
+            this["open"] = false;
+        }
+        if (!("live" in $$source)) {
+            /**
+             * Live is the Live view while it exists, otherwise nil.
+             * @member
+             * @type {LiveRow | null}
+             */
+            this["live"] = null;
+        }
+        if (!("notebooks" in $$source)) {
+            /**
+             * Notebooks are the synced notebooks that are not diary chunks, in the order Status lists them;
+             * never nil.
+             * @member
+             * @type {NotebookRow[]}
+             */
+            this["notebooks"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new NotebookList instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {NotebookList}
+     */
+    static createFrom($$source = {}) {
+        const $$createField3_0 = $$createType25;
+        const $$createField4_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("live" in $$parsedSource) {
+            $$parsedSource["live"] = $$createField3_0($$parsedSource["live"]);
+        }
+        if ("notebooks" in $$parsedSource) {
+            $$parsedSource["notebooks"] = $$createField4_0($$parsedSource["notebooks"]);
+        }
+        return new NotebookList(/** @type {Partial<NotebookList>} */($$parsedSource));
+    }
+}
+
+/**
+ * NotebookRow is a synced notebook as the sidebar lists it, with the facts its menu needs.
+ */
+export class NotebookRow {
+    /**
+     * Creates a new NotebookRow instance.
+     * @param {Partial<NotebookRow>} [$$source = {}] - The source object to create the NotebookRow.
+     */
+    constructor($$source = {}) {
+        if (!("uuid" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["uuid"] = "";
+        }
+        if (!("name" in $$source)) {
+            /**
+             * Name is what the notebook is called, "" when nothing names it. In a DiaryList it
+             * is the chunk's month in English (November 2026) when the chunk has a period.
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("pages" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["pages"] = 0;
+        }
+        if (!("whiteboard" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["whiteboard"] = false;
+        }
+        if (!("absent" in $$source)) {
+            /**
+             * Absent is the notebook no longer offered by its tablet: deleted there or no longer shared.
+             * @member
+             * @type {boolean}
+             */
+            this["absent"] = false;
+        }
+        if (!("unreadable" in $$source)) {
+            /**
+             * Unreadable is the notebook holding records only a newer Sieve understands.
+             * @member
+             * @type {boolean}
+             */
+            this["unreadable"] = false;
+        }
+        if (!("deleteRefused" in $$source)) {
+            /**
+             * DeleteRefused is why the notebook may not be deleted now, the zero Refusal when it may.
+             * @member
+             * @type {domain$0.Refusal}
+             */
+            this["deleteRefused"] = domain$0.Refusal.$zero;
+        }
+        if (!("nameFixed" in $$source)) {
+            /**
+             * NameFixed is the notebook a person may not rename.
+             * @member
+             * @type {boolean}
+             */
+            this["nameFixed"] = false;
+        }
+        if (!("diary" in $$source)) {
+            /**
+             * Diary is the notebook being a diary chunk.
+             * @member
+             * @type {boolean}
+             */
+            this["diary"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new NotebookRow instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {NotebookRow}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new NotebookRow(/** @type {Partial<NotebookRow>} */($$parsedSource));
     }
 }
 
@@ -1097,7 +1438,7 @@ export class PageDrawRequest {
      * @returns {PageDrawRequest}
      */
     static createFrom($$source = {}) {
-        const $$createField5_0 = $$createType20;
+        const $$createField5_0 = $$createType26;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("page" in $$parsedSource) {
             $$parsedSource["page"] = $$createField5_0($$parsedSource["page"]);
@@ -1107,24 +1448,30 @@ export class PageDrawRequest {
 }
 
 // Private type creation functions
-const $$createType0 = ExportPoint.createFrom;
+const $$createType0 = NotebookRow.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = ExportStroke.createFrom;
-const $$createType3 = $Create.Nullable($$createType2);
-const $$createType4 = InkLiveRecord.createFrom;
+const $$createType2 = DiaryDevice.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = ExportPoint.createFrom;
 const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = InkExportTemplate.createFrom;
+const $$createType6 = ExportStroke.createFrom;
 const $$createType7 = $Create.Nullable($$createType6);
-const $$createType8 = InkExportDevice.createFrom;
-const $$createType9 = $Create.Array($Create.Any);
-const $$createType10 = $Create.Map($Create.Any, $$createType9);
-const $$createType11 = InkExportPoint.createFrom;
-const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = $Create.Map($Create.Any, $Create.Any);
-const $$createType14 = InkEvent.createFrom;
-const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = InkExportNote.createFrom;
-const $$createType17 = InkExportPage.createFrom;
-const $$createType18 = InkExportStroke.createFrom;
+const $$createType8 = InkLiveRecord.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = InkExportTemplate.createFrom;
+const $$createType11 = $Create.Nullable($$createType10);
+const $$createType12 = InkExportDevice.createFrom;
+const $$createType13 = $Create.Array($Create.Any);
+const $$createType14 = $Create.Map($Create.Any, $$createType13);
+const $$createType15 = InkExportPoint.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = $Create.Map($Create.Any, $Create.Any);
+const $$createType18 = InkEvent.createFrom;
 const $$createType19 = $Create.Array($$createType18);
-const $$createType20 = InkPageExport.createFrom;
+const $$createType20 = InkExportNote.createFrom;
+const $$createType21 = InkExportPage.createFrom;
+const $$createType22 = InkExportStroke.createFrom;
+const $$createType23 = $Create.Array($$createType22);
+const $$createType24 = LiveRow.createFrom;
+const $$createType25 = $Create.Nullable($$createType24);
+const $$createType26 = InkPageExport.createFrom;

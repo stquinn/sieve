@@ -33,6 +33,7 @@ export {
     TextGrain,
     TextMark,
     Topic,
+    TreeItem,
     UserIntent
 } from "./models.js";
 

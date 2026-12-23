@@ -71,6 +71,105 @@ export class BlockChanged {
 }
 
 /**
+ * BufferList is the sidebar's Buffers item: every buffer, oldest made first, so
+ * a row stays where it is when its buffer is edited.
+ */
+export class BufferList {
+    /**
+     * Creates a new BufferList instance.
+     * @param {Partial<BufferList>} [$$source = {}] - The source object to create the BufferList.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.TreeItem}
+             */
+            this["id"] = domain$0.TreeItem.$zero;
+        }
+        if (!("open" in $$source)) {
+            /**
+             * Open is the item being expanded. The list holds its rows either way.
+             * @member
+             * @type {boolean}
+             */
+            this["open"] = false;
+        }
+        if (!("buffers" in $$source)) {
+            /**
+             * Buffers is never nil.
+             * @member
+             * @type {BufferRow[]}
+             */
+            this["buffers"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BufferList instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {BufferList}
+     */
+    static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("buffers" in $$parsedSource) {
+            $$parsedSource["buffers"] = $$createField2_0($$parsedSource["buffers"]);
+        }
+        return new BufferList(/** @type {Partial<BufferList>} */($$parsedSource));
+    }
+}
+
+/**
+ * BufferRow is a buffer as the sidebar lists it.
+ */
+export class BufferRow {
+    /**
+     * Creates a new BufferRow instance.
+     * @param {Partial<BufferRow>} [$$source = {}] - The source object to create the BufferRow.
+     */
+    constructor($$source = {}) {
+        if (!("uuid" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["uuid"] = "";
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("intent" in $$source)) {
+            /**
+             * Intent is the intent declared for the buffer while a tab shows it; "" for
+             * one no tab shows.
+             * @member
+             * @type {domain$0.UserIntent}
+             */
+            this["intent"] = domain$0.UserIntent.$zero;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BufferRow instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {BufferRow}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BufferRow(/** @type {Partial<BufferRow>} */($$parsedSource));
+    }
+}
+
+/**
  * Change is one change a page call made to a container's blocks, in the shape
  * the page's model of the container folds. Block is always the top-level block
  * as it stands after the call, whole: a change to a block held inside another
@@ -150,8 +249,8 @@ export class Change {
      * @returns {Change}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType1;
-        const $$createField6_0 = $$createType2;
+        const $$createField1_0 = $$createType3;
+        const $$createField6_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("block" in $$parsedSource) {
             $$parsedSource["block"] = $$createField1_0($$parsedSource["block"]);
@@ -231,7 +330,7 @@ export class Changed {
      * @returns {Changed}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType3;
+        const $$createField0_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("changes" in $$parsedSource) {
             $$parsedSource["changes"] = $$createField0_0($$parsedSource["changes"]);
@@ -244,6 +343,169 @@ export class Changed {
  * Changes are the changes one page call made, in the order it made them.
  * @typedef {Change[]} Changes
  */
+
+/**
+ * ChatDay is when a chat last changed, as a ChatList groups it.
+ * @readonly
+ * @enum {string}
+ */
+export const ChatDay = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    ChatsToday: "today",
+    ChatsYesterday: "yesterday",
+
+    /**
+     * ChatsEarlier is before yesterday, after today, or not known.
+     */
+    ChatsEarlier: "earlier",
+};
+
+/**
+ * ChatGroup is the chats of a ChatList that last changed on one ChatDay.
+ */
+export class ChatGroup {
+    /**
+     * Creates a new ChatGroup instance.
+     * @param {Partial<ChatGroup>} [$$source = {}] - The source object to create the ChatGroup.
+     */
+    constructor($$source = {}) {
+        if (!("day" in $$source)) {
+            /**
+             * @member
+             * @type {ChatDay}
+             */
+            this["day"] = ChatDay.$zero;
+        }
+        if (!("chats" in $$source)) {
+            /**
+             * @member
+             * @type {ChatRow[]}
+             */
+            this["chats"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ChatGroup instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ChatGroup}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType9;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("chats" in $$parsedSource) {
+            $$parsedSource["chats"] = $$createField1_0($$parsedSource["chats"]);
+        }
+        return new ChatGroup(/** @type {Partial<ChatGroup>} */($$parsedSource));
+    }
+}
+
+/**
+ * ChatList is the sidebar's Chats item: every chat, most recently changed
+ * first, grouped by the day it last changed.
+ */
+export class ChatList {
+    /**
+     * Creates a new ChatList instance.
+     * @param {Partial<ChatList>} [$$source = {}] - The source object to create the ChatList.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.TreeItem}
+             */
+            this["id"] = domain$0.TreeItem.$zero;
+        }
+        if (!("open" in $$source)) {
+            /**
+             * Open is the item being expanded. The list holds its rows either way.
+             * @member
+             * @type {boolean}
+             */
+            this["open"] = false;
+        }
+        if (!("groups" in $$source)) {
+            /**
+             * Groups are ChatsToday, ChatsYesterday and ChatsEarlier in that order, each
+             * only when it has a chat; never nil.
+             * @member
+             * @type {ChatGroup[]}
+             */
+            this["groups"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ChatList instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ChatList}
+     */
+    static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType11;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("groups" in $$parsedSource) {
+            $$parsedSource["groups"] = $$createField2_0($$parsedSource["groups"]);
+        }
+        return new ChatList(/** @type {Partial<ChatList>} */($$parsedSource));
+    }
+}
+
+/**
+ * ChatRow is a chat as the sidebar lists it.
+ */
+export class ChatRow {
+    /**
+     * Creates a new ChatRow instance.
+     * @param {Partial<ChatRow>} [$$source = {}] - The source object to create the ChatRow.
+     */
+    constructor($$source = {}) {
+        if (!("uuid" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["uuid"] = "";
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("when" in $$source)) {
+            /**
+             * When says when the chat last changed, as briefly as its age allows: the
+             * time ("14:02") on the day it is read, the weekday ("Mon") on the six days
+             * before, otherwise the day and month ("21 Aug"). "" when that is not known.
+             * @member
+             * @type {string}
+             */
+            this["when"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ChatRow instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ChatRow}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ChatRow(/** @type {Partial<ChatRow>} */($$parsedSource));
+    }
+}
 
 /**
  * CommandResult is one step of a command's lifecycle, under the id Go gave the
@@ -306,7 +568,7 @@ export class CommandResult {
      * @returns {CommandResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType7;
+        const $$createField3_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("block" in $$parsedSource) {
             $$parsedSource["block"] = $$createField3_0($$parsedSource["block"]);
@@ -421,7 +683,7 @@ export class ContainerUpdated {
      * @returns {ContainerUpdated}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType8;
+        const $$createField3_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("meta" in $$parsedSource) {
             $$parsedSource["meta"] = $$createField3_0($$parsedSource["meta"]);
@@ -510,10 +772,10 @@ export class Content {
      * @returns {Content}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType9;
-        const $$createField4_0 = $$createType10;
-        const $$createField5_0 = $$createType11;
-        const $$createField6_0 = $$createType12;
+        const $$createField3_0 = $$createType15;
+        const $$createField4_0 = $$createType16;
+        const $$createField5_0 = $$createType17;
+        const $$createField6_0 = $$createType18;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("blocks" in $$parsedSource) {
             $$parsedSource["blocks"] = $$createField3_0($$parsedSource["blocks"]);
@@ -623,7 +885,7 @@ export class Marks {
      * @returns {Marks}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType14;
+        const $$createField3_0 = $$createType20;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("blocks" in $$parsedSource) {
             $$parsedSource["blocks"] = $$createField3_0($$parsedSource["blocks"]);
@@ -755,9 +1017,9 @@ export class PageSession {
      * @returns {PageSession}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType16;
-        const $$createField3_0 = $$createType17;
-        const $$createField4_0 = $$createType18;
+        const $$createField1_0 = $$createType22;
+        const $$createField3_0 = $$createType23;
+        const $$createField4_0 = $$createType24;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tabs" in $$parsedSource) {
             $$parsedSource["tabs"] = $$createField1_0($$parsedSource["tabs"]);
@@ -828,7 +1090,7 @@ export class PageSettings {
      * @returns {PageSettings}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType20;
+        const $$createField1_0 = $$createType26;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("commands" in $$parsedSource) {
             $$parsedSource["commands"] = $$createField1_0($$parsedSource["commands"]);
@@ -968,8 +1230,8 @@ export class Pasted {
      * @returns {Pasted}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType21;
-        const $$createField1_0 = $$createType3;
+        const $$createField0_0 = $$createType27;
+        const $$createField1_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("result" in $$parsedSource) {
             $$parsedSource["result"] = $$createField0_0($$parsedSource["result"]);
@@ -1017,8 +1279,8 @@ export class SessionUpdated {
      * @returns {SessionUpdated}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType22;
-        const $$createField1_0 = $$createType23;
+        const $$createField0_0 = $$createType28;
+        const $$createField1_0 = $$createType29;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("parts" in $$parsedSource) {
             $$parsedSource["parts"] = $$createField0_0($$parsedSource["parts"]);
@@ -1067,7 +1329,7 @@ export class TextReplaced {
      * @returns {TextReplaced}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType3;
+        const $$createField1_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("changes" in $$parsedSource) {
             $$parsedSource["changes"] = $$createField1_0($$parsedSource["changes"]);
@@ -1076,33 +1338,124 @@ export class TextReplaced {
     }
 }
 
+/**
+ * TreeEntry is a folder of the library or a note filed in it, as the sidebar's
+ * tree lists it.
+ */
+export class TreeEntry {
+    /**
+     * Creates a new TreeEntry instance.
+     * @param {Partial<TreeEntry>} [$$source = {}] - The source object to create the TreeEntry.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("folder" in $$source)) {
+            /**
+             * Folder is the entry being a folder; Open its being expanded.
+             * @member
+             * @type {boolean}
+             */
+            this["folder"] = false;
+        }
+        if (!("open" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["open"] = false;
+        }
+        if (!("parent" in $$source)) {
+            /**
+             * Parent is the id of the folder holding the entry; "" at the library's root.
+             * @member
+             * @type {string}
+             */
+            this["parent"] = "";
+        }
+        if (!("intent" in $$source)) {
+            /**
+             * Intent is the intent the person declared for a note.
+             * @member
+             * @type {domain$0.UserIntent}
+             */
+            this["intent"] = domain$0.UserIntent.$zero;
+        }
+        if (!("children" in $$source)) {
+            /**
+             * Children is what an expanded folder holds, in the library's order; empty,
+             * never nil, for a collapsed one and for a note.
+             * @member
+             * @type {TreeEntry[]}
+             */
+            this["children"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TreeEntry instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {TreeEntry}
+     */
+    static createFrom($$source = {}) {
+        const $$createField6_0 = $$createType31;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("children" in $$parsedSource) {
+            $$parsedSource["children"] = $$createField6_0($$parsedSource["children"]);
+        }
+        return new TreeEntry(/** @type {Partial<TreeEntry>} */($$parsedSource));
+    }
+}
+
 // Private type creation functions
 const $$createType0 = block$0.FrontendBlock.createFrom;
-const $$createType1 = $Create.Nullable($$createType0);
-const $$createType2 = $Create.Array($Create.Any);
-var $$createType3 = /** @type {(...args: any[]) => any} */(function $$initCreateType3(...args) {
-    if ($$createType3 === $$initCreateType3) {
-        $$createType3 = $$createType5;
+const $$createType1 = BufferRow.createFrom;
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = $Create.Nullable($$createType0);
+const $$createType4 = $Create.Array($Create.Any);
+var $$createType5 = /** @type {(...args: any[]) => any} */(function $$initCreateType5(...args) {
+    if ($$createType5 === $$initCreateType5) {
+        $$createType5 = $$createType7;
     }
-    return $$createType3(...args);
+    return $$createType5(...args);
 });
-const $$createType4 = Change.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = command$0.Block.createFrom;
-const $$createType7 = $Create.Nullable($$createType6);
-const $$createType8 = $Create.Map($Create.Any, $Create.Any);
-const $$createType9 = $Create.Array($$createType0);
-const $$createType10 = domain$0.Tab.createFrom;
-const $$createType11 = $Create.Map($Create.Any, $Create.Any);
-const $$createType12 = domain$0.ContainerTraits.createFrom;
-const $$createType13 = domain$0.BlockMarks.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = PageTab.createFrom;
-const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = PagePanels.createFrom;
-const $$createType18 = domain$0.PanelSizes.createFrom;
-const $$createType19 = command$0.Info.createFrom;
+const $$createType6 = Change.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = ChatRow.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = ChatGroup.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = command$0.Block.createFrom;
+const $$createType13 = $Create.Nullable($$createType12);
+const $$createType14 = $Create.Map($Create.Any, $Create.Any);
+const $$createType15 = $Create.Array($$createType0);
+const $$createType16 = domain$0.Tab.createFrom;
+const $$createType17 = $Create.Map($Create.Any, $Create.Any);
+const $$createType18 = domain$0.ContainerTraits.createFrom;
+const $$createType19 = domain$0.BlockMarks.createFrom;
 const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = block$0.PasteResult.createFrom;
-const $$createType22 = $Create.Array($Create.Any);
-const $$createType23 = PageSession.createFrom;
+const $$createType21 = PageTab.createFrom;
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = PagePanels.createFrom;
+const $$createType24 = domain$0.PanelSizes.createFrom;
+const $$createType25 = command$0.Info.createFrom;
+const $$createType26 = $Create.Array($$createType25);
+const $$createType27 = block$0.PasteResult.createFrom;
+const $$createType28 = $Create.Array($Create.Any);
+const $$createType29 = PageSession.createFrom;
+const $$createType30 = TreeEntry.createFrom;
+const $$createType31 = $Create.Array($$createType30);

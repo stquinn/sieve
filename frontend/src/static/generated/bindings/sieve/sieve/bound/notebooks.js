@@ -27,6 +27,16 @@ export function Deletion(uuid) {
 }
 
 /**
+ * DiaryList is the sidebar's Diary item.
+ * @returns {$CancellablePromise<notebook$0.DiaryList>}
+ */
+export function DiaryList() {
+    return $Call.ByID(2533178722).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
  * DiaryToday is the address where the diary of the device deviceID opens today, or for "" the
  * diary whose newest chunk is the newest held (Status.Diary): its Chunk for today, at the last
  * of its pages named today's date (YYYY-MM-DD), else at its last page; the chunk alone when it
@@ -52,7 +62,7 @@ export function DiaryToday(deviceID) {
  */
 export function InkPage(uuid, pageID, renderer) {
     return $Call.ByID(901987406, uuid, pageID, renderer).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType0($result);
+        return $$createType1($result);
     }));
 }
 
@@ -79,6 +89,16 @@ export function LiveNote() {
 }
 
 /**
+ * NotebookList is the sidebar's Notebooks item.
+ * @returns {$CancellablePromise<notebook$0.NotebookList>}
+ */
+export function NotebookList() {
+    return $Call.ByID(3851290086).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType2($result);
+    }));
+}
+
+/**
  * OpenOnTablet asks the tablet notebook uuid came from to open it at the page pageID names
  * (ink.InkService.OpenNote) and answers what came of it, in words naming the tablet. pageID is a page id as the note's pages
  * list it; "", or one that does not parse or is not one of the note's pages, is sent as the nil
@@ -91,7 +111,7 @@ export function LiveNote() {
  */
 export function OpenOnTablet(uuid, pageID) {
     return $Call.ByID(3432321202, uuid, pageID).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType1($result);
+        return $$createType3($result);
     }));
 }
 
@@ -129,5 +149,7 @@ export function Resync(uuid) {
 }
 
 // Private type creation functions
-const $$createType0 = notebook$0.InkPageAnswer.createFrom;
-const $$createType1 = notebook$0.Opening.createFrom;
+const $$createType0 = notebook$0.DiaryList.createFrom;
+const $$createType1 = notebook$0.InkPageAnswer.createFrom;
+const $$createType2 = notebook$0.NotebookList.createFrom;
+const $$createType3 = notebook$0.Opening.createFrom;
