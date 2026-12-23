@@ -26,7 +26,9 @@ func (f *fakeSettings) service() SettingsService {
 			edit(&f.stored)
 			return f.stored, nil
 		},
-		prompts: func() []domain.PromptTimeout { return []domain.PromptTimeout{{Name: "file", DisplayName: "Smart Filing"}} },
+		prompts: func() []domain.PromptTimeout {
+			return []domain.PromptTimeout{{Name: "file", DisplayName: "Smart Filing"}}
+		},
 		learned: func() []string { return slices.Clone(f.learned) },
 		unlearn: func(words ...string) {
 			f.learned = slices.DeleteFunc(f.learned, func(w string) bool { return slices.Contains(words, w) })

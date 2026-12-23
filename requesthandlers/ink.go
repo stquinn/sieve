@@ -115,7 +115,6 @@ const inkDeleteRefused = "The tablet still has this notebook. Delete it there, o
 // inkNameFixed is why a notebook its tablet names is not renamed.
 const inkNameFixed = "This notebook is named on its tablet."
 
-
 func (h *InkHandler) RegisterPaths(r chi.Router) {
 	r.Get("/ui/views/settings/ink", h.handleStatus)
 	r.Get("/ui/views/sidebar/ink", h.handleSidebar)
@@ -334,4 +333,3 @@ func (h *InkHandler) render(w http.ResponseWriter, failure string) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
-
