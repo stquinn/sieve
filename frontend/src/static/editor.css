@@ -290,7 +290,6 @@ textarea::selection {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  box-sizing: border-box;
   flex-shrink: 0;
   height: 44px;
   border-bottom: 1px solid var(--theme-border2);
