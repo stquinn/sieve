@@ -15,7 +15,7 @@ func codeRegistry() *block.Registry {
 
 func TestDocumentCodec_DeserializeStructuredAndProse(t *testing.T) {
 	c := block.NewDocumentCodec(codeRegistry())
-	md := "intro prose\n\n```code\nid: co-1\nsource: x\n```\n\ntrailing prose"
+	md := "intro prose\n\n```code\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000000d\nsource: x\n```\n\ntrailing prose"
 	blocks, err := c.Deserialize(md)
 	if err != nil {
 		t.Fatal(err)
@@ -26,8 +26,8 @@ func TestDocumentCodec_DeserializeStructuredAndProse(t *testing.T) {
 	if blocks[0].Kind != block.KindProse || blocks[1].Kind != "code" || blocks[2].Kind != block.KindProse {
 		t.Errorf("kinds = %q/%q/%q", blocks[0].Kind, blocks[1].Kind, blocks[2].Kind)
 	}
-	if blocks[1].ID != "co-1" {
-		t.Errorf("code id = %q, want co-1", blocks[1].ID)
+	if blocks[1].ID != "0190a1b2-c3d4-7e5f-8a9b-00000000000d" {
+		t.Errorf("code id = %q, want 0190a1b2-c3d4-7e5f-8a9b-00000000000d", blocks[1].ID)
 	}
 }
 
@@ -64,7 +64,7 @@ func TestDocumentCodec_LegacyBlockAnchorUpgradesToProse(t *testing.T) {
 // the orphaned delimiter lines are stripped, never leaking as literal prose.
 func TestDocumentCodec_LegacyAnchorWrappingStructuredBlockStrips(t *testing.T) {
 	c := block.NewDocumentCodec(codeRegistry())
-	md := "[!block] id=\"blk-1\"\n\n```code\nid: co-1\nsource: x\n```\n\n[!block-end]"
+	md := "[!block] id=\"blk-1\"\n\n```code\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000000d\nsource: x\n```\n\n[!block-end]"
 	blocks, err := c.Deserialize(md)
 	if err != nil {
 		t.Fatal(err)
@@ -76,8 +76,8 @@ func TestDocumentCodec_LegacyAnchorWrappingStructuredBlockStrips(t *testing.T) {
 		}
 		if b.Kind == "code" {
 			codeCount++
-			if b.ID != "co-1" {
-				t.Errorf("code id = %q, want co-1", b.ID)
+			if b.ID != "0190a1b2-c3d4-7e5f-8a9b-00000000000d" {
+				t.Errorf("code id = %q, want 0190a1b2-c3d4-7e5f-8a9b-00000000000d", b.ID)
 			}
 		}
 	}
@@ -129,10 +129,10 @@ func TestDocumentCodec_ComplexHTMLTableStaysOneProseBlock(t *testing.T) {
 
 func TestFencedDeserializer_AcceptsOnlyMatchingKind(t *testing.T) {
 	d := block.FencedDeserializer{Kind: "code"}
-	if !d.Accepts(block.Region{Kind: "code", Body: "id: co-1\n"}) {
+	if !d.Accepts(block.Region{Kind: "code", Body: "id: 0190a1b2-c3d4-7e5f-8a9b-00000000000d\n"}) {
 		t.Error("must accept a region whose Kind matches")
 	}
-	if d.Accepts(block.Region{Kind: "diagram", Body: "id: dg-1\n"}) {
+	if d.Accepts(block.Region{Kind: "diagram", Body: "id: 0190a1b2-c3d4-7e5f-8a9b-00000000000e\n"}) {
 		t.Error("must reject a region of a different kind")
 	}
 	if d.Accepts(block.Region{Kind: "", Body: "plain text"}) {
@@ -144,7 +144,7 @@ func TestFencedDeserializer_DeserializeBuildsOneBlock(t *testing.T) {
 	// In the shape-driven scanner, Body == Raw (verbatim span including delimiters).
 	// The FencedDeserializer.fencedBody strips the opening/closing fence lines to
 	// recover the YAML interior.
-	raw := "```code\nid: co-1\nsource: hi\n```\n"
+	raw := "```code\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000000d\nsource: hi\n```\n"
 	d := block.FencedDeserializer{Kind: "code"}
 	blocks, err := d.Deserialize(block.Region{Kind: "code", Body: raw, Raw: raw})
 	if err != nil {
@@ -153,8 +153,8 @@ func TestFencedDeserializer_DeserializeBuildsOneBlock(t *testing.T) {
 	if len(blocks) != 1 {
 		t.Fatalf("want 1 block, got %d", len(blocks))
 	}
-	if blocks[0].ID != "co-1" || blocks[0].Kind != "code" {
-		t.Errorf("got id=%q kind=%q, want co-1/code", blocks[0].ID, blocks[0].Kind)
+	if blocks[0].ID != "0190a1b2-c3d4-7e5f-8a9b-00000000000d" || blocks[0].Kind != "code" {
+		t.Errorf("got id=%q kind=%q, want 0190a1b2-c3d4-7e5f-8a9b-00000000000d/code", blocks[0].ID, blocks[0].Kind)
 	}
 	if blocks[0].Source() != "hi" {
 		t.Errorf("source = %q, want hi", blocks[0].Source())
@@ -180,7 +180,7 @@ func TestDocumentCodec_AllProse(t *testing.T) {
 
 func TestDocumentCodec_OnlyStructuredNoSpuriousProse(t *testing.T) {
 	c := block.NewDocumentCodec(codeRegistry())
-	md := "```code\nid: co-1\nsource: x\n```"
+	md := "```code\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000000d\nsource: x\n```"
 	blocks, err := c.Deserialize(md)
 	if err != nil {
 		t.Fatal(err)
@@ -191,14 +191,14 @@ func TestDocumentCodec_OnlyStructuredNoSpuriousProse(t *testing.T) {
 	if blocks[0].Kind != "code" {
 		t.Errorf("block[0] kind = %q, want \"code\"", blocks[0].Kind)
 	}
-	if blocks[0].ID != "co-1" {
-		t.Errorf("block[0] id = %q, want \"co-1\"", blocks[0].ID)
+	if blocks[0].ID != "0190a1b2-c3d4-7e5f-8a9b-00000000000d" {
+		t.Errorf("block[0] id = %q, want \"0190a1b2-c3d4-7e5f-8a9b-00000000000d\"", blocks[0].ID)
 	}
 }
 
 func TestDocumentCodec_BackToBackStructured(t *testing.T) {
 	c := block.NewDocumentCodec(codeRegistry())
-	md := "```code\nid: co-1\nsource: a\n```\n\n```code\nid: co-2\nsource: b\n```"
+	md := "```code\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000000d\nsource: a\n```\n\n```code\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000000f\nsource: b\n```"
 	blocks, err := c.Deserialize(md)
 	if err != nil {
 		t.Fatal(err)
@@ -206,11 +206,11 @@ func TestDocumentCodec_BackToBackStructured(t *testing.T) {
 	if len(blocks) != 2 {
 		t.Fatalf("want exactly 2 blocks, got %d: %#v", len(blocks), blocks)
 	}
-	if blocks[0].Kind != "code" || blocks[0].ID != "co-1" {
-		t.Errorf("block[0] kind=%q id=%q, want code/co-1", blocks[0].Kind, blocks[0].ID)
+	if blocks[0].Kind != "code" || blocks[0].ID != "0190a1b2-c3d4-7e5f-8a9b-00000000000d" {
+		t.Errorf("block[0] kind=%q id=%q, want code/0190a1b2-c3d4-7e5f-8a9b-00000000000d", blocks[0].Kind, blocks[0].ID)
 	}
-	if blocks[1].Kind != "code" || blocks[1].ID != "co-2" {
-		t.Errorf("block[1] kind=%q id=%q, want code/co-2", blocks[1].Kind, blocks[1].ID)
+	if blocks[1].Kind != "code" || blocks[1].ID != "0190a1b2-c3d4-7e5f-8a9b-00000000000f" {
+		t.Errorf("block[1] kind=%q id=%q, want code/0190a1b2-c3d4-7e5f-8a9b-00000000000f", blocks[1].Kind, blocks[1].ID)
 	}
 }
 
@@ -218,7 +218,7 @@ func TestDocumentCodec_RoundTrip(t *testing.T) {
 	c := block.NewDocumentCodec(codeRegistry())
 	original := []domain.SieveBlock{
 		(ProseProcessor{}).newProseBlock("pr-1", "An intro paragraph."),
-		domain.NewSieveBlock("code", "co-1", map[string]interface{}{"id": "co-1", "source": "x := 1"}),
+		domain.NewSieveBlock("code", "0190a1b2-c3d4-7e5f-8a9b-00000000000d", map[string]interface{}{"id": "0190a1b2-c3d4-7e5f-8a9b-00000000000d", "source": "x := 1"}),
 		(ProseProcessor{}).newProseBlock("pr-2", "A closing paragraph: go -> stop, 1 < 2 & done."),
 	}
 	md, err := c.Serialize(original)
@@ -403,12 +403,14 @@ func TestDocumentCodec_FenceThatIsNotItsKindsBlockIsText(t *testing.T) {
 
 	bodies := map[string]string{
 		"not YAML":                      "2026-01-01 INFO hello\n[main] started: ok",
-		"damaged YAML":                  "id: x-1\nsource: \"unclosed",
+		"damaged YAML":                  "id: 0190a1b2-c3d4-7e5f-8a9b-000000000010\nsource: \"unclosed",
 		"a list":                        "- one\n- two",
 		"only comments":                 "# starting\n# stopping",
 		"a map of nothing the kind has": "ERROR: disk full",
+		"the kind's fields, no id":      "source: x\ntitle: y",
+		"an id that is not a uuid":      "id: web\nsource: x",
 	}
-	const code = "```code\nid: co-1\nsource: x\n```"
+	const code = "```code\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000000d\nsource: x\n```"
 	for _, p := range reg.Ordered() {
 		if p.Mode() == block.BlockModeProse {
 			continue
@@ -428,8 +430,20 @@ func TestDocumentCodec_FenceThatIsNotItsKindsBlockIsText(t *testing.T) {
 				}
 			})
 		}
+		for _, head := range []string{p.Kind() + "s", p.Kind() + " go"} {
+			t.Run(p.Kind()+"/opened as "+head, func(t *testing.T) {
+				text := "```" + head + "\nid: 0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b\nsource: x\n```"
+				blocks, err := c.Deserialize(text)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(blocks) != 1 || blocks[0].Kind != block.KindProse || blocks[0].Content() != text {
+					t.Errorf("want one prose block of %q, got %#v", text, blocks)
+				}
+			})
+		}
 		t.Run(p.Kind()+"/never closed", func(t *testing.T) {
-			text := "Before.\n\n```" + p.Kind() + "\nid: x-1\nlast: line"
+			text := "Before.\n\n```" + p.Kind() + "\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000010\nlast: line"
 			blocks, err := c.Deserialize(text)
 			if err != nil {
 				t.Fatal(err)
@@ -457,18 +471,5 @@ func TestDocumentCodec_FenceReadAsTextRoundTrips(t *testing.T) {
 		if stored, err = c.Serialize(blocks); err != nil {
 			t.Fatal(err)
 		}
-	}
-}
-
-// A fence without an id, holding an attribute its kind has, is a block, and is
-// given an id.
-func TestDocumentCodec_FenceWithoutIDIsABlock(t *testing.T) {
-	c := block.NewDocumentCodec(codeRegistry())
-	blocks, err := c.Deserialize("```code\nsource: x\n```")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(blocks) != 1 || blocks[0].Kind != "code" || blocks[0].Source() != "x" || blocks[0].ID == "" {
-		t.Errorf("want a code block with an id, got %#v", blocks)
 	}
 }

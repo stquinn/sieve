@@ -19,7 +19,7 @@ func TestDeserialize_DoesNotMigrateAssetURLs(t *testing.T) {
 	legacy := "/sieve/" + testAssetUUID + "/im.png"
 
 	blocks, err := NewDocumentCodec(reg).Deserialize(
-		"```smart-image\nid: im-1\nsrc: " + legacy + "\n```")
+		"```smart-image\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000002\nsrc: " + legacy + "\n```")
 	if err != nil {
 		t.Fatalf("Deserialize: %v", err)
 	}
@@ -89,8 +89,8 @@ func TestDocumentMigrator_RunsReferenceURIStep(t *testing.T) {
 
 func TestDocumentMigrator_RunsAssetURIStep(t *testing.T) {
 	in := []domain.SieveBlock{
-		{ID: "im-1", Kind: "smart-image", Attrs: map[string]interface{}{
-			"id":  "im-1",
+		{ID: "0190a1b2-c3d4-7e5f-8a9b-000000000002", Kind: "smart-image", Attrs: map[string]interface{}{
+			"id":  "0190a1b2-c3d4-7e5f-8a9b-000000000002",
 			"src": "/ui/assets/" + testDocumentUUID + "/shot.png",
 		}},
 		{ID: "di-1", Kind: "diagram", Attrs: map[string]interface{}{

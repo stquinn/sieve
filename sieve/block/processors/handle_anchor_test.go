@@ -12,7 +12,7 @@ func TestHandles_Bijection(t *testing.T) {
 
 	md := "<!--s:pr-aaaa-->\nFirst paragraph.\n<!--/s:pr-aaaa-->\n\n" +
 		"<!--s:pr-bbbb-->\nSecond paragraph.\n<!--/s:pr-bbbb-->\n\n" +
-		"```code\nid: co-1\nsource: x = 1\n```\n\n" +
+		"```code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000011\nsource: x = 1\n```\n\n" +
 		"<!--s:pr-cccc-->\nTail.\n<!--/s:pr-cccc-->"
 
 	doc, err := block.NewDocumentCodec(reg).Deserialize(md)
@@ -28,7 +28,7 @@ func TestHandles_Bijection(t *testing.T) {
 	if doc[1].ID != "pr-bbbb" {
 		t.Fatalf("block 1: %+v", doc[1])
 	}
-	if doc[2].Kind != "code" || doc[2].ID != "co-1" {
+	if doc[2].Kind != "code" || doc[2].ID != "0190a1b2-c3d4-7e5f-8a9b-000000000011" {
 		t.Fatalf("block 2: %+v", doc[2])
 	}
 	if doc[3].ID != "pr-cccc" || doc[3].Content() != "Tail." {

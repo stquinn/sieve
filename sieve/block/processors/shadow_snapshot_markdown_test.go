@@ -19,19 +19,19 @@ func TestSnapshotForJob_markdownModeDerivesBlocksFromBuffer(t *testing.T) {
 	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	codec := block.NewDocumentCodec(reg)
-	// Frozen tree (parsed on open) carries STALE content for ab-1.
-	shadow := openShadow(t, "u", "```ai-block\nid: ab-1\nresponse: STALE\n```", codec, 0, nil)
+	// Frozen tree (parsed on open) carries STALE content for 0190a1b2-c3d4-7e5f-8a9b-000000000013.
+	shadow := openShadow(t, "u", "```ai-block\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000013\nresponse: STALE\n```", codec, 0, nil)
 	// Flip to markdown breakglass mode; the buffer (authoritative) carries FRESH
 	// content. The frozen tree still says STALE.
-	shadow.EnterMarkdownMode("```ai-block\nid: ab-1\nresponse: FRESH\n```")
+	shadow.EnterMarkdownMode("```ai-block\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000013\nresponse: FRESH\n```")
 
-	_, doc, ok := shadow.SnapshotForJob("ab-1")
+	_, doc, ok := shadow.SnapshotForJob("0190a1b2-c3d4-7e5f-8a9b-000000000013")
 	if !ok {
-		t.Fatal("expected SnapshotForJob to find ab-1")
+		t.Fatal("expected SnapshotForJob to find 0190a1b2-c3d4-7e5f-8a9b-000000000013")
 	}
-	blk, found := doc.Block("ab-1")
+	blk, found := doc.Block("0190a1b2-c3d4-7e5f-8a9b-000000000013")
 	if !found {
-		t.Fatal("expected the view's Block to resolve ab-1")
+		t.Fatal("expected the view's Block to resolve 0190a1b2-c3d4-7e5f-8a9b-000000000013")
 	}
 	if got := blk.StringAttr("response"); got != "FRESH" {
 		t.Errorf("markdown-mode snapshot served stale per-block content: response=%q, want FRESH", got)
@@ -50,11 +50,11 @@ func TestEnterWysiwygMode_roundTripLeavesTreeAuthoritative(t *testing.T) {
 	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	codec := block.NewDocumentCodec(reg)
-	shadow := openShadow(t, "u", "```ai-block\nid: ab-1\nresponse: ORIGINAL\n```", codec, 0, nil)
+	shadow := openShadow(t, "u", "```ai-block\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000013\nresponse: ORIGINAL\n```", codec, 0, nil)
 
 	// Round-trip through markdown mode: the buffer carries an interim edit, then
 	// EnterWysiwygMode commits it back into the tree.
-	shadow.EnterMarkdownMode("```ai-block\nid: ab-1\nresponse: FROM_BUFFER\n```")
+	shadow.EnterMarkdownMode("```ai-block\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000013\nresponse: FROM_BUFFER\n```")
 	shadow.EnterWysiwygMode()
 
 	// The commit is visible (tree reparsed from the buffer).
@@ -64,7 +64,7 @@ func TestEnterWysiwygMode_roundTripLeavesTreeAuthoritative(t *testing.T) {
 
 	// Now edit the TREE. If the shadow were still (wrongly) raw-authoritative on a
 	// leftover buffer, this update would be invisible to save. It must win.
-	shadow.MergeBlock(domain.SieveBlock{ID: "ab-1", Kind: "ai-block", Attrs: map[string]interface{}{"response": "FROM_TREE"}})
+	shadow.MergeBlock(domain.SieveBlock{ID: "0190a1b2-c3d4-7e5f-8a9b-000000000013", Kind: "ai-block", Attrs: map[string]interface{}{"response": "FROM_TREE"}})
 	got := shadow.ContentForSave()
 	if !strings.Contains(got, "FROM_TREE") {
 		t.Errorf("post-round-trip tree edit lost — shadow is not wysiwyg-authoritative:\n%s", got)

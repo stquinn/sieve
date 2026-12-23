@@ -40,7 +40,7 @@ func TestSerialize_RefusesIdlessProse(t *testing.T) {
 func TestParseBlockDoc_ProseAndFence(t *testing.T) {
 	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
-	md := "Hello.\n\n```code\nid: co-1\nsource: x = 1\n```\n\nWorld."
+	md := "Hello.\n\n```code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000008\nsource: x = 1\n```\n\nWorld."
 	doc, err := block.NewDocumentCodec(reg).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -51,7 +51,7 @@ func TestParseBlockDoc_ProseAndFence(t *testing.T) {
 	if doc[0].Kind != block.KindProse || doc[0].Content() != "Hello." {
 		t.Fatalf("block 0: %+v", doc[0])
 	}
-	if doc[1].Kind != "code" || doc[1].ID != "co-1" {
+	if doc[1].Kind != "code" || doc[1].ID != "0190a1b2-c3d4-7e5f-8a9b-000000000008" {
 		t.Fatalf("block 1: %+v", doc[1])
 	}
 	if doc[2].Kind != block.KindProse || doc[2].Content() != "World." {
@@ -65,7 +65,7 @@ func TestParseBlockDoc_ProseAndFence(t *testing.T) {
 func TestParseBlockDoc_UndelimitedRunsBetweenFences(t *testing.T) {
 	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
-	md := "# Title\n\nIntro prose.\n\n```code\nid: co-1\nsource: x = 1\n```\n\nFirst tail.\n\nSecond tail."
+	md := "# Title\n\nIntro prose.\n\n```code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000008\nsource: x = 1\n```\n\nFirst tail.\n\nSecond tail."
 	doc, err := block.NewDocumentCodec(reg).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -100,7 +100,7 @@ func TestBlockDoc_RoundTripStable(t *testing.T) {
 	// processor-less kinds coalesce to prose, so they are not exercised here.
 	doc := []domain.SieveBlock{
 		(ProseProcessor{}).newProseBlock("pr-1", "# Title"),
-		domain.NewSieveBlock("code", "co-1", map[string]interface{}{"id": "co-1", "source": "x = 1"}),
+		domain.NewSieveBlock("code", "0190a1b2-c3d4-7e5f-8a9b-000000000008", map[string]interface{}{"id": "0190a1b2-c3d4-7e5f-8a9b-000000000008", "source": "x = 1"}),
 		(ProseProcessor{}).newProseBlock("pr-2", "Between."),
 		(ProseProcessor{}).newProseBlock("pr-3", "Tail."),
 	}

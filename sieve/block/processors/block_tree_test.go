@@ -164,7 +164,7 @@ func TestOpacity_MarkerInsideCodeFenceNotParsed(t *testing.T) {
 	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	md := "<!--s:pr-1-->\nIntro.\n<!--/s:pr-1-->\n\n" +
-		"```code\nid: co-1\nsource: |\n    <!--s:evil-->\n    not a block\n    <!--/s:evil-->\n```\n\n" +
+		"```code\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000000a\nsource: |\n    <!--s:evil-->\n    not a block\n    <!--/s:evil-->\n```\n\n" +
 		"<!--s:pr-2-->\nOutro.\n<!--/s:pr-2-->"
 	doc, err := block.NewDocumentCodec(reg).Deserialize(md)
 	if err != nil {
@@ -173,7 +173,7 @@ func TestOpacity_MarkerInsideCodeFenceNotParsed(t *testing.T) {
 	if len(doc) != 3 {
 		t.Fatalf("want 3 blocks (prose, code, prose), got %d: %+v", len(doc), doc)
 	}
-	if doc[0].ID != "pr-1" || doc[1].Kind != "code" || doc[1].ID != "co-1" || doc[2].ID != "pr-2" {
+	if doc[0].ID != "pr-1" || doc[1].Kind != "code" || doc[1].ID != "0190a1b2-c3d4-7e5f-8a9b-00000000000a" || doc[2].ID != "pr-2" {
 		t.Fatalf("structure wrong: %+v", doc)
 	}
 }
@@ -183,7 +183,7 @@ func TestPairedDelimiter_BijectionWithFence(t *testing.T) {
 	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	md := "<!--s:pr-a-->\nFirst.\n<!--/s:pr-a-->\n\n" +
-		"```code\nid: co-1\nsource: x = 1\n```\n\n" +
+		"```code\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000000a\nsource: x = 1\n```\n\n" +
 		"<!--s:pr-c-->\nTail.\n<!--/s:pr-c-->"
 	doc, err := block.NewDocumentCodec(reg).Deserialize(md)
 	if err != nil {

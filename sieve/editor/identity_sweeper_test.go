@@ -144,7 +144,7 @@ func TestSweepLibrary_RewritesRefs(t *testing.T) {
 	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 	sweeper, ds := newSweeper(t, reg)
 	uuid := saveDoc(t, ds, "<!--s:pr-aaaa-->\nTarget.\n<!--/s:pr-aaaa-->\n\n"+
-		"```code\nid: co-1\nref: pr-aaaa\nsource: x\n```")
+		"```code\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000001c\nref: pr-aaaa\nsource: x\n```")
 
 	if got := sweeper.SweepLibrary(); got.Migrated != 1 {
 		t.Fatalf("sweep: %+v", got)

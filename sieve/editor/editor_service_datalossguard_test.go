@@ -1,6 +1,8 @@
 package editor
 
 import (
+	"sieve/sieve/block"
+	"sieve/sieve/block/processors"
 	"strings"
 	"testing"
 )
@@ -64,5 +66,46 @@ func TestEditorService_EnterWysiwygOverEmptyBufferKeepsTheFileIntact(t *testing.
 	}
 	if !strings.Contains(string(saved.Body()), "alpha alpha alpha") {
 		t.Fatalf("DATA LOSS: an empty re-parse reached disk; on-disk body = %q", string(saved.Body()))
+	}
+}
+
+// A fence written in markdown mode under a block kind's name, outside any prose
+// block's markers, is still in the document in WYSIWYG mode and in the file.
+func TestEditorService_FenceWrittenInMarkdownModeIsKept(t *testing.T) {
+	reg := newTestRegistry(processors.NewLogProcessor(block.BlockServices{}))
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
+	doc := newBuffer(t, ds)
+	doc.SetBody([]byte("Start."))
+	doc, _ = ds.Save(doc)
+	uuid := doc.UUID()
+	if err := es.Open(uuid); err != nil {
+		t.Fatal(err)
+	}
+
+	const fence = "```log\n2026-01-01 INFO hello\n```"
+	shown, err := es.EnterMarkdown(uuid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := es.UpdateMarkdown(uuid, shown+"\n\n"+fence+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := es.EnterWysiwyg(uuid); err != nil {
+		t.Fatal(err)
+	}
+	blocks := es.shadowFor(uuid).SnapshotBlocks()
+	if len(blocks) != 2 || blocks[1].Kind != block.KindProse || blocks[1].Content() != fence {
+		t.Errorf("want the prose and the fence as text, got %#v", blocks)
+	}
+	if err := es.Flush(uuid); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := ds.LoadByUUID(uuid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved.Body()), fence) {
+		t.Errorf("the file lost the fence:\n%s", saved.Body())
 	}
 }

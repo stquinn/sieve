@@ -53,24 +53,24 @@ func TestEditorService_TransformToProse(t *testing.T) {
 	es := newTestEditor(t, reg, ds, st, 0)
 
 	doc := newBuffer(t, ds)
-	doc.SetBody([]byte("Before\n\n```test-md\nid: tm-0001\n```\n\nAfter"))
+	doc.SetBody([]byte("Before\n\n```test-md\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000001b\n```\n\nAfter"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
 	_ = es.Open(uuid)
-	es.UpdateMarkdown(uuid, "Before\n\n```test-md\nid: tm-0001\n```\n\nAfter")
+	es.UpdateMarkdown(uuid, "Before\n\n```test-md\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000001b\n```\n\nAfter")
 
 	// Replicate the retired PromoteBlock body: snapshot the block, build the
 	// sieve/<kind> content entry, and ask CreateBlockFromEntries to transform it.
-	src, found := es.shadowFor(uuid).SnapshotBlock("tm-0001")
+	src, found := es.shadowFor(uuid).SnapshotBlock("0190a1b2-c3d4-7e5f-8a9b-00000000001b")
 	if !found {
-		t.Fatalf("block tm-0001 not found in shadow")
+		t.Fatalf("block 0190a1b2-c3d4-7e5f-8a9b-00000000001b not found in shadow")
 	}
 	attrsJSON, err := json.Marshal(src.Attrs)
 	if err != nil {
 		t.Fatalf("marshal attrs: %v", err)
 	}
 	entries := []block.ContentEntry{{MIMEType: "sieve/" + src.Kind, Content: string(attrsJSON)}}
-	if _, err := es.Extract(uuid, "prose", entries, block.ActionTransform, "tm-0001"); err != nil {
+	if _, err := es.Extract(uuid, "prose", entries, block.ActionTransform, "0190a1b2-c3d4-7e5f-8a9b-00000000001b"); err != nil {
 		t.Fatalf("transform-to-prose: %v", err)
 	}
 	_ = es.Flush(uuid)
@@ -85,8 +85,8 @@ func TestEditorService_TransformToProse(t *testing.T) {
 		t.Errorf("retired anchor must not appear in saved markdown, got:\n%s", body)
 	}
 	// Promoted content is a prose block carrying the original id via prose markers.
-	if !strings.Contains(body, `<!--s:tm-0001-->`) || !strings.Contains(body, `<!--/s:tm-0001-->`) {
-		t.Errorf("expected prose markers carrying id tm-0001, got:\n%s", body)
+	if !strings.Contains(body, `<!--s:0190a1b2-c3d4-7e5f-8a9b-00000000001b-->`) || !strings.Contains(body, `<!--/s:0190a1b2-c3d4-7e5f-8a9b-00000000001b-->`) {
+		t.Errorf("expected prose markers carrying id 0190a1b2-c3d4-7e5f-8a9b-00000000001b, got:\n%s", body)
 	}
 	if !strings.Contains(body, "promoted content") {
 		t.Errorf("expected promoted content in saved markdown, got:\n%s", body)
@@ -99,14 +99,14 @@ func TestEditorService_TransformToProse(t *testing.T) {
 	}
 
 	// End-to-end: reopening parses the promoted region back as an id-bearing prose
-	// block, so AI ref chains pointing at tm-0001 still resolve.
+	// block, so AI ref chains pointing at 0190a1b2-c3d4-7e5f-8a9b-00000000001b still resolve.
 	blocks, err := block.NewDocumentCodec(reg).Deserialize(body)
 	if err != nil {
 		t.Fatalf("Deserialize saved body: %v", err)
 	}
 	var found2 bool
 	for _, b := range blocks {
-		if b.ID == "tm-0001" {
+		if b.ID == "0190a1b2-c3d4-7e5f-8a9b-00000000001b" {
 			found2 = true
 			if b.Kind != block.KindProse {
 				t.Errorf("promoted block kind = %q, want prose", b.Kind)
@@ -117,7 +117,7 @@ func TestEditorService_TransformToProse(t *testing.T) {
 		}
 	}
 	if !found2 {
-		t.Errorf("no block with preserved id tm-0001 after reopen:\n%#v", blocks)
+		t.Errorf("no block with preserved id 0190a1b2-c3d4-7e5f-8a9b-00000000001b after reopen:\n%#v", blocks)
 	}
 }
 

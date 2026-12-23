@@ -68,17 +68,14 @@ func TestAIBlock_ThreeTurnChain_EachTurnRendersItsOwnManifest(t *testing.T) {
 	codec := block.NewDocumentCodec(reg)
 	seed := []domain.SieveBlock{
 		domain.NewSieveBlock(block.KindProse, "pr-1", map[string]interface{}{"content": "the grass is green"}),
-		aiBlockWithAttachments("ab-1", "doc", "turn one?", "answer one", domain.Attachment{URI: authURI, Title: "Auth Design"}),
-		aiBlockWithAttachments("ab-2", "ab-1", "turn two?", "answer two", domain.Attachment{URI: retryURI, Title: "Retry RFC"}),
-		aiBlockWithAttachments("ab-3", "ab-2", "turn three?", "", domain.Attachment{URI: rateURI, Title: "Rate Limits"}),
+		aiBlockWithAttachments("0190a1b2-c3d4-7e5f-8a9b-000000000ab1", "doc", "turn one?", "answer one", domain.Attachment{URI: authURI, Title: "Auth Design"}),
+		aiBlockWithAttachments("0190a1b2-c3d4-7e5f-8a9b-000000000ab2", "0190a1b2-c3d4-7e5f-8a9b-000000000ab1", "turn two?", "answer two", domain.Attachment{URI: retryURI, Title: "Retry RFC"}),
+		aiBlockWithAttachments("0190a1b2-c3d4-7e5f-8a9b-000000000ab3", "0190a1b2-c3d4-7e5f-8a9b-000000000ab2", "turn three?", "", domain.Attachment{URI: rateURI, Title: "Rate Limits"}),
 	}
 	body, err := codec.Serialize(seed)
 	if err != nil {
 		t.Fatalf("seed serialize: %v", err)
 	}
-	// NewShadow upgrades the fixture's readable handles to UUIDs on load, and
-	// rewrites the chain's refs to match, so the action turn is asked for by
-	// position rather than by the name it was seeded with.
 	shadow := openShadow(t, chainDocUUID, body, codec, 0, nil)
 	loaded := shadow.SnapshotBlocks()
 	actionID := loaded[len(loaded)-1].ID
@@ -132,7 +129,7 @@ func TestAIBlock_UndereferenceableAttachment_RendersUnavailableAndStillAsks(t *t
 	reg.Register(NewAIBlockProcessor(svc, reg))
 
 	p := NewAIBlockProcessor(svc, reg)
-	blk := askAbout(chainDocUUID, "ab-1", "still answerable?", "",
+	blk := askAbout(chainDocUUID, "0190a1b2-c3d4-7e5f-8a9b-000000000ab1", "still answerable?", "",
 		domain.Attachment{URI: "sieve://not-a-uuid", Title: "Some Block"})
 	_, _, question := p.buildPrompt(&blk, block.NewDocView(chainDocUUID, nil, reg))
 
@@ -154,13 +151,13 @@ func TestAIBlock_NoAttachments_PromptUnchanged(t *testing.T) {
 	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	p := NewAIBlockProcessor(block.BlockServices{}, reg)
-	blk := askAbout(chainDocUUID, "ab-1", "plain question?", "")
+	blk := askAbout(chainDocUUID, "0190a1b2-c3d4-7e5f-8a9b-000000000ab1", "plain question?", "")
 	_, _, question := p.buildPrompt(&blk, block.NewDocView(chainDocUUID, nil, reg))
 
 	if strings.Contains(question, "ATTACHED") {
 		t.Fatalf("an attachment-less turn grew a section:\n%s", question)
 	}
-	if question != addressHeader(chainDocUUID, "ab-1")+"QUESTION ABOUT: "+domain.NewContainerAddress(chainDocUUID).String()+"\nplain question?" {
+	if question != addressHeader(chainDocUUID, "0190a1b2-c3d4-7e5f-8a9b-000000000ab1")+"QUESTION ABOUT: "+domain.NewContainerAddress(chainDocUUID).String()+"\nplain question?" {
 		t.Fatalf("the attachment-less prompt changed shape:\n%q", question)
 	}
 }

@@ -184,6 +184,7 @@ Expect: a 2-column table with a header row. The cells hold a JSON code macro, th
 ## 9. Sieve blocks
 
 ```code
+id: 0190a1b2-c3d4-7e5f-8a9b-000000000201
 language: go
 source: |
   func Add(a, b int) int {
@@ -192,12 +193,14 @@ source: |
 ```
 
 ```log
+id: 0190a1b2-c3d4-7e5f-8a9b-000000000202
 source: |
   2026-09-27T10:00:00Z INFO  server started port=8080
   2026-09-27T10:00:01Z ERROR connection refused host=db
 ```
 
 ```diagram
+id: 0190a1b2-c3d4-7e5f-8a9b-000000000203
 diagramType: plantuml
 source: |
   @startuml
@@ -208,6 +211,7 @@ source: |
 ```
 
 ```diagram
+id: 0190a1b2-c3d4-7e5f-8a9b-000000000204
 diagramType: mermaid
 source: |
   graph TD; Export-->Paste

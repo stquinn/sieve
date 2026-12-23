@@ -83,8 +83,7 @@ func (c *DocumentCodec) Deserialize(markdown string) ([]domain.SieveBlock, error
 }
 
 // structured is the blocks region holds, and false when it is text: a region of no
-// kind, one its kind's processor cannot read, or one holding a block with neither
-// an id nor any attribute a new block of its kind has.
+// kind, or one its kind's processor refuses.
 func (c *DocumentCodec) structured(ordered []BlockProcessor, region Region) ([]domain.SieveBlock, bool) {
 	if region.Kind == "" {
 		return nil, false
@@ -94,30 +93,7 @@ func (c *DocumentCodec) structured(ordered []BlockProcessor, region Region) ([]d
 		return nil, false
 	}
 	blocks, err := p.Deserialize(region)
-	if err != nil {
-		return nil, false
-	}
-	if p.Mode() == BlockModeProse {
-		return blocks, true
-	}
-	for _, b := range blocks {
-		if !strings.Contains(region.Raw, b.ID) && !c.hasOwnAttr(p, b) {
-			return nil, false
-		}
-	}
-	return blocks, true
-}
-
-// hasOwnAttr reports whether b holds an attribute, its id aside, that p gives a
-// new block of its kind.
-func (c *DocumentCodec) hasOwnAttr(p BlockProcessor, b domain.SieveBlock) bool {
-	own := p.InitAttrs(b.ID, nil)
-	for name := range b.Attrs {
-		if _, ok := own[name]; ok && name != "id" {
-			return true
-		}
-	}
-	return false
+	return blocks, err == nil
 }
 
 // Texts is the searchable text of each of blocks, as the codec's registry

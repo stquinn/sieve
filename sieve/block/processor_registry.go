@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sieve/ident"
 	"strings"
 
 	"sieve/sieve/ai"
@@ -509,8 +510,8 @@ func (FencedSerializer) SerializeAttrs(block domain.SieveBlock) (string, error) 
 // which names one BLOCK within a document; an alias here names a FENCE TAG a
 // whole kind answers to.
 //
-// An id-less body is hydrated by NewSieveBlock (mint-on-parse, exactly as prose
-// mints) — serialized docs always carry an id, so round-trips are stable.
+// Deserialize takes only a fence carrying the block's id; DeserializeAttrs, which
+// reads a bare YAML map, gives an id to one that has none.
 type FencedDeserializer struct {
 	Kind    string
 	Aliases []string
@@ -531,9 +532,14 @@ func (d FencedDeserializer) Accepts(region Region) bool {
 	return false
 }
 
-// Deserialize reads region, a whole fence, as one block. A fence that is never
-// closed and an interior that is not a YAML map are each refused.
+// Deserialize reads region, a whole fence, as one block. It is one only when its
+// opening line names the kind and nothing more, it is closed, and its interior is a
+// YAML map whose id is a uuid; any other fence is refused.
 func (d FencedDeserializer) Deserialize(region Region) ([]domain.SieveBlock, error) {
+	head, _, _ := strings.Cut(region.Raw, "\n")
+	if strings.TrimSpace(head) != "```"+region.Kind {
+		return nil, fmt.Errorf("%s: the fence is of another kind", d.Kind)
+	}
 	body, closed := d.fencedBody(region.Raw)
 	if !closed {
 		return nil, fmt.Errorf("%s: the fence is never closed", d.Kind)
@@ -541,6 +547,9 @@ func (d FencedDeserializer) Deserialize(region Region) ([]domain.SieveBlock, err
 	blk, err := d.DeserializeAttrs(body)
 	if err != nil {
 		return nil, err
+	}
+	if !strings.Contains(body, blk.ID) || !ident.Valid(blk.ID) {
+		return nil, fmt.Errorf("%s: the fence holds no block id", d.Kind)
 	}
 	return []domain.SieveBlock{blk}, nil
 }

@@ -100,7 +100,7 @@ func TestDeriveExportMarkdown_FiltersAIBlockAndUsesMarkdownRep(t *testing.T) {
 	codec := NewDocumentCodec(reg)
 	blocks := []domain.SieveBlock{
 		{ID: "pr-1", Kind: "exp-prose", Attrs: map[string]interface{}{"content": "Hello ==world=="}},
-		{ID: "co-1", Kind: "exp-code", Attrs: map[string]interface{}{"id": "co-1", "lang": "go", "source": "x := 1"}},
+		{ID: "0190a1b2-c3d4-7e5f-8a9b-000000000001", Kind: "exp-code", Attrs: map[string]interface{}{"id": "0190a1b2-c3d4-7e5f-8a9b-000000000001", "lang": "go", "source": "x := 1"}},
 		{ID: "ab-1", Kind: "exp-ai", Attrs: map[string]interface{}{"id": "ab-1", "question": "what is x?", "response": "stale answer"}},
 	}
 	doc := DocView{Blocks: blocks, codec: codec, registry: reg}
@@ -139,7 +139,7 @@ func TestDeriveExportMarkdown_MarkdownModeReparsesNotPassthrough(t *testing.T) {
 
 	codec := NewDocumentCodec(reg)
 	// The raw markdown-mode buffer holds the ON-DISK YAML fence form plus gap prose.
-	raw := "intro para\n\n```exp-code\nid: co-1\nlang: go\nsource: y := 2\n```"
+	raw := "intro para\n\n```exp-code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000001\nlang: go\nsource: y := 2\n```"
 	doc := DocView{rawAuthoritative: true, mdModeBuffer: raw, codec: codec, registry: reg}
 
 	got := doc.deriveExport(nil, MarkdownGenerator{})

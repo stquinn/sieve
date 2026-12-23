@@ -81,7 +81,7 @@ func TestOpen_MigratesLegacyBlockIDs(t *testing.T) {
 
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("<!--s:pr-aaaa-->\nProse.\n<!--/s:pr-aaaa-->\n\n" +
-		"```code\nid: co-1\nref: pr-aaaa\nsource: x\n```"))
+		"```code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000016\nref: pr-aaaa\nsource: x\n```"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
 
