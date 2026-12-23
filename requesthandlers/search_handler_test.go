@@ -18,25 +18,30 @@ import (
 	"sieve/sieve/notebook/notebooktest"
 )
 
-// recordingSearch is a domain.SearchService double: it records every criteria it
+// recordingSearch is an editor.NodeSource double: it records every criteria it
 // is asked with and answers a fixed list of hits.
 type recordingSearch struct {
 	hits  []domain.Candidate
 	asked []domain.SearchCriteria
 }
 
+func (s *recordingSearch) Name() string { return "recording" }
+
 func (s *recordingSearch) Search(criteria domain.SearchCriteria) []domain.Candidate {
 	s.asked = append(s.asked, criteria)
 	return s.hits
 }
 
-// newSearchServer serves the search handler over a recording search, with a
-// session whose tabs are the uuids open.
+func (s *recordingSearch) Resolve(domain.Address) (domain.NodeDescriptor, error) {
+	return domain.NodeDescriptor{}, domain.ErrNodeNotFound
+}
+
+// newSearchServer serves the search handler over a workspace backed by a
+// recording search, with a session whose tabs are the uuids open.
 func newSearchServer(t *testing.T, search *recordingSearch, open ...string) *httptest.Server {
 	t.Helper()
 	h, _ := newTestSettingsHandler(t)
 	sp := h.ServiceProvider
-	sp.Search = search
 	var tabs []domain.Tab
 	for _, id := range open {
 		tabs = append(tabs, domain.Tab{ID: id})
@@ -46,6 +51,10 @@ func newSearchServer(t *testing.T, search *recordingSearch, open ...string) *htt
 	}); err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
+	sp.Workspace = editor.NewWorkspaceService(editor.WorkspaceWiring{
+		Router: editor.NewRouter(search),
+		State:  sp.State,
+	})
 	r := chi.NewRouter()
 	(&SearchHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)
 	srv := httptest.NewServer(r)

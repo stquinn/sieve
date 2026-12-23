@@ -982,8 +982,8 @@ export class Pasted {
 }
 
 /**
- * SearchHit is one row of a workspace search: the container it names, what the
- * search found about it, and whether it is open in a tab of the session.
+ * SearchHit is one row of a workspace search: the candidate found, the
+ * container it names, and whether it is open in a tab of the session.
  */
 export class SearchHit {
     /**
@@ -991,17 +991,17 @@ export class SearchHit {
      * @param {Partial<SearchHit>} [$$source = {}] - The source object to create the SearchHit.
      */
     constructor($$source = {}) {
-        if (!("container" in $$source)) {
+        if (!("uri" in $$source)) {
             /**
-             * Container is the uuid of the container the hit names.
+             * sieve://{container}
              * @member
              * @type {string}
              */
-            this["container"] = "";
+            this["uri"] = "";
         }
         if (!("title" in $$source)) {
             /**
-             * Title is what the hit is called.
+             * what the picker shows / the @token echoes
              * @member
              * @type {string}
              */
@@ -1009,15 +1009,32 @@ export class SearchHit {
         }
         if (!("kind" in $$source)) {
             /**
-             * Kind is the source's own noun: "note", "buffer", "chat", "digital-note", "ink-live".
+             * the source's own noun: "note", "buffer", a block kind; what a consumer picks an icon from
              * @member
              * @type {string}
              */
             this["kind"] = "";
         }
+        if (!("detail" in $$source)) {
+            /**
+             * folder / snippet — how duplicate titles are told apart
+             * @member
+             * @type {string}
+             */
+            this["detail"] = "";
+        }
+        if (!("summary" in $$source)) {
+            /**
+             * the target's own one-liner; seeds a minted reference's face
+             * @member
+             * @type {string}
+             */
+            this["summary"] = "";
+        }
         if (/** @type {any} */(false)) {
             /**
-             * Type is what the hit is within its kind when its source says (e.g. "diary").
+             * Type is what the target is within its kind when its source says: a Digital Note's type
+             * property, diary for a chunk of a diary. Empty when its source says nothing.
              * @member
              * @type {string | undefined}
              */
@@ -1025,7 +1042,7 @@ export class SearchHit {
         }
         if (/** @type {any} */(false)) {
             /**
-             * Folder is the folder the hit is filed in; empty at the library root and
+             * Folder is the folder the target is filed in; empty at the library root and
              * for anything not filed.
              * @member
              * @type {string | undefined}
@@ -1034,11 +1051,20 @@ export class SearchHit {
         }
         if (/** @type {any} */(false)) {
             /**
-             * Detail disambiguates hits (folder / match snippet).
+             * Tags are the target's tags or keywords.
+             * @member
+             * @type {string[] | undefined}
+             */
+            this["tags"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Modified is when the target last changed, RFC 3339; empty when its source
+             * does not know.
              * @member
              * @type {string | undefined}
              */
-            this["detail"] = undefined;
+            this["modified"] = undefined;
         }
         if (/** @type {any} */(false)) {
             /**
@@ -1052,12 +1078,20 @@ export class SearchHit {
         if (/** @type {any} */(false)) {
             /**
              * At is the address of the place inside the target where the search's terms
-             * were found, such as a notebook's page; empty when the hit is the target
-             * as a whole.
+             * were found, such as a notebook's page; empty when the hit is the target as
+             * a whole. URI stays the target's.
              * @member
              * @type {string | undefined}
              */
             this["at"] = undefined;
+        }
+        if (!("container" in $$source)) {
+            /**
+             * Container is the uuid of the container the hit names.
+             * @member
+             * @type {string}
+             */
+            this["container"] = "";
         }
         if (!("isOpen" in $$source)) {
             /**
@@ -1077,10 +1111,14 @@ export class SearchHit {
      * @returns {SearchHit}
      */
     static createFrom($$source = {}) {
-        const $$createField6_0 = $$createType22;
+        const $$createField7_0 = $$createType2;
+        const $$createField9_0 = $$createType22;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tags" in $$parsedSource) {
+            $$parsedSource["tags"] = $$createField7_0($$parsedSource["tags"]);
+        }
         if ("matched" in $$parsedSource) {
-            $$parsedSource["matched"] = $$createField6_0($$parsedSource["matched"]);
+            $$parsedSource["matched"] = $$createField9_0($$parsedSource["matched"]);
         }
         return new SearchHit(/** @type {Partial<SearchHit>} */($$parsedSource));
     }
