@@ -116,6 +116,12 @@ type PageWorkspace interface {
 	// holds it, best first and with no limit, since a reference outlives the
 	// moment it is made. A blank q offers nothing. It is never nil.
 	Mentions(q string) []domain.Candidate
+	// Search finds containers for a finding view: SearchQuickSwitcher asks for
+	// everything by name, summary and tags (and everything when q is empty)
+	// with open tabs first; SearchSidebar asks for what the sidebar shows
+	// across name, summary, tags and content, asking nothing when q is empty.
+	// An unknown scope or an unwired router asks nothing. It is never nil.
+	Search(scope SearchScope, q string) []SearchHit
 	// Resolve is where the address uri opens: the container to bring up and the
 	// block to reveal in it (Router.Target). An address that is malformed or
 	// resolves to nothing is refused, saying why.

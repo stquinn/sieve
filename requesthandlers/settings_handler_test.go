@@ -5,7 +5,6 @@ import (
 	"html/template"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -109,7 +108,7 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	sp.RegisterNodeSources()
 	sp.Search = sp.Nodes
 	sp.Workspace = editor.NewWorkspaceService(editor.WorkspaceWiring{Editor: sp.Editor, Documents: sp.Documents, State: sp.State,
-		Chats: sp.Chats, Notebooks: sp.Notebooks, Containers: sp.Containers, Nodes: sp.Nodes, Events: sp.Events})
+		Chats: sp.Chats, Notebooks: sp.Notebooks, Containers: sp.Containers, Nodes: sp.Nodes, Router: sp.Nodes, Events: sp.Events})
 	r := chi.NewRouter()
 	(&InkHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)
 	(&SideBarHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)
@@ -260,8 +259,14 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 		if _, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/ink", "", ""); !strings.Contains(body, name) {
 			t.Errorf("the Notebooks item lacks %q:\n%s", name, body)
 		}
-		if _, body := do(t, http.MethodGet, srv.URL+"/ui/views/search?q="+url.QueryEscape(name), "", ""); !strings.Contains(body, "open('"+c.UUID()+"')") {
-			t.Errorf("the quick switcher does not find %q:\n%s", name, body)
+		found := false
+		for _, hit := range sp.Workspace.Search(editor.SearchQuickSwitcher, name) {
+			if hit.Container == c.UUID() {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("the quick switcher does not find %q", name)
 		}
 	}
 	for _, tc := range []struct{ to, name string }{{"Kitchen plans", "Kitchen plans"}, {"", "Ideas"}} {
