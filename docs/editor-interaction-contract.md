@@ -827,7 +827,8 @@ declares `readOnlyText` or `caretStop: true` (an ai-block's answer, a web clip) 
 disabled, with no pointer or hover (`ReadOnlyTaskItem`). Neither wall above covers it: a checkbox is a
 DOM control, not typed text, and a tick there would change the drawn body and never be saved. A
 checklist in the note's own prose ticks as ever. A checklist drawn outside the editor (a chat message)
-is drawn with disabled boxes too.
+is drawn with disabled boxes too. A ticked item is greyed and struck through only where its box can be
+ticked, since there the tick means done; where it cannot, the tick shows and the text stays readable.
 
 **A block header's text field is not the block's text.** A field in a block's header (a diagram
 or code block's `Title…`) keeps every key it is given: none reaches ProseMirror, so no

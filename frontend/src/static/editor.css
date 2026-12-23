@@ -846,6 +846,13 @@ textarea::selection {
   opacity: 0.8;
 }
 
+/* Where the box cannot be ticked, a tick states something rather than crossing it off. */
+.sieve-typeset ul[data-type="taskList"] li[data-checked="true"] > label:has(input[type="checkbox"]:disabled) + div {
+  color: inherit;
+  text-decoration: none;
+  opacity: 1;
+}
+
 /* ── Block target nodes ──────────────────────────────────────────────── */
 /* `block-node` is the shared block class carried by EVERY block: prose    */
 /* blocks tag themselves with it (prose-block.js blockId renderHTML), and  */

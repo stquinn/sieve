@@ -18,6 +18,8 @@
 
 import './helpers/live-sieve-nodes.js'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
 import { TextSelection, NodeSelection } from '@tiptap/pm/state'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
@@ -782,7 +784,7 @@ describe('a checklist in a note', () => {
 
   beforeEach(() => {
     blocks = {
-      b1: held('b1', 'prose', { content: '- [ ] my own task' }),
+      b1: held('b1', 'prose', { content: '- [ ] my own task\n- [x] my finished one' }),
       x1: held('x1', 'ai-block', {
         status: 'COMPLETE', type: 'ASK',
         question: [{ kind: 'prose', attrs: { id: 'q1', content: 'a list?' } }],
@@ -802,5 +804,22 @@ describe('a checklist in a note', () => {
     /** @type {boolean[]} */ const ticked = []
     ed.state.doc.descendants((/** @type {any} */ n) => { if (n.type.name === 'taskItem' && n.textContent === 'my own task') ticked.push(n.attrs.checked) })
     expect(ticked).toEqual([true])
+  })
+
+  it('strikes a ticked item through only where its box can be ticked', async () => {
+    const sheet = document.createElement('style')
+    sheet.textContent = fs.readFileSync(path.resolve(process.cwd(), 'src/static/editor.css'), 'utf8')
+    document.head.appendChild(sheet)
+    try {
+      await mounted()
+      const struck = (/** @type {string} */ text) => {
+        const body = /** @type {Element} */ (boxOf(text).closest('li')?.lastElementChild)
+        return getComputedStyle(body).textDecoration.includes('line-through')
+      }
+      expect({ own: struck('my finished one'), ownOpen: struck('my own task'), answered: struck('a done one') })
+        .toEqual({ own: true, ownOpen: false, answered: false })
+    } finally {
+      sheet.remove()
+    }
   })
 })
