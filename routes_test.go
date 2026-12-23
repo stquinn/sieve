@@ -71,8 +71,6 @@ func TestRouteTable(t *testing.T) {
 		"GET /ui/views/meta",
 		"GET /ui/views/meta/dialog/delete-asset",
 		"GET /ui/views/meta/dialog/restore",
-		"GET /ui/views/search",
-		"GET /ui/views/search/dialog",
 		"GET /ui/views/settings",
 		"GET /ui/views/settings/ink",
 		"GET /ui/views/sidebar",

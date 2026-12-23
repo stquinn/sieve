@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strings"
 	"testing"
 
 	"sieve/ident"
 	"sieve/sieve/domain"
+	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
 
 	"github.com/go-chi/chi/v5"
@@ -67,7 +67,7 @@ func getBody(t *testing.T, srv *httptest.Server, path string) string {
 	return string(body)
 }
 
-// Each finding view asks the search service for what it shows, and renders the
+// The sidebar search asks the search service for what it shows, and renders the
 // hits it is given.
 func TestSearchHandler_EachViewAsksForWhatItShows(t *testing.T) {
 	note, buffer, chat := ident.New(), ident.New(), ident.New()
@@ -78,29 +78,12 @@ func TestSearchHandler_EachViewAsksForWhatItShows(t *testing.T) {
 		{URI: domain.NewContainerAddress(chat).String(), Title: "Auth chat", Kind: "chat", Matched: domain.SearchFields{domain.SearchContent}},
 	}
 	all := domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags, domain.SearchContent}
-	switched := domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags}
-
-	var many []domain.Candidate
-	var notes, buffers []string
-	for i := range 60 {
-		id := ident.New()
-		notes = append(notes, id)
-		many = append(many, domain.Candidate{URI: domain.NewContainerAddress(id).String(), Title: fmt.Sprintf("Note %d", i), Kind: "note"})
-	}
-	for i := range 3 {
-		id := ident.New()
-		buffers = append(buffers, id)
-		many = append(many, domain.Candidate{URI: domain.NewContainerAddress(id).String(), Title: fmt.Sprintf("Untitled %d", i+1), Kind: "buffer"})
-	}
 
 	for _, tc := range []struct {
 		name    string
 		path    string
-		hits    []domain.Candidate // defaults to hits
-		open    []string           // defaults to the buffer
 		asked   []domain.SearchCriteria
 		renders []string
-		rows    []string // when set, the uuids of the rows, in order
 	}{
 		{
 			name:  "sidebar search: what the sidebar shows, on every field",
@@ -116,48 +99,12 @@ func TestSearchHandler_EachViewAsksForWhatItShows(t *testing.T) {
 			asked:   nil,
 			renders: []string{"Enter a query to search the library"},
 		},
-		{
-			name:    "quick switcher: everything by name, summary and tags",
-			path:    "/ui/views/search?q=Aut",
-			asked:   []domain.SearchCriteria{{Terms: "Aut", Fields: switched}},
-			renders: []string{"open('" + note + "')", "open('" + buffer + "')", `quick-switch__path">design`},
-		},
-		{
-			name:    "quick switcher: no query lists everything",
-			path:    "/ui/views/search?q=",
-			asked:   []domain.SearchCriteria{{Fields: switched}},
-			renders: []string{"Auth Design", "Scratch"},
-		},
-		{
-			name:  "quick switcher: what is open leads, in the search's order, and the list is not cut",
-			path:  "/ui/views/search?q=",
-			hits:  many,
-			open:  []string{buffers[1], notes[57], notes[3]},
-			asked: []domain.SearchCriteria{{Fields: switched}},
-			rows: slices.Concat([]string{notes[3], notes[57], buffers[1]},
-				notes[:3], notes[4:57], notes[58:], buffers[:1], buffers[2:]),
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tcHits, tcOpen := hits, []string{buffer}
-			if tc.hits != nil {
-				tcHits, tcOpen = tc.hits, tc.open
-			}
-			search := &recordingSearch{hits: tcHits}
-			body := getBody(t, newSearchServer(t, search, tcOpen...), tc.path)
+			search := &recordingSearch{hits: hits}
+			body := getBody(t, newSearchServer(t, search, buffer), tc.path)
 			if fmt.Sprint(search.asked) != fmt.Sprint(tc.asked) {
 				t.Errorf("asked %+v, want %+v", search.asked, tc.asked)
-			}
-			if tc.rows != nil {
-				rows := strings.Split(body, `class="quick-switch__item"`)[1:]
-				if len(rows) != len(tc.rows) {
-					t.Fatalf("got %d rows, want %d", len(rows), len(tc.rows))
-				}
-				for i, id := range tc.rows {
-					if !strings.Contains(rows[i], "open('"+id+"')") {
-						t.Errorf("row %d is not %s:\n%s", i, id, rows[i])
-					}
-				}
 			}
 			for _, want := range tc.renders {
 				if !strings.Contains(body, want) {
@@ -168,33 +115,10 @@ func TestSearchHandler_EachViewAsksForWhatItShows(t *testing.T) {
 	}
 }
 
-// The quick switcher marks what is open in a tab — session state laid over the
-// hits — and draws a buffer with its own icon.
-func TestSearchHandler_QuickSwitcherMarksWhatIsOpen(t *testing.T) {
-	note, buffer := ident.New(), ident.New()
-	search := &recordingSearch{hits: []domain.Candidate{
-		{URI: domain.NewContainerAddress(note).String(), Title: "Filed", Kind: "note"},
-		{URI: domain.NewContainerAddress(buffer).String(), Title: "Scratch", Kind: "buffer"},
-	}}
-	body := getBody(t, newSearchServer(t, search, buffer), "/ui/views/search?q=")
-
-	rows := strings.Split(body, `class="quick-switch__item"`)
-	if len(rows) != 3 {
-		t.Fatalf("want two rows, got:\n%s", body)
-	}
-	scratch, filed := rows[1], rows[2]
-	if strings.Contains(filed, "quick-switch__badge") || !strings.Contains(scratch, "quick-switch__badge") {
-		t.Errorf("only the open buffer is marked open:\nfiled: %s\nscratch: %s", filed, scratch)
-	}
-	if strings.Contains(filed, "M18.5 2.5") || !strings.Contains(scratch, "M18.5 2.5") {
-		t.Errorf("only the buffer is drawn with the buffer icon")
-	}
-}
-
 // Through the search the composition root builds, the sidebar search finds a notebook by its name,
-// a word of its summary and a keyword, and the quick switcher lists it. A hit found in a page's
-// transcript opens at that page with the query, escaped for the script it is written into; a hit
-// found otherwise opens the notebook as a whole.
+// a word of its summary and a keyword, and the quick switcher's bound search lists it. A hit found
+// in a page's transcript opens at that page with the query, escaped for the script it is written
+// into; a hit found otherwise opens the notebook as a whole.
 func TestSearchHandler_FindsANotebook(t *testing.T) {
 	srv, sp := newInkServer(t)
 	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Untitled 05/11" })
@@ -202,17 +126,26 @@ func TestSearchHandler_FindsANotebook(t *testing.T) {
 		t.Fatal(err)
 	}
 	opens := `data-container="` + c.UUID() + `">`
-	switches := "open('" + c.UUID() + "')"
 	for _, tc := range []struct{ path, opens, badge string }{
 		{"/ui/views/sidebar/search?list_only=true&q=kitchen", opens, `store-search__badge">Title`},
 		{"/ui/views/sidebar/search?list_only=true&q=budget", opens, `store-search__badge">Summary`},
 		{"/ui/views/sidebar/search?list_only=true&q=extension", opens, `store-search__badge">Tag`},
-		{"/ui/views/search?q=", switches, ""},
-		{"/ui/views/search?q=plans", switches, ""},
 	} {
 		body := getBody(t, srv, tc.path)
 		if !strings.Contains(body, tc.opens) || !strings.Contains(body, "Kitchen plans") || !strings.Contains(body, tc.badge) {
 			t.Errorf("%s lacks the notebook:\n%s", tc.path, body)
+		}
+	}
+	for _, q := range []string{"", "plans"} {
+		hits := sp.Workspace.Search(editor.SearchQuickSwitcher, q)
+		found := false
+		for _, h := range hits {
+			if h.Container == c.UUID() && h.Title == "Kitchen plans" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("Workspace.Search(quick-switcher, %q) lacks the notebook: %+v", q, hits)
 		}
 	}
 
