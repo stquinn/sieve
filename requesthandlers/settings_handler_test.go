@@ -827,7 +827,6 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	(&InkHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)
 	(&SideBarHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)
 	(&SearchHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)
-	(&ContextMenuHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return srv, sp
@@ -938,7 +937,7 @@ func TestInkSidebar_RendersEachState(t *testing.T) {
 			append([]string{`aria-expanded="false"`, `{"open": true}`}, row...),
 			[]string{"data-ink-note", "data-ink-live", "data-ink-live-dot", "No synced notebooks yet", "data-ctx-id"}},
 		{"collapsed with a delete refused", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{{UUID: "n-ideas", Name: "Ideas", Pages: 2, Deletion: notebook.DeleteRefused}}}, collapsed,
-			append([]string{`<span hidden data-ink-facts="n-ideas" data-ctx-delete-refused="` + inkDeleteRefused + `">`}, row...),
+			append([]string{`<span hidden data-ink-facts="n-ideas" data-ctx-delete-refused="` + notebook.ErrStillOffered.Error() + `">`}, row...),
 			[]string{"data-ink-note", "data-ctx-id", "data-ctx-name-fixed"}},
 		{"collapsed with a diary chunk", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{diaryChunk}}, collapsed,
 			append([]string{`<span hidden data-ink-facts="n-diary" data-ctx-name-fixed="true">`}, row...),
@@ -1046,7 +1045,7 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 		{"one device", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{oct, ideas, nameless, nov}}, expanded,
 			append([]string{`aria-expanded="true"`, `{"open": false}`, `DiaryToday(&#34;air&#34;)`,
 				`data-ink-note="d-nov"
-  data-ctx-delete-refused="` + inkDeleteRefused + `"
+  data-ctx-delete-refused="` + notebook.ErrStillOffered.Error() + `"
   data-ctx-name-fixed="true"
   data-ctx-id="d-nov"
   data-ctx-type="notebook"
@@ -1301,43 +1300,8 @@ func TestDiarySidebar_FollowsNotebooksWhileADiaryIsHeld(t *testing.T) {
 	}
 }
 
-// Deleting a notebook whose tablet is away asks, saying it comes back if the tablet still has it,
-// then removes Sieve's copy and answers with the workspace, its tab gone; what is
-// no Digital Note is 404.
-func TestInkDelete_RemovesSievesCopyAndItsTab(t *testing.T) {
-	srv, sp := newInkServer(t)
-	c := newStoredNotebook(t, sp.Store, sp.Notebooks, nil)
-	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs = append(session.Tabs, domain.Tab{ID: c.UUID(), Kind: notebook.KindDigitalNote})
-		session.ActiveIdx = len(session.Tabs) - 1
-	}); err != nil {
-		t.Fatal(err)
-	}
-	status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/delete?id="+c.UUID()+"&name=Ideas&type=notebook", "", "")
-	if status != http.StatusOK || !strings.Contains(body, "comes back at the next") || !strings.Contains(body, `type="submit"`) {
-		t.Errorf("the dialog with the tablet away: %d\n%s", status, body)
-	}
-	status, body = do(t, http.MethodDelete, srv.URL+"/api/ink/notes/"+c.UUID(), "", "")
-	if status != http.StatusOK || strings.Contains(body, c.UUID()) {
-		t.Fatalf("delete: %d\n%s", status, body)
-	}
-	if _, err := sp.Notebooks.Load(c.UUID()); err == nil {
-		t.Error("the notebook is still held")
-	}
-	for _, tab := range sp.State.LoadSession().Tabs {
-		if tab.ID == c.UUID() {
-			t.Error("its tab is still open")
-		}
-	}
-	if status, _ := do(t, http.MethodDelete, srv.URL+"/api/ink/notes/"+c.UUID(), "", ""); status != http.StatusNotFound {
-		t.Errorf("deleting it again: %d, want 404", status)
-	}
-}
-
-// Renaming a notebook offers the rename dialog posting its own route, which answers 204 and gives
-// the name the tab, the sidebar's Notebooks item and the search read; an empty name gives back the
-// tablet's title; a name too long for the tablet is 400, a diary its tablet names 409 and what is no
-// Digital Note 404.
+// A renamed notebook is shown by its name by the tab, the sidebar's Notebooks item and the search,
+// and one given an empty name by its tablet's title.
 func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	srv, sp := newInkServer(t)
 	if _, err := sp.State.UpdateSettings(func(settings *domain.Settings) {
@@ -1351,15 +1315,6 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/rename?id="+c.UUID()+"&name=Ideas&type=notebook", "", "")
-	if status != http.StatusOK || !strings.Contains(body, `hx-post="/api/ink/notes/`+c.UUID()+`/rename"`) || !strings.Contains(body, "Rename Notebook") {
-		t.Errorf("the dialog: %d\n%s", status, body)
-	}
-	rename := func(name string) int {
-		t.Helper()
-		status, _ := do(t, http.MethodPost, srv.URL+"/api/ink/notes/"+c.UUID()+"/rename", "application/x-www-form-urlencoded", url.Values{"name": {name}}.Encode())
-		return status
-	}
 	shown := func(name string) {
 		t.Helper()
 		if tab := sp.State.LoadSession().Tabs[0]; tab.DisplayName != name {
@@ -1372,25 +1327,11 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 			t.Errorf("the quick switcher does not find %q:\n%s", name, body)
 		}
 	}
-	if status := rename("Kitchen plans"); status != http.StatusNoContent {
-		t.Fatalf("rename: %d", status)
-	}
-	shown("Kitchen plans")
-	if status := rename(""); status != http.StatusNoContent {
-		t.Fatalf("clearing the name: %d", status)
-	}
-	shown("Ideas")
-	if status := rename(strings.Repeat("x", notebook.MaxNotebookNameBytes+1)); status != http.StatusBadRequest {
-		t.Errorf("a name too long: %d, want 400", status)
-	}
-	if status, _ := do(t, http.MethodPost, srv.URL+"/api/ink/notes/"+ident.New()+"/rename", "application/x-www-form-urlencoded", "name=x"); status != http.StatusNotFound {
-		t.Errorf("renaming what is no notebook: %d, want 404", status)
-	}
-	diary := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) {
-		f.Title, f.Properties = "November", map[string][]string{"type": {"diary"}}
-	})
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/ink/notes/"+diary.UUID()+"/rename", "application/x-www-form-urlencoded", "name=x"); status != http.StatusConflict || !strings.Contains(body, inkNameFixed) {
-		t.Errorf("renaming a diary: %d %q, want 409", status, body)
+	for _, tc := range []struct{ to, name string }{{"Kitchen plans", "Kitchen plans"}, {"", "Ideas"}} {
+		if _, err := sp.Workspace.Rename(c.UUID(), tc.to); err != nil {
+			t.Fatalf("Rename to %q: %v", tc.to, err)
+		}
+		shown(tc.name)
 	}
 }
 

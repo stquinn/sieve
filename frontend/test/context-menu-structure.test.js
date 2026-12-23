@@ -69,7 +69,7 @@ beforeAll(async () => {
   const { EditorContextMenu } = await import('../src/static/lens/document-editor/context-menu.js')
   const menu = new ContextMenu(document).attach()
   new EditorContextMenu(spell, SieveIcons).register(menu)
-  new WorkspaceMenus(services, workspace).register(menu)
+  new WorkspaceMenus(services, workspace, dialogs).register(menu)
 })
 
 /** The workspace's spelling verbs the editor menu is built with, recording each word. */
@@ -82,6 +82,8 @@ const spell = { ignored: /** @type {string[]} */ ([]), learned: /** @type {strin
 const services = {}
 /** @type {any} */
 const workspace = {}
+/** The dialogs the workspace menus open. */
+const dialogs = { rename: vi.fn(), delete: vi.fn() }
 
 afterAll(() => {
   for (const name of STUBBED_VENDOR_MEMBERS) delete globalThis.TipTap[name]
@@ -927,23 +929,19 @@ describe('the notebook and Live menus', () => {
     marker.remove()
   })
 
-  it.each([
-    ['Rename...', 'rename', 'row', false],
-    ['Rename...', 'rename', 'tab', true],
-    ['Delete Notebook...', 'delete', 'row', false],
-  ])('%s on a notebook opens the %s dialog for a notebook, with its name: %s', async (label, which, _, isTab) => {
-    const dialog = Object.assign(document.createElement('dialog'), { id: which + '-dialog' })
-    dialog.showModal = vi.fn()
-    document.body.appendChild(dialog)
-    const ajax = vi.fn(() => Promise.resolve())
-    ;/** @type {any} */ (window).htmx = { ajax }
-    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas & plans', isTab }), label).click()
-    await settle()
-    expect(ajax).toHaveBeenCalledWith('GET', '/ui/views/sidebar/dialog/' + which + '?id=n1&name=Ideas%20%26%20plans&type=notebook',
-      { target: '#' + which + '-dialog-content', swap: 'innerHTML' })
-    expect(dialog.showModal).toHaveBeenCalled()
-    dialog.remove()
-    delete (/** @type {any} */ (window)).htmx
+  it.each(/** @type {const} */ ([
+    ['Rename...', 'rename', 'note', false],
+    ['Rename...', 'rename', 'folder', false],
+    ['Rename...', 'rename', 'chat', true],
+    ['Rename...', 'rename', 'notebook', true],
+    ['Delete Note...', 'delete', 'note', false],
+    ['Delete Folder...', 'delete', 'folder', false],
+    ['Delete Chat...', 'delete', 'chat', false],
+    ['Delete Notebook...', 'delete', 'notebook', false],
+  ]))('%s opens the %s dialog on the %s, by its name, from a tab: %s', (label, which, kind, isTab) => {
+    dialogs[which].mockClear()
+    itemNamed(openOn({ type: kind, id: 'x1', name: 'Ideas & plans', isTab }), label).click()
+    expect(dialogs[which].mock.calls).toEqual([[{ id: 'x1', name: 'Ideas & plans', kind }]])
   })
 
   it.each([

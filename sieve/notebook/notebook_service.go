@@ -25,11 +25,11 @@ const MaxNotebookNameBytes = 512
 
 // ErrNotebookNameTooLong is a notebook given a name longer than
 // MaxNotebookNameBytes.
-var ErrNotebookNameTooLong = fmt.Errorf("a notebook's name is at most %d bytes", MaxNotebookNameBytes)
+var ErrNotebookNameTooLong = fmt.Errorf("A notebook's name can be at most %d bytes long.", MaxNotebookNameBytes)
 
 // ErrNotebookNamedByTablet is a rename of a notebook its tablet names
 // (domain.Notebook.Renamable).
-var ErrNotebookNamedByTablet = errors.New("the notebook is named by its tablet")
+var ErrNotebookNamedByTablet = errors.New("This notebook is named on its tablet.")
 
 // NodeListener is told that the Live view's node changed, so that a container instance open on it resolves it
 // again. editor.EditorService implements it.
@@ -39,7 +39,7 @@ type NodeListener interface {
 
 // PageNotebooks is what the page may call of NotebookService: the notebook the
 // Live view mirrors, a page's ink and its drawing, a notebook opened on its
-// tablet or synced again, and a diary's today.
+// tablet or synced again, what deleting one means, and a diary's today.
 type PageNotebooks interface {
 	// LiveNote is the uuid of the notebook the Live view mirrors; "" when it mirrors none.
 	LiveNote() string
@@ -59,6 +59,10 @@ type PageNotebooks interface {
 	// it came from must be connected now and list the note: otherwise it is ErrNotOffered and nothing
 	// changes. A uuid that names no notebook is ErrNoSuchPage.
 	Resync(uuid string) error
+	// Deletion is what deleting Sieve's copy of notebook uuid means now. One that
+	// may not be deleted is DeleteRefused and ErrStillOffered. A uuid that names no
+	// notebook is ErrNoSuchPage.
+	Deletion(uuid string) (Deletion, error)
 	// InkPage answers page pageID of notebook uuid, or for the Live view's uuid of the notebook it
 	// mirrors, and holds that notebook's note open for uuid's view until ReleaseInk: the ink events
 	// of a note held are published for the views holding it (InkEvent). renderer, the version of the
@@ -147,9 +151,6 @@ type NotebookService interface {
 	// Notebook is notebook uuid as the Meta panel shows it. A uuid that names no notebook is
 	// ErrNoSuchPage.
 	Notebook(uuid string) (NotebookMeta, error)
-	// Deletion is whether Sieve's copy of notebook uuid may be deleted now, and what its deletion
-	// means. A uuid that names no notebook is ErrNoSuchPage.
-	Deletion(uuid string) (Deletion, error)
 	// ReleaseInk is the view of uuid, a notebook or the Live view, no longer holding any note open.
 	ReleaseInk(uuid string)
 	// ReconcileJob is PageLogs.ReconcileJob of the notebooks' page logs.
@@ -614,14 +615,14 @@ func (s *notebookService) writeDescription(uuid string, d domain.NoteMetadata, s
 func (s *notebookService) Rename(uuid, name string) (domain.Container, error) {
 	name = strings.TrimSpace(name)
 	if len(name) > MaxNotebookNameBytes {
-		return nil, fmt.Errorf("%w: %d bytes", ErrNotebookNameTooLong, len(name))
+		return nil, ErrNotebookNameTooLong
 	}
 	nb, err := s.Load(uuid)
 	if err != nil {
 		return nil, err
 	}
 	if !nb.Renamable() {
-		return nil, fmt.Errorf("%w: %s", ErrNotebookNamedByTablet, uuid)
+		return nil, ErrNotebookNamedByTablet
 	}
 	renamed, err := s.renamed(uuid, func() (*domain.Notebook, error) {
 		return s.editMeta(uuid, func(m domain.DocumentMeta) {

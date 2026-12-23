@@ -17,6 +17,17 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as notebook$0 from "../notebook/models.js";
 
 /**
+ * Deletion is what deleting Sieve's copy of notebook uuid means now. One that
+ * may not be deleted is DeleteRefused and ErrStillOffered. A uuid that names no
+ * notebook is ErrNoSuchPage.
+ * @param {string} uuid
+ * @returns {$CancellablePromise<notebook$0.Deletion>}
+ */
+export function Deletion(uuid) {
+    return $Call.ByID(3913659505, uuid);
+}
+
+/**
  * DiaryToday is the address where the diary of the device deviceID opens today, or for "" the
  * diary whose newest chunk is the newest held (Status.Diary): its Chunk for today, at the last
  * of its pages named today's date (YYYY-MM-DD), else at its last page; the chunk alone when it

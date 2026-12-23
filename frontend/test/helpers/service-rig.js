@@ -186,7 +186,7 @@ export function fakeBinding(binding, answers) {
  * (sieve/editor/editor_service.go). TestPageEditor_EveryVerbIsOrderedOrImmediate
  * reads this list and fails when it is not those methods.
  */
-export const ORDERED_VERBS = Object.freeze(['AppendExchange', 'ApplyOp', 'Drop', 'EnterMarkdown', 'EnterWysiwyg', 'ExportAs', 'Extract', 'Flush', 'Load', 'Paste', 'PasteSlice', 'Place', 'ReplaceText', 'Restore', 'SetFeature', 'UpdateMarkdown'])
+export const ORDERED_VERBS = Object.freeze(['AppendExchange', 'ApplyOp', 'DeleteAsset', 'Drop', 'EnterMarkdown', 'EnterWysiwyg', 'ExportAs', 'Extract', 'Flush', 'Load', 'Paste', 'PasteSlice', 'Place', 'ReplaceText', 'Restore', 'SetFeature', 'UpdateMarkdown'])
 
 /**
  * An object of ServiceContext's shape: every function each bound service's

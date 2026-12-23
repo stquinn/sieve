@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"sieve/sieve"
 	"sieve/sieve/domain"
+	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
 	"sieve/store"
 
@@ -25,9 +25,6 @@ type MetaHandler struct {
 
 func (h *MetaHandler) RegisterPaths(r chi.Router) {
 	r.Get("/ui/views/meta", h.handleMeta)
-	r.Get("/ui/views/meta/dialog/restore", h.handleRestorePrompt)
-	r.Get("/ui/views/meta/dialog/delete-asset", h.handleDeleteAssetPrompt)
-	r.Delete("/api/document/{uuid}/asset/{key}", h.handleDeleteAsset)
 }
 
 type metaPanelData struct {
@@ -85,7 +82,7 @@ type metaContainerView struct {
 	Tagged []metaTagged
 	// NameNow is the verb that describes the container at once.
 	NameNow metaNameNow
-	// RenameType is the type the sidebar's rename dialog is opened with for a container renamed by
+	// RenameType is the type the rename dialog is opened with for a container renamed by
 	// hand from here, "" for one that is not.
 	RenameType string
 }
@@ -126,12 +123,10 @@ type metaViewData struct {
 }
 
 type versionViewData struct {
-	ID         string
-	Created    string
-	Size       string
-	UUIDEnc    string
-	VersionEnc string
-	IsCurrent  bool
+	ID        string
+	Created   string
+	Size      string
+	IsCurrent bool
 }
 
 type assetViewData struct {
@@ -219,75 +214,12 @@ func (h *MetaHandler) handleMeta(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *MetaHandler) handleRestorePrompt(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	uuid := r.URL.Query().Get("uuid")
-	versionID := r.URL.Query().Get("version")
-
-	data := struct {
-		UUID      string
-		VersionID string
-	}{
-		UUID:      uuid,
-		VersionID: versionID,
-	}
-
-	if err := h.Tmpl.ExecuteTemplate(w, "restore.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
-}
-
-func (h *MetaHandler) handleDeleteAssetPrompt(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	data := struct {
-		UUID string
-		Key  string
-	}{
-		UUID: r.URL.Query().Get("uuid"),
-		Key:  r.URL.Query().Get("key"),
-	}
-	if err := h.Tmpl.ExecuteTemplate(w, "delete_asset.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
-}
-
-// handleDeleteAsset removes an asset no block of its document holds. The holder
-// check is the server's own, against the blocks the editor holds now, so a panel
-// rendered before a placement cannot delete what that placement holds.
-func (h *MetaHandler) handleDeleteAsset(w http.ResponseWriter, r *http.Request) {
-	uuid := chi.URLParam(r, "uuid")
-	key, err := url.PathUnescape(chi.URLParam(r, "key"))
-	if err != nil || uuid == "" || key == "" {
-		http.Error(w, "missing document or asset", http.StatusBadRequest)
-		return
-	}
-	_, held, err := h.ServiceProvider.Editor.AssetHolder(uuid, key)
-	if err != nil {
-		http.Error(w, "document not found", http.StatusNotFound)
-		return
-	}
-	if held {
-		http.Error(w, assetInUseMessage, http.StatusConflict)
-		return
-	}
-	if err := h.ServiceProvider.Assets.Delete(uuid, key); err != nil {
-		http.Error(w, "asset not found", http.StatusNotFound)
-		return
-	}
-	h.ServiceProvider.Events.Publish(domain.Invalidation{Topic: domain.TopicAssets})
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// assetInUseMessage is why an asset a block holds cannot be deleted, and what to
-// do instead.
-const assetInUseMessage = "Used in this document — delete the block that holds it first"
-
 func (h *MetaHandler) buildMetaPanelData(uuid, tab string) metaPanelData {
 	data := metaPanelData{
 		UUID:      uuid,
 		Tab:       tab,
 		Now:       metaFmtTime(time.Now()),
-		InUseHint: assetInUseMessage,
+		InUseHint: editor.ErrAssetInUse.Error(),
 	}
 	if h.ServiceProvider.State != nil {
 		session := h.ServiceProvider.State.LoadSession()
@@ -311,7 +243,7 @@ func (h *MetaHandler) buildMetaPanelData(uuid, tab string) metaPanelData {
 			data.FileName = "Untitled"
 		}
 		data.Meta = toMetaView(b)
-		data.Versions = toVersionViews(b.Versions(), b.UUID())
+		data.Versions = toVersionViews(b.Versions())
 		h.fillAssets(&data, b.UUID())
 		return data
 	}
@@ -482,16 +414,14 @@ func humanSize(b int64) string {
 	}
 }
 
-func toVersionViews(refs []store.VersionRef, uuidEnc string) []versionViewData {
+func toVersionViews(refs []store.VersionRef) []versionViewData {
 	out := make([]versionViewData, len(refs))
 	for i, r := range refs {
 		out[i] = versionViewData{
-			ID:         r.ID,
-			Created:    r.Created.Format("2/1/06 @ 15:04"),
-			Size:       humanSize(r.Size),
-			UUIDEnc:    uuidEnc,
-			VersionEnc: url.QueryEscape(r.ID),
-			IsCurrent:  i == 0,
+			ID:        r.ID,
+			Created:   r.Created.Format("2/1/06 @ 15:04"),
+			Size:      humanSize(r.Size),
+			IsCurrent: i == 0,
 		}
 	}
 	return out

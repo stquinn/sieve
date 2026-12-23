@@ -37,7 +37,7 @@ function row({ document: doc = DOC, holder = '', name = 'holiday.png', inUse = f
   const deleteBtn = readOnly ? ''
     : inUse
       ? `<button data-asset-delete disabled title="${inUseHint}">Delete</button>`
-      : `<button data-asset-delete hx-get="/ui/views/meta/dialog/delete-asset?uuid=${doc}&key=holiday.png">Delete</button>`
+      : `<button data-asset-delete data-action="delete-asset" data-uuid="${doc}" data-key="holiday.png">Delete</button>`
   list.innerHTML = `<div data-asset-row data-asset-address="${ADDRESS}" data-asset-holder="${holder}" data-asset-name="${name}"${readOnly ? '' : ' draggable="true"'}>
     ${readOnly ? '' : '<button data-asset-insert>Insert</button>'}
     <button data-asset-export>Export</button>
@@ -165,7 +165,7 @@ describe('AssetPlacement gestures, delegated from a stable ancestor', () => {
     expect(editor.pasteEntries).toHaveBeenCalledWith([{ mimeType: 'text/uri-list', content: ADDRESS }])
 
     // Delete (not in use)
-    const deleteBtn = r.querySelector('button[hx-get]')
+    const deleteBtn = r.querySelector('[data-asset-delete]')
     const clickSpy = vi.spyOn(deleteBtn, 'click')
     items[7].action()
     expect(clickSpy).toHaveBeenCalled()

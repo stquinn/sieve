@@ -34,9 +34,26 @@ type DocumentFormat interface {
 // ErrBlankDocumentName is a document renamed to a blank name.
 var ErrBlankDocumentName = errors.New("a document's name cannot be blank")
 
-// PageFolders is what the page may call of DocumentService: to move a note
-// between the library's folders.
+// ErrBlankFolderName is a folder made with, or renamed to, a blank name.
+var ErrBlankFolderName = errors.New("a folder's name cannot be blank")
+
+// PageFolders is what the page may call of DocumentService: the library's
+// folders, made, renamed and deleted, and a note moved between them. Each
+// folder is named by its id, as List answers it. A folder made, renamed or
+// deleted is told as the folders topic gone stale (domain.TopicFolders).
 type PageFolders interface {
+	// NewFolder makes the folder name at the LibraryCategory's root; one already
+	// there is left as it is. A blank name is ErrBlankFolderName.
+	NewFolder(name string) error
+	// RenameFolder gives folder id the name name; its id stays, and so does
+	// everything in it. A blank name is ErrBlankFolderName.
+	RenameFolder(id, name string) error
+	// FolderContents counts what lives beneath folder id, at every depth: what
+	// DeleteFolder would destroy.
+	FolderContents(id string) (FolderContents, error)
+	// DeleteFolder removes folder id and everything beneath it, sub-folders
+	// included, irreversibly. Each container that goes with it is told deleted.
+	DeleteFolder(id string) error
 	// Move moves note uuid into the folder at the path folder within the
 	// LibraryCategory (e.g. "ai-stuff" or "projects/go"), made when it is not
 	// there; "" is the LibraryCategory's root. The filename is preserved. It
@@ -49,7 +66,7 @@ type PageFolders interface {
 // WorkingCopy and the notes of the Library. It is their one writer, and
 // tells Go each write (ContainerEvents): a content Save as ContentWritten; a
 // .meta write as MetaChanged; a create as Created; a filing and a move as
-// Moved; a delete as Deleted.
+// Moved; a delete as Deleted. The Library's folders are its too (PageFolders).
 //
 // A document's .meta is written only by the service's own verbs, each naming
 // the document by uuid: each starts from the .meta stored now, so no verb loses
@@ -59,6 +76,8 @@ type DocumentService struct {
 	store  store.Store
 	format DocumentFormat
 	events ContainerEvents
+	// publisher is told of the folders; nil is told nothing.
+	publisher domain.EventPublisher
 	// writes is held while Save, New, File, Move, Rename or editMeta reads a
 	// document's stored .meta and writes it, and while Delete removes one.
 	writes sync.Mutex
@@ -76,7 +95,7 @@ func NewDocumentService(st store.Store, format DocumentFormat, events domain.Eve
 	if err := st.PrepareCategory(domain.WorkingCopy); err != nil {
 		return nil, err
 	}
-	return &DocumentService{store: st, format: format, events: NewContainerEvents(events)}, nil
+	return &DocumentService{store: st, format: format, events: NewContainerEvents(events), publisher: events}, nil
 }
 
 func (ds *DocumentService) StoreChanged(change store.Change, c domain.Container) {
@@ -189,21 +208,22 @@ func (ds *DocumentService) Delete(uuid string) error {
 	return nil
 }
 
-// DeleteFolder removes the folder and everything beneath it — the Store deletes
-// the whole directory, subfolders included — and returns the uuid of every
-// container that went with it, whatever its type. Each is told deleted.
-//
-// Those uuids are the point of the return value: a deleted document is news the
-// rest of the app has to hear, and once the directory is gone there is nothing
-// left to enumerate, so they are collected BEFORE the delete.
-func (ns *DocumentService) DeleteFolder(id string) ([]string, error) {
+// foldersChanged publishes the library's folders gone stale.
+func (ns *DocumentService) foldersChanged() {
+	if ns.publisher != nil {
+		ns.publisher.Publish(domain.Invalidation{Topic: domain.TopicFolders})
+	}
+}
+
+func (ns *DocumentService) DeleteFolder(id string) error {
 	folder, err := ns.store.LoadFolder(domain.LibraryCategory, id)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	// Once the directory is gone nothing is left to enumerate.
 	beneath := ns.storedBeneath(folder.Owns())
 	if err := ns.store.Delete(folder); err != nil {
-		return nil, err
+		return err
 	}
 	deleted := make([]string, len(beneath))
 	for i, ms := range beneath {
@@ -217,7 +237,8 @@ func (ns *DocumentService) DeleteFolder(id string) ([]string, error) {
 	for _, ms := range beneath {
 		ns.events.Deleted(ms.Key(), domain.StoredContainer{Storable: ms}.Kind())
 	}
-	return deleted, nil
+	ns.foldersChanged()
+	return nil
 }
 
 // storedBeneath collects every MetaStorable at every depth, documents or not:
@@ -235,21 +256,13 @@ func (ns *DocumentService) storedBeneath(children []store.Storable) []store.Meta
 	return beneath
 }
 
-// FolderContents is what a folder delete would destroy, counted before it is
-// destroyed. Both counts reach all the way down: a sub-folder's documents go
-// just as thoroughly as the ones sitting directly in the folder.
+// FolderContents is what a folder delete would destroy: how many documents and
+// sub-folders lie beneath it, at every depth.
 type FolderContents struct {
-	Notes   int
-	Folders int
+	Notes   int `json:"notes"`
+	Folders int `json:"folders"`
 }
 
-// IsEmpty reports whether deleting the folder would take nothing with it — the
-// only case the delete dialog's original "it must be empty" wording described.
-func (c FolderContents) IsEmpty() bool { return c.Notes == 0 && c.Folders == 0 }
-
-// FolderContents counts what lives beneath a folder, so a delete can say what it
-// is about to take. The delete itself is os.RemoveAll and enumerates nothing, so
-// the caller has to ask FIRST — afterwards there is nothing left to count.
 func (ns *DocumentService) FolderContents(id string) (FolderContents, error) {
 	folder, err := ns.store.LoadFolder(domain.LibraryCategory, id)
 	if err != nil {
@@ -276,14 +289,20 @@ func countBeneath(children []store.Storable) FolderContents {
 	return c
 }
 
-// Delete removes the note and its entire version history from the Store.
-func (ns *DocumentService) RenameFolder(id string, newName string) error {
+func (ns *DocumentService) RenameFolder(id, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ErrBlankFolderName
+	}
 	folder, err := ns.store.LoadFolder(domain.LibraryCategory, id)
-	if err == nil {
-		_, err := ns.store.Rename(folder, newName)
+	if err != nil {
 		return err
 	}
-	return err
+	if _, err := ns.store.Rename(folder, name); err != nil {
+		return err
+	}
+	ns.foldersChanged()
+	return nil
 }
 
 // SetUserIntent writes intent as the user_intent of document uuid, in its .meta
@@ -462,11 +481,15 @@ func (ds *DocumentService) New(kind domain.ContainerKind) (domain.Container, err
 	return buffer, nil
 }
 
-func (ds *DocumentService) NewFolder(folderName string) error {
-	_, err := ds.store.CreateOrLoadFolder(domain.LibraryCategory, folderName)
-	if err != nil {
+func (ds *DocumentService) NewFolder(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ErrBlankFolderName
+	}
+	if _, err := ds.store.CreateOrLoadFolder(domain.LibraryCategory, name); err != nil {
 		return fmt.Errorf("document: couldnt create folder: %w", err)
 	}
+	ds.foldersChanged()
 	return nil
 }
 

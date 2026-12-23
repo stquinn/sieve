@@ -911,6 +911,58 @@ func TestWorkspaceService_ARemovedContainersTabCloses(t *testing.T) {
 	})
 }
 
+// A folder's delete closes the tab of every note in it, and the person stays on the tab they were on
+// when it is none of those, and on one that is left when it is.
+func TestWorkspaceService_ADeletedFoldersTabsClose(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		strip  []string
+		active string
+		left   []string
+		after  string
+	}{
+		{"reading a note outside it", []string{"doomed one", "reading", "trailing"}, "reading", []string{"reading", "trailing"}, "reading"},
+		{"reading a note in it", []string{"reading", "doomed one", "doomed two"}, "doomed two", []string{"reading"}, "reading"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			es, ws, state, _ := newKeptWorkspace(t)
+			ids, names := map[string]string{}, map[string]string{}
+			for _, name := range tc.strip {
+				id := storedBuffer(t, es.documents)
+				ids[name], names[id] = id, name
+				if strings.HasPrefix(name, "doomed") {
+					if _, err := es.documents.File(id); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := es.documents.Rename(id, name); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := es.documents.Move(id, "Doomed"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := ws.OpenTab(id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := ws.Activate(ids[tc.active]); err != nil {
+				t.Fatal(err)
+			}
+			if err := es.documents.DeleteFolder("Doomed"); err != nil {
+				t.Fatal(err)
+			}
+			session := state.LoadSession()
+			var left []string
+			for _, tab := range session.Tabs {
+				left = append(left, names[tab.ID])
+			}
+			if !slices.Equal(left, tc.left) || names[session.ActiveID()] != tc.after {
+				t.Errorf("the tabs are %q, active %q; want %q, active %q", left, names[session.ActiveID()], tc.left, tc.after)
+			}
+		})
+	}
+}
+
 // An empty session is filled with a buffer made for it, and a session that has a tab is left as
 // it is, with no buffer made.
 func TestWorkspaceService_FillsOnlyAnEmptySession(t *testing.T) {

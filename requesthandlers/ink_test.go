@@ -163,7 +163,7 @@ func (rig *inkSyncRig) session(records []link.Record) {
 }
 
 // inkRoutes serves the Ink handler's routes over sp and the views beside them a
-// notebook's tests read: its Meta panel and its context menu's dialogs.
+// notebook's tests read: its Meta panel.
 type inkRoutes struct {
 	t *testing.T
 	r chi.Router
@@ -178,7 +178,6 @@ func newInkRoutes(t *testing.T, sp *sieve.ServiceProvider) inkRoutes {
 	r := chi.NewRouter()
 	(&InkHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&MetaHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&ContextMenuHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	return inkRoutes{t: t, r: r}
 }
 
@@ -405,10 +404,8 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 	})
 }
 
-// While its tablet is connected and offers it, a notebook's Delete is refused everywhere: its row
-// says why, the dialog says why and offers no Delete, and the route answers 409 with the same
-// words, leaving the container held.
-func TestInkDelete_IsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
+// While its tablet is connected and offers it, a notebook's row says why its Delete is refused.
+func TestInkSidebar_SaysWhyDeleteIsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
 		rig := newInkSyncRig(t, records)
@@ -417,27 +414,15 @@ func TestInkDelete_IsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
 		rig.settled("caught up", func(st notebook.Status) bool {
 			return st.Link.Phase == ink.LinkConnected && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
 		})
-		uuid := rig.container()
 		if _, err := rig.sp.State.UpdateSession(func(session *domain.Session) {
 			session.OpenFolders = append(session.OpenFolders, inkTreeID)
 		}); err != nil {
 			t.Fatal(err)
 		}
 
-		refused := strings.ReplaceAll(inkDeleteRefused, "'", "&#39;")
+		refused := strings.ReplaceAll(notebook.ErrStillOffered.Error(), "'", "&#39;")
 		if _, row := routes.serve(http.MethodGet, "/ui/views/sidebar/ink"); !strings.Contains(row, `data-ctx-delete-refused="`+refused+`"`) {
 			t.Errorf("the row does not say Delete is refused:\n%s", row)
-		}
-		status, body := routes.serve(http.MethodGet, "/ui/views/sidebar/dialog/delete?id="+uuid+"&name=Strokes&type=notebook")
-		if status != http.StatusOK || !strings.Contains(body, refused) || strings.Contains(body, `type="submit"`) {
-			t.Errorf("the dialog: %d\n%s", status, body)
-		}
-		status, body = routes.serve(http.MethodDelete, "/api/ink/notes/"+uuid)
-		if status != http.StatusConflict || strings.TrimSpace(body) != inkDeleteRefused {
-			t.Errorf("the route answered %d %q", status, body)
-		}
-		if _, err := rig.sp.Notebooks.Load(uuid); err != nil {
-			t.Errorf("a refused delete removed the notebook: %v", err)
 		}
 	})
 }
@@ -551,7 +536,6 @@ func TestInk_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := chi.NewRouter()
-	(&NoteHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&MetaHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&SideBarHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&InkHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)

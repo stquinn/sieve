@@ -108,8 +108,9 @@ const (
 	DeleteReturns
 )
 
-// ErrStillOffered is a delete of a note whose Deletion is DeleteRefused.
-var ErrStillOffered = errors.New("ink: the tablet still offers this note")
+// ErrStillOffered is why a note whose Deletion is DeleteRefused is not deleted, in words a person
+// is shown.
+var ErrStillOffered = errors.New("The tablet still has this notebook. Delete it there, or stop sharing it, first.")
 
 // ErrNotOffered is a Resync of a note the tablet it came from does not list on a link open now.
 var ErrNotOffered = errors.New("ink: the note's tablet is not connected or does not list it")
@@ -720,7 +721,10 @@ func (s *notebookService) Deletion(uuid string) (Deletion, error) {
 	if err != nil {
 		return DeleteRefused, err
 	}
-	return s.deletion(nb.NotebookMeta()), nil
+	if deletion := s.deletion(nb.NotebookMeta()); deletion != DeleteRefused {
+		return deletion, nil
+	}
+	return DeleteRefused, ErrStillOffered
 }
 
 // deletion is what deleting the notebook whose .meta is meta means now, as the companion it came
@@ -748,7 +752,7 @@ func (s *notebookService) deleted(uuid string, remove func() error) error {
 		return err
 	}
 	if s.deletion(nb.NotebookMeta()) == DeleteRefused {
-		return fmt.Errorf("%w: %s", ErrStillOffered, uuid)
+		return ErrStillOffered
 	}
 	if s.session() != nil {
 		restore := s.replicas.forget(uuid)

@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"sieve/logger"
@@ -25,6 +26,24 @@ func (s *SideBarHandler) RegisterPaths(r chi.Router) {
 	r.Get("/ui/views/sidebar", s.handleSidebar)
 	r.Get("/ui/views/sidebar/buffers", s.handleBuffers)
 	r.Get("/ui/views/sidebar/chats", s.handleChats)
+	r.Patch("/api/folder/{id}", s.handleFolderOpen)
+}
+
+// handleFolderOpen has the session remember whether the tree's row id, a folder
+// or an item, is expanded, as the form's open says, and answers with the tree.
+func (s *SideBarHandler) handleFolderOpen(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	open, err := strconv.ParseBool(r.FormValue("open"))
+	if err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if _, err := s.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+		session.SetFolderOpen(id, open)
+	}); err != nil {
+		logger.Error("folder: could not save whether it is open", "id", id, "err", err)
+	}
+	s.Render(w)
 }
 
 // chatsTreeID is the Chats item's id among the tree's expanded folders

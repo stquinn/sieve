@@ -60,14 +60,12 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   weekday on the six days before, the day and month before that (`chatsSidebarView.changedAt`).
 - Each row is a CHAT row to `WorkspaceMenus` (`data-ctx-type="chat"`), opens the chat, and offers
   Open, Name now, Rename… and Delete; the chat's tab offers the same but Open, then every tab's
-  verbs. Each declares its action as data, which the shell's `ContainerActions` does through the
-  bound `Editor` (`EditorService`). Name now is the bound `Editor.NameNow`, which names a chat
-  through the `ChatNamer`, and Rename… the rename dialog (`type=chat`), whose form is
-  `data-action="rename"`: the bound `Editor.Rename`, which renames the chat (`ChatService.Rename`,
-  the chat's service) and its tabs; "Naming a chat" below. Delete asks first, in the delete
-  dialog's chat wording, and its form is `data-action="delete"`: the chat's tab is closed when it
-  has one, then the bound `Editor.Delete` removes the chat and its files (`ChatService.Delete`, the
-  chat's service) and ends its open instance. The bound services are `sieve/bound`'s,
+  verbs. Name now declares its action as data, which the shell's `ContainerActions` does: the bound
+  `NameNow`, which names a chat through the `ChatNamer`. Rename… and Delete open the page's dialogs (`ItemDialogs`,
+  `shell/item-dialogs.js`), which call the bound `Workspace.Rename` (`ChatService.Rename`, the
+  chat's service, and its tabs; "Naming a chat" below) and `Workspace.Delete`. Delete asks first, in the
+  chat's own words: it removes the chat and its files (`ChatService.Delete`, the chat's service),
+  ends its open instance and closes its tab. The bound services are `sieve/bound`'s,
   reached through `ServiceContext` (`docs/frontend-packages.md`).
 - Its list is a listing, not a search: `ChatService.Recent`, every chat by its `.meta`, most
   recently modified first (a body is opened only for an untitled chat's name), so a change to
@@ -163,7 +161,7 @@ Each session carries a `revision`, and the page takes none not newer than the on
 
 | View | Shows | Refetches on |
 |---|---|---|
-| The tree (`#htmx-sidebar`, `index.html`) | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`; `sieve:container-updated` (a `meta` or `location` change) and `sieve:container-deleted`, filtered `[detail.kind=='note'\|\|detail.kind=='buffer']` |
+| The tree (`#htmx-sidebar`, `index.html`) | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`, which `DocumentService` publishes when a folder is made, renamed or deleted; `sieve:container-updated` (a `meta` or `location` change) and `sieve:container-deleted`, filtered `[detail.kind=='note'\|\|detail.kind=='buffer']` |
 | Notebooks, Diary, Settings → Ink | the link, the last session, companions, the unreadable count; each notebook's name, pages, badges | `sieve:invalidate-ink`; both container events filtered `[detail.kind=='digital-note']`, an update on every `change` but `content` |
 | Chats | each chat's name, newest saved first | `sieve:containers-resync`; both container events filtered `[detail.kind=='chat']`, an update on every `change` but `content` |
 | The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:session-updated` of the `tabs`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
@@ -171,8 +169,7 @@ Each session carries a `revision`, and the page takes none not newer than the on
 | The tab strip (`TabStrip`, `shell/tab-strip.js`) | the open tabs, each container's name, kind, filed state, intent, mode | painted by the `Workspace` from each session it is given: the session of every `session:updated`, a session verb's answer, and the bound `Workspace.Session` it reads at boot. Its edited marks and the status bar's save state are painted in place from `SaveStates`, which hears `document:save-state` (`dirty`) |
 
 Every `sieve:container-updated` trigger names a `detail.change`: one that names none refetches on
-every save. Every trigger also names `from:document`, and the local `*:changed from:body` events a response's
-`HX-Trigger` raises stay as they are.
+every save. Every trigger also names `from:document`.
 
 ## How a new name reaches a tab
 

@@ -60,6 +60,18 @@ export function ApplyOp(uuid, op) {
 }
 
 /**
+ * DeleteAsset removes asset key of container uuid, irreversibly, and publishes
+ * the assets topic gone stale (domain.TopicAssets). An asset something in the
+ * container holds (AssetHolder) is ErrAssetInUse and stays.
+ * @param {string} uuid
+ * @param {string} key
+ * @returns {$CancellablePromise<void>}
+ */
+export function DeleteAsset(uuid, key) {
+    return $Call.ByID(4241795913, uuid, key);
+}
+
+/**
  * DetectExtractions composes the offer set for a source in this document. It is the
  * document-scoped half of block.Registry.DetectExtractions: content a source merely HOLDS
  * lives in the document directory, so only a caller that knows the uuid can put it
