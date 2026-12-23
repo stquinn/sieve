@@ -192,9 +192,10 @@ const (
 	// SessionLayout is how big the panels are: the sidebar and meta widths and
 	// the ask panel height.
 	SessionLayout SessionPart = "layout"
+	// SessionTree is which rows of the sidebar's tree are expanded.
+	SessionTree SessionPart = "tree"
 	// SessionView is what no view shows: each tab's scroll position and whether
-	// it is presenting, the window's place and size, the open folders and the
-	// last settings panel.
+	// it is presenting, the window's place and size and the last settings panel.
 	SessionView SessionPart = "view"
 )
 
@@ -207,8 +208,8 @@ func (t Tab) withoutView() Tab {
 }
 
 // Changes is the parts of the session that differ between s and after, in the
-// order SessionTabs, SessionPanels, SessionLayout, SessionView; none when the
-// two are the same.
+// order SessionTabs, SessionPanels, SessionLayout, SessionTree, SessionView;
+// none when the two are the same.
 func (s Session) Changes(after Session) []SessionPart {
 	var parts []SessionPart
 	tabsDiffer := s.ActiveIdx != after.ActiveIdx || len(s.Tabs) != len(after.Tabs)
@@ -226,8 +227,10 @@ func (s Session) Changes(after Session) []SessionPart {
 		s.AskPanelHeight != after.AskPanelHeight {
 		parts = append(parts, SessionLayout)
 	}
-	viewDiffers := s.Window != after.Window || s.LastSettingsPanel != after.LastSettingsPanel ||
-		!slices.Equal(s.OpenFolders, after.OpenFolders)
+	if !slices.Equal(s.OpenFolders, after.OpenFolders) {
+		parts = append(parts, SessionTree)
+	}
+	viewDiffers := s.Window != after.Window || s.LastSettingsPanel != after.LastSettingsPanel
 	for i := 0; !viewDiffers && i < len(s.Tabs) && i < len(after.Tabs); i++ {
 		viewDiffers = s.Tabs[i].Scroll != after.Tabs[i].Scroll || s.Tabs[i].Presenting != after.Tabs[i].Presenting
 	}
@@ -394,6 +397,24 @@ func (s *Session) Resize(sizes PanelSizes) {
 			*size.field = size.given
 		}
 	}
+}
+
+// TreeItem is an item of the sidebar's tree that is no folder of the library,
+// by its id among the expanded rows (Session.OpenFolders). A folder's id is a
+// uuid, so it is never one of these.
+type TreeItem string
+
+const (
+	TreeNotebooks TreeItem = "ink"
+	TreeDiary     TreeItem = "diary"
+	TreeChats     TreeItem = "chats"
+	TreeBuffers   TreeItem = "buffers"
+)
+
+// FolderOpen reports whether the tree's row id, a folder or a TreeItem, is
+// expanded.
+func (s Session) FolderOpen(id string) bool {
+	return slices.Contains(s.OpenFolders, id)
 }
 
 // SetFolderOpen records a folder as expanded or collapsed in the tree. It

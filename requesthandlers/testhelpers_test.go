@@ -226,15 +226,6 @@ func (h *heardEvents) updated(t *testing.T, uuid string) editor.ContainerUpdated
 	}).(editor.ContainerUpdated)
 }
 
-// deleted is the next deletion told.
-func (h *heardEvents) deleted(t *testing.T) editor.ContainerDeleted {
-	t.Helper()
-	return h.next(t, "a deletion", func(e any) bool {
-		_, ok := e.(editor.ContainerDeleted)
-		return ok
-	}).(editor.ContainerDeleted)
-}
-
 // newBuffer is a new, empty buffer made through ds.
 func newBuffer(t testing.TB, ds *services.DocumentService) domain.Document {
 	t.Helper()

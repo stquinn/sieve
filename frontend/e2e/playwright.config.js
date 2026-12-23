@@ -13,7 +13,7 @@ export default defineConfig({
   workers: process.env.CI ? 2 : 4,
   retries: 0,
   forbidOnly: !!process.env.CI,
-  timeout: 30_000,
+  timeout: process.env.CI ? 60_000 : 30_000,
   expect: { timeout: 5_000 },
   reporter: 'list',
   use: {
@@ -22,5 +22,8 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     launchOptions: { env: { ...process.env, ...drawing } },
   },
-  projects: [{ name: 'webkit' }],
+  projects: [
+    { name: 'warm-up', testMatch: 'warm-up.js' },
+    { name: 'webkit', dependencies: ['warm-up'] },
+  ],
 })

@@ -530,8 +530,8 @@ question's answer, which its `answeredBy` names) is not drawn, so the question's
   reader's locale by `PageNames.spelled`, else its place among the link's pages while the link
   answers), which is no block of the transcript, then a bar saying what state its transcription is
   in (`InkPageRenderer.status`) and what a New document came to, hidden while it says nothing, then
-  the `transcript` elements drawn through `QuestionListView`. A page's `tags` are not drawn: the Meta
-  tab lists them. In any host, while its body is at least `SIDE_BY_SIDE_PX` across
+  the `transcript` elements drawn through `QuestionListView`. A page's `tags` are not drawn: the panel's
+  Meta tab lists them. In any host, while its body is at least `SIDE_BY_SIDE_PX` across
   (measured by a `ResizeObserver`), a page in `transcript` shows its ink beside it (`sideBySide`,
   `inkShown`) unless the reader chose the transcript alone (`show`, one of `SHOW`; `inkBeside`,
   remembered in the block's `view` as `beside: false`); its `MODE` control lists the three
@@ -707,6 +707,12 @@ lenses and the chat lens draw it in the toolbar.
   `#quickswitcher-dialog` from the bound `Workspace.Search` (`SearchQuickSwitcher`), debouncing
   keystrokes (50 ms), ignoring late answers, and letting Enter skip the pause and wait for the
   typed query's answer before opening its first row.
+- `SettingsDialog` (`shell/settings-dialog.js`): draws every tab of `#settings-dialog` from the bound
+  `Settings.Settings` read and saves it with the one `Settings.SaveSettings` call when its form is submitted
+  (Save Changes, or Enter in a field), closing on success
+  and staying open with the reason on a refusal; the Notebooks tab reads `Notebooks.SyncStatus` (data and typed codes, which it words) and its
+  switch and New key call `Notebooks.SetSyncEnabled` and `Notebooks.NewKey` at once. The Settings menu
+  item (`MenuCommands`) and the sidebar's gear open it as the workspace's `settings`.
 - `LensTable` (`shell/lens-table.js`): which lens and provider a container gets, keyed by the kind
   the session states for its tab, never read off a uuid. A `Mounting` with `pinsAskPanel` pins
   the Ask panel open, not dismissible, while its tab is active.
@@ -758,13 +764,14 @@ lenses and the chat lens draw it in the toolbar.
   its generated name. A new event a view hears is its generated
   name in that table and the view's listener. `SaveStates` hears `document:save-state` and holds the
   `dirty` each last said (only a document is ever dirty), and forgets a container `container:deleted`
-  names; the status bar, the Meta dot and the tab strip's edited marks paint from it, and a tab
+  names; the status bar, the panel's dot and the tab strip's edited marks paint from it, and a tab
   whose lens holds an edit it handed over is edited until then (`SaveStates.edited`). When it
   changes for a container, `Workspace` tells that tab (`SieveTab.saveStateHeard`), whose lens lets
-  the held edit go. `MetaPanelParts` shows, of what the Meta panel says of a container's parts
-  (`[data-meta-part]`, named by address: a notebook's pages and their tags), the part the active
-  tab's lens is at, by its selection's `address`, each time the lens moves, the tab changes or the
-  panel settles. Once the page's views listen (`Workspace.bootEvents`, called last at
+  the held edit go. `ContainerPanel`
+  (`container-panel.js`) paints the panel beside the editor, `#meta-panel`, whole from the bound
+  `Editor.ContainerPanel`: it holds which of its tabs is open and every word it shows, and Go
+  answers the data. Of a notebook's page tags it shows those of the page the active tab's lens is
+  at, by its selection's `address`. Once the page's views listen (`Workspace.bootEvents`, called last at
   boot) `SaveStates` forgets every container and the `resync` declares each topic stale, publishes a session update of every part and
   `InvalidationService.CONTAINERS_RESYNC` (`sieve:containers-resync`) for a view that refetches on
   container events and no topic, then calls the bound `Desktop.Listening`, which has the app tell
@@ -777,7 +784,7 @@ lenses and the chat lens draw it in the toolbar.
   `container:deleted` names. A `content` update for a mount whose last load's traits say
   `reloadOnContentChange` (a notebook, a node) has the mount load again, into its model as a load;
   it is decided by those traits, never by kind, and no other update touches the editor. A version
-  restore (`Workspace.restore`, from the Meta panel's restore form through `ContainerActions`) is
+  restore (`Workspace.restore`, from the restore dialog of `ItemDialogs`) is
   the bound `Restore`, its answer loaded into the model and the lens showing it repainted from it (`AbstractEditor.reload` handed that load). Which view refetches on what: `docs/how-the-sidebar-works.md`.
 - `ServiceContext` (`shell/service-context.js`): the page's one way to the Go services hosting it,
   and the only code that imports the Wails runtime's calls and events: the runtime
@@ -824,16 +831,21 @@ lenses and the chat lens draw it in the toolbar.
   provider beside the DocumentService. A page the desktop app does not host cannot load the runtime, so the entry
   fails to load and the page has no workspace. `shell/workspace.js` has no side effects, so a
   test imports it and builds a `Workspace` over a fake context.
-- `ContainerActions` (`shell/container-actions.js`): does what a fragment Go rendered declares done
-  to a container, so the fragment carries data and no script. A form `data-action="rename"` or
-  `"delete"` with `data-uuid`, submitted, closes its dialog and calls the bound workspace's `Rename`
-  (its `name` field) or `Delete`, whose removal Go tells and whose tab Go closes; an
-  element `data-action="name-now"`, clicked, calls `NameNow` and shows what came of it in the
-  `[data-action-status]` beside it, or the status bar when there is none. It listens on `document`
-  by delegation, a click in the capture phase so a context-menu item, which stops its click, still
-  acts. `Workspace.bootChrome` builds it with the context's `workspace` and the workspace, whose `restore` a restore form calls. Today the
-  chat's rename and delete dialogs, its Meta-panel Name now and its context menu's Name now declare
-  their action; other kinds' forms still post through htmx.
+- `ContainerActions` (`shell/container-actions.js`): does what a clicked element declares, so a
+  fragment Go rendered carries data and no script. `data-action="name-now"` with `data-uuid` calls
+  the bound workspace's `NameNow` and shows what came of it in the `[data-action-status]` beside it,
+  or the status bar when there is none; `rename`, `create-folder`, `restore` and `delete-asset` open
+  their dialog (`ItemDialogs`) on what the element's data names. It listens on `document` by
+  delegation, in the capture phase so a context-menu item, which stops its click, still acts.
+- `ItemDialogs` (`shell/item-dialogs.js`): what the page asks before it renames, deletes, makes or
+  restores, drawn into `#item-dialog`: a note, folder, notebook or chat renamed or deleted, a folder
+  made, a version restored (`Workspace.restore`), an asset deleted. It makes the bound calls
+  (`Workspace.Rename`/`Delete`, `Library`'s folder verbs, `Editor.DeleteAsset`) and repaints
+  nothing: a view hears what changed. What a delete takes with it it reads from Go first
+  (`Library.FolderContents`, `Notebooks.Deletion`); a read that fails says why and offers no
+  Delete. Go refuses with a code, a `domain.Refusal`, and `RefusalWords`
+  (`shell/refusal-words.js`) holds the words of each. A refusal is said in the status bar, and an asset's in its dialog, which stays open.
+  `WorkspaceMenus` and `ContainerActions` open it.
 - `DesktopBridge` (`shell/desktop-bridge.js`): `ServiceContext.events`, what the desktop app tells
   the page. `on(name, handler)` hears one event, named by the generated `events` module
   (`AppClosing`, `AppFilesDropped`, `MenuCommand`, …), and hands the handler the event's data,
@@ -857,7 +869,7 @@ lenses and the chat lens draw it in the toolbar.
   the bound `editor.Focus`, while the user is active. The `Workspace` arms it on every active-tab change.
 - `WorkspaceMenus` (`shell/workspace-menus.js`): what a right-click on a tab or a sidebar item offers
   (note, folder, notebook, the Live view, Chats, a chat), each action a bound call or a
-  `Workspace` verb; the rename and delete dialogs are fragments Go renders. It registers on the
+  `Workspace` verb; the rename and delete dialogs are `ItemDialogs`'. It registers on the
   workspace's `ContextMenu`.
 
 ### The workspace toolbar

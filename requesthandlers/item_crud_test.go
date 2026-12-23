@@ -1,11 +1,9 @@
 package requesthandlers
 
 import (
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -16,10 +14,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"sieve/ident"
 	"sieve/sieve"
 	"sieve/sieve/block"
-	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
@@ -86,9 +82,6 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	}
 	r := chi.NewRouter()
 	(&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&NoteHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&ContextMenuHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&MetaHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	NewAssetHandler(sp, nil).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -148,72 +141,6 @@ func do(t *testing.T, method, url, contentType, body string) (int, string) {
 	return resp.StatusCode, string(got)
 }
 
-// #89 — the folder delete dialog used to claim the folder "must be empty" while
-// the delete was os.RemoveAll. A confirmation that cannot name what it destroys
-// is not a confirmation, so the copy counts what goes and the button is gated
-// behind typing the folder name.
-func TestSidebarDialog_FolderDeleteNamesWhatItDestroys(t *testing.T) {
-	srv, sp := newItemServer(t)
-	folder, _ := seedNotesInFolder(t, srv, sp, "Doomed", "First", "Second")
-
-	status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/delete?id="+folder+"&name=Doomed&type=folder", "", "")
-	if status != http.StatusOK {
-		t.Fatalf("status %d", status)
-	}
-	if strings.Contains(body, "must be empty") {
-		t.Error("the dialog still claims the folder must be empty")
-	}
-	for _, want := range []string{"also deletes", "2</strong> note", "to confirm", "delete-confirm-input", "disabled"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("dialog does not contain %q: %s", want, body)
-		}
-	}
-}
-
-// An EMPTY folder is the case the original wording described, and it must not be
-// gated — nothing is at stake, so asking the user to type a name would be noise.
-func TestSidebarDialog_EmptyFolderDeleteIsNotGated(t *testing.T) {
-	srv, sp := newItemServer(t)
-	if err := sp.Documents.NewFolder("Vacant"); err != nil {
-		t.Fatalf("NewFolder: %v", err)
-	}
-	folder := folderID(t, sp, "Vacant")
-
-	status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/delete?id="+folder+"&name=Vacant&type=folder", "", "")
-	if status != http.StatusOK {
-		t.Fatalf("status %d", status)
-	}
-	if !strings.Contains(body, "It is empty") {
-		t.Errorf("empty folder dialog does not say so: %s", body)
-	}
-	if strings.Contains(body, "delete-confirm-input") {
-		t.Error("an empty folder delete should not ask the user to type the name")
-	}
-}
-
-// A folder that cannot be read must not fall back to the empty wording — that is
-// the LEAST alarming copy, and it would appear exactly when the app is least
-// sure what it is about to destroy.
-func TestSidebarDialog_UnknownFolderIsRefusedNotDescribedAsEmpty(t *testing.T) {
-	srv, _ := newItemServer(t)
-	status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/delete?id=nosuchfolder&name=Ghost&type=folder", "", "")
-	if status != http.StatusNotFound {
-		t.Errorf("status = %d, want 404 (body %q)", status, body)
-	}
-}
-
-// A NOTE delete is unchanged: one document, no enumeration, no gate.
-func TestSidebarDialog_NoteDeleteIsUngated(t *testing.T) {
-	srv, _ := newItemServer(t)
-	status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/delete?id=n1&name=Draft&type=note", "", "")
-	if status != http.StatusOK {
-		t.Fatalf("status %d", status)
-	}
-	if !strings.Contains(body, "Delete Note") || strings.Contains(body, "delete-confirm-input") {
-		t.Errorf("note delete dialog changed shape: %s", body)
-	}
-}
-
 // folderID finds a folder by display name in the listed tree.
 func folderID(t *testing.T, sp *sieve.ServiceProvider, name string) string {
 	t.Helper()
@@ -229,111 +156,12 @@ func folderID(t *testing.T, sp *sieve.ServiceProvider, name string) string {
 	return ""
 }
 
-// A note is one resource with one path: PATCH renames it, and both encodings of
-// the same body are accepted — the JSON a typed client sends and the urlencoded
-// form the rename dialog submits.
-func TestNotePatch_RenamesFromEitherEncoding(t *testing.T) {
-	srv, sp := newItemServer(t)
-
-	for _, enc := range []struct {
-		name        string
-		contentType string
-		body        string
-		want        string
-	}{
-		{"json", "application/json", `{"name":"From JSON"}`, "From JSON"},
-		{"form", "application/x-www-form-urlencoded", "name=From+Form", "From Form"},
-	} {
-		t.Run(enc.name, func(t *testing.T) {
-			doc := newBuffer(t, sp.Documents)
-			doc, _ = sp.Documents.Save(doc)
-
-			status, body := do(t, http.MethodPatch, srv.URL+"/api/note/"+doc.UUID(), enc.contentType, enc.body)
-			if status != http.StatusOK {
-				t.Fatalf("status %d: %s", status, body)
-			}
-			renamed, err := sp.Documents.LoadByUUID(doc.UUID())
-			if err != nil {
-				t.Fatalf("LoadByUUID: %v", err)
-			}
-			if got := renamed.Meta().DisplayName(); got != enc.want {
-				t.Errorf("display name = %q, want %q", got, enc.want)
-			}
-			if !strings.Contains(body, "sidebar") {
-				t.Errorf("a rename answers with the refreshed sidebar, got %q", body)
-			}
-		})
-	}
-
-	// A patch with nothing to change is a bad request, not a silent no-op.
-	if status, _ := do(t, http.MethodPatch, srv.URL+"/api/note/whatever", "application/json", `{}`); status != http.StatusBadRequest {
-		t.Errorf("empty patch status = %d, want 400", status)
-	}
-}
-
-// Deleting a note answers with three things at once, and two of them are easy
-// to get subtly wrong: the sidebar must ride back as a CONTENT swap (an
-// outerHTML replacement would strip the host's layout style and its whole
-// refresh-trigger set for the rest of the session), and the deletion must be
-// told to the page as an event, because no swap in this response reaches the
-// Tab of a note that was open in the BACKGROUND.
-func TestNoteDelete_KeepsTheSidebarHostAndAnnouncesTheDeletion(t *testing.T) {
-	srv, sp := newItemServer(t)
-
-	doc := newBuffer(t, sp.Documents)
-	doc, _ = sp.Documents.Save(doc)
-
-	heard := hearEvents(sp.Editor)
-
-	req, err := http.NewRequest(http.MethodDelete, srv.URL+"/api/note/"+doc.UUID(), nil)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("delete: %v", err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	body := string(raw)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status %d: %s", resp.StatusCode, body)
-	}
-
-	// The HOST survives: nothing in the answer re-declares #htmx-sidebar, so
-	// index.html's element — style, hx-get and every hx-trigger on it — stands.
-	if strings.Contains(body, `id="htmx-sidebar"`) {
-		t.Errorf("the answer re-declares the sidebar host, which strips its triggers: %q", body)
-	}
-	if !strings.Contains(body, `hx-swap-oob="innerHTML:#htmx-sidebar"`) {
-		t.Errorf("the sidebar must ride back as a content swap, got %q", body)
-	}
-	// …and it carries the rendered tree, so the sidebar is fresh without a
-	// second round trip.
-	if !strings.Contains(body, "sidebar__section-title") {
-		t.Errorf("the OOB sidebar swap carries no tree: %q", body)
-	}
-
-	// The deletion is told as an event, not carried in a response header: a
-	// header reaches only the swap that made this request.
-	if got := resp.Header.Get("HX-Trigger-After-Settle"); got != "" {
-		t.Errorf("HX-Trigger-After-Settle = %q, want nothing — an event carries this", got)
-	}
-	if news := heard.deleted(t); news.UUID != doc.UUID() || news.Kind != domain.KindBuffer {
-		t.Errorf("told %+v, want the deletion of %s", news, doc.UUID())
-	}
-
-	if _, err := sp.Documents.LoadByUUID(doc.UUID()); err == nil {
-		t.Error("note survived its delete")
-	}
-}
-
 // seedNotesInFolder creates the named folder, files a note per title under it,
 // and returns the folder's id with the set of uuids it now holds.
-func seedNotesInFolder(t *testing.T, srv *httptest.Server, sp *sieve.ServiceProvider, folderName string, titles ...string) (string, map[string]bool) {
+func seedNotesInFolder(t *testing.T, sp *sieve.ServiceProvider, folderName string, titles ...string) (string, map[string]bool) {
 	t.Helper()
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/folder", "application/json", `{"name":"`+folderName+`"}`); status != http.StatusOK {
-		t.Fatalf("create folder status %d: %s", status, body)
+	if err := sp.Documents.NewFolder(folderName); err != nil {
+		t.Fatalf("NewFolder: %v", err)
 	}
 	folder := folderID(t, sp, folderName)
 	if folder == "" {
@@ -365,93 +193,6 @@ func seedNotesInFolder(t *testing.T, srv *httptest.Server, sp *sieve.ServiceProv
 	return folder, held
 }
 
-// A folder delete that took the active note leaves the session on a survivor, which the page
-// mounts on hearing the session written, and answers with the sidebar alone, on the same terms the
-// note delete answers: the sidebar as a CONTENT swap, so its host survives.
-func TestFolderDelete_LeavesTheSessionOnASurvivorWhenItTookTheActiveNote(t *testing.T) {
-	srv, sp := newItemServer(t)
-	folder, held := seedNotesInFolder(t, srv, sp, "Doomed", "First", "Second")
-
-	// Open a survivor first, then the doomed notes, so the active tab is one the
-	// folder takes and a tab that must SURVIVE sits ahead of them in the strip.
-	survivor := newSavedNote(t, sp)
-	openTab(t, sp, survivor)
-	var active string
-	for uuid := range held {
-		openTab(t, sp, uuid)
-		active = uuid
-	}
-	if session := sp.State.LoadSession(); session.Tabs[session.ActiveIdx].ID != active {
-		t.Fatalf("setup: active tab is %s, want the doomed %s", session.Tabs[session.ActiveIdx].ID, active)
-	}
-
-	status, body := do(t, http.MethodDelete, srv.URL+"/api/folder/"+folder, "", "")
-	if status != http.StatusOK {
-		t.Fatalf("delete folder status %d: %s", status, body)
-	}
-	if !strings.Contains(body, `hx-swap-oob="innerHTML:#htmx-sidebar"`) {
-		t.Errorf("the sidebar must ride back as a content swap, got %q", body)
-	}
-	if strings.Contains(body, `id="htmx-sidebar"`) {
-		t.Errorf("the answer re-declares the sidebar host, which strips its triggers: %q", body)
-	}
-	if strings.Contains(body, `id="tiptap-mount"`) || strings.Contains(body, `id="tabs-area"`) {
-		t.Errorf("the answer carries what the page paints from the session: %q", body)
-	}
-
-	// The server session agrees with what it just sent: no tab names a document
-	// the store no longer has.
-	session := sp.State.LoadSession()
-	for _, tab := range session.Tabs {
-		if held[tab.ID] {
-			t.Errorf("session still holds a tab for the deleted note %s", tab.ID)
-		}
-	}
-	if len(session.Tabs) != 1 || session.Tabs[0].ID != survivor {
-		t.Fatalf("session tabs = %v, want only the survivor %s", session.Tabs, survivor)
-	}
-	if session.Tabs[session.ActiveIdx].ID != survivor {
-		t.Errorf("active tab = %s, want the survivor %s", session.Tabs[session.ActiveIdx].ID, survivor)
-	}
-	if page := sp.Workspace.Session(); page.Active != survivor || len(page.Tabs) != 1 {
-		t.Errorf("the page is given %+v, want the survivor %s active", page, survivor)
-	}
-}
-
-// The active tab is re-pointed by IDENTITY, not by an index left where it was:
-// closing tabs out from under it shifts every later tab left, so an untouched
-// index silently activates a different note. This is the multi-uuid case the
-// folder delete introduced, but the note delete goes through the same seam.
-func TestFolderDelete_KeepsTheReaderOnTheNoteTheyWereReading(t *testing.T) {
-	srv, sp := newItemServer(t)
-	folder, held := seedNotesInFolder(t, srv, sp, "Doomed", "First")
-
-	// The strip ends up [doomed, reading, trailing] with the MIDDLE tab active:
-	// one deletion ahead of it, one survivor behind, so leaving the index where
-	// it is quietly activates the trailing note instead.
-	openUUIDs := []string{}
-	for uuid := range held {
-		openUUIDs = append(openUUIDs, uuid)
-	}
-	reading := newSavedNote(t, sp)
-	trailing := newSavedNote(t, sp)
-	for _, uuid := range append(openUUIDs, reading, trailing, reading) {
-		openTab(t, sp, uuid)
-	}
-	if session := sp.State.LoadSession(); session.Tabs[session.ActiveIdx].ID != reading {
-		t.Fatalf("setup: active tab is %s, want %s", session.Tabs[session.ActiveIdx].ID, reading)
-	}
-
-	if status, body := do(t, http.MethodDelete, srv.URL+"/api/folder/"+folder, "", ""); status != http.StatusOK {
-		t.Fatalf("delete folder status %d: %s", status, body)
-	}
-
-	session := sp.State.LoadSession()
-	if got := session.Tabs[session.ActiveIdx].ID; got != reading {
-		t.Errorf("active tab = %s, want the untouched note %s the user was reading", got, reading)
-	}
-}
-
 // newSavedNote mints a buffer and persists it, returning its uuid.
 func newSavedNote(t *testing.T, sp *sieve.ServiceProvider) string {
 	t.Helper()
@@ -463,79 +204,28 @@ func newSavedNote(t *testing.T, sp *sieve.ServiceProvider) string {
 	return doc.UUID()
 }
 
-// A folder's whole lifecycle over its own path: created, renamed, expanded,
-// collapsed, a note moved into it, deleted. A move is told as the note's location changing and
-// raises no folders invalidate.
-func TestFolderCRUD_LifecycleOverOnePath(t *testing.T) {
+// Whether a row of the tree is expanded is set, not toggled, and answered with the tree; what says
+// neither is refused and changes nothing.
+func TestFolderPatch_SetsWhetherARowIsExpanded(t *testing.T) {
 	srv, sp := newItemServer(t)
-
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/folder", "application/json", `{"name":"Ideas"}`); status != http.StatusOK {
-		t.Fatalf("create status %d: %s", status, body)
-	}
-	id := folderID(t, sp, "Ideas")
-	if id == "" {
-		t.Fatal("created folder is not in the tree")
-	}
-
-	// open is SET, not toggled: asking twice for the same state leaves it there.
-	for i := 0; i < 2; i++ {
-		if status, body := do(t, http.MethodPatch, srv.URL+"/api/folder/"+id, "application/json", `{"open":true}`); status != http.StatusOK {
-			t.Fatalf("open status %d: %s", status, body)
+	folder, _ := seedNotesInFolder(t, sp, "Ideas", "First")
+	for _, tc := range []struct {
+		body   string
+		status int
+		open   []string
+	}{
+		{"open=true", http.StatusOK, []string{folder}},
+		{"open=true", http.StatusOK, []string{folder}},
+		{"name=Later", http.StatusBadRequest, []string{folder}},
+		{"open=false", http.StatusOK, nil},
+	} {
+		status, body := do(t, http.MethodPatch, srv.URL+"/api/folder/"+folder, "application/x-www-form-urlencoded", tc.body)
+		if status != tc.status || (status == http.StatusOK && !strings.Contains(body, ">Ideas<")) {
+			t.Fatalf("%s: %d\n%s", tc.body, status, body)
 		}
-		if open := sp.State.LoadSession().OpenFolders; len(open) != 1 || open[0] != id {
-			t.Fatalf("after %d opens, OpenFolders = %v", i+1, open)
+		if open := sp.State.LoadSession().OpenFolders; !slices.Equal(open, tc.open) {
+			t.Errorf("after %s the expanded rows are %v, want %v", tc.body, open, tc.open)
 		}
-	}
-	if status, _ := do(t, http.MethodPatch, srv.URL+"/api/folder/"+id, "application/json", `{"open":false}`); status != http.StatusOK {
-		t.Fatalf("close status %d", status)
-	}
-	if open := sp.State.LoadSession().OpenFolders; len(open) != 0 {
-		t.Errorf("OpenFolders after close = %v, want empty", open)
-	}
-
-	note, err := sp.Documents.File(newSavedNote(t, sp))
-	if err != nil {
-		t.Fatalf("File: %v", err)
-	}
-	heard := hearEvents(sp.Editor)
-	if _, err := sp.Documents.Move(note.UUID(), "Ideas"); err != nil {
-		t.Fatalf("Move: %v", err)
-	}
-	if told := heard.drain(); len(told) != 1 || told[0].(editor.ContainerUpdated).UUID != note.UUID() ||
-		told[0].(editor.ContainerUpdated).Change != domain.ChangeLocation {
-		t.Errorf("told %+v, want the note's location alone", told)
-	}
-
-	if status, body := do(t, http.MethodDelete, srv.URL+"/api/folder/"+id, "", ""); status != http.StatusOK {
-		t.Fatalf("delete status %d: %s", status, body)
-	}
-	if folderID(t, sp, "Ideas") != "" {
-		t.Error("folder survived its delete")
-	}
-}
-
-// A patch carrying only a name must leave the open state alone — the two
-// properties travel in one request precisely so that neither implies the other.
-func TestFolderPatch_NameOnlyLeavesTheOpenStateAlone(t *testing.T) {
-	srv, sp := newItemServer(t)
-
-	if status, _ := do(t, http.MethodPost, srv.URL+"/api/folder", "application/json", `{"name":"Ideas"}`); status != http.StatusOK {
-		t.Fatalf("create status %d", status)
-	}
-	id := folderID(t, sp, "Ideas")
-	if status, _ := do(t, http.MethodPatch, srv.URL+"/api/folder/"+id, "application/json", `{"open":true}`); status != http.StatusOK {
-		t.Fatalf("open status %d", status)
-	}
-
-	if status, body := do(t, http.MethodPatch, srv.URL+"/api/folder/"+id, "application/json", `{"name":"Later"}`); status != http.StatusOK {
-		t.Fatalf("rename status %d: %s", status, body)
-	}
-	if folderID(t, sp, "Later") != id {
-		t.Error("folder was not renamed to Later")
-	}
-
-	if open := sp.State.LoadSession().OpenFolders; len(open) != 1 || open[0] != id {
-		t.Errorf("a name-only patch changed the open state: %v", open)
 	}
 }
 
@@ -561,7 +251,7 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 		t.Fatalf("an empty library's tree is\n%s", tree)
 	}
 
-	_, filed := seedNotesInFolder(t, srv, sp, "Work", "Filed plan")
+	_, filed := seedNotesInFolder(t, sp, "Work", "Filed plan")
 	buffer, err := sp.Workspace.NewContainer(domain.KindBuffer)
 	if err != nil {
 		t.Fatal(err)
@@ -577,7 +267,7 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 		names = append(names, doc.Meta().DisplayName())
 	}
 
-	status, body := do(t, http.MethodPatch, srv.URL+"/api/folder/"+buffersTreeID, "application/x-www-form-urlencoded", "open=true")
+	status, body := do(t, http.MethodPatch, srv.URL+"/api/folder/"+string(domain.TreeBuffers), "application/x-www-form-urlencoded", "open=true")
 	if status != http.StatusOK {
 		t.Fatalf("expanding Buffers: %d\n%s", status, body)
 	}
@@ -612,39 +302,12 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 		openTab(t, sp, id)
 	}
 	for _, id := range []string{open, closed} {
-		if status, body := do(t, http.MethodDelete, srv.URL+"/api/note/"+id, "", ""); status != http.StatusOK {
-			t.Fatalf("delete %s: %d %s", id, status, body)
+		if err := sp.Workspace.Delete(id); err != nil {
+			t.Fatalf("delete %s: %v", id, err)
 		}
 	}
 	if !strings.Contains(get("/ui/views/sidebar/buffers"), "No buffers") || !strings.Contains(get("/ui/views/sidebar"), "No buffers") {
 		t.Error("the item went with the last buffer, or forgot it was expanded")
-	}
-}
-
-// The three dialogs are one route: the kind picks the template, an unknown kind
-// is refused rather than answered with an empty dialog.
-func TestSidebarDialog_KindPicksTheTemplate(t *testing.T) {
-	srv, sp := newItemServer(t)
-	folder, _ := seedNotesInFolder(t, srv, sp, "Doomed", "First")
-	board := newStoredNotebook(t, sp.Store, sp.Notebooks, nil).UUID()
-
-	for _, dialog := range []struct{ kind, query, want string }{
-		{"rename", "?id=n1&name=Draft&type=note", "Rename Note"},
-		{"delete", "?id=" + folder + "&name=Doomed&type=folder", "Delete Folder"},
-		{"delete", "?id=" + board + "&name=Board&type=notebook", "Delete Notebook"},
-		{"create-folder", "?parentId=f1", "Create New Folder"},
-	} {
-		status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/"+dialog.kind+dialog.query, "", "")
-		if status != http.StatusOK {
-			t.Fatalf("%s status %d", dialog.kind, status)
-		}
-		if !strings.Contains(body, dialog.want) {
-			t.Errorf("%s dialog does not read %q: %q", dialog.kind, dialog.want, body)
-		}
-	}
-
-	if status, _ := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/nonesuch", "", ""); status != http.StatusNotFound {
-		t.Errorf("unknown dialog status = %d, want 404", status)
 	}
 }
 
@@ -882,118 +545,6 @@ func TestChatsSidebar_IsAnItemOfTheTreeAndListsEveryChatNewestFirst(t *testing.T
 	}
 }
 
-// A chat's row says when the chat last changed, in the reader's zone: the time on the day it is
-// read, the weekday on the six days before, and the day and month before those, or after the day
-// it is read. A row whose chat does not say when it changed says nothing there.
-func TestChatsSidebar_SaysWhenEachChatLastChanged(t *testing.T) {
-	zone := time.FixedZone("reader", 2*60*60)
-	now := time.Date(2026, time.November, 27, 9, 30, 0, 0, zone)
-	for _, tc := range []struct {
-		name     string
-		modified string
-		want     string
-	}{
-		{"earlier today", "2026-11-27T07:05:00Z", "09:05"},
-		{"today in the reader's zone though yesterday in UTC", "2026-11-26T22:30:00Z", "00:30"},
-		{"yesterday", "2026-11-26T12:00:00+02:00", "Thu"},
-		{"six days before", "2026-11-21T23:59:00+02:00", "Sat"},
-		{"a week before", "2026-11-20T10:00:00+02:00", "20 Nov"},
-		{"a year before", "2025-08-21T10:00:00+02:00", "21 Aug"},
-		{"after the day it is read", "2026-11-28T10:00:00+02:00", "28 Nov"},
-		{"unknown", "", ""},
-		{"unreadable", "yesterday", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := (chatsSidebarView{}).changedAt(tc.modified, now); got != tc.want {
-				t.Errorf("changedAt(%q) = %q, want %q", tc.modified, got, tc.want)
-			}
-		})
-	}
-
-	h, _ := newTestSettingsHandler(t)
-	id := ident.New()
-	var v chatsSidebarView
-	v.show([]listedChat{
-		{UUID: id, Title: "Parser error taxonomy", Modified: "2026-11-24T08:00:00+02:00"},
-		{UUID: ident.New(), Title: "Undated"},
-	}, domain.Session{OpenFolders: []string{chatsTreeID}}, now)
-	var out strings.Builder
-	if err := h.Tmpl.ExecuteTemplate(&out, "chats_sidebar.html", v); err != nil {
-		t.Fatal(err)
-	}
-	if want := `<span class="ink-tree__label">Parser error taxonomy</span>
-  <span class="chats-tree__when">Tue</span>`; !strings.Contains(out.String(), want) {
-		t.Errorf("no %q in\n%s", want, out.String())
-	}
-	if n := strings.Count(out.String(), "chats-tree__when"); n != 1 {
-		t.Errorf("%d rows say when they changed, want only the dated one:\n%s", n, out.String())
-	}
-}
-
-// The Chats item lists its chats most recently changed first under quiet headings, Today,
-// Yesterday and Earlier as the reader's day falls, a heading shown only over chats, each row keeping
-// its time at its right; a chat that does not say when it changed is listed under Earlier.
-func TestChatsSidebar_GroupsTheChatsByTheDayTheyLastChanged(t *testing.T) {
-	zone := time.FixedZone("reader", 2*60*60)
-	now := time.Date(2026, time.November, 27, 9, 30, 0, 0, zone)
-	hit := func(title, modified string) listedChat {
-		return listedChat{UUID: ident.New(), Title: title, Modified: modified}
-	}
-	today, todayEarlier := hit("This morning", "2026-11-27T07:05:00Z"), hit("Just after midnight", "2026-11-26T22:30:00Z")
-	yesterday := hit("From yesterday", "2026-11-26T12:00:00+02:00")
-	lastWeek, undated := hit("Last week", "2026-11-20T10:00:00+02:00"), hit("Undated", "")
-	for _, tc := range []struct {
-		name string
-		hits []listedChat
-		want map[string][]string
-	}{
-		{"every group", []listedChat{today, todayEarlier, yesterday, lastWeek, undated}, map[string][]string{
-			"Today": {"This morning", "Just after midnight"}, "Yesterday": {"From yesterday"}, "Earlier": {"Last week", "Undated"}}},
-		{"no chat today", []listedChat{yesterday, lastWeek}, map[string][]string{"Yesterday": {"From yesterday"}, "Earlier": {"Last week"}}},
-		{"only today", []listedChat{today}, map[string][]string{"Today": {"This morning"}}},
-		{"no chats", nil, map[string][]string{}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var v chatsSidebarView
-			v.show(tc.hits, domain.Session{OpenFolders: []string{chatsTreeID}}, now)
-			got := map[string][]string{}
-			var order []string
-			for _, g := range v.Groups {
-				order = append(order, g.Heading)
-				for _, c := range g.Chats {
-					got[g.Heading] = append(got[g.Heading], c.Title)
-				}
-			}
-			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-				t.Errorf("groups = %v, want %v", got, tc.want)
-			}
-			if !slices.IsSortedFunc(order, func(a, b string) int {
-				rank := map[string]int{"Today": 0, "Yesterday": 1, "Earlier": 2}
-				return rank[a] - rank[b]
-			}) {
-				t.Errorf("headings in the order %v", order)
-			}
-		})
-	}
-
-	h, _ := newTestSettingsHandler(t)
-	var v chatsSidebarView
-	v.show([]listedChat{today, lastWeek}, domain.Session{OpenFolders: []string{chatsTreeID}}, now)
-	var out strings.Builder
-	if err := h.Tmpl.ExecuteTemplate(&out, "chats_sidebar.html", v); err != nil {
-		t.Fatal(err)
-	}
-	item := out.String()
-	todayAt, morning, earlierAt, week := strings.Index(item, ">Today<"), strings.Index(item, ">This morning<"), strings.Index(item, ">Earlier<"), strings.Index(item, ">Last week<")
-	if todayAt < 0 || morning < todayAt || earlierAt < morning || week < earlierAt || strings.Contains(item, ">Yesterday<") {
-		t.Errorf("the item is not grouped under its headings:\n%s", item)
-	}
-	if want := `<span class="ink-tree__label">This morning</span>
-  <span class="chats-tree__when">09:05</span>`; !strings.Contains(item, want) {
-		t.Errorf("a row lost its time: no %q in\n%s", want, item)
-	}
-}
-
 // answeredChatExchange is an exchange of a chat with its answer: a completed ai-block whose
 // question and answer are each one prose element.
 func answeredChatExchange(question, answer string) domain.SieveBlock {
@@ -1038,191 +589,5 @@ func TestChatTab_OpensAsAChatAndIsNeverABuffer(t *testing.T) {
 		if tab.ID == id {
 			t.Error("the chat's tab survived its close")
 		}
-	}
-}
-
-// A chat's rename and delete dialogs ask in the chat's own words, and they and a document's restore
-// dialog declare what their form does to the container as data, which the page's ContainerActions
-// does through the bound editor; no form posts anywhere nor carries script.
-func TestContainerDialogs_FormsDeclareTheirAction(t *testing.T) {
-	srv, _ := newItemServer(t)
-	id := ident.New()
-	for _, tc := range []struct {
-		dialog, path, says, declares string
-	}{
-		{"delete", "/ui/views/sidebar/dialog/delete?type=chat&name=Doomed&id=" + id, "Delete Chat", `data-action="delete" data-uuid="` + id + `"`},
-		{"rename", "/ui/views/sidebar/dialog/rename?type=chat&name=Doomed&id=" + id, "Rename Chat", `data-action="rename" data-uuid="` + id + `"`},
-		{"restore", "/ui/views/meta/dialog/restore?uuid=" + id + "&version=3", "Restore Version", `data-action="restore" data-uuid="` + id + `" data-version="3"`},
-	} {
-		status, body := do(t, http.MethodGet, srv.URL+tc.path, "", "")
-		form := body[strings.Index(body, "<form"):]
-		form = form[:strings.Index(form, ">")]
-		if status != http.StatusOK || !strings.Contains(body, tc.says) || !strings.Contains(form, tc.declares) ||
-			strings.Contains(form, "hx-") || strings.Contains(form, "onsubmit") {
-			t.Errorf("the %s dialog: %d\n%s", tc.dialog, status, body)
-		}
-	}
-}
-
-// A chat's tab takes part in the workspace's Meta panel as any container that is not a document
-// does: its name, summary, keywords and categories, who named it, what it was described as of
-// and when it last changed, with Name now posting to the chat's describe route and Rename…
-// opening the rename dialog on the chat's name, and the panel refetching on the chat's events. A
-// chat keeps assets, so the panel offers the Assets tab. A chat has no history to open, so the
-// panel offers no History tab, and asking for it shows Meta.
-func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
-	srv, sp := newItemServer(t)
-	sp.Registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, sp.Registry))
-	row := func(label, value string) string {
-		return label + `</span>
-  <span class="text-tn-text text-base break-words flex-1">` + value + `</span>`
-	}
-	// The rows a note's Meta panel shows of who named and described a thing, in a note's words and
-	// order; a chat shows them as a note not yet evaluated does, with dashes.
-	provenance := func(userName, cli string) []string {
-		return []string{row("Name you gave", userName), row("CLI", cli)}
-	}
-	for _, tc := range []struct {
-		name   string
-		shape  func(t *testing.T, id string)
-		wants  []string
-		absent []string
-	}{
-		{"unnamed and undescribed", func(*testing.T, string) {},
-			append(provenance("—", "—"), row("AI described", "—"), row("Display name", "What errors can a parser raise?"), row("Tags", "—"), row("Categories", "—")),
-			[]string{"data-meta-keywords", "data-meta-categories", "Named by", "Described as of", "not yet"}},
-		{"described by the AI", func(t *testing.T, id string) {
-			if _, err := sp.Chats.Describe(id, domain.NoteMetadata{Title: "Parser errors", Summary: "Three kinds.",
-				Keywords: []string{"parser", "errors"}, Categories: []string{"Code"}, CLI: "agy"}, 1); err != nil {
-				t.Fatal(err)
-			}
-		}, append(provenance("—", "agy"), "AI described", row("Display name", "Parser errors"), "Three kinds.", "data-meta-keywords", ">Tags<", ">parser<", ">errors<", "data-meta-categories", ">Code<"),
-			[]string{"Named by", "the AI", "Described as of", row("AI described", "—")}},
-		{"named by hand", func(t *testing.T, id string) {
-			if _, err := sp.Chats.Rename(id, "Mine"); err != nil {
-				t.Fatal(err)
-			}
-		}, append(provenance("Mine", "—"), row("AI described", "—"), row("Display name", "Mine"), "name=Mine&type=chat"), []string{"Named by"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			chat := newChat(t, sp.Chats)
-			var err error
-			chat.SetExchanges([]domain.SieveBlock{answeredChatExchange("What errors can a parser raise?", "Three kinds.")})
-			if chat, err = sp.Chats.Save(chat); err != nil {
-				t.Fatal(err)
-			}
-			id := chat.UUID()
-			tc.shape(t, id)
-			if _, err := sp.State.UpdateSession(func(s *domain.Session) {
-				*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: domain.ChatKind, DisplayName: "x"}}}
-			}); err != nil {
-				t.Fatal(err)
-			}
-			wants := append([]string{
-				id,
-				`data-action="name-now" data-uuid="` + id + `"`, ">Name now<", "data-action-status",
-				`hx-get="/ui/views/sidebar/dialog/rename?id=` + id, ">Rename…<",
-				metaRefresh(id),
-				`data-active-tab="meta"`,
-				`hx-get="/ui/views/meta?uuid=` + id + `&tab=assets"`, ">Assets</button>",
-			}, tc.wants...)
-			absent := append([]string{"No meta", ">History<", "Focus count", "window.sieveWorkspace"}, tc.absent...)
-			for _, tab := range []string{"meta", "history"} {
-				status, body := do(t, http.MethodGet, srv.URL+"/ui/views/meta?uuid="+id+"&tab="+tab, "", "")
-				if status != http.StatusOK {
-					t.Fatalf("GET meta: %d %s", status, body)
-				}
-				for _, want := range wants {
-					if !strings.Contains(body, want) {
-						t.Errorf("tab=%s: the chat's panel lacks %q:\n%s", tab, want, body)
-					}
-				}
-				for _, no := range absent {
-					if strings.Contains(body, no) {
-						t.Errorf("tab=%s: the chat's panel shows %q", tab, no)
-					}
-				}
-			}
-		})
-	}
-}
-
-// A chat's Assets tab lists the files it keeps, as a note's does, and it takes no writes
-// from a client, so a row offers Export but no Insert, no drag and no Delete.
-func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
-	srv, sp := newItemServer(t)
-	sp.Registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, sp.Registry))
-	chat := newChat(t, sp.Chats)
-	var err error
-	chat.SetExchanges([]domain.SieveBlock{answeredChatExchange("A file?", "Here.")})
-	if chat, err = sp.Chats.Save(chat); err != nil {
-		t.Fatal(err)
-	}
-	id := chat.UUID()
-	key, err := sp.Assets.Mint(id, "hello-world.rs", []byte("fn main() {}\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sp.State.UpdateSession(func(s *domain.Session) {
-		*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: domain.ChatKind, DisplayName: "x"}}}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := sp.Editor.Open(id); err != nil {
-		t.Fatal(err)
-	}
-
-	status, body := do(t, http.MethodGet, srv.URL+"/ui/views/meta?uuid="+id+"&tab=assets", "", "")
-	if status != http.StatusOK {
-		t.Fatalf("GET assets: %d %s", status, body)
-	}
-	for _, want := range []string{`data-active-tab="assets"`, `data-asset-address="` + domain.NewLeafAddress(id, key).String() + `"`, "data-asset-export", key} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the chat's Assets tab lacks %q:\n%s", want, body)
-		}
-	}
-	for _, no := range []string{"data-asset-insert", "data-asset-delete", `draggable="true"`, "No owned assets"} {
-		if strings.Contains(body, no) {
-			t.Errorf("the chat's Assets tab shows %q", no)
-		}
-	}
-}
-
-// The History tab is offered when the container has versions to list and not otherwise: a note
-// with versions has it, and asking for it where there are none shows Meta.
-func TestMetaPanel_OffersHistoryOnlyWhereThereIsSome(t *testing.T) {
-	srv, sp := newItemServer(t)
-	doc := newBuffer(t, sp.Documents)
-	var err error
-	for _, body := range []string{"First.", "Second."} {
-		doc.SetBody([]byte(body))
-		if doc, err = sp.Documents.Save(doc); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if doc, err = sp.Documents.LoadByUUID(doc.UUID()); err != nil || len(doc.Versions()) == 0 {
-		t.Fatal("a saved note has no versions")
-	}
-	for _, tc := range []struct {
-		name, uuid, tab string
-		history         bool
-		active          string
-	}{
-		{"a note with versions, History asked", doc.UUID(), "history", true, "history"},
-		{"a note with versions, Meta asked", doc.UUID(), "meta", true, "meta"},
-		{"a uuid naming nothing, History asked", "01a1adb4-6ba7-752e-888e-a38846df8201", "history", false, "meta"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			status, body := do(t, http.MethodGet, srv.URL+"/ui/views/meta?uuid="+url.QueryEscape(tc.uuid)+"&tab="+tc.tab, "", "")
-			if status != http.StatusOK {
-				t.Fatalf("GET meta: %d %s", status, body)
-			}
-			if has := strings.Contains(body, ">History<"); has != tc.history {
-				t.Errorf("History tab offered = %v, want %v", has, tc.history)
-			}
-			if want := `data-active-tab="` + tc.active + `"`; !strings.Contains(body, want) {
-				t.Errorf("panel lacks %s", want)
-			}
-		})
 	}
 }

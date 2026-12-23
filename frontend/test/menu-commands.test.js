@@ -6,9 +6,6 @@ import { MenuVerb } from '../src/static/generated/bindings/sieve/models.js'
 import { fakeServices } from './helpers/service-rig.js'
 
 
-/** The page's window, as the scripts that are not modules see it. */
-const win = /** @type {any} */ (window)
-
 /** A workspace and a library whose every verb a command may ask is a spy. */
 function fakes() {
   const editor = { toggleMode: vi.fn(), toggleAiBlocks: vi.fn(), createBlock: vi.fn(), insertWebClip: vi.fn(), insertLinkCard: vi.fn() }
@@ -19,8 +16,9 @@ function fakes() {
   }
   const help = { showShortcuts: vi.fn(), showLicenses: vi.fn() }
   const quickSwitcher = { show: vi.fn() }
+  const settings = { show: vi.fn() }
   const library = { open: vi.fn(), create: vi.fn(), openAt: vi.fn() }
-  return { workspace: { ...workspace, help, quickSwitcher }, editor, help, quickSwitcher, library }
+  return { workspace: { ...workspace, help, quickSwitcher, settings }, editor, help, quickSwitcher, settings, library }
 }
 
 describe('MenuCommands — does what a menu item asks of the page', () => {
@@ -52,34 +50,18 @@ describe('MenuCommands — does what a menu item asks of the page', () => {
     [MenuVerb.MenuInsertURLCard, 'editor', 'insertLinkCard', []],
     [MenuVerb.MenuInsertDiagram, 'editor', 'createBlock', ['diagram', {}]],
     [MenuVerb.MenuShortcuts, 'help', 'showShortcuts', []],
+    [MenuVerb.MenuSettings, 'settings', 'show', []],
     [MenuVerb.MenuLicenses, 'help', 'showLicenses', []],
     [MenuVerb.MenuQuickSwitcher, 'quickSwitcher', 'show', []],
   ])('%s asks the %s for %s', (verb, owner, method, args) => {
     const f = fakes()
     const path = verb === MenuVerb.MenuOpenRecent ? '/lib' : ''
     new MenuCommands(fakeServices(), f.workspace, f.library).run({ verb, path })
-    const all = [...Object.values(f.workspace), ...Object.values(f.editor), ...Object.values(f.help), ...Object.values(f.quickSwitcher), ...Object.values(f.library)]
+    const all = [...Object.values(f.workspace), ...Object.values(f.editor), ...Object.values(f.help), ...Object.values(f.quickSwitcher), ...Object.values(f.settings), ...Object.values(f.library)]
       .filter((v) => typeof v === 'function' && 'mock' in v)
     const asked = /** @type {any} */ (f)[owner][method]
     expect(asked.mock.calls).toEqual([args])
     expect(all.filter((spy) => spy !== asked && /** @type {any} */ (spy).mock.calls.length)).toEqual([])
-  })
-
-  it.each([
-    [MenuVerb.MenuSettings, '/ui/views/settings', 'settings-dialog'],
-  ])('%s renders %s into its dialog and shows it modal', async (verb, view, dialog) => {
-    document.body.innerHTML = `<dialog id="${dialog}"><div id="${dialog}-content"></div></dialog>`
-    const shown = vi.fn()
-    const el = /** @type {any} */ (document.getElementById(dialog))
-    el.showModal = shown
-    const ajax = vi.fn(() => Promise.resolve())
-    const prev = /** @type {any} */ (window).htmx
-    win.htmx = { ajax }
-    const f = fakes()
-    await new MenuCommands(fakeServices(), f.workspace, f.library).run({ verb, path: '' })
-    win.htmx = prev
-    expect(ajax.mock.calls).toEqual([['GET', view, { target: '#' + dialog + '-content', swap: 'innerHTML' }]])
-    expect(shown).toHaveBeenCalledTimes(1)
   })
 
   it('with no active editor, an editor verb does nothing; a recent library with no path opens nothing', () => {

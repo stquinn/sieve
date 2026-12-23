@@ -120,7 +120,9 @@ describe('JobsStatus draws the jobs slot from each snapshot', () => {
       document.getElementById('meta-thinking-spinner')?.classList.contains('hidden')]
     pushSnapshot({ active: [{ jobId: 'j1', docId: 'doc1', spinTab: true }], queued: [] })
     expect(spinning()).toEqual([true, false, false])
+    expect([jobs.spins('doc1'), jobs.spins('doc2'), jobs.spins('')]).toEqual([true, false, false])
     pushSnapshot({ active: [], queued: [] })
     expect(spinning()).toEqual([false, true, true])
+    expect(jobs.spins('doc1')).toBe(false)
   })
 })

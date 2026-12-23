@@ -2149,14 +2149,13 @@ describe('SieveWorkspace and the session (shell/workspace.js bootEditorLifecycle
   const painted = () => [...document.querySelectorAll('#tabs-area [data-tab-id]')].map((el) => /** @type {HTMLElement} */ (el).dataset.tabId)
 
   // What a tab shows is the session's, which Go tells whenever it changes.
-  it('reads the session again on no container event and on no notes:changed', async () => {
+  it('reads the session again on no container event', async () => {
     const { services } = await shown()
     const read = services.workspace.Session
     read.mockClear()
     services.events.emit('container:updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'meta' })
     services.events.emit('container:updated', { uuid: 'doc-b', kind: 'note', name: 'Plans', change: 'location' })
     services.events.emit('container:updated', { uuid: 'doc-a', kind: 'buffer', name: 'Renamed', change: 'content' })
-    document.body.dispatchEvent(new CustomEvent('notes:changed', { bubbles: true }))
     services.events.emit('session:updated', { parts: ['tabs'] })
     await settle()
     expect(read).not.toHaveBeenCalled()

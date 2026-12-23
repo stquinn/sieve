@@ -15,7 +15,7 @@ import (
 )
 
 // PageWorkspace is what the page may call of WorkspaceService: the session's
-// tabs and panels, containers by uuid or by kind, the slash commands, the @
+// tabs and panels, the sidebar's folders, chats and buffers, containers by uuid or by kind, the slash commands, the @
 // picker, the spelling words and the features switched for the whole app.
 type PageWorkspace interface {
 	// Session is the session as it stands, as the page paints it.
@@ -152,6 +152,18 @@ type PageWorkspace interface {
 	// settings dialog opens on (services.StateService.ShowSettingsPanel), and
 	// answers the session.
 	ShowSettingsPanel(tab string) (PageSession, error)
+	// FolderTree is the library's folders and filed notes as the sidebar's tree
+	// lists them, in the library's order.
+	FolderTree() ([]TreeEntry, error)
+	// ChatList is the sidebar's Chats item, its days and times in this
+	// computer's zone as they stand now.
+	ChatList() (ChatList, error)
+	// BufferList is the sidebar's Buffers item.
+	BufferList() (BufferList, error)
+	// SetFolderOpen expands or collapses the sidebar tree's row id, a folder or a
+	// domain.TreeItem (services.StateService.SetFolderOpen), and answers the
+	// session.
+	SetFolderOpen(id string, open bool) (PageSession, error)
 }
 
 // WorkspaceService is the service side of the workspace: the session (its tabs
@@ -244,6 +256,7 @@ type workspaceService struct {
 	editor     EditorService
 	documents  *services.DocumentService
 	state      services.StateService
+	chats      *services.ChatService
 	notebooks  notebook.NotebookService
 	containers *services.Containers
 	nodes      domain.NodeResolver
@@ -266,6 +279,7 @@ func NewWorkspaceService(w WorkspaceWiring) WorkspaceService {
 		editor:     w.Editor,
 		documents:  w.Documents,
 		state:      w.State,
+		chats:      w.Chats,
 		notebooks:  w.Notebooks,
 		containers: w.Containers,
 		nodes:      w.Nodes,
@@ -547,6 +561,10 @@ func (ws *workspaceService) Resize(sizes domain.PanelSizes) (PageSession, error)
 
 func (ws *workspaceService) ShowSettingsPanel(tab string) (PageSession, error) {
 	return ws.changePanels(func(state services.StateService) error { return state.ShowSettingsPanel(tab) })
+}
+
+func (ws *workspaceService) SetFolderOpen(id string, open bool) (PageSession, error) {
+	return ws.changePanels(func(state services.StateService) error { return state.SetFolderOpen(id, open) })
 }
 
 // changePanels makes change through what keeps the session and answers the

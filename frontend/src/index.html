@@ -36,7 +36,7 @@
              data-askpanel="{{if .Session.ShowAskPanel}}on{{else}}off{{end}}"
              data-tier="{{if .Smart}}smart{{else}}dumb{{end}}"></div>
         <div id="sidebar-wrapper">
-            <div id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="load, sieve:invalidate-folders from:document, sieve:container-updated[(detail.kind=='note'||detail.kind=='buffer')&&(detail.change=='meta'||detail.change=='location')] from:document, sieve:container-deleted[detail.kind=='note'||detail.kind=='buffer'] from:document, notes:changed from:body"></div>
+            <div id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="load, sieve:invalidate-folders from:document, sieve:container-updated[(detail.kind=='note'||detail.kind=='buffer')&&(detail.change=='meta'||detail.change=='location')] from:document, sieve:container-deleted[detail.kind=='note'||detail.kind=='buffer'] from:document"></div>
         </div>
         <div class="sidebar-handle"></div>
 
@@ -53,17 +53,8 @@
                 <div id="help-dialog-content" style="background: var(--theme-bgDark); width: 90vw; border-radius: 8px; overflow: hidden; box-shadow: 0 8px 40px rgba(0,0,0,0.6);"></div>
             </dialog>
 
-            <dialog id="rename-dialog" style="background: transparent; border: none; padding: 0; outline: none;">
-                <div id="rename-dialog-content" style="background: var(--theme-bgDark); width: 450px; border-radius: 8px; overflow: hidden; box-shadow: 0 8px 40px rgba(0,0,0,0.6);"></div>
-            </dialog>
-
-            <dialog id="delete-dialog" style="background: transparent; border: none; padding: 0; outline: none;">
-                <div id="delete-dialog-content" style="background: var(--theme-bgDark); width: 450px; border-radius: 8px; overflow: hidden; box-shadow: 0 8px 40px rgba(0,0,0,0.6);"></div>
-            </dialog>
-
-            <dialog id="restore-dialog" style="background: transparent; border: none; padding: 0; outline: none;">
-                <div id="restore-dialog-content" style="background: var(--theme-bgDark); width: 450px; border-radius: 8px; overflow: hidden; box-shadow: 0 8px 40px rgba(0,0,0,0.6);"></div>
-            </dialog>
+            <!-- What ItemDialogs asks before it acts on an item (shell/item-dialogs.js). -->
+            <dialog id="item-dialog"></dialog>
 
             <dialog id="quickswitcher-dialog" style="background: transparent; border: none; padding: 0; outline: none; margin: 15vh auto auto;">
                 <div id="quickswitcher-dialog-content" style="background: var(--theme-bgDark); width: 600px; border-radius: 8px; overflow: hidden; box-shadow: 0 8px 40px rgba(0,0,0,0.6);"></div>
@@ -132,7 +123,7 @@
                 </div>
 
                 <div class="meta-handle"></div>
-                <div id="htmx-meta-panel" class="flex flex-col flex-shrink-0 overflow-hidden bg-tn-bg-dark border-l border-tn-border text-base" hx-get="/ui/views/meta" hx-vals='js:{"tab": window.__metaActiveTab || "meta"}' hx-trigger="load, sieve:session-updated[detail.parts.includes('tabs')] from:document, sieve:invalidate-assets from:document, sieve:container-membership-changed from:document, notes:changed from:body"></div>
+                <div id="meta-panel" class="flex flex-col flex-shrink-0 overflow-hidden bg-tn-bg-dark border-l border-tn-border text-base"></div>
             </div>
 
             <div class="status-bar">
@@ -275,35 +266,6 @@
     });
     window.addEventListener('resize', updateEditorTop);
     document.addEventListener('htmx:afterSettle', updateEditorTop);
-
-    window.__metaActiveTab = 'meta';
-
-    function metaPanelUrl(uuid) {
-        return '/ui/views/meta?uuid=' + encodeURIComponent(uuid) + '&tab=' + (window.__metaActiveTab || 'meta');
-    }
-
-    document.addEventListener('htmx:afterSettle', function(e) {
-        var target = e.detail && e.detail.target;
-        if (target && target.id === 'htmx-meta-panel') {
-            var root = target.querySelector('[data-active-tab]');
-            if (root) window.__metaActiveTab = root.getAttribute('data-active-tab') || 'meta';
-        }
-    });
-
-
-    // Re-trigger layout parameters on sidebar changes
-    document.addEventListener('htmx:afterSettle', function(e) {
-        var target = e.detail && e.detail.target;
-        if (!target) return;
-        if (target.id === 'htmx-sidebar' || (target.closest && target.closest('#htmx-sidebar'))) {
-            var mount = document.getElementById('tiptap-mount');
-            var activeUuid = mount ? mount.getAttribute('data-uuid') : null;
-            var metaPanel = document.getElementById('htmx-meta-panel');
-            if (activeUuid && metaPanel && window.htmx && window.getComputedStyle(metaPanel).display !== 'none') {
-                window.htmx.ajax('GET', metaPanelUrl(activeUuid), { target: '#htmx-meta-panel', swap: 'innerHTML' });
-            }
-        }
-    });
     </script>
 
     <script>

@@ -1,33 +1,24 @@
 // @ts-check
-// container-actions.test.js — what a dialog's form or a menu item Go rendered declares done to a
-// container is done through the bound workspace: renamed, deleted, named now,
-// or restored to a version through the workspace, with what came of it shown beside the element or
-// said in the status bar.
+// container-actions.test.js — what a clicked element declares is done: its container named now
+// through the bound workspace, with what came of it shown beside the element or said in the status
+// bar, or the dialog that asks opened on what the element is about.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { ContainerActions } from '../src/static/shell/container-actions.js'
 
 const UUID = '0198c1a0-0000-7000-8000-0000000000c1'
 
 describe('ContainerActions', () => {
-  /** @type {string[]} */ let order
   /** @type {any} */ let editor
-  /** @type {any} */ let tabs
+  /** @type {any} */ let dialogs
   /** @type {ContainerActions} */ let actions
   /** @type {any[]} */ let said
   const hear = (/** @type {any} */ e) => said.push(e.detail)
 
   beforeEach(() => {
-    order = []
     said = []
-    editor = {
-      Rename: vi.fn((uuid, name) => { order.push('rename ' + uuid + ' ' + name); return Promise.resolve({}) }),
-      Delete: vi.fn((uuid) => { order.push('delete ' + uuid); return Promise.resolve() }),
-      NameNow: vi.fn((uuid) => { order.push('name now ' + uuid); return Promise.resolve() }),
-    }
-    tabs = {
-      restore: vi.fn((uuid, version) => { order.push('restore ' + uuid + ' ' + version); return Promise.resolve() }),
-    }
-    actions = new ContainerActions(document, editor, tabs).attach()
+    editor = { NameNow: vi.fn(() => Promise.resolve()) }
+    dialogs = { rename: vi.fn(), createFolder: vi.fn(), restore: vi.fn(), deleteAsset: vi.fn() }
+    actions = new ContainerActions(document, editor, dialogs).attach()
     document.addEventListener('sieve:status-message', hear)
   })
 
@@ -37,53 +28,25 @@ describe('ContainerActions', () => {
     document.body.innerHTML = ''
   })
 
-  /** Renders a dialog, open, holding form, and submits the form.
-   *  @param {string} form @returns {{dialog: HTMLDialogElement, submitted: Event}} */
-  function submit(form) {
-    document.body.innerHTML = '<dialog open>' + form + '</dialog>'
-    const dialog = /** @type {HTMLDialogElement} */ (document.querySelector('dialog'))
-    dialog.close = vi.fn()
-    const submitted = new Event('submit', { bubbles: true, cancelable: true })
-    const rendered = /** @type {HTMLFormElement} */ (document.querySelector('form'))
-    rendered.dispatchEvent(submitted)
-    return { dialog, submitted }
-  }
-
   /** Lets every awaited call settle. */
   const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
 
   it.each([
-    ['rename', `<form data-action="rename" data-uuid="${UUID}"><input name="name" value="  Trips  "></form>`, ['rename ' + UUID + '   Trips  ']],
-    ['rename to blank', `<form data-action="rename" data-uuid="${UUID}"><input name="name" value=""></form>`, ['rename ' + UUID + ' ']],
-    ['delete', `<form data-action="delete" data-uuid="${UUID}"></form>`, ['delete ' + UUID]],
-    ['restore', `<form data-action="restore" data-uuid="${UUID}" data-version="3"></form>`, ['restore ' + UUID + ' 3']],
-  ])('a %s form submitted closes its dialog and asks the editor, posting nothing', async (_name, form, want) => {
-    const { dialog, submitted } = submit(form)
-    await settled()
-    expect(submitted.defaultPrevented).toBe(true)
-    expect(dialog.close).toHaveBeenCalled()
-    expect(order).toEqual(want)
-    expect(said).toEqual([])
+    ['rename', `data-uuid="${UUID}" data-name="Trips &amp; plans" data-kind="chat"`, 'rename', [{ id: UUID, name: 'Trips & plans', kind: 'chat' }]],
+    ['create-folder', '', 'createFolder', []],
+    ['restore', `data-uuid="${UUID}" data-version="3"`, 'restore', [UUID, 3]],
+    ['delete-asset', `data-uuid="${UUID}" data-key="café.png"`, 'deleteAsset', [UUID, 'café.png']],
+  ])('%s clicked, on the element or in it, opens its dialog on what it declares', (action, data, opens, want) => {
+    document.body.innerHTML = `<button data-action="${action}" ${data}><b>Go</b></button>`
+    const inside = /** @type {HTMLElement} */ (document.querySelector('b'))
+    inside.click()
+    expect(dialogs[opens].mock.calls).toEqual([want])
   })
 
-  it.each([
-    ['rename', 'Rename', `<form data-action="rename" data-uuid="${UUID}"><input name="name" value="x"></form>`],
-    ['delete', 'Delete', `<form data-action="delete" data-uuid="${UUID}"></form>`],
-    ['restore', 'restore', `<form data-action="restore" data-uuid="${UUID}" data-version="3"></form>`],
-  ])('a %s Go refuses is said in the status bar in its words', async (_verb, method, form) => {
-    const refused = () => Promise.reject(new Error('container: uuid names no container'))
-    if (method in editor) editor[method].mockImplementation(refused)
-    else tabs[method].mockImplementation(refused)
-    submit(form)
-    await settled()
-    expect(said).toEqual([{ text: 'container: uuid names no container', error: true }])
-  })
-
-  it('a form that declares nothing, as another kind\'s htmx form, is left alone', async () => {
-    const { submitted } = submit(`<form hx-patch="/api/note/${UUID}"><input name="name" value="x"></form>`)
-    await settled()
-    expect(submitted.defaultPrevented).toBe(false)
-    expect(order).toEqual([])
+  it('an action it does not know, and a click on what declares none, do nothing', () => {
+    document.body.innerHTML = '<button data-action="nonesuch">x</button><button>y</button>'
+    for (const button of document.querySelectorAll('button')) button.click()
+    for (const spy of [editor.NameNow, ...Object.values(dialogs)]) expect(spy).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -120,12 +83,10 @@ describe('ContainerActions', () => {
 
   it('once detached, nothing declared is done', async () => {
     actions.detach()
-    const { submitted } = submit(`<form data-action="delete" data-uuid="${UUID}"></form>`)
-    document.body.insertAdjacentHTML('beforeend', '<button data-action="name-now" data-uuid="' + UUID + '"></button>')
+    document.body.innerHTML = '<button data-action="name-now" data-uuid="' + UUID + '"></button>'
     const button = /** @type {HTMLElement} */ (document.querySelector('button'))
     button.click()
     await settled()
-    expect(submitted.defaultPrevented).toBe(false)
-    expect(order).toEqual([])
+    expect(editor.NameNow).not.toHaveBeenCalled()
   })
 })

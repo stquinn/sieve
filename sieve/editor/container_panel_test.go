@@ -1,22 +1,17 @@
-package requesthandlers
+package editor
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"net/url"
+	"maps"
+	"reflect"
 	"slices"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
-
-	"sieve/sieve"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
-	"sieve/store/filestore"
 )
 
 // fakeAsset is the minimum of store.AssetStorable these views read.
@@ -31,7 +26,7 @@ func (f fakeAsset) Key() string   { return f.key }
 func (f fakeAsset) BlkID() string { return f.blkID }
 func (f fakeAsset) Body() []byte  { return f.body }
 
-func TestAssetViews_labelledByTheirOwningBlock(t *testing.T) {
+func TestPanelAssets_labelledByTheirOwningBlock(t *testing.T) {
 	// An asset is stored as <blockID><ext>, so the tab would otherwise list two
 	// uuids and leave a user unable to tell two JSON files apart.
 	assets := []store.Storable{
@@ -43,7 +38,7 @@ func TestAssetViews_labelledByTheirOwningBlock(t *testing.T) {
 		"01a01bcd-3ec8": {Name: "payments-fixture.json"},
 	}
 
-	views := toAssetViews(testAssetDoc, assets, labelled(labels))
+	views := labelled(labels).assets(testAssetDoc, assets)
 	if len(views) != 2 {
 		t.Fatalf("views: got %d, want 2", len(views))
 	}
@@ -60,14 +55,10 @@ func TestAssetViews_labelledByTheirOwningBlock(t *testing.T) {
 	}
 }
 
-func TestAssetViews_unclaimedAssetKeepsItsFilename(t *testing.T) {
+func TestPanelAssets_unclaimedAssetKeepsItsFilename(t *testing.T) {
 	// No block claims it (a smart-card's OG image is stored as <blockID>-img, so
 	// it never matches) — the row must still be identifiable, not blank.
-	views := toAssetViews(
-		testAssetDoc,
-		[]store.Storable{fakeAsset{key: "01a01bcd-9f2b-img.png", blkID: "01a01bcd-9f2b-img"}},
-		labelled(map[string]assetLabel{"01a01bcd-9f2b": {Name: "Auth Design"}}),
-	)
+	views := labelled(map[string]assetLabel{"01a01bcd-9f2b": {Name: "Auth Design"}}).assets(testAssetDoc, []store.Storable{fakeAsset{key: "01a01bcd-9f2b-img.png", blkID: "01a01bcd-9f2b-img"}})
 	if len(views) != 1 {
 		t.Fatalf("views: got %d, want 1", len(views))
 	}
@@ -76,15 +67,11 @@ func TestAssetViews_unclaimedAssetKeepsItsFilename(t *testing.T) {
 	}
 }
 
-func TestAssetViews_describedImageKeepsBothNameAndDescription(t *testing.T) {
+func TestPanelAssets_describedImageKeepsBothNameAndDescription(t *testing.T) {
 	// An image that arrived as a file has BOTH: the name it came under and the AI's
 	// description of it. The description must not displace the name — a description
 	// says what a thing is, never which one it is.
-	views := toAssetViews(
-		testAssetDoc,
-		[]store.Storable{fakeAsset{key: "01a01bcd-273b.png", blkID: "01a01bcd-273b"}},
-		labelled(map[string]assetLabel{"01a01bcd-273b": {Name: "diagram.png", Detail: "A dark-themed editor screenshot"}}),
-	)
+	views := labelled(map[string]assetLabel{"01a01bcd-273b": {Name: "diagram.png", Detail: "A dark-themed editor screenshot"}}).assets(testAssetDoc, []store.Storable{fakeAsset{key: "01a01bcd-273b.png", blkID: "01a01bcd-273b"}})
 	if views[0].Name != "diagram.png" {
 		t.Errorf("Name: got %q, want the filename it arrived under", views[0].Name)
 	}
@@ -93,14 +80,10 @@ func TestAssetViews_describedImageKeepsBothNameAndDescription(t *testing.T) {
 	}
 }
 
-func TestAssetViews_pastedImageFallsBackToItsDescription(t *testing.T) {
+func TestPanelAssets_pastedImageFallsBackToItsDescription(t *testing.T) {
 	// A clipboard paste has no filename, so there is nothing to name it but the
 	// description — which still beats showing a uuid.
-	views := toAssetViews(
-		testAssetDoc,
-		[]store.Storable{fakeAsset{key: "01a01bcd-9f2b.png", blkID: "01a01bcd-9f2b"}},
-		labelled(map[string]assetLabel{"01a01bcd-9f2b": {Detail: "A dark-themed editor screenshot"}}),
-	)
+	views := labelled(map[string]assetLabel{"01a01bcd-9f2b": {Detail: "A dark-themed editor screenshot"}}).assets(testAssetDoc, []store.Storable{fakeAsset{key: "01a01bcd-9f2b.png", blkID: "01a01bcd-9f2b"}})
 	if views[0].Name != "A dark-themed editor screenshot" {
 		t.Errorf("Name: got %q, want the description as the fallback", views[0].Name)
 	}
@@ -109,15 +92,11 @@ func TestAssetViews_pastedImageFallsBackToItsDescription(t *testing.T) {
 	}
 }
 
-func TestAssetViews_unreadableBlocksAreSafe(t *testing.T) {
+func TestPanelAssets_unreadableBlocksAreSafe(t *testing.T) {
 	// A document whose blocks cannot be read yields an empty index. A label is a
 	// nicety, so the panel still renders; whether a block holds the asset is not
 	// known, so it is never offered as unused.
-	views := toAssetViews(
-		testAssetDoc,
-		[]store.Storable{fakeAsset{key: "01a01bcd-273b.png", blkID: "01a01bcd-273b"}},
-		assetIndex{},
-	)
+	views := assetIndex{}.assets(testAssetDoc, []store.Storable{fakeAsset{key: "01a01bcd-273b.png", blkID: "01a01bcd-273b"}})
 	if len(views) != 1 || views[0].Name != "01a01bcd-273b.png" {
 		t.Fatalf("got %+v, want the filename fallback", views)
 	}
@@ -126,7 +105,7 @@ func TestAssetViews_unreadableBlocksAreSafe(t *testing.T) {
 	}
 }
 
-func TestAssetViews_labelledByOpaqueAssetKeyOrStem(t *testing.T) {
+func TestPanelAssets_labelledByOpaqueAssetKeyOrStem(t *testing.T) {
 	assets := []store.Storable{
 		fakeAsset{key: "0194820a-81c2-7d34.png", blkID: "0194820a-81c2-7d34"},
 		fakeAsset{key: "0194820a-9999-7d34.svg", blkID: "0194820a-9999-7d34"},
@@ -136,7 +115,7 @@ func TestAssetViews_labelledByOpaqueAssetKeyOrStem(t *testing.T) {
 		"0194820a-9999-7d34":     {Name: "Flowchart"},
 	}
 
-	views := toAssetViews(testAssetDoc, assets, labelled(labels))
+	views := labelled(labels).assets(testAssetDoc, assets)
 	if len(views) != 2 {
 		t.Fatalf("views: got %d, want 2", len(views))
 	}
@@ -147,11 +126,11 @@ func TestAssetViews_labelledByOpaqueAssetKeyOrStem(t *testing.T) {
 		t.Errorf("views[1].Name: got %q, want %q", views[1].Name, "Flowchart")
 	}
 	// The thumbnail is fetched from the served route; the type is the key's.
-	if want := "/ui/assets/" + testAssetDoc + "/0194820a-9999-7d34.svg"; views[1].SrcURL != want {
-		t.Errorf("views[1].SrcURL: got %q, want %q", views[1].SrcURL, want)
+	if want := "/ui/assets/" + testAssetDoc + "/0194820a-9999-7d34.svg"; views[1].URL != want {
+		t.Errorf("views[1].URL: got %q, want %q", views[1].URL, want)
 	}
-	if views[1].MimeType != "image/svg+xml" || !views[1].IsImage {
-		t.Errorf("views[1]: type %q image %v, want an image/svg+xml image", views[1].MimeType, views[1].IsImage)
+	if views[1].MimeType != "image/svg+xml" || !views[1].Image {
+		t.Errorf("views[1]: type %q image %v, want an image/svg+xml image", views[1].MimeType, views[1].Image)
 	}
 }
 
@@ -190,7 +169,7 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Deserialize: %v", err)
 	}
-	idx := (&MetaHandler{ServiceProvider: &sieve.ServiceProvider{Registry: reg}}).indexBlocks(doc, blocks)
+	idx := (&editorService{registry: reg}).indexBlocks(doc, blocks)
 	for _, tc := range []struct {
 		key, name, detail string
 	}{
@@ -214,10 +193,10 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 	}
 
 	file := func(name string) store.Storable { return fakeAsset{key: name, blkID: name} }
-	views := toAssetViews(doc, []store.Storable{
+	views := idx.assets(doc, []store.Storable{
 		file("0194820a-81c2-7d34.png"), file("0194820a-9999-7d34.svg"), file("page-suzuka.html"), file("café.pdf"), file("foreign.pdf"), file("loose.png"),
 		file("child.png"),
-	}, idx)
+	})
 	for i, want := range []struct {
 		inUse  bool
 		holder string
@@ -243,151 +222,174 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 	}
 }
 
-// The delete endpoint removes only an asset no block holds, judged against the
-// blocks the editor holds now, and announces the removal so open panels re-render.
-func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
-	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-	rig := newContainerRig(t, fs, 0, nil, nil)
-	ds, es := rig.ds, rig.es
-	assets := services.NewAssetService(fs, "")
-	rig.registry.Register(processors.NewSmartImageProcessor(block.BlockServices{}))
-	rig.registry.Register(processors.NewWebClipBlockProcessor(block.BlockServices{}))
-	heard := &heardEvents{}
-	r := chi.NewRouter()
-	(&MetaHandler{
-		ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es, Events: services.NewEventBus(heard)},
-	}).RegisterPaths(r)
-	srv := httptest.NewServer(r)
-	t.Cleanup(srv.Close)
+// panelRig is an editor over a chat service, a fakeNotebooks and a document service of one store.
+type panelRig struct {
+	*editorService
+	chats *services.ChatService
+	books *fakeNotebooks
+	st    store.Store
+}
 
-	doc := newBuffer(t, ds)
-	uuid := doc.UUID()
-	for _, key := range []string{"held.png", "page-suzuka.html", "café.png", "placed.png"} {
+func newPanelRig(t *testing.T) panelRig {
+	t.Helper()
+	reg := newTestRegistry()
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
+	reg.Register(notebook.NewInkPageKind(reg))
+	chats, books, ds, st := newTestChats(t, reg)
+	return panelRig{newTestEditorOver(st, reg, ds, chats, books, 0), chats, books, st}
+}
+
+// keep keeps each of keys beside container uuid.
+func (r panelRig) keep(t *testing.T, uuid string, keys ...string) {
+	t.Helper()
+	assets := services.NewAssetService(r.st, "")
+	for _, key := range keys {
 		if _, err := assets.Save(uuid, key, []byte{0x89, 0x50, 0x4E, 0x47}); err != nil {
 			t.Fatalf("seed %s: %v", key, err)
 		}
 	}
-	doc, _ = ds.LoadByUUID(uuid)
-	doc.SetBody([]byte(
-		"```smart-image\nid: img-1\nsrc: sieve://" + uuid + "/held.png\nstatus: COMPLETE\n```\n\n" +
-			"```web-clip\nid: clip-1\npage: sieve://" + uuid + "/page-suzuka.html\nstatus: COMPLETE\n```\n",
-	))
-	if _, err := ds.Save(doc); err != nil {
-		t.Fatalf("save: %v", err)
+}
+
+// panel is container uuid's panel, which there is.
+func (r panelRig) panel(t *testing.T, uuid string) ContainerPanel {
+	t.Helper()
+	p, err := r.ContainerPanel(uuid)
+	if err != nil || p == nil {
+		t.Fatalf("ContainerPanel = %v, %v", p, err)
 	}
-	if err := es.Open(uuid); err != nil {
-		t.Fatalf("Open: %v", err)
+	return *p
+}
+
+// A document's panel is what its .meta says, unset as empty, and its versions, the newest first.
+func TestContainerPanel_OfADocument(t *testing.T) {
+	r := newPanelRig(t)
+	doc := newBuffer(t, r.documents)
+	uuid := doc.UUID()
+	bare := r.panel(t, uuid)
+	if bare.Kind != domain.KindBuffer || bare.ReadOnly || bare.Chat != nil || bare.Notebook != nil || bare.Assets == nil || bare.Versions == nil {
+		t.Errorf("a new buffer's panel is %+v", bare)
 	}
-	var sharing []string
-	for range 2 {
-		placed, err := es.ApplyOp(uuid, block.BlockOp{Type: block.OpCreateBlock, Kind: "smart-image",
-			Attrs: map[string]interface{}{"src": "sieve://" + uuid + "/placed.png", "summary": "s"}})
-		if err != nil {
-			t.Fatalf("place: %v", err)
-		}
-		sharing = append(sharing, placed.Changes[0].Block.ID)
-	}
-	removeBlock := func(id string) func(t *testing.T) {
-		return func(t *testing.T) {
-			if _, err := es.ApplyOp(uuid, block.BlockOp{Type: "delete-block", BlockID: id}); err != nil {
-				t.Fatalf("delete block: %v", err)
-			}
-		}
+	if d := bare.Document; d.Status != domain.StatusUnfiled || d.Intent != "" || d.AIKeep != nil || d.Summary != "" || d.Created.IsZero() {
+		t.Errorf("a new buffer's facts are %+v", d)
 	}
 
+	for _, body := range []string{"First.", "Second."} {
+		doc.SetBody([]byte(body))
+		meta := doc.Storable().Meta()
+		maps.Copy(meta, map[string]string{"ai_keep": "false", "summary": "Plans.", "user_suggested_name": "Mine", "tags": "[a, b]"})
+		doc.Storable().SetMeta(meta)
+		var err error
+		if doc, err = r.documents.Save(doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := r.panel(t, uuid)
+	if d := p.Document; d.AIKeep == nil || *d.AIKeep || d.Summary != "Plans." || d.GivenName != "Mine" || !slices.Equal(d.Tags, []string{"a", "b"}) {
+		t.Errorf("the document's facts are %+v", d)
+	}
+	stored, err := r.documents.LoadByUUID(uuid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []PanelVersion
+	for _, v := range stored.Versions() {
+		want = append(want, PanelVersion{ID: v.ID, Created: v.Created, Size: v.Size})
+	}
+	if len(want) == 0 || !reflect.DeepEqual(p.Versions, want) {
+		t.Errorf("the versions are %+v, want %+v", p.Versions, want)
+	}
+}
+
+// A chat's panel is its description, who described it, and the name a person gave it. It keeps no
+// versions, and held open it takes no writes from the page, which its assets then offer none of.
+func TestContainerPanel_OfAChat(t *testing.T) {
 	for _, tc := range []struct {
-		name, key  string
-		first      func(t *testing.T)
-		wantStatus int
-		wantGone   bool
+		name  string
+		shape func(t *testing.T, chats *services.ChatService, uuid string)
+		title string
+		given string
+		want  Description
 	}{
-		{"saved holder", "held.png", nil, http.StatusConflict, false},
-		{"held by web-clip page", "page-suzuka.html", nil, http.StatusConflict, false},
-		{"two holders not yet saved", "placed.png", nil, http.StatusConflict, false},
-		{"one of two sharing blocks deleted", "placed.png", removeBlock(sharing[0]), http.StatusConflict, false},
-		{"both sharing blocks deleted", "placed.png", removeBlock(sharing[1]), http.StatusNoContent, true},
-		{"unused, path-escaped", url.PathEscape("café.png"), nil, http.StatusNoContent, true},
-		{"no such asset", "missing.png", nil, http.StatusNotFound, false},
+		{"undescribed", func(*testing.T, *services.ChatService, string) {}, "What errors can a parser raise?", "", Description{}},
+		{"described by the AI", func(t *testing.T, chats *services.ChatService, uuid string) {
+			if _, err := chats.Describe(uuid, domain.NoteMetadata{Title: "Parser errors", Summary: "Three kinds.",
+				Keywords: []string{"parser", "errors"}, Categories: []string{"Code"}, CLI: "agy"}, 1); err != nil {
+				t.Fatal(err)
+			}
+		}, "Parser errors", "", Description{Summary: "Three kinds.", Keywords: []string{"parser", "errors"}, Categories: []string{"Code"}, CLI: "agy"}},
+		{"named by hand", func(t *testing.T, chats *services.ChatService, uuid string) {
+			if _, err := chats.Rename(uuid, "Mine"); err != nil {
+				t.Fatal(err)
+			}
+		}, "Mine", "Mine", Description{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.first != nil {
-				tc.first(t)
+			r := newPanelRig(t)
+			chat := newChat(t, r.chats)
+			chat.SetExchanges([]domain.SieveBlock{answeredExchange("What errors can a parser raise?", "Three kinds.")})
+			if _, err := r.chats.Save(chat); err != nil {
+				t.Fatal(err)
 			}
-			status, body := do(t, http.MethodDelete, srv.URL+"/api/document/"+uuid+"/asset/"+tc.key, "", "")
-			if status != tc.wantStatus {
-				t.Fatalf("status = %d (%s), want %d", status, body, tc.wantStatus)
+			tc.shape(t, r.chats, chat.UUID())
+			r.keep(t, chat.UUID(), "hello.png")
+			if err := r.Open(chat.UUID()); err != nil {
+				t.Fatal(err)
 			}
-			key, _ := url.PathUnescape(tc.key)
-			_, err := assets.ServeAssetData(uuid, key)
-			if gone := err != nil; gone != tc.wantGone && key != "missing.png" {
-				t.Errorf("asset gone = %v, want %v", gone, tc.wantGone)
+			p := r.panel(t, chat.UUID())
+			if p.Kind != domain.ChatKind || p.Name != tc.title || !p.ReadOnly || len(p.Versions) != 0 || len(p.Assets) != 1 || p.Assets[0].InUse {
+				t.Errorf("the chat's panel is %+v", p)
 			}
-			if announced := slices.Contains(heard.drain(), any(viewEvent("assets"))); announced != tc.wantGone {
-				t.Errorf("announced = %v, want %v", announced, tc.wantGone)
+			if p.Chat.GivenName != tc.given || p.Chat.Modified.IsZero() {
+				t.Errorf("the chat's facts are %+v", p.Chat)
+			}
+			got := p.Chat.Description
+			if (got.AIEvaluated != "") != (tc.want.CLI != "") {
+				t.Errorf("described at %q by %q", got.AIEvaluated, got.CLI)
+			}
+			if got.Summary != tc.want.Summary || got.CLI != tc.want.CLI || !slices.Equal(got.Keywords, tc.want.Keywords) || !slices.Equal(got.Categories, tc.want.Categories) {
+				t.Errorf("the description is %+v, want %+v", got, tc.want)
 			}
 		})
 	}
 }
 
 // A notebook's assets are held by what names them: its strokes log by the notebook itself, its
-// facts naming it, and a page's image by that page, open or closed. The Assets tab shows both in
-// use with no holder to scroll to, and the delete endpoint refuses both and removes what nothing
-// holds.
-func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
-	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-	rig := newContainerRig(t, fs, 0, nil, nil)
-	ds, es, notebooks := rig.ds, rig.es, rig.notebooks
-	rig.registry.Register(notebook.NewInkPageKind(rig.registry))
-	assets := services.NewAssetService(fs, "")
-	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es, Events: rig.events}}
-	r := chi.NewRouter()
-	h.RegisterPaths(r)
-	srv := httptest.NewServer(r)
-	t.Cleanup(srv.Close)
-
+// facts naming it, and a page's image by that page, open or closed, each in use with no holder to
+// place it from.
+func TestContainerPanel_ANotebooksAssetsAreHeldByItOrItsPage(t *testing.T) {
+	r := newPanelRig(t)
 	const page = "019a0000-0000-7000-8000-000000000011"
-	nb := newStoredNotebook(t, fs, notebooks, nil)
-	uuid := nb.UUID()
-	image := domain.NewLeafAddress(uuid, "page-1.png").String()
-	if _, err := notebooks.Update(uuid, func(n *domain.Notebook) {
-		n.Rebuild([]domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page, notebook.AttrPageImage: image}}})
+	uuid := r.books.add(t, func(uuid string) map[string]string {
+		return domain.NotebookFacts{Title: "Ideas", Source: domain.NewLeafAddress(uuid, notebook.StrokesKey).String()}.Meta()
+	})
+	if _, err := r.books.Update(uuid, func(n *domain.Notebook) {
+		n.Rebuild([]domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{
+			"id": page, notebook.AttrPageImage: domain.NewLeafAddress(uuid, "page-1.png").String()}}})
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{notebook.StrokesKey, "page-1.png", "unused.png"} {
-		if _, err := assets.Save(uuid, key, []byte{0x89, 0x50, 0x4E, 0x47}); err != nil {
-			t.Fatalf("seed %s: %v", key, err)
-		}
-	}
+	r.keep(t, uuid, notebook.StrokesKey, "page-1.png", "unused.png")
 
 	for _, state := range []string{"closed", "open"} {
 		if state == "open" {
-			if err := es.Open(uuid); err != nil {
+			if err := r.Open(uuid); err != nil {
 				t.Fatalf("Open: %v", err)
 			}
 		}
-		owned, err := assets.Owned(uuid)
-		if err != nil {
-			t.Fatal(err)
+		p := r.panel(t, uuid)
+		if len(p.Assets) != 3 || p.Notebook == nil || p.Name != "Ideas" {
+			t.Fatalf("the %s notebook's panel is %+v", state, p)
 		}
-		for _, v := range toAssetViews(uuid, owned, h.indexAssets(uuid)) {
-			if want := v.FileName != "unused.png"; v.InUse != want || v.HolderID != "" {
-				t.Errorf("the %s notebook's %s in use %v, holder %q; want in use %v and no holder", state, v.FileName, v.InUse, v.HolderID, want)
-			}
-		}
-		for _, key := range []string{notebook.StrokesKey, "page-1.png"} {
-			if status, body := do(t, http.MethodDelete, srv.URL+"/api/document/"+uuid+"/asset/"+key, "", ""); status != http.StatusConflict {
-				t.Errorf("deleting the %s notebook's %s: %d %s, want 409", state, key, status, body)
+		for _, a := range p.Assets {
+			if want := a.FileName != "unused.png"; a.InUse != want || a.HolderID != "" {
+				t.Errorf("the %s notebook's %s in use %v, holder %q; want in use %v and no holder", state, a.FileName, a.InUse, a.HolderID, want)
 			}
 		}
 	}
-	if status, body := do(t, http.MethodDelete, srv.URL+"/api/document/"+uuid+"/asset/unused.png", "", ""); status != http.StatusNoContent {
-		t.Errorf("deleting what nothing holds: %d %s, want 204", status, body)
+}
+
+func TestContainerPanel_OfNoContainerIsNone(t *testing.T) {
+	if p, err := newPanelRig(t).ContainerPanel("019a0000-0000-7000-8000-00000000dead"); p != nil || err != nil {
+		t.Errorf("ContainerPanel = %+v, %v; want none", p, err)
 	}
 }

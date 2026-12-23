@@ -23,8 +23,8 @@ import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
  *   the active lens when it makes blocks, whose own insert verbs the Insert menu runs
  * @property {{showShortcuts: () => Promise<void>, showLicenses: () => Promise<void>}} help
  *   the help dialog, which draws what it shows itself
- * @property {{show: () => Promise<void>}} quickSwitcher
- *   the quick switcher dialog, which searches and draws itself
+ * @property {{show: () => Promise<void>}} quickSwitcher the quick switcher, which searches and draws itself
+ * @property {{show: () => Promise<void>}} settings the settings dialog, which draws what it shows itself
  */
 
 /**
@@ -36,23 +36,11 @@ import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
  */
 
 /**
- * A dialog a menu command shows: the view rendered into `#{dialog}-content`, then
- * `#{dialog}` shown modal.
- * @typedef {{view: string, dialog: string}} MenuDialog
- */
-
-/**
  * MenuCommands — does what each click of a menu item the page acts on asks
  * (ServiceContext's `events`, `AppEvent.MenuCommand`): a workspace verb, a library
- * action, the help dialog, or a dialog rendered from its view and shown. A verb
- * it does not know does nothing.
+ * action, or a dialog of the page's shown. A verb it does not know does nothing.
  */
 export class MenuCommands {
-  /** @type {Readonly<Record<string, MenuDialog>>} */
-  static #DIALOGS = Object.freeze({
-    [MenuVerb.MenuSettings]: Object.freeze({ view: '/ui/views/settings', dialog: 'settings-dialog' }),
-  })
-
   /** @type {Pick<import('./service-context.js').ServiceContext, 'events'>} */ #services
   /** @type {MenuWorkspace} */ #workspace
   /** @type {MenuLibrary} */ #library
@@ -115,26 +103,8 @@ export class MenuCommands {
       case MenuVerb.MenuShortcuts: return ws.help.showShortcuts()
       case MenuVerb.MenuLicenses: return ws.help.showLicenses()
       case MenuVerb.MenuQuickSwitcher: return ws.quickSwitcher.show()
+      case MenuVerb.MenuSettings: return ws.settings.show()
     }
-    return MenuCommands.showDialog(command.verb)
-  }
-
-  /**
-   * Shows the dialog the menu verb `verb` shows; nothing for a verb that shows
-   * none.
-   * @param {string} verb
-   * @returns {Promise<void>|undefined} settles once the dialog is shown
-   */
-  static showDialog(verb) {
-    const dialog = MenuCommands.#DIALOGS[verb]
-    return dialog ? MenuCommands.#show(dialog) : undefined
-  }
-
-  /** @param {MenuDialog} dialog @returns {Promise<void>} */
-  static #show(dialog) {
-    const htmx = /** @type {any} */ (window).htmx
-    if (!htmx) return Promise.resolve()
-    return htmx.ajax('GET', dialog.view, { target: '#' + dialog.dialog + '-content', swap: 'innerHTML' })
-      .then(() => { /** @type {HTMLDialogElement|null} */ (document.getElementById(dialog.dialog))?.showModal() })
+    return undefined
   }
 }

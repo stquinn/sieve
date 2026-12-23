@@ -4,24 +4,39 @@
 
 export {
     BlockChanged,
+    BufferList,
+    BufferRow,
     Change,
     ChangeKind,
     Changed,
+    ChatDay,
+    ChatFacts,
+    ChatGroup,
+    ChatList,
+    ChatRow,
     CommandResult,
     ContainerDeleted,
+    ContainerPanel,
     ContainerUpdated,
     Content,
+    Description,
+    DocumentFacts,
     DocumentSaveState,
     Marks,
+    NotebookFacts,
     PagePanels,
     PageSession,
     PageSettings,
     PageTab,
+    PageTags,
+    PanelAsset,
+    PanelVersion,
     Pasted,
     SearchHit,
     SearchScope,
     SessionUpdated,
-    TextReplaced
+    TextReplaced,
+    TreeEntry
 } from "./models.js";
 
 import * as $models from "./models.js";

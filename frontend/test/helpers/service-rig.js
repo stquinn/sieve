@@ -14,7 +14,8 @@ import { OrderedEditor } from '../../src/static/shell/ordered-editor.js'
 import { ContainerModelFeed } from '../../src/static/container/container-model-feed.js'
 import { ContainerModel } from '../../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../../src/static/container/block-provider-adapter.js'
-import { Editor, Desktop, Library, Notebooks, Workspace } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
+import { Editor, Desktop, Library, Notebooks, Settings, Workspace } from '../../src/static/generated/bindings/sieve/sieve/bound/index.js'
+import { SettingsPanel } from '../../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { ChangeKind } from '../../src/static/generated/bindings/sieve/sieve/editor/models.js'
 import { PasteOutcome, OpType } from '../../src/static/generated/bindings/sieve/sieve/block/models.js'
 import { Status } from '../../src/static/generated/bindings/sieve/sieve/command/models.js'
@@ -47,6 +48,10 @@ export function deferred() {
 /** A bound call's failure as the Wails runtime rejects with it.
  *  @param {string} message Go's error @returns {Error} */
 export const goError = (message) => new Error(message)
+
+/** A bound call Go refused, as the Wails runtime rejects with it.
+ *  @param {string} refusal a domain.Refusal @returns {Error} */
+export const goRefusal = (refusal) => new Error(refusal, { cause: refusal })
 
 /**
  * The changes Go returns from a page call (`editor.Change`), one builder per
@@ -186,7 +191,7 @@ export function fakeBinding(binding, answers) {
  * (sieve/editor/editor_service.go). TestPageEditor_EveryVerbIsOrderedOrImmediate
  * reads this list and fails when it is not those methods.
  */
-export const ORDERED_VERBS = Object.freeze(['AppendExchange', 'ApplyOp', 'Drop', 'EnterMarkdown', 'EnterWysiwyg', 'ExportAs', 'Extract', 'Flush', 'Load', 'Paste', 'PasteSlice', 'Place', 'ReplaceText', 'Restore', 'SetFeature', 'UpdateMarkdown'])
+export const ORDERED_VERBS = Object.freeze(['AppendExchange', 'ApplyOp', 'DeleteAsset', 'Drop', 'EnterMarkdown', 'EnterWysiwyg', 'ExportAs', 'Extract', 'Flush', 'Load', 'Paste', 'PasteSlice', 'Place', 'ReplaceText', 'Restore', 'SetFeature', 'UpdateMarkdown'])
 
 /**
  * An object of ServiceContext's shape: every function each bound service's
@@ -233,6 +238,7 @@ export function fakeServices() {
       OpenOnTablet: () => Promise.resolve({ outcome: OpenOutcome.OpenOpened, reason: '', message: 'Opened on the tablet' }),
       InkPage: (/** @type {string} */ _uuid, /** @type {string} */ pageID) => Promise.resolve({ pageId: pageID, seq: 0, key: '', page: { strokes: [] }, after: [] }),
     })),
+    settings: /** @type {any} */ (fakeBinding(Settings, { Settings: () => Promise.resolve(new SettingsPanel()), SaveSettings: () => Promise.resolve() })),
     desktop: /** @type {any} */ (fakeBinding(Desktop, { ChooseDirectory: () => Promise.resolve('') })),
     library: /** @type {any} */ (fakeBinding(Library, { Move: (/** @type {string} */ uuid) => Promise.resolve({ uuid }) })),
     events: new FakeEvents(),

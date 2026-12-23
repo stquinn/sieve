@@ -54,6 +54,9 @@ type StateService interface {
 	// ShowSettingsPanel records tab as the settings panel last shown, which the settings dialog
 	// opens on, and saves the session.
 	ShowSettingsPanel(tab string) error
+	// SetFolderOpen records the sidebar tree's row id, a folder or a domain.TreeItem, as expanded or
+	// collapsed (domain.Session.SetFolderOpen), and saves the session.
+	SetFolderOpen(id string, open bool) error
 	// RenameTabs gives every session tab of id the display name name and saves
 	// the session when any tab's name changed. It reports whether any did.
 	RenameTabs(id, name string) (bool, error)
@@ -218,6 +221,11 @@ func (ss *stateService) Resize(sizes domain.PanelSizes) error {
 
 func (ss *stateService) ShowSettingsPanel(tab string) error {
 	_, err := ss.UpdateSession(func(session *domain.Session) { session.LastSettingsPanel = tab })
+	return err
+}
+
+func (ss *stateService) SetFolderOpen(id string, open bool) error {
+	_, err := ss.UpdateSession(func(session *domain.Session) { session.SetFolderOpen(id, open) })
 	return err
 }
 

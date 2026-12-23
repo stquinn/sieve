@@ -40,7 +40,7 @@ func (s *recordingSearch) Resolve(domain.Address) (domain.NodeDescriptor, error)
 // recording search, with a session whose tabs are the uuids open.
 func newSearchServer(t *testing.T, search *recordingSearch, open ...string) *httptest.Server {
 	t.Helper()
-	h, _ := newTestSettingsHandler(t)
+	h, _ := newTestDeps(t)
 	sp := h.ServiceProvider
 	var tabs []domain.Tab
 	for _, id := range open {

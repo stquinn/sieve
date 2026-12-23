@@ -226,10 +226,16 @@ func TestSession_Changes(t *testing.T) {
 		{"a scroll position", func(s *Session) { s.Tabs[0].Scroll = 120 }, []SessionPart{SessionView}},
 		{"presenting", func(s *Session) { s.Tabs[0].Presenting = true }, []SessionPart{SessionView}},
 		{"the window", func(s *Session) { s.Window.Width = 900 }, []SessionPart{SessionView}},
-		{"an open folder", func(s *Session) { s.OpenFolders = []string{"x"} }, []SessionPart{SessionView}},
+		{"an open folder", func(s *Session) { s.OpenFolders = []string{"x"} }, []SessionPart{SessionTree}},
 		{"the last settings panel", func(s *Session) { s.LastSettingsPanel = "ink" }, []SessionPart{SessionView}},
-		{"several", func(s *Session) { s.ShowToolbar = true; s.MetaWidth = 1; s.Tabs[0].Scroll = 1; s.ActiveIdx = 1 },
-			[]SessionPart{SessionTabs, SessionPanels, SessionLayout, SessionView}},
+		{"several", func(s *Session) {
+			s.ShowToolbar = true
+			s.MetaWidth = 1
+			s.Tabs[0].Scroll = 1
+			s.ActiveIdx = 1
+			s.OpenFolders = []string{"x"}
+		},
+			[]SessionPart{SessionTabs, SessionPanels, SessionLayout, SessionTree, SessionView}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before, after := base(), base()

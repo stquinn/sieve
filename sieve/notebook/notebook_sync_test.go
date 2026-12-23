@@ -302,7 +302,7 @@ func TestNotebookSync_MarksWhatTheTabletNoLongerOffersAndDeletesSievesCopyOnlyWh
 			t.Errorf("deletions while connected: Ideas %v, Board %v", notes["Ideas"].Deletion, notes["Board"].Deletion)
 		}
 		ideas, boardUUID := notes["Ideas"].UUID, notes["Board"].UUID
-		if err := rig.svc.Delete(ideas); !errors.Is(err, ErrStillOffered) {
+		if err := rig.svc.Delete(ideas); !errors.Is(err, domain.RefusalStillOffered) {
 			t.Errorf("deleting what the tablet offers: %v", err)
 		}
 		if _, err := reopen(t, rig.st).Load(ideas); err != nil {
@@ -672,7 +672,7 @@ func TestNotebookSync_ListenersHearEventsInOrderAndASlowOneStallsNothing(t *test
 		if live := rig.svc.Live(); live.Note != noteID || live.Page != page(1) || live.Container == "" {
 			t.Errorf("live while the companion shows the note: %+v", live)
 		}
-		if err := rig.svc.Delete(rig.svc.Live().Container); !errors.Is(err, ErrStillOffered) {
+		if err := rig.svc.Delete(rig.svc.Live().Container); !errors.Is(err, domain.RefusalStillOffered) {
 			t.Errorf("deleting the live note: %v", err)
 		}
 		late := &recordingListener{}
@@ -2598,7 +2598,7 @@ func TestNotebookSync_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 		rig.mu.Lock()
 		toldBefore := len(rig.updated)
 		rig.mu.Unlock()
-		if _, err := rig.svc.Rename(uuid, strings.Repeat("é", MaxNotebookNameBytes/2+1)); !errors.Is(err, ErrNotebookNameTooLong) {
+		if _, err := rig.svc.Rename(uuid, strings.Repeat("é", MaxNotebookNameBytes/2+1)); !errors.Is(err, domain.RefusalNameTooLong) {
 			t.Errorf("a name too long for META: %v", err)
 		}
 		if _, err := rig.svc.Rename(others[0]+"-not-held", "Mine"); !errors.Is(err, domain.ErrNotNotebook) {
@@ -2870,7 +2870,7 @@ func TestNotebookSync_ADiaryKeepsItsTabletsTitle(t *testing.T) {
 				if n := rig.svc.Status().Notes[0]; n.Name != "November" || n.NamedBy != NamedByTablet || !n.NameFixed {
 					t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
 				}
-				if _, err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, ErrNotebookNamedByTablet) {
+				if _, err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, domain.RefusalNamedByTablet) {
 					t.Errorf("renaming a diary: %v", err)
 				}
 				open := rig.svc.Status().Notes[0]
@@ -2910,7 +2910,7 @@ func TestNotebookSync_ANoteNamedOnlyByLiveIsOffered(t *testing.T) {
 				t.Errorf("the note being written: %+v", n)
 			}
 		}
-		if err := rig.svc.Delete(uuid); !errors.Is(err, ErrStillOffered) {
+		if err := rig.svc.Delete(uuid); !errors.Is(err, domain.RefusalStillOffered) {
 			t.Errorf("deleting the note being written: %v", err)
 		}
 		rig.stop()
@@ -3028,4 +3028,64 @@ func TestDescriptionSender_EndWaitsForThePassUnderWay(t *testing.T) {
 			t.Errorf("%d passes, want the one under way at the end and none after", begun)
 		}
 	})
+}
+
+// A session's durations read in milliseconds, and a rate is given only over a catch-up long
+// enough for one to mean anything.
+func TestStatusView_GivesARateOnlyWhenMeaningful(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		numbers          ink.SessionNumbers
+		connect, catchUp float64
+		kbps             float64
+	}{
+		{"nothing to catch up", ink.SessionNumbers{Connect: 1500 * time.Millisecond}, 1500, 0, 0},
+		{"under a millisecond", ink.SessionNumbers{Connect: 400 * time.Microsecond, Bytes: 1800, CatchUp: 400 * time.Microsecond}, 0.4, 0.4, 0},
+		{"under the rate floor", ink.SessionNumbers{Bytes: 9000, CatchUp: 49 * time.Millisecond}, 0, 49, 0},
+		{"at the rate floor", ink.SessionNumbers{Bytes: 5000, CatchUp: 50 * time.Millisecond}, 0, 50, 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := Status{Status: ink.Status{HasSession: true, Session: tc.numbers}}.View().Session
+			if v.ConnectMs != tc.connect || v.CatchUpMs != tc.catchUp || v.KBps != tc.kbps || v.Bytes != tc.numbers.Bytes {
+				t.Errorf("%+v, want connect %v catch-up %v rate %v", v, tc.connect, tc.catchUp, tc.kbps)
+			}
+		})
+	}
+}
+
+// The Notebooks tab's data: the link's phase with the companion it is connected to, the unreadable
+// notebooks counted, a companion named by its device or else its identity with its notebooks
+// counted, the session's companion named as the companions name it, and no session before the first.
+func TestStatusView_AnswersTheSyncAsData(t *testing.T) {
+	companions := []Companion{{Identity: "c", Device: "Note Air 2", Notes: 1}, {Identity: "d", Notes: 3}}
+	for _, tc := range []struct {
+		name  string
+		st    Status
+		check func(t *testing.T, v SyncView)
+	}{
+		{"off, with companions and no session", Status{Companions: companions, Status: ink.Status{Supported: true}}, func(t *testing.T, v SyncView) {
+			want := []CompanionView{{Name: "Note Air 2", Notebooks: 1}, {Name: "d", Notebooks: 3}}
+			if v.Phase != ink.LinkOff || v.Companion != "" || v.Session != nil || !reflect.DeepEqual(v.Companions, want) || v.Unreadable != 0 {
+				t.Errorf("%+v", v)
+			}
+		}},
+		{"looking", Status{Enabled: true, Key: "MFRG", SieveID: "0123abcd", Status: ink.Status{Link: ink.LinkState{Phase: ink.LinkLooking, Problem: ink.ProblemKeyRejected}}}, func(t *testing.T, v SyncView) {
+			if v.Phase != ink.LinkLooking || v.Problem == "" || v.Key != "MFRG" || v.SieveID != "0123abcd" || v.Companions == nil {
+				t.Errorf("%+v", v)
+			}
+		}},
+		{"connected, the session's companion by its device", Status{Companions: companions, Status: ink.Status{Link: ink.LinkState{Phase: ink.LinkConnected, Companion: "boox-1"},
+			HasSession: true, Session: ink.SessionNumbers{Companion: "c", Records: 300, Bytes: 64000, CatchUp: time.Second}}}, func(t *testing.T, v SyncView) {
+			if v.Phase != ink.LinkConnected || v.Companion != "boox-1" || v.Session.Companion != "Note Air 2" || v.Session.Records != 300 || v.Session.Bytes != 64000 || v.Session.KBps != 64 {
+				t.Errorf("%+v %+v", v, v.Session)
+			}
+		}},
+		{"unreadable notebooks, a diary chunk among them", Status{Notes: []SyncedNote{{UUID: "u", Unreadable: true}, {UUID: "v"}, {UUID: "d", Type: "diary", Period: "2026-11", Unreadable: true}}}, func(t *testing.T, v SyncView) {
+			if v.Unreadable != 2 {
+				t.Errorf("unreadable = %d, want 2", v.Unreadable)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { tc.check(t, tc.st.View()) })
+	}
 }

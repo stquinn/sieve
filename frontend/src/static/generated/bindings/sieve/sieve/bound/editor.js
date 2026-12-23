@@ -60,6 +60,31 @@ export function ApplyOp(uuid, op) {
 }
 
 /**
+ * ContainerPanel is container uuid as the panel beside the editor shows it,
+ * open or not: its .meta and versions as stored, its assets as its current
+ * blocks hold them. Nil when uuid names no container.
+ * @param {string} uuid
+ * @returns {$CancellablePromise<editor$0.ContainerPanel | null>}
+ */
+export function ContainerPanel(uuid) {
+    return $Call.ByID(1045370691, uuid).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType2($result);
+    }));
+}
+
+/**
+ * DeleteAsset removes asset key of container uuid, irreversibly, and publishes
+ * the assets topic gone stale (domain.TopicAssets). An asset something in the
+ * container holds (AssetHolder) is domain.RefusalAssetInUse and stays.
+ * @param {string} uuid
+ * @param {string} key
+ * @returns {$CancellablePromise<void>}
+ */
+export function DeleteAsset(uuid, key) {
+    return $Call.ByID(4241795913, uuid, key);
+}
+
+/**
  * DetectExtractions composes the offer set for a source in this document. It is the
  * document-scoped half of block.Registry.DetectExtractions: content a source merely HOLDS
  * lives in the document directory, so only a caller that knows the uuid can put it
@@ -71,7 +96,7 @@ export function ApplyOp(uuid, op) {
  */
 export function DetectExtractions(uuid, sourceKind, entries) {
     return $Call.ByID(2043459511, uuid, sourceKind, entries).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType2($result);
+        return $$createType4($result);
     }));
 }
 
@@ -98,7 +123,7 @@ export function DetectExtractions(uuid, sourceKind, entries) {
  */
 export function DraftPaste(container, items, native) {
     return $Call.ByID(2402068106, container, items, native).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType6($result);
     }));
 }
 
@@ -116,7 +141,7 @@ export function DraftPaste(container, items, native) {
  */
 export function Drop(uuid, anchor, views) {
     return $Call.ByID(3360096433, uuid, anchor, views).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType5($result);
+        return $$createType7($result);
     }));
 }
 
@@ -144,7 +169,7 @@ export function EnterMarkdown(uuid) {
  */
 export function EnterWysiwyg(uuid) {
     return $Call.ByID(1656890915, uuid).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType6($result);
+        return $$createType8($result);
     }));
 }
 
@@ -203,7 +228,7 @@ export function Flush(uuid) {
  */
 export function Load(uuid) {
     return $Call.ByID(2468245032, uuid).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType6($result);
+        return $$createType8($result);
     }));
 }
 
@@ -214,7 +239,7 @@ export function Load(uuid) {
  */
 export function Ordered() {
     return $Call.ByID(2303310669).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType7($result);
+        return $$createType9($result);
     }));
 }
 
@@ -233,7 +258,7 @@ export function Ordered() {
  */
 export function Paste(uuid, anchor, views) {
     return $Call.ByID(3215548807, uuid, anchor, views).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType5($result);
+        return $$createType7($result);
     }));
 }
 
@@ -266,7 +291,7 @@ export function PasteSlice(uuid, anchor, slice) {
  */
 export function Place(uuid, anchor, views) {
     return $Call.ByID(23258655, uuid, anchor, views).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType5($result);
+        return $$createType7($result);
     }));
 }
 
@@ -296,7 +321,7 @@ export function Place(uuid, anchor, views) {
  */
 export function ReplaceText(uuid, edit) {
     return $Call.ByID(3051853307, uuid, edit).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType8($result);
+        return $$createType10($result);
     }));
 }
 
@@ -313,7 +338,7 @@ export function ReplaceText(uuid, edit) {
  */
 export function Restore(uuid, version) {
     return $Call.ByID(3518050222, uuid, version).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType6($result);
+        return $$createType8($result);
     }));
 }
 
@@ -380,11 +405,13 @@ export function UpdateMarkdown(uuid, markdown) {
 
 // Private type creation functions
 const $$createType0 = editor$0.Changed.createFrom;
-const $$createType1 = block$0.SupportedActions.createFrom;
-const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = block$0.FrontendBlock.createFrom;
+const $$createType1 = editor$0.ContainerPanel.createFrom;
+const $$createType2 = $Create.Nullable($$createType1);
+const $$createType3 = block$0.SupportedActions.createFrom;
 const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = editor$0.Pasted.createFrom;
-const $$createType6 = editor$0.Content.createFrom;
-const $$createType7 = $Create.Array($Create.Any);
-const $$createType8 = editor$0.TextReplaced.createFrom;
+const $$createType5 = block$0.FrontendBlock.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = editor$0.Pasted.createFrom;
+const $$createType8 = editor$0.Content.createFrom;
+const $$createType9 = $Create.Array($Create.Any);
+const $$createType10 = editor$0.TextReplaced.createFrom;

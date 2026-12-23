@@ -2,10 +2,10 @@ package requesthandlers
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -163,7 +163,7 @@ func (rig *inkSyncRig) session(records []link.Record) {
 }
 
 // inkRoutes serves the Ink handler's routes over sp and the views beside them a
-// notebook's tests read: its Meta panel and its context menu's dialogs.
+// notebook's tests read: its Meta panel.
 type inkRoutes struct {
 	t *testing.T
 	r chi.Router
@@ -177,8 +177,6 @@ func newInkRoutes(t *testing.T, sp *sieve.ServiceProvider) inkRoutes {
 	}
 	r := chi.NewRouter()
 	(&InkHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&MetaHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&ContextMenuHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	return inkRoutes{t: t, r: r}
 }
 
@@ -247,7 +245,7 @@ func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 		t.Errorf("an unnamed note's tab is %q", tab.Name)
 	}
 	if _, err := w.sp.State.UpdateSession(func(expanded *domain.Session) {
-		expanded.SetFolderOpen(inkTreeID, true)
+		expanded.SetFolderOpen(string(domain.TreeNotebooks), true)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -293,13 +291,10 @@ func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	}
 }
 
-// A notebook's Meta tab shows, read-only, its name and its tablet's title where they differ, its
-// summary, keywords and categories, the AI's CLI and when it described the note, device, pages,
-// when it was created and last written, by its newest stroke, erased or not, the seq it is synced to
-// and the seq it is described as of, or that it is not yet named, and its uuid, with a button that names it now
-// through its describe route and says what came of that beside itself; it refreshes on the ink
-// invalidation, and History and Assets are not offered. The Live view's tab shows no meta.
-func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
+// A notebook's panel is its name and its tablet's title, device and pages, when it was created and
+// last written, by its newest stroke, erased or not, the seq it is synced to, its description, the
+// seq that is of, 0 before it is named, and who described it when, and its pages that have tags.
+func TestContainerPanel_OfASyncedNotebook(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		later := inkStrokeAdd(inkPage1, inkStroke(2))
 		later.StartMillis = 3 * 24 * 3600 * 1000
@@ -307,65 +302,32 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 			link.Record{Op: link.OpStrokeRemove, Page: inkPage1, Stroke: inkStroke(2)})
 		rig := newInkSyncRig(t, records)
 		rig.session(records)
-		note, view := rig.container(), rig.view()
+		note := rig.container()
 		created := time.UnixMilli(1_700_000_000_000)
-		routes := newInkRoutes(t, rig.sp)
-		if _, err := rig.sp.State.UpdateSession(func(s *domain.Session) {
-			*s = domain.Session{Tabs: []domain.Tab{
-				{ID: note, Kind: notebook.KindDigitalNote, DisplayName: "Ideas"}, {ID: view, Kind: domain.KindLive, DisplayName: "Live"},
-			}}
-		}); err != nil {
-			t.Fatal(err)
-		}
-		panel := func(uuid, tab string) string {
+		check := func(name string, want editor.NotebookFacts) {
 			t.Helper()
-			status, body := routes.serve(http.MethodGet, "/ui/views/meta?uuid="+uuid+"&tab="+tab)
-			if status != http.StatusOK {
-				t.Fatalf("GET meta: %d %s", status, body)
+			panel, err := rig.sp.Editor.ContainerPanel(note)
+			if err != nil || panel == nil || panel.Notebook == nil {
+				t.Fatalf("ContainerPanel = %+v, %v", panel, err)
 			}
-			return body
-		}
-		row := func(label, value string) string {
-			return label + `</span>
-  <span class="text-tn-text text-base break-words flex-1">` + value + `</span>`
-		}
-		button := `data-action="name-now" data-uuid="` + note + `" data-failure="Could not name this notebook"`
-		refresh := metaRefresh(note)
-		unnamed := panel(note, "history")
-		for _, want := range []string{row("Name", "Ideas"), row("Keywords", "—"), row("Categories", "—"), row("Pages", "1"),
-			row("Synced to", fmt.Sprintf("seq %d", len(records))), row("Described as of", "not yet named"), note, button,
-			row("CLI", "—"), row("AI described", "—"), row("Created", metaFmtTime(created)), row("Last written", metaFmtTime(created.AddDate(0, 0, 3))),
-			">Refresh name and summary<", "data-meta-name-now-status", refresh, `data-active-tab="meta"`} {
-			if !strings.Contains(unnamed, want) {
-				t.Errorf("an unnamed notebook's panel lacks %q:\n%s", want, unnamed)
+			got := *panel.Notebook
+			if !got.Created.Equal(created) || !got.Written.Equal(created.AddDate(0, 0, 3)) {
+				t.Errorf("created %v, written %v", got.Created, got.Written)
+			}
+			got.Created, got.Written, got.Device = time.Time{}, time.Time{}, ""
+			want.TabletTitle, want.Pages, want.SyncedSeq = "Ideas", 1, uint32(len(records))
+			if panel.Name != name || !reflect.DeepEqual(got, want) {
+				t.Errorf("the panel is of %q, %+v; want %q, %+v", panel.Name, got, name, want)
 			}
 		}
-		for _, absent := range []string{"Tablet title", ">History<", ">Assets<", "Focus count"} {
-			if strings.Contains(unnamed, absent) {
-				t.Errorf("an unnamed notebook's panel shows %q", absent)
-			}
-		}
+		check("Ideas", editor.NotebookFacts{Description: &editor.Description{}, Tagged: []editor.PageTags{}})
 
 		if _, err := notebooktest.Describe(rig.sp.Store, rig.sp.Notebooks, note, domain.NoteMetadata{Title: "Kitchen extension planning", Summary: "Plans.",
 			Keywords: []string{"extension", "budget"}, Categories: []string{"Home"}, CLI: "claude"}, 1); err != nil {
 			t.Fatal(err)
 		}
-		seedStoredMeta(t, rig.sp, note, "ai_last_evaluated", time.Date(2026, 12, 3, 9, 42, 0, 0, time.Local).Format(domain.MetaAiTimeLayout))
-		named := panel(note, "meta")
-		for _, want := range []string{row("Name", "Kitchen extension planning"), row("Tablet title", "Ideas"), "Plans.",
-			">extension<", ">budget<", "data-meta-categories", ">Home<", row("Described as of", "seq 1"),
-			row("CLI", "claude"), row("AI described", "Dec 3, 2026, 9:42 AM")} {
-			if !strings.Contains(named, want) {
-				t.Errorf("a named notebook's panel lacks %q:\n%s", want, named)
-			}
-		}
-		if live := panel(view, "meta"); !strings.Contains(live, "No meta") || strings.Contains(live, "Refresh name and summary") {
-			t.Errorf("the Live view's panel is\n%s", live)
-		}
-
-		if !strings.Contains(named, "data-meta-part-none") || strings.Contains(named, "data-meta-part=") {
-			t.Errorf("a notebook with no tagged page has a part's tags, or no row for a part with none:\n%s", named)
-		}
+		at := time.Date(2026, 12, 3, 9, 42, 0, 0, time.Local).Format(domain.MetaAiTimeLayout)
+		seedStoredMeta(t, rig.sp, note, "ai_last_evaluated", at)
 		if _, err := rig.sp.Notebooks.Update(note, func(nb *domain.Notebook) {
 			pages := nb.Pages()
 			pages[0].Attrs[notebook.AttrPageTags] = []interface{}{"kitchen", "renovation"}
@@ -373,42 +335,14 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		tagged := panel(note, "meta")
-		for _, want := range []string{`data-meta-part="` + domain.NewLeafAddress(note, inkPage1.String()).String() + `"`, ">kitchen<", ">renovation<",
-			"data-meta-part-none"} {
-			if !strings.Contains(tagged, want) {
-				t.Errorf("a notebook with a tagged page lacks %q:\n%s", want, tagged)
-			}
-		}
-
-		diary, err := notebooktest.Create(rig.sp.Store, rig.sp.Notebooks, func(string) map[string]string {
-			return domain.NotebookFacts{Title: "November", Properties: map[string][]string{"type": {"diary"}, "period": {"2026-11"}}}.Meta()
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := rig.sp.State.UpdateSession(func(s *domain.Session) {
-			s.Tabs = append(s.Tabs, domain.Tab{ID: diary.UUID(), Kind: notebook.KindDigitalNote, DisplayName: "November"})
-		}); err != nil {
-			t.Fatal(err)
-		}
-		chunk := panel(diary.UUID(), "meta")
-		if !strings.Contains(chunk, row("Name", "November")) {
-			t.Errorf("a diary chunk's panel lacks its name:\n%s", chunk)
-		}
-		for _, absent := range []string{"Refresh name and summary", "data-meta-name-now", ">Summary<", ">Keywords<", ">Categories<", ">CLI<",
-			">AI described<", ">Described as of<"} {
-			if strings.Contains(chunk, absent) {
-				t.Errorf("a diary chunk's panel offers %q:\n%s", absent, chunk)
-			}
-		}
+		check("Kitchen extension planning", editor.NotebookFacts{DescribedSeq: 1,
+			Description: &editor.Description{Summary: "Plans.", Keywords: []string{"extension", "budget"}, Categories: []string{"Home"}, CLI: "claude", AIEvaluated: at},
+			Tagged:      []editor.PageTags{{Address: domain.NewLeafAddress(note, inkPage1.String()).String(), Tags: []string{"kitchen", "renovation"}}}})
 	})
 }
 
-// While its tablet is connected and offers it, a notebook's Delete is refused everywhere: its row
-// says why, the dialog says why and offers no Delete, and the route answers 409 with the same
-// words, leaving the container held.
-func TestInkDelete_IsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
+// While its tablet is connected and offers it, a notebook's row says why its Delete is refused.
+func TestInkSidebar_SaysWhyDeleteIsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
 		rig := newInkSyncRig(t, records)
@@ -417,27 +351,14 @@ func TestInkDelete_IsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
 		rig.settled("caught up", func(st notebook.Status) bool {
 			return st.Link.Phase == ink.LinkConnected && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
 		})
-		uuid := rig.container()
 		if _, err := rig.sp.State.UpdateSession(func(session *domain.Session) {
-			session.OpenFolders = append(session.OpenFolders, inkTreeID)
+			session.OpenFolders = append(session.OpenFolders, string(domain.TreeNotebooks))
 		}); err != nil {
 			t.Fatal(err)
 		}
 
-		refused := strings.ReplaceAll(inkDeleteRefused, "'", "&#39;")
-		if _, row := routes.serve(http.MethodGet, "/ui/views/sidebar/ink"); !strings.Contains(row, `data-ctx-delete-refused="`+refused+`"`) {
+		if _, row := routes.serve(http.MethodGet, "/ui/views/sidebar/ink"); !strings.Contains(row, `data-ctx-delete-refused="`+string(domain.RefusalStillOffered)+`"`) {
 			t.Errorf("the row does not say Delete is refused:\n%s", row)
-		}
-		status, body := routes.serve(http.MethodGet, "/ui/views/sidebar/dialog/delete?id="+uuid+"&name=Strokes&type=notebook")
-		if status != http.StatusOK || !strings.Contains(body, refused) || strings.Contains(body, `type="submit"`) {
-			t.Errorf("the dialog: %d\n%s", status, body)
-		}
-		status, body = routes.serve(http.MethodDelete, "/api/ink/notes/"+uuid)
-		if status != http.StatusConflict || strings.TrimSpace(body) != inkDeleteRefused {
-			t.Errorf("the route answered %d %q", status, body)
-		}
-		if _, err := rig.sp.Notebooks.Load(uuid); err != nil {
-			t.Errorf("a refused delete removed the notebook: %v", err)
 		}
 	})
 }
@@ -551,8 +472,6 @@ func TestInk_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := chi.NewRouter()
-	(&NoteHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&MetaHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&SideBarHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&InkHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	views := httptest.NewServer(r)
@@ -574,8 +493,9 @@ func TestInk_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 			t.Fatalf("the Live view's page: %v", err)
 		}
 		w.sp.Workspace.Focus(view)
-		get("/ui/views/meta?uuid=" + view)
-		get("/ui/views/meta")
+		if panel, err := w.sp.Editor.ContainerPanel(view); err != nil || panel != nil {
+			t.Fatalf("the Live view's panel is %+v, %v", panel, err)
+		}
 		w.sp.Workspace.Session()
 		get("/ui/views/sidebar/ink")
 		get("/ui/views/sidebar")

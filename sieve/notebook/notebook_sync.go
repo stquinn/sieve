@@ -108,9 +108,6 @@ const (
 	DeleteReturns
 )
 
-// ErrStillOffered is a delete of a note whose Deletion is DeleteRefused.
-var ErrStillOffered = errors.New("ink: the tablet still offers this note")
-
 // ErrNotOffered is a Resync of a note the tablet it came from does not list on a link open now.
 var ErrNotOffered = errors.New("ink: the note's tablet is not connected or does not list it")
 
@@ -285,6 +282,8 @@ func (s *notebookService) Unsubscribe(l Listener) {
 		}
 	}
 }
+
+func (s *notebookService) SyncStatus() SyncView { return s.Status().View() }
 
 func (s *notebookService) Status() Status {
 	settings := s.inkSettings()
@@ -741,14 +740,14 @@ func (s *notebookService) deletion(meta domain.NotebookMeta) Deletion {
 // note open has stopped writing it, and returns what remove returns; a removal that fails leaves
 // the session writing the note as before. Nothing remembers the deletion: a note its companion
 // still has is synced again whole at its next listing. A note whose Deletion is DeleteRefused is
-// ErrStillOffered, and remove is not called.
+// domain.RefusalStillOffered, and remove is not called.
 func (s *notebookService) deleted(uuid string, remove func() error) error {
 	nb, err := s.Load(uuid)
 	if err != nil {
 		return err
 	}
 	if s.deletion(nb.NotebookMeta()) == DeleteRefused {
-		return fmt.Errorf("%w: %s", ErrStillOffered, uuid)
+		return domain.RefusalStillOffered
 	}
 	if s.session() != nil {
 		restore := s.replicas.forget(uuid)

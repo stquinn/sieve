@@ -9,8 +9,9 @@ import (
 // Events are events a container service published, in order.
 type Events []domain.Event
 
-// Lines is each container write or removal among the events, one line each, in order: "created",
-// "content", "meta", "moved", "deleted {kind}". Any other event is left out.
+// Lines is each container write or removal and each domain.Invalidation among the events, one line
+// each, in order: "created", "content", "meta", "moved", "deleted {kind}", "stale {topic}". Any
+// other event is left out.
 func (events Events) Lines() []string {
 	var lines []string
 	for _, e := range events {
@@ -25,6 +26,8 @@ func (events Events) Lines() []string {
 			lines = append(lines, line)
 		case services.ContainerRemoved:
 			lines = append(lines, "deleted "+string(e.Kind))
+		case domain.Invalidation:
+			lines = append(lines, "stale "+string(e.Topic))
 		}
 	}
 	return lines

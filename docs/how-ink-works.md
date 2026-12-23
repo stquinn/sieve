@@ -72,9 +72,8 @@ following, catching up or rewound.
   stands (`link.ErrRewound`, `Session.Reopen`).
 - **Resync** is the bound `Notebooks.Resync` and Resync on the notebook menus. It answers
   `ErrNotOffered` unless the note's tablet is connected and lists it.
-- **Delete** (Delete on the notebook menus, `DELETE /api/ink/notes/{uuid}`, or the bound
-  `Editor.Delete`) is `NotebookService.Delete`: refused with `ErrStillOffered` while the note's tablet offers it
-  (`NotebookService.Deletion` is `DeleteRefused`, read from `InkService.Offering`), otherwise made once the open replica is forgotten,
+- **Delete** (Delete on the notebook menus, the bound `Workspace.Delete`) is `NotebookService.Delete`: refused with `domain.RefusalStillOffered` while the note's tablet offers it
+  (`NotebookService.Deletion` is then `DeleteRefused`, read from `InkService.Offering`; the page's dialog asks it first), otherwise made once the open replica is forgotten,
   which is put back if the removal fails. Nothing remembers it: a note the tablet still has is synced
   again whole at its next listing.
 - **Page logs** (`PageLogs`, `page_logs.go`). Each page present
@@ -236,8 +235,8 @@ order, and a page's changes the open notebook adopts re-inspect it.
   description recorded. *Last written* is the note's created time plus the newest `startMillis` in its
   log (`link.NewestStart`), the tablet's clock; no record but a stroke carries a time, so an erasure, a
   rename or a template moves nothing.
-- **A name given by hand** (Rename… on the notebook menus, `POST /api/ink/notes/{uuid}/rename`, or
-  the bound `Editor.Rename`; `.meta` `note_named_by: hand`) is `NotebookService.Rename`, the
+- **A name given by hand** (Rename… on the notebook menus, the bound `Workspace.Rename`;
+  `.meta` `note_named_by: hand`) is `NotebookService.Rename`, the
   notebook's service, which refuses a name longer than `META` carries and a diary's, and makes its
   `.meta` write under the open replica,
   which is then shown to the namer, the Live view and the tablet. The editor renames the tabs. The namer and
@@ -249,11 +248,11 @@ order, and a page's changes the open notebook adopts re-inspect it.
   namer. A title with no mark does not name a note: the tablet writes `Untitled dd/MM` for every new
   one. A tablet-named note that is not a diary is described as the rest are, its `META` title and
   `namedBy` empty, and its name is `note_title`. A diary chunk is never described: it refuses both
-  Rename (`ErrNotebookNamedByTablet`) and `NameNow` (`ErrDiaryNotDescribed`), and its Meta tab offers no
+  Rename (`domain.RefusalNamedByTablet`) and `NameNow` (`ErrDiaryNotDescribed`), and its Meta tab offers no
   refresh. What a person does to the name on the tablet takes it back from a person who
   named the note in Sieve (`NotebookMeta.Laid`, applied wherever facts are laid over a `.meta`,
   reading the mark from the facts): a marked title new to the note, and the mark removed, which
-  hands naming back to the namer. Only a diary refuses Rename (`services.ErrNotebookNamedByTablet`) and is not offered it. A sync
+  hands naming back to the namer. Only a diary refuses Rename (`domain.RefusalNamedByTablet`) and is not offered it. A sync
   that moves a name shows it as `metaChanged` does: open tabs (`showName`), the Live view and the
   listing.
 
@@ -265,7 +264,7 @@ its content file's `pages`, and `InkPageKind` (`ink_page_kind.go`) is a `BlockPa
 a `TextUpdater`: its text is its transcript's, which nobody edits. Its markdown, and a note's, is its
 transcripts'. It is a `block.TagBearer`: its `tags` are searched with its text and are no text of it,
 so find and spelling never read them. The notebook's Meta tab holds each tagged page's tags, named by
-the page's address, and the page shows those of the page its lens is at (`MetaPanelParts`); the page
+the page's address, and the page shows those of the page its lens is at (`ContainerPanel`); the page
 itself does not draw them. A transcript's text is kept without the underline tags a model writes
 (`domain.TranscriptPart.Written`), prose having no underline.
 
@@ -300,7 +299,7 @@ the lens and the page's renderer read the facts (`renderers/notebook-facts.js`) 
 `metaChanged`) sends it too, whether the notebook is open or not.
 `EditorService.Blocks`
 answers the pages; the strokes log is held by the notebook itself, through its `note_source_asset`
-(`EditorService.OwnHeldAssets`), which is what the Meta panel reads.
+(its `ContainerFunctions.heldAssets`), so the panel's Assets tab (`EditorService.ContainerPanel`) shows it in use.
 
 **A page's transcription is its job.** `InkPageKind.DescribeJob` describes it
 (`PageTranscripts.job`), and the job framework claims, runs, applies and reports it as it does a code

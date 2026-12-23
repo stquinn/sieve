@@ -23,14 +23,7 @@ const chatsRefresh = "sieve:containers-resync from:document, " +
 // name. It shows nothing of a document's content or of whether it is saved.
 const treeRefresh = "load, sieve:invalidate-folders from:document, " +
 	"sieve:container-updated[(detail.kind=='note'||detail.kind=='buffer')&&(detail.change=='meta'||detail.change=='location')] from:document, " +
-	"sieve:container-deleted[detail.kind=='note'||detail.kind=='buffer'] from:document, notes:changed from:body"
-
-// metaRefresh is the Meta panel's refetch of the container uuid it shows, on the Meta tab: on
-// every write of it.
-func metaRefresh(uuid string) string {
-	trigger := "sieve:container-updated[detail.uuid=='" + uuid + "'] from:document"
-	return `hx-get="/ui/views/meta?uuid=` + uuid + `&tab=meta" hx-trigger="` + trigger + `" hx-target="#htmx-meta-panel"`
-}
+	"sieve:container-deleted[detail.kind=='note'||detail.kind=='buffer'] from:document"
 
 // Each server-rendered view refetches on the events that are its reason, and no template or the
 // app shell names a topic a container's write once raised: notes, chats or intent.
@@ -46,14 +39,10 @@ func TestTemplates_EachViewRefetchesOnItsEvents(t *testing.T) {
 	for _, tc := range []struct {
 		view, file, trigger string
 	}{
-		{"the settings dialog, closed by its form's own post alone", "templates/settings.html", `hx-on::after-request="if (event.detail.successful && event.detail.elt === this) document.getElementById('settings-dialog').close()"`},
 		{"the tree", "index.html", `id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="` + treeRefresh + `"`},
-		{"the Meta panel", "index.html", `hx-trigger="load, sieve:session-updated[detail.parts.includes('tabs')] from:document, sieve:invalidate-assets from:document, sieve:container-membership-changed from:document, notes:changed from:body"`},
-		{"the Meta panel's container", "templates/meta_panel.html", `hx-trigger="sieve:container-updated[detail.uuid=='{{.UUID}}'] from:document"`},
 		{"the Notebooks item", "templates/sidebar.html", `hx-get="/ui/views/sidebar/ink" hx-trigger="` + notebooksRefresh + `"`},
 		{"the Diary item", "templates/sidebar.html", `hx-get="/ui/views/sidebar/diary" hx-trigger="` + notebooksRefresh + `"`},
 		{"the Chats item", "templates/sidebar.html", `hx-get="/ui/views/sidebar/chats" hx-trigger="` + chatsRefresh + `"`},
-		{"Settings → Ink", "templates/settings.html", `hx-get="/ui/views/settings/ink" hx-trigger="load, ` + notebooksRefresh + `"`},
 	} {
 		if !strings.Contains(read(tc.file), tc.trigger) {
 			t.Errorf("%s in %s does not carry %s", tc.view, tc.file, tc.trigger)

@@ -198,9 +198,9 @@ error)`, `Delete(uuid)`), implemented by `DocumentService` (a buffer and a note)
 chat) and `notebook.NotebookService` (a notebook, in `sieve/notebook/`). Each verb writes, tells the service's lifecycle listeners,
 and refuses what the kind's rules refuse: `New` makes a buffer or a chat, and refuses a note (a
 buffer filed) and a notebook (made on its tablet) with `ErrNotMadeHere`; a blank name hands a chat's
-or a notebook's naming back and is a document's `ErrBlankDocumentName`; a notebook's name is at most
-`MaxNotebookNameBytes` (`ErrNotebookNameTooLong`, the longest `META` carries) and a diary's is not
-given by hand (`ErrNotebookNamedByTablet`).
+or a notebook's naming back and is a document's `domain.RefusalBlankName`; a notebook's name is at most
+`MaxNotebookNameBytes` (`domain.RefusalNameTooLong`, the longest `META` carries) and a diary's is not
+given by hand (`domain.RefusalNamedByTablet`).
 
 `services.Containers` opens every kind through `ContainerService.OpenStored`, from one table of the
 services keyed by store type (`store.TypeDocument`, `store.TypeChat`, `store.TypeNotebook`).
@@ -208,7 +208,7 @@ services keyed by store type (`store.TypeDocument`, `store.TypeChat`, `store.Typ
 A notebook may be held open beside its service by a tablet's sync session, so `NotebookService`
 makes its `Rename` and `Delete` itself, under the open replica: the rename's `.meta` write is shown
 to the namer, the Live view and the tablet, and the delete is made once the replica is forgotten, or
-refused (`notebook.ErrStillOffered`) while the tablet offers the notebook (`InkService.Offering`).
+refused (`domain.RefusalStillOffered`) while the tablet offers the notebook (`InkService.Offering`).
 
 ### `sieve/block/` — the kinds and machinery around `domain.SieveBlock`
 
@@ -351,7 +351,8 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   `notebookFunctions` over `NotebookService`, `nodeFunctions` over the node resolver, which in the
   library is the Live view). It opens the kind, saves, closes, reloads, adopts a write its service
   told, removes, reads the stored container, answers the assets its blocks hold (`heldAssets`, a
-  stored one's `storedHeldAssets`, for `OwnHeldAssets`), states its traits, and holds the job rules that differ
+  stored one's `storedHeldAssets`), says what its kind alone does of itself in the panel beside the
+  editor (`describe`, for `EditorService.ContainerPanel`, `container_panel.go`), states its traits, and holds the job rules that differ
   (`admitRetry`, what a claim changed, what follows a settle, the stuck rule). None of it reaches back
   into `EditorService`: what an instance must be told or ended for comes back as a fact (`reloaded`:
   blocks to inspect, a block to tell, the container gone) and `EditorService` acts on it
@@ -372,8 +373,9 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 - `WorkspaceService` (`workspace_service.go`, `workspace_tabs.go`, `search.go`), `NewWorkspaceService(WorkspaceWiring{…})`
   over the `EditorService`: everything the page asks that is not one open container's content: the
   session's tabs and panels, making, renaming, deleting and naming a container by kind, commands,
-  mentions, search (`Search(scope, q)`, scoped to `SearchQuickSwitcher` or `SearchSidebar`) and addresses, the spelling dictionary, the workspace-wide feature switches and the page's
-  settings. `PageWorkspace` is the part of it the page may call; it also answers
+  mentions, addresses and search (`Search`, `search.go`: what the quick switcher and the sidebar's search
+  each ask for), the spelling dictionary, the workspace-wide feature switches, the page's
+  settings, and the sidebar's folders, chats and buffers (`sidebar_lists.go`). `PageWorkspace` is the part of it the page may call; it also answers
   `domain.ContainerNamer` and is a `domain.Lifecycle`, whose `Start` takes the person's hold on what
   each restored tab shows. The page paints the session it is given:
   `Session` answers it as a `PageSession` (`page_session.go`: each tab's id, kind, name, filed

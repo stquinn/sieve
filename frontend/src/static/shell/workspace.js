@@ -39,7 +39,7 @@ import { PrettierFormatter } from '../renderers/prettier-formatter.js'
 import { ModKey } from '../renderers/mod-key.js'
 import { FindDialog } from './find-dialog.js'
 import { StatusBar } from './status-bar.js'
-import { MetaPanelParts } from './meta-panel-parts.js'
+import { ContainerPanel } from './container-panel.js'
 import { SaveStates } from './save-states.js'
 import { SidebarView } from './sidebar-view.js'
 import { AssetPlacement } from './asset-placement.js'
@@ -51,7 +51,9 @@ import { SessionLayout } from './session-layout.js'
 import { LibraryChip } from './library-chip.js'
 import { HelpDialog } from './help-dialog.js'
 import { QuickSwitcher } from './quick-switcher.js'
+import { SettingsDialog } from './settings-dialog.js'
 import { ContainerActions } from './container-actions.js'
+import { ItemDialogs } from './item-dialogs.js'
 import { RunningJobs } from './running-jobs.js'
 import { JobsStatus } from './jobs-status.js'
 import { FocusDwell } from './focus-dwell.js'
@@ -195,6 +197,8 @@ export class SieveWorkspace {
     this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
     this.#help = new HelpDialog(typeof document !== 'undefined' ? document : null, services.desktop)
     this.#quickSwitcher = new QuickSwitcher(typeof document !== 'undefined' ? document : null, services.workspace, (id) => this.open(id))
+    this.#settingsDialog = new SettingsDialog(typeof document !== 'undefined' ? document : null, services)
+    this.#itemDialogs = new ItemDialogs(typeof document !== 'undefined' ? document : null, services, this)
     this.#lensHost = new WorkspaceLensHost(this, services.desktop, services.editor, typeof document !== 'undefined' ? document : null)
     this.#macroCatalog = new MacroCatalog()
     this.#toolbar = new WorkspaceToolbar(typeof document !== 'undefined' ? document.getElementById('editor-toolbar') : null)
@@ -205,7 +209,7 @@ export class SieveWorkspace {
       })
       this.#contextMenu = new ContextMenu(document)
       new EditorContextMenu(this.#documentService.spelling, SieveIcons).register(this.#contextMenu)
-      new WorkspaceMenus(this.#services, this, document).register(this.#contextMenu)
+      new WorkspaceMenus(this.#services, this, this.#itemDialogs, document).register(this.#contextMenu)
     }
   }
 
@@ -249,7 +253,7 @@ export class SieveWorkspace {
     if (!tab) {
       tab = new SieveTab(uuid, kind)
       this.#tabs.set(uuid, tab)
-      tab.onHeldEdits(() => this.#strip?.markEdited(uuid))
+      tab.onHeldEdits(() => this.#markEdited(uuid))
     }
     return tab
   }
@@ -551,6 +555,13 @@ export class SieveWorkspace {
    *  lens. @param {string} uuid @returns {boolean} */
   #edited(uuid) {
     return this.#saveStates.edited(uuid, !!this.getTab(uuid)?.holdsEdits) === true
+  }
+
+  /** Marks container uuid as edited or not wherever the page shows it is.
+   *  @param {string} uuid */
+  #markEdited(uuid) {
+    this.#strip?.markEdited(uuid)
+    this.#containerPanel?.markEdited(uuid)
   }
 
   /**
@@ -949,7 +960,7 @@ export class SieveWorkspace {
     // (#tabFor hears each tab say so).
     this.#saveStates.onChanged((uuid) => {
       this.getTab(uuid)?.saveStateHeard()
-      this.#strip?.markEdited(uuid)
+      this.#markEdited(uuid)
     })
 
     // A file dropped on the page is told by the desktop app, not by the DOM:
@@ -1161,10 +1172,13 @@ export class SieveWorkspace {
 
   /** @type {HelpDialog} the Quick Reference and the licences */
   #help
+  /** @type {SettingsDialog} the settings dialog */
+  #settingsDialog
 
   /** @type {QuickSwitcher} the quick switcher dialog */
   #quickSwitcher
-
+  /** @type {ItemDialogs} what is asked before an item is renamed, deleted, made or restored */
+  #itemDialogs
 
   /** @type {FindDialog|null} the find-and-replace bar child */
   #findDialog = null
@@ -1172,8 +1186,8 @@ export class SieveWorkspace {
   /** @type {CommandBadges|null} the command badges child */
   #commandBadges = null
 
-  /** @type {MetaPanelParts|null} shows the Meta panel's part the active lens is at */
-  #metaPanelParts = null
+  /** @type {ContainerPanel|null} the panel beside the editor, showing the active tab's container */
+  #containerPanel = null
   /** @type {StatusBar|null} the status-bar child (stats/save/blockid slots) */
   #statusBar = null
 
@@ -1186,7 +1200,7 @@ export class SieveWorkspace {
   /** @type {AssetPlacement|null} the Assets tab's Insert and drag */
   #assetPlacement = null
 
-  /** @type {ContainerActions|null} what a rendered dialog or menu item declares done to a container */
+  /** @type {ContainerActions|null} what a clicked element declares done */
   #containerActions = null
 
   /** @type {ContextMenu|null} the one context menu, answering the editor's and the workspace's contexts */
@@ -1207,10 +1221,15 @@ export class SieveWorkspace {
     if (!this.#askPanel) this.#askPanel = new AskPanel(this, this.#commandService, this.#commandBadges, this.#mentionService)
     if (!this.#findDialog) this.#findDialog = new FindDialog(this)
     if (!this.#statusBar) this.#statusBar = new StatusBar(this, this.#saveStates)
-    if (!this.#metaPanelParts) this.#metaPanelParts = new MetaPanelParts(this)
+    const panel = document.getElementById('meta-panel')
+    if (!this.#containerPanel && panel) {
+      this.#containerPanel = new ContainerPanel(panel, this, this.#services.editor, {
+        edited: (uuid) => this.#edited(uuid), thinking: (uuid) => !!this.#jobs?.spins(uuid),
+      }, document).attach()
+    }
     if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this, this.#lensHost).attach()
-    if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.workspace, this).attach()
+    if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.workspace, this.#itemDialogs).attach()
     const layout = document.getElementById('session-layout')
     if (!this.#layout && layout) this.#layout = new SessionLayout(layout, this.#services.workspace, document).attach()
     const lib = /** @type {HTMLElement|null} */ (document.querySelector('.status-bar__lib'))
@@ -1290,4 +1309,6 @@ export class SieveWorkspace {
 
   /** @returns {QuickSwitcher} the quick switcher dialog */
   get quickSwitcher() { return this.#quickSwitcher }
+  /** @returns {SettingsDialog} the settings dialog, drawn and saved through the bound settings */
+  get settings() { return this.#settingsDialog }
 }
