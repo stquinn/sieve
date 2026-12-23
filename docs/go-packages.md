@@ -49,7 +49,9 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   `LinkPreviewPort`, `PlantumlPort`. They keep *processors* off concrete services and make them
   stubbable in tests; they are not breaking a cycle. `BlockServices.AI` is concrete while its
   siblings are ports, because the `block → ai` edge never needed inverting (see the note in
-  `processor_registry.go`).
+  `processor_registry.go`). `NodesPort` (the Router) and `HoldersPort` (`EditorService.AssetHolders`,
+  which blocks of a document hold an asset, read from the open shadow) are the exception: their
+  implementations live in `editor/`, above `block/`, so these two do break a cycle.
 - **Owned by `services/`**: `DocumentFormat` and `ChatFormat` — what `DocumentService` and
   `ChatService` need of the format their container's content file is written in, expressed in
   `domain` types and implemented by `block.DocumentCodec` and `block.ChatCodec`. This is what lets
