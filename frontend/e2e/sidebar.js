@@ -24,7 +24,9 @@ export class Sidebar {
   /** The rows' names in the order they stand, without the sidebar's header.
    *  @param {string[]} names those to look for @returns {Promise<string[]>} */
   async order(...names) {
-    const at = await Promise.all(names.map(async (name) => ({ name, y: (await this.row(name).boundingBox())?.y ?? Infinity })))
+    // One at a time: calls made together can each wait for ever on the handler that waits for HTMX.
+    const at = []
+    for (const name of names) at.push({ name, y: (await this.row(name).boundingBox())?.y ?? Infinity })
     return at.sort((a, b) => a.y - b.y).map((row) => row.name)
   }
 
