@@ -530,7 +530,7 @@ export class SettingsDialog {
   static #ai(f) {
     const S = SettingsDialog
     const timeouts = (f.promptTimeouts || []).map((p) => '<div class="settings-dialog__line">' +
-      '<label for="settings-prompt-' + S.#esc(p.name) + '" class="settings-dialog__grow">' + S.#esc(p.displayName) + '</label>' +
+      '<label for="settings-prompt-' + S.#esc(p.name) + '" class="settings-dialog__grow settings-dialog__op">' + S.#esc(p.displayName) + '</label>' +
       '<input type="number" min="1" class="settings-dialog__narrow" id="settings-prompt-' + S.#esc(p.name) + '" data-prompt="' + S.#esc(p.name) +
       '" placeholder="' + f.cliTimeoutLong + 's" value="' + (p.seconds > 0 ? p.seconds : '') + '"></div>').join('')
     return S.#heading('AI Configuration') +
@@ -704,7 +704,7 @@ export class SettingsDialog {
     const rows = words.length
       ? words.map((w) => '<div class="settings-dialog__line" data-row="learned" data-learned="' + S.#esc(w) + '">' +
         '<span class="settings-dialog__word">' + S.#esc(w) + '</span>' + S.#remove('Remove from dictionary') + '</div>').join('')
-      : '<p class="settings-dialog__hint">No learned words.</p>'
+      : '<p class="settings-dialog__hint is-empty">No learned words.</p>'
     return S.#heading('Spelling') + '<label class="settings-dialog__label">Learned Words</label>' +
       '<p class="settings-dialog__hint">Words added to the dictionary. Remove one and save, and it is flagged again wherever it is misspelled.</p>' +
       '<div class="settings-dialog__rows">' + rows + '</div>'
