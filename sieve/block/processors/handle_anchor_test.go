@@ -78,7 +78,7 @@ func TestHandles_IsolatedEditKeepsHandle(t *testing.T) {
 		"<!--s:pr-bbbb-->\nUntouched.\n<!--/s:pr-bbbb-->"
 	// Edit the first prose block's content through the PUBLIC block op (update-block
 	// carries prose content in attrs.content, like every kind) — no poking internals.
-	shadow := block.NewShadow("u", md, block.NewDocumentCodec(newTestRegistry()), 0, nil)
+	shadow := openShadow(t, "u", md, block.NewDocumentCodec(newTestRegistry()), 0, nil)
 	// Legacy short handles are upgraded to UUIDs on load (#75), so read the ids
 	// back instead of naming them. The property under test is unchanged: an
 	// isolated edit keeps its OWN handle and leaves its sibling's alone.

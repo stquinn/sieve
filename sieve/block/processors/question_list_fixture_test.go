@@ -52,7 +52,7 @@ func loadShowcase(t *testing.T, reg *block.Registry) (string, *block.ShadowDocum
 		t.Fatalf("read showcase note: %v", err)
 	}
 	codec := block.NewDocumentCodec(reg)
-	return string(src), block.NewShadow(showcaseUUID, string(src), codec, 0, nil)
+	return string(src), openShadow(t, showcaseUUID, string(src), codec, 0, nil)
 }
 
 // showcaseRegistry holds every kind the showcase's question lists use.

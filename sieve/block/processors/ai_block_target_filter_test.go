@@ -52,7 +52,7 @@ func TestAIBlock_DocTarget_ExcludesPriorAnswerButThreadKeepsIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed serialize: %v", err)
 	}
-	shadow := block.NewShadow(docUUID, body, codec, 0, nil)
+	shadow := openShadow(t, docUUID, body, codec, 0, nil)
 	follow, doc, ok := shadow.SnapshotForJob(followID)
 	if !ok {
 		t.Fatalf("SnapshotForJob(%s) not found; body was:\n%s", followID, body)

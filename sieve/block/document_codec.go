@@ -39,28 +39,85 @@ func (c *DocumentCodec) scanner() *RegionScanner {
 }
 
 // Deserialize parses markdown into an ordered block slice. The scanner (driven by
-// the registered shapes) yields gapless regions, each already a whole unit — a
+// the registered shapes) yields gapless regions, each already a whole unit: a
 // prose <!--s:--> span arrives intact, opaque interior and all. Each region goes to
-// the first processor whose Accepts claims it. The terminal prose processor sorts
-// LAST (orderedProseLast), so its always-true Accepts mops up gap text and
-// unsupported fences without ever shadowing a structured recogniser. No coalescing:
-// the shape parser already delivers maximal units, so a prose block containing a
-// fence is one region, and an unsupported fence stays inside its surrounding gap.
+// the first processor whose Accepts claims it, which for text is prose, sorted
+// LAST (orderedProseLast).
+//
+// A region that opens as a kind's block and is not one (structured) is text. It is
+// joined to the text on either side of it, so a fence nobody can read stays inside
+// its surrounding prose, byte for byte, as a fence of an unknown kind does.
 func (c *DocumentCodec) Deserialize(markdown string) ([]domain.SieveBlock, error) {
 	ordered := c.orderedProseLast()
 	var out []domain.SieveBlock
-	for _, region := range c.scanner().Scan(markdown) {
+	var text strings.Builder
+	flushText := func() error {
+		if text.Len() == 0 {
+			return nil
+		}
+		region := Region{Body: text.String(), Raw: text.String()}
+		text.Reset()
 		p := c.firstAccepting(ordered, region)
 		if p == nil {
-			return nil, fmt.Errorf("DocumentCodec: no processor accepted region kind %q (prose terminal missing?)", region.Kind)
+			return fmt.Errorf("DocumentCodec: no processor accepted text (prose terminal missing?)")
 		}
 		blocks, err := p.Deserialize(region)
-		if err != nil {
+		out = append(out, blocks...)
+		return err
+	}
+	for _, region := range c.scanner().Scan(markdown) {
+		blocks, ok := c.structured(ordered, region)
+		if !ok {
+			text.WriteString(region.Raw)
+			continue
+		}
+		if err := flushText(); err != nil {
 			return nil, err
 		}
 		out = append(out, blocks...)
 	}
+	if err := flushText(); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// structured is the blocks region holds, and false when it is text: a region of no
+// kind, one its kind's processor cannot read, or one holding a block with neither
+// an id nor any attribute a new block of its kind has.
+func (c *DocumentCodec) structured(ordered []BlockProcessor, region Region) ([]domain.SieveBlock, bool) {
+	if region.Kind == "" {
+		return nil, false
+	}
+	p := c.firstAccepting(ordered, region)
+	if p == nil {
+		return nil, false
+	}
+	blocks, err := p.Deserialize(region)
+	if err != nil {
+		return nil, false
+	}
+	if p.Mode() == BlockModeProse {
+		return blocks, true
+	}
+	for _, b := range blocks {
+		if !strings.Contains(region.Raw, b.ID) && !c.hasOwnAttr(p, b) {
+			return nil, false
+		}
+	}
+	return blocks, true
+}
+
+// hasOwnAttr reports whether b holds an attribute, its id aside, that p gives a
+// new block of its kind.
+func (c *DocumentCodec) hasOwnAttr(p BlockProcessor, b domain.SieveBlock) bool {
+	own := p.InitAttrs(b.ID, nil)
+	for name := range b.Attrs {
+		if _, ok := own[name]; ok && name != "id" {
+			return true
+		}
+	}
+	return false
 }
 
 // Texts is the searchable text of each of blocks, as the codec's registry

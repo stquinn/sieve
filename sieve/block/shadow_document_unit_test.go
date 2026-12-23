@@ -109,7 +109,7 @@ func TestShadowDocument_liveBlocksHookArmsTheDebounce(t *testing.T) {
 		{"TryDispatch", func(s *ShadowDocument) { s.TryDispatch("b", "job", time.Now()) }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			shadow := NewShadow("test-uuid", "", NewDocumentCodec(NewRegistry()), time.Hour, func() {})
+			shadow := openShadow(t, "test-uuid", "", NewDocumentCodec(NewRegistry()), time.Hour, func() {})
 			t.Cleanup(shadow.StopDebounce)
 			shadow.Blocks = []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: map[string]interface{}{"status": string(domain.BlockStatusPending)}}}
 			tc.op(shadow)
@@ -145,7 +145,7 @@ func TestShadowDocument_IsDirtyUntilASaveIsWritten(t *testing.T) {
 		{"the document changes while a save that fails is written", func(s *ShadowDocument) { s.SetMarkdown("later") }, false, false, false, true, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			shadow := NewShadow("test-uuid", "", NewDocumentCodec(NewRegistry()), time.Hour, func() {})
+			shadow := openShadow(t, "test-uuid", "", NewDocumentCodec(NewRegistry()), time.Hour, func() {})
 			t.Cleanup(shadow.StopDebounce)
 			// Markdown mode: what the document holds is the text it was last given.
 			shadow.rawAuthoritative = true
@@ -215,7 +215,7 @@ func TestShadowDocument_TellsWhetherItIsDirtyBeforeAChangeReturns(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := newTestRegistry(newFakeProc("fk"))
-			shadow := NewShadow("test-uuid", "", NewDocumentCodec(reg), time.Hour, func() {})
+			shadow := openShadow(t, "test-uuid", "", NewDocumentCodec(reg), time.Hour, func() {})
 			t.Cleanup(shadow.StopDebounce)
 			shadow.Blocks = []domain.SieveBlock{{ID: "fk-1", Kind: "fk", Attrs: map[string]interface{}{"id": "fk-1", "response": "first"}}}
 			var heard []bool
@@ -233,7 +233,7 @@ func TestShadowDocument_TellsWhetherItIsDirtyBeforeAChangeReturns(t *testing.T) 
 // Whether a document is dirty is the hash of what it would write against
 // the hash of what is stored, and nothing of how the document came to hold it.
 func TestShadowDocument_IsDirtyExactlyWhileItsContentIsNotWhatIsStored(t *testing.T) {
-	shadow := NewShadow("test-uuid", "", NewDocumentCodec(NewRegistry()), time.Hour, func() {})
+	shadow := openShadow(t, "test-uuid", "", NewDocumentCodec(NewRegistry()), time.Hour, func() {})
 	t.Cleanup(shadow.StopDebounce)
 	shadow.rawAuthoritative = true
 	heard := 0
@@ -256,5 +256,23 @@ func TestShadowDocument_IsDirtyExactlyWhileItsContentIsNotWhatIsStored(t *testin
 		if got := shadow.Dirty(); got != step.wantOwing || heard != step.wantHeard {
 			t.Errorf("%s: dirty %v, heard %d times; want %v, %d", step.name, got, heard, step.wantOwing, step.wantHeard)
 		}
+	}
+}
+
+// openShadow is the document uuid holding body, which must be readable.
+func openShadow(t *testing.T, uuid, body string, codec *DocumentCodec, debounce time.Duration, onFlush func()) *ShadowDocument {
+	t.Helper()
+	s, err := NewShadow(uuid, body, codec, debounce, onFlush)
+	if err != nil {
+		t.Fatalf("NewShadow: %v", err)
+	}
+	return s
+}
+
+// A body that cannot be read, here because nothing registered reads text, makes
+// no shadow to write over it.
+func TestNewShadow_RefusesABodyItCannotRead(t *testing.T) {
+	if s, err := NewShadow("test-uuid", "Words.", NewDocumentCodec(NewRegistry()), 0, nil); err == nil || s != nil {
+		t.Errorf("NewShadow = %v, %v; want no shadow and an error", s, err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"sieve/sieve/ai"
@@ -530,11 +531,14 @@ func (d FencedDeserializer) Accepts(region Region) bool {
 	return false
 }
 
+// Deserialize reads region, a whole fence, as one block. A fence that is never
+// closed and an interior that is not a YAML map are each refused.
 func (d FencedDeserializer) Deserialize(region Region) ([]domain.SieveBlock, error) {
-	// region.Body == region.Raw (shape-driven scanner: verbatim span).
-	// Strip the opening fence line ("```kind\n") and closing fence line ("```"
-	// with optional trailing newline) to recover the YAML interior.
-	blk, err := d.DeserializeAttrs(d.fencedBody(region.Raw))
+	body, closed := d.fencedBody(region.Raw)
+	if !closed {
+		return nil, fmt.Errorf("%s: the fence is never closed", d.Kind)
+	}
+	blk, err := d.DeserializeAttrs(body)
 	if err != nil {
 		return nil, err
 	}
@@ -582,25 +586,13 @@ func (d FencedDeserializer) liftAliases(attrs map[string]interface{}) []string {
 	return out
 }
 
-// fencedBody strips the opening and closing fence delimiter lines from the raw
-// shape span, returning just the YAML interior. The raw span is of the form:
-// "```{kind}\n{yaml}\n```\n". An empty-body fence returns "".
-func (d FencedDeserializer) fencedBody(raw string) string {
-	// Drop the opening fence line (everything up to and including the first \n).
-	nl := strings.IndexByte(raw, '\n')
-	if nl < 0 {
-		return ""
-	}
-	after := raw[nl+1:]
-	// Drop the closing fence line (last non-empty line starting with "```").
-	// Walk back from the end to find the start of the closing fence line.
-	s := strings.TrimRight(after, "\n")
-	last := strings.LastIndexByte(s, '\n')
-	if last < 0 {
-		// Only one line between delimiters (the closing fence itself).
-		return ""
-	}
-	return s[:last+1] // includes the trailing \n of the last body line
+// fencedBody is the YAML interior of raw, a span of the form
+// "```{kind}\n{yaml}\n```\n", and whether its last line closes the fence.
+func (d FencedDeserializer) fencedBody(raw string) (body string, closed bool) {
+	_, after, _ := strings.Cut(raw, "\n")
+	after = strings.TrimRight(after, "\n")
+	last := strings.LastIndexByte(after, '\n') + 1
+	return after[:last], strings.HasPrefix(after[last:], "```")
 }
 
 // Shapes derives the fenced delimiter pairs from Kind and Aliases — every

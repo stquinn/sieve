@@ -60,7 +60,7 @@ func TestShadowDocument_ContentForSave_SerializesDoc(t *testing.T) {
 	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	md := "Hello.\n\n```code\nid: co-1\nsource: x = 1\n```"
-	shadow := block.NewShadow("u", md, block.NewDocumentCodec(reg), 0, nil)
+	shadow := openShadow(t, "u", md, block.NewDocumentCodec(reg), 0, nil)
 
 	// The legacy "co-1" handle is upgraded to a UUID on load (#75), so address the
 	// block by the id it actually carries.
@@ -268,7 +268,7 @@ func TestShadowDocument_ApplyOp_UpdatesTree(t *testing.T) {
 	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	md := "Hello.\n\n```code\nid: co-1\nsource: x = 1\n```"
-	shadow := block.NewShadow("u", md, block.NewDocumentCodec(reg), 0, nil)
+	shadow := openShadow(t, "u", md, block.NewDocumentCodec(reg), 0, nil)
 
 	// "co-1" is upgraded to a UUID on load (#75) — address the block by its real id.
 	codeID := blockIDOfKind(t, shadow, "code")
@@ -381,7 +381,7 @@ func TestBlockDoc_ApplyOp_SetOrderRejectsIncompleteOrUnknown(t *testing.T) {
 // A lens states a block again whenever it draws it, a document just opened
 // included: a statement of what the document already holds leaves it clean.
 func TestShadowDocument_AStatementOfWhatItHoldsLeavesItClean(t *testing.T) {
-	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(newTestRegistry()), time.Hour, func() {})
+	shadow := openShadow(t, "test-uuid", "A paragraph.\n", block.NewDocumentCodec(newTestRegistry()), time.Hour, func() {})
 	t.Cleanup(shadow.StopDebounce)
 	ticket := shadow.BeginSave()
 	shadow.SaveWritten(ticket, domain.HashContent([]byte(ticket.Content)))
@@ -413,7 +413,7 @@ func TestShadowDocument_AStatementOfWhatItHoldsLeavesItClean(t *testing.T) {
 // Whether a document is dirty is asked of it as it is, so a change made by a
 // job, which no lens states, makes it dirty, and the save of it leaves it clean.
 func TestShadowDocument_AChangeNoLensStatedIsDirtyUntilItIsWritten(t *testing.T) {
-	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(newTestRegistry()), time.Hour, func() {})
+	shadow := openShadow(t, "test-uuid", "A paragraph.\n", block.NewDocumentCodec(newTestRegistry()), time.Hour, func() {})
 	t.Cleanup(shadow.StopDebounce)
 	save := func() {
 		ticket := shadow.BeginSave()

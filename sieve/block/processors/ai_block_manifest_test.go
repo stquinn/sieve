@@ -79,7 +79,7 @@ func TestAIBlock_ThreeTurnChain_EachTurnRendersItsOwnManifest(t *testing.T) {
 	// NewShadow upgrades the fixture's readable handles to UUIDs on load, and
 	// rewrites the chain's refs to match, so the action turn is asked for by
 	// position rather than by the name it was seeded with.
-	shadow := block.NewShadow(chainDocUUID, body, codec, 0, nil)
+	shadow := openShadow(t, chainDocUUID, body, codec, 0, nil)
 	loaded := shadow.SnapshotBlocks()
 	actionID := loaded[len(loaded)-1].ID
 	action, doc, ok := shadow.SnapshotForJob(actionID)

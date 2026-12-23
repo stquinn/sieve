@@ -390,3 +390,85 @@ func TestDocumentCodec_SlideMarkerProseSpan(t *testing.T) {
 		})
 	}
 }
+
+// A fence that opens with a block kind's name and is not one of its blocks is
+// text: it is joined to the text around it, byte for byte, and the blocks on
+// either side of it are read as usual.
+func TestDocumentCodec_FenceThatIsNotItsKindsBlockIsText(t *testing.T) {
+	svc := block.BlockServices{}
+	reg := newTestRegistry(NewCodeBlockProcessor(svc), NewDiagramProcessor(svc), NewLogProcessor(svc),
+		NewSmartCardProcessor(svc), NewSmartImageProcessor(svc), NewWebClipBlockProcessor(svc), NewReferenceProcessor(svc, nil))
+	reg.Register(NewAIBlockProcessor(svc, reg))
+	c := block.NewDocumentCodec(reg)
+
+	bodies := map[string]string{
+		"not YAML":                      "2026-01-01 INFO hello\n[main] started: ok",
+		"damaged YAML":                  "id: x-1\nsource: \"unclosed",
+		"a list":                        "- one\n- two",
+		"only comments":                 "# starting\n# stopping",
+		"a map of nothing the kind has": "ERROR: disk full",
+	}
+	const code = "```code\nid: co-1\nsource: x\n```"
+	for _, p := range reg.Ordered() {
+		if p.Mode() == block.BlockModeProse {
+			continue
+		}
+		for name, body := range bodies {
+			t.Run(p.Kind()+"/"+name, func(t *testing.T) {
+				text := "Before.\n\n```" + p.Kind() + "\n" + body + "\n```\n\nAfter."
+				blocks, err := c.Deserialize(code + "\n\n" + text + "\n\n" + code)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(blocks) != 3 || blocks[0].Kind != "code" || blocks[1].Kind != block.KindProse || blocks[2].Kind != "code" {
+					t.Fatalf("want code, prose, code, got %#v", blocks)
+				}
+				if got := blocks[1].Content(); got != text {
+					t.Errorf("text = %q, want %q", got, text)
+				}
+			})
+		}
+		t.Run(p.Kind()+"/never closed", func(t *testing.T) {
+			text := "Before.\n\n```" + p.Kind() + "\nid: x-1\nlast: line"
+			blocks, err := c.Deserialize(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(blocks) != 1 || blocks[0].Kind != block.KindProse || blocks[0].Content() != text {
+				t.Errorf("want one prose block of %q, got %#v", text, blocks)
+			}
+		})
+	}
+}
+
+// Text that was read as prose stays the same text through a save and a reopen.
+func TestDocumentCodec_FenceReadAsTextRoundTrips(t *testing.T) {
+	c := block.NewDocumentCodec(newTestRegistry(NewLogProcessor(block.BlockServices{})))
+	text := "Before.\n\n```log\n2026-01-01 INFO hello\n```\n\nAfter."
+	stored := text
+	for range 3 {
+		blocks, err := c.Deserialize(stored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(blocks) != 1 || blocks[0].Content() != text {
+			t.Fatalf("want one prose block of %q, got %#v", text, blocks)
+		}
+		if stored, err = c.Serialize(blocks); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A fence without an id, holding an attribute its kind has, is a block, and is
+// given an id.
+func TestDocumentCodec_FenceWithoutIDIsABlock(t *testing.T) {
+	c := block.NewDocumentCodec(codeRegistry())
+	blocks, err := c.Deserialize("```code\nsource: x\n```")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 1 || blocks[0].Kind != "code" || blocks[0].Source() != "x" || blocks[0].ID == "" {
+		t.Errorf("want a code block with an id, got %#v", blocks)
+	}
+}

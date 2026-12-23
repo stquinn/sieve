@@ -139,7 +139,7 @@ func TestDeriveExportMarkdown_MarkdownModeReparsesNotPassthrough(t *testing.T) {
 
 	codec := NewDocumentCodec(reg)
 	// The raw markdown-mode buffer holds the ON-DISK YAML fence form plus gap prose.
-	raw := "intro para\n\n```exp-code\nlang: go\nsource: y := 2\n```"
+	raw := "intro para\n\n```exp-code\nid: co-1\nlang: go\nsource: y := 2\n```"
 	doc := DocView{rawAuthoritative: true, mdModeBuffer: raw, codec: codec, registry: reg}
 
 	got := doc.deriveExport(nil, MarkdownGenerator{})

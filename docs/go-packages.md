@@ -214,6 +214,9 @@ refused (`domain.RefusalStillOffered`) while the tablet offers the notebook (`In
 
 `DocumentCodec`, `RegionScanner`, `ShadowDocument`, `Registry` (which owns any reading of a block
 that depends on what its kind can do), `ports.go`, `processor_registry.go`.
+A fence that opens with a kind's name and is not one of its blocks (never closed, not a YAML map, or
+holding neither an id nor an attribute of the kind) is read as prose, byte for byte; a document that
+still cannot be read makes no `ShadowDocument`, so it is not opened and nothing is written over it.
 `Registry.TextBearers` is the one walk of every block that bears text at any depth, each with its
 reading and whether it can be written (its kind and every parent above it are `TextUpdater`s); the
 inspection engine reads the blocks it inspects through it. `Registry.TextPlaces` is the same walk

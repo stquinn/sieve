@@ -20,7 +20,7 @@ func TestSnapshotForJob_markdownModeDerivesBlocksFromBuffer(t *testing.T) {
 
 	codec := block.NewDocumentCodec(reg)
 	// Frozen tree (parsed on open) carries STALE content for ab-1.
-	shadow := block.NewShadow("u", "```ai-block\nid: ab-1\nresponse: STALE\n```", codec, 0, nil)
+	shadow := openShadow(t, "u", "```ai-block\nid: ab-1\nresponse: STALE\n```", codec, 0, nil)
 	// Flip to markdown breakglass mode; the buffer (authoritative) carries FRESH
 	// content. The frozen tree still says STALE.
 	shadow.EnterMarkdownMode("```ai-block\nid: ab-1\nresponse: FRESH\n```")
@@ -50,7 +50,7 @@ func TestEnterWysiwygMode_roundTripLeavesTreeAuthoritative(t *testing.T) {
 	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	codec := block.NewDocumentCodec(reg)
-	shadow := block.NewShadow("u", "```ai-block\nid: ab-1\nresponse: ORIGINAL\n```", codec, 0, nil)
+	shadow := openShadow(t, "u", "```ai-block\nid: ab-1\nresponse: ORIGINAL\n```", codec, 0, nil)
 
 	// Round-trip through markdown mode: the buffer carries an interim edit, then
 	// EnterWysiwygMode commits it back into the tree.
