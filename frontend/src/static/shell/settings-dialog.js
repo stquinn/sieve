@@ -294,7 +294,11 @@ export class SettingsDialog {
   /** @param {Element} content @param {string} id */
   #showTab(content, id) {
     this.#panel = id
-    content.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('is-active', /** @type {HTMLElement} */ (b).dataset.tab === id))
+    content.querySelectorAll('[data-tab]').forEach((b) => {
+      const on = /** @type {HTMLElement} */ (b).dataset.tab === id
+      b.classList.toggle('is-active', on)
+      b.setAttribute('aria-selected', String(on))
+    })
     content.querySelectorAll('[data-panel]').forEach((p) => { /** @type {HTMLElement} */ (p).hidden = /** @type {HTMLElement} */ (p).dataset.panel !== id })
     Promise.resolve()
       .then(() => this.#services.workspace.ShowSettingsPanel(id))
@@ -471,7 +475,7 @@ export class SettingsDialog {
   /** @param {SettingsPanel} panel @returns {string} */
   #draw(panel) {
     const f = panel.form
-    const tabs = SettingsDialog.#TABS.map((t) => '<button type="button" class="settings-dialog__tab' +
+    const tabs = SettingsDialog.#TABS.map((t) => '<button type="button" role="tab" aria-selected="' + (t.id === this.#panel) + '" class="settings-dialog__tab' +
       (t.id === this.#panel ? ' is-active' : '') + '" data-action="tab" data-tab="' + t.id + '"' +
       (t.id === this.#panel ? ' autofocus' : '') + '>' + SettingsDialog.#esc(t.label) + '</button>').join('')
     /** @type {Record<string, string>} */
@@ -483,7 +487,7 @@ export class SettingsDialog {
     const body = SettingsDialog.#TABS.map((t) => '<section class="settings-dialog__panel" data-panel="' + t.id + '"' +
       (t.id === this.#panel ? '' : ' hidden') + '>' + panels[t.id] + '</section>').join('')
     return '<div class="settings-container settings-dialog">' +
-      '<nav class="settings-dialog__tabs"><h2 class="settings-dialog__title">Settings</h2>' + tabs + '</nav>' +
+      '<nav class="settings-dialog__tabs" role="tablist"><h2 class="settings-dialog__title">Settings</h2>' + tabs + '</nav>' +
       '<div class="settings-dialog__main"><div class="settings-dialog__scroll">' + body + '</div>' +
       '<div class="settings-dialog__footer"><span class="settings-dialog__error" role="alert"></span>' +
       '<button type="button" class="settings-dialog__cancel" data-action="cancel">Cancel</button>' +
@@ -679,7 +683,7 @@ export class SettingsDialog {
     const S = SettingsDialog
     return S.#heading('Notebooks') + '<div class="settings-dialog__ink-status"></div>' +
       '<h4 class="settings-dialog__options">Options</h4>' +
-      S.#field('A notebook settles after (seconds)', S.#number('inkSettleSeconds', f.inkSettleSeconds, 'min="1" id="settings-ink-settle"'),
+      S.#field('A notebook settles after (seconds)', S.#number('inkSettleSeconds', f.inkSettleSeconds, 'min="1"'),
         'Once a notebook has gone this long with nothing written in it, the AI names and summarises it again. Blank is five minutes.') +
       S.#checkbox('inkAutoTranscribe', 'settings-ink-transcribe', f.inkAutoTranscribe, 'Transcribe pages automatically') +
       '<p class="settings-dialog__hint">When a notebook settles, each page written on since it was last transcribed is transcribed, one AI call a page. A page you stay on for a few seconds is transcribed too, if it has none or it is out of date. A page whose transcript failed waits until you write on it or ask.</p>'
@@ -688,7 +692,7 @@ export class SettingsDialog {
   /** @param {SettingsForm} f @returns {string} */
   static #chats(f) {
     return SettingsDialog.#heading('Chats') +
-      SettingsDialog.#field('Name a chat again after (seconds)', SettingsDialog.#number('chatSettleSeconds', f.chatSettleSeconds, 'min="1" id="settings-chat-settle"'),
+      SettingsDialog.#field('Name a chat again after (seconds)', SettingsDialog.#number('chatSettleSeconds', f.chatSettleSeconds, 'min="1"'),
         'A chat is named and summarised by the AI after its first answer, and again once it has grown and then gone this long with no question asked and no answer being written. Blank is five minutes.')
   }
 
@@ -699,19 +703,21 @@ export class SettingsDialog {
 
   /** @param {string} label @param {string} control @param {string} [hint] @returns {string} */
   static #field(label, control, hint) {
-    return '<div class="settings-dialog__field"><label class="settings-dialog__label">' + SettingsDialog.#esc(label) + '</label>' + control +
+    const field = control.match(/data-field="([^"]+)"/)
+    const forId = field ? ' for="' + SettingsDialog.#idFor(field[1]) + '"' : ''
+    return '<div class="settings-dialog__field"><label class="settings-dialog__label"' + forId + '>' + SettingsDialog.#esc(label) + '</label>' + control +
       (hint ? '<p class="settings-dialog__hint">' + SettingsDialog.#esc(hint) + '</p>' : '') + '</div>'
   }
 
   /** @param {string} field @param {string} value @param {string} placeholder @param {boolean} [mono] @returns {string} */
   static #text(field, value, placeholder, mono = false) {
-    return '<input type="text" data-field="' + field + '"' + (mono ? ' class="is-mono"' : '') + ' value="' + SettingsDialog.#esc(value) +
+    return '<input type="text" id="' + SettingsDialog.#idFor(field) + '" data-field="' + field + '"' + (mono ? ' class="is-mono"' : '') + ' value="' + SettingsDialog.#esc(value) +
       '" placeholder="' + SettingsDialog.#esc(placeholder) + '">'
   }
 
   /** @param {string} field @param {number} value @param {string} attrs @returns {string} */
   static #number(field, value, attrs) {
-    return '<input type="number" data-field="' + field + '" data-type="int" ' + attrs + ' value="' + (Number(value) || 0) + '">'
+    return '<input type="number" id="' + SettingsDialog.#idFor(field) + '" data-field="' + field + '" data-type="int" ' + attrs + ' value="' + (Number(value) || 0) + '">'
   }
 
   /** @param {string} field @param {string} id @param {boolean} checked @param {string} label @returns {string} */
@@ -722,13 +728,13 @@ export class SettingsDialog {
 
   /** @param {string} field @param {ReadonlyArray<[string, string]>} options @param {string} value @returns {string} */
   static #select(field, options, value) {
-    return '<select data-field="' + field + '">' + options.map(([v, label]) => SettingsDialog.#option(v, label, value)).join('') + '</select>'
+    return '<select id="' + SettingsDialog.#idFor(field) + '" data-field="' + field + '">' + options.map(([v, label]) => SettingsDialog.#option(v, label, value)).join('') + '</select>'
   }
 
   /** @param {string} field @param {string} value @returns {string} */
   static #fontSelect(field, value) {
     const S = SettingsDialog
-    return '<select data-field="' + field + '">' + S.#option('', 'Use theme default', value) +
+    return '<select id="' + S.#idFor(field) + '" data-field="' + field + '">' + S.#option('', 'Use theme default', value) +
       S.#FONTS.map((g) => '<optgroup label="' + g.group + '">' +
         g.fonts.map(([v, label]) => S.#option(v, label, value, 'font-family: ' + v)).join('') + '</optgroup>').join('') + '</select>'
   }
@@ -738,6 +744,9 @@ export class SettingsDialog {
     const esc = SettingsDialog.#esc
     return '<option value="' + esc(v) + '"' + (style ? ' style="' + esc(style) + '"' : '') + (v === chosen ? ' selected' : '') + '>' + esc(label) + '</option>'
   }
+
+  /** @param {string} field a dotted form path @returns {string} the id of the control that edits it */
+  static #idFor(field) { return 'settings-' + field.replace(/[^A-Za-z0-9]/g, '-') }
 
   /** @param {string} title @returns {string} */
   static #remove(title) {
