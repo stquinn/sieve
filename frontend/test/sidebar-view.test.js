@@ -14,8 +14,8 @@ import { deferred, fakeServices, settle } from './helpers/service-rig.js'
 /** @type {SidebarView} */ let view
 
 beforeEach(() => {
-  document.body.innerHTML = '<div id="htmx-sidebar"></div>'
-  host = /** @type {HTMLElement} */ (document.getElementById('htmx-sidebar'))
+  document.body.innerHTML = '<div id="sidebar"></div>'
+  host = /** @type {HTMLElement} */ (document.getElementById('sidebar'))
   services = fakeServices()
   events = new EventTarget()
   const verb = () => vi.fn(() => Promise.resolve(true))

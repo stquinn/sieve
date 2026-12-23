@@ -159,7 +159,7 @@ export class TriggerPopover {
     // AN OPEN LIST HAS TO SURVIVE THE PAGE MOVING UNDER IT: a caret-anchored list
     // detaches the moment the document scrolls without a keystroke. CAPTURE on
     // window, because `scroll` does not bubble — that is the one form that hears
-    // an INNER scroller (the editor's own #htmx-editor) as well as the page.
+    // an INNER scroller (the editor's own #editor-scroll) as well as the page.
     const reposition = () => {
       if (this.#popoverEl && this.#popoverEl.style.display !== 'none') {
         this.#placement.place(this.#popoverEl, this.#host)

@@ -687,7 +687,7 @@ lenses and the chat lens draw it in the toolbar.
   (`shell/tab.js`) is what the page holds for a tab whose lens it mounted: its mount, its editor
   and the reader's view the editor last left; mode, presenting and which tab is active are the
   session's.
-- `TabStrip` (`shell/tab-strip.js`): paints the tab strip into `#htmx-tabbar` from a session, each
+- `TabStrip` (`shell/tab-strip.js`): paints the tab strip into `#tabbar` from a session, each
   tab's `data-tab-*` and `data-ctx-*` for its readers (the overflow and drag in `ui/tabbar.js`, the
   context menu, the jobs spinner), and its edited marks from `SaveStates`; it dispatches
   `sieve:tabs-painted` when what it paints changed, which `ui/tabbar.js` seats the active tab on.
@@ -871,7 +871,7 @@ lenses and the chat lens draw it in the toolbar.
   (note, folder, notebook, the Live view, Chats, a chat), each action a bound call or a
   `Workspace` verb; the rename and delete dialogs are `ItemDialogs`'. It registers on the
   workspace's `ContextMenu`, and hears the right-click on every `[data-ctx-id]`.
-- `SidebarView` (`shell/sidebar-view.js`): draws the sidebar into `#htmx-sidebar`, the library's tree
+- `SidebarView` (`shell/sidebar-view.js`): draws the sidebar into `#sidebar`, the library's tree
   with its four items or the Library search, from the bound lists, and reads each section again on
   the events that change it (`docs/how-the-sidebar-works.md`).
 

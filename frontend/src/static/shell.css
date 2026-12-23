@@ -33,7 +33,7 @@ html, body {
     border-right: 1px solid var(--theme-border);
 }
 
-#htmx-sidebar {
+#sidebar {
     flex: 1;
     min-height: 0;
     border-right: none;
@@ -76,7 +76,7 @@ body.presenting #app-root #meta-panel,
 body.presenting #app-root .meta-handle,
 body.presenting #app-root #ask-panel,
 body.presenting #app-root #editor-toolbar,
-body.presenting #app-root #htmx-tabbar,
+body.presenting #app-root #tabbar,
 body.presenting #app-root .status-bar {
     display: none;
 }

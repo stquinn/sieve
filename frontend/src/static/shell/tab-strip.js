@@ -14,7 +14,7 @@ import { SieveIcons } from '../base/icons.js'
  */
 
 /**
- * The strip of `host` (`#htmx-tabbar` in the app): one tab per session tab, in
+ * The strip of `host` (`#tabbar` in the app): one tab per session tab, in
  * order, `#tabs-area` holding them, then the overflow button, the new-tab
  * button and the spacer. A tab is the element `[data-tab-id="{id}"]`; it
  * carries its index (`data-tab-idx`), kind (`data-tab-kind`), when it was last

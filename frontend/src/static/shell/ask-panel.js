@@ -421,7 +421,7 @@ export class AskPanel {
     document.addEventListener('keydown', (e) => {
       if ((e.key !== 'a' && e.key !== 'A') || !ModKey.held(e) || !e.shiftKey || e.altKey) return
       const ae = document.activeElement
-      if (ae && ae.closest && ae.closest('#htmx-sidebar, dialog')) return
+      if (ae && ae.closest && ae.closest('#sidebar, dialog')) return
       e.preventDefault()
       this.toggle()
     })

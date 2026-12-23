@@ -1797,7 +1797,7 @@ describe('SieveWorkspace editor lifecycle', () => {
 
     it('WysiwygSurface with scroll > 0 and fresh true resolves viewport-top caret via posAtCoords after double-RAF scroll and focuses with preventScroll', async () => {
       const scroller = document.createElement('div')
-      scroller.id = 'htmx-editor'
+      scroller.id = 'editor-scroll'
       scroller.getBoundingClientRect = () => /** @type {any} */ ({ left: 20, top: 80, width: 600, height: 400 })
       const root = document.createElement('div')
       scroller.appendChild(root)
@@ -1852,7 +1852,7 @@ describe('SieveWorkspace editor lifecycle', () => {
 
     it('WysiwygSurface with scroll > 0 falls back safely to caret 0 with preventScroll when posAtCoords returns null (jsdom no-layout)', async () => {
       const scroller = document.createElement('div')
-      scroller.id = 'htmx-editor'
+      scroller.id = 'editor-scroll'
       const dom = document.createElement('div')
       scroller.appendChild(dom)
       document.body.appendChild(scroller)
@@ -2135,7 +2135,7 @@ describe('SieveWorkspace and the session (shell/workspace.js bootEditorLifecycle
 
   /** A workspace over a strip host, booted, showing doc-a of the session [doc-a, doc-b]. */
   async function shown() {
-    document.body.innerHTML = '<div id="htmx-tabbar"></div>'
+    document.body.innerHTML = '<div id="tabbar"></div>'
     fakeMounts()
     const services = fakeServices()
     const w = newWorkspace(services)

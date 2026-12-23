@@ -49,7 +49,7 @@ import { Topic } from './service-context.js'
 /** @typedef {'notebooks' | 'diary' | 'chats' | 'tree' | 'buffers'} SectionName */
 
 /**
- * The sidebar of `host` (`#htmx-sidebar` in the app): a header over the
+ * The sidebar of `host` (`#sidebar` in the app): a header over the
  * Notebooks, Diary and Chats items, the library's folders and filed notes, and
  * the Buffers item; or, in their place, the Library search.
  *
