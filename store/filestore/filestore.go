@@ -3,12 +3,12 @@
 //
 // # Directory layout
 //
-//	{root}/store/                          Library notes (Shared)
-//	{root}/store/{note-name}/              Document directory
-//	{root}/store/{note-name}/.meta         JSON metadata
-//	{root}/store/{note-name}/{uuid}.md     Content file; extension per .meta type
-//	{root}/store/{note-name}/.history/     Body-only snapshots
-//	{root}/store/{note-name}/.cache/       Derived data (sessions, links)
+//	{root}/documents/                      Library notes (Shared)
+//	{root}/documents/{note-name}/          Document directory
+//	{root}/documents/{note-name}/.meta     JSON metadata
+//	{root}/documents/{note-name}/{uuid}.md Content file; extension per .meta type
+//	{root}/documents/{note-name}/.history/ Body-only snapshots
+//	{root}/documents/{note-name}/.cache/   Derived data (sessions, links)
 //	{root}/blocks/{kind}/{uuid}/           Block containers (Shared), on their kind's shelf
 //	{root}/digitalink/{uuid}/              Notebooks (Shared, no .history)
 //	{root}/{hostname}/buffers/             WorkingCopy buffers (Isolated)
@@ -20,7 +20,7 @@
 // A key is the directory name relative to its category directory. It carries no
 // extension — the extension lives only on the content file inside the directory.
 //
-//	Library      "sub/my-note"      → {root}/store/sub/my-note/
+//	Library      "sub/my-note"      → {root}/documents/sub/my-note/
 //	WorkingCopy  "buf-20240102-1504" → {root}/{hostname}/buffers/buf-20240102-1504/
 //	State        "settings.json"    → {root}/{hostname}/config/settings.json  (plain file)
 //
@@ -35,10 +35,10 @@
 // ExternalRef is the store-root relative, slash-separated path of what the
 // Storable is on disk: a document's directory, or an asset's file.
 //
-//	Library note  → "store/sub/my-note"
+//	Library note  → "documents/sub/my-note"
 //	WorkingCopy   → "{hostname}/buffers/buf-20240102-1504"
-//	Asset         → "store/sub/my-note/diagram.png"
-//	Ownerless     → "store/.assets/diagram.png"
+//	Asset         → "documents/sub/my-note/diagram.png"
+//	Ownerless     → "documents/.assets/diagram.png"
 //
 // # Assets
 //

@@ -55,9 +55,10 @@ type LibraryService interface {
 	// Open opens the library at path and returns it open. path may begin with
 	// "~" for the home directory and is made absolute; a folder that does not
 	// exist is made. A folder that is neither a library nor empty is refused,
-	// and an empty one becomes a library. Opening runs the store's migrations
-	// and records the library among the recents, as the last used. It touches
-	// no service built over a library.
+	// and an empty one becomes a library. Opening runs the store's migrations,
+	// and a library one of them fails on is refused with its notes where they
+	// were. It records the library among the recents, as the last used. It
+	// touches no service built over a library.
 	Open(path string) (Library, error)
 
 	// Recent returns the machine-level recents list, newest first.
@@ -200,12 +201,12 @@ func (s *fileLibraryService) Open(path string) (Library, error) {
 	if err != nil {
 		return Library{}, fmt.Errorf("open library: %w", err)
 	}
+	if err := fs.RunMigrationIfNeeded([]store.Category{domain.LibraryCategory, domain.WorkingCopy}); err != nil {
+		return Library{}, fmt.Errorf("open library: %w", err)
+	}
 	fs.MoveFromMachineFolder(domain.Blocks)
 	fs.MoveFolder(domain.Blocks, string(domain.NotebookKind), domain.DigitalInk)
 	fs.Retype(domain.NotebookCategories, store.TypeBlock, string(domain.NotebookKind), store.TypeNotebook)
-	if err := fs.RunMigrationIfNeeded([]store.Category{domain.LibraryCategory, domain.WorkingCopy}); err != nil {
-		logger.Error("open library: store migration failed", "root", root, "err", err)
-	}
 	if err := fs.PrepareCategory(domain.LibraryCategory); err != nil {
 		return Library{}, fmt.Errorf("open library: %w", err)
 	}

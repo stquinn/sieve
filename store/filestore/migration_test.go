@@ -164,7 +164,7 @@ func migrateStore(t *testing.T, root string) (*filestore.FileStore, error) {
 // no others whatever files lie in it.
 func TestRunMigrationIfNeeded(t *testing.T) {
 	const (
-		current     = `{"version": 1, "migration": "complete", "name": "Mine"}`
+		current     = `{"version": 2, "migration": "complete", "name": "Mine"}`
 		interrupted = `{"version": 1, "migration": "partial", "name": "Mine"}`
 		topID       = "11111111-1111-4111-8111-111111111111"
 		subID       = "22222222-2222-4222-8222-222222222222"
@@ -179,10 +179,10 @@ func TestRunMigrationIfNeeded(t *testing.T) {
 		t.Helper()
 		files := storeFiles(t, fs.Root())
 		for rel, body := range map[string]string{
-			"store/Top/" + topID + ".md":            "![](store/Top/" + topID + "-pic.png)\n",
-			"store/Top/" + topID + "-pic.png":       "png",
-			"store/Top/.history/" + topID + ".1.md": "earlier\n",
-			"store/Folder/Sub/" + subID + ".md":     "sub\n",
+			"documents/Top/" + topID + ".md":            "![](store/Top/" + topID + "-pic.png)\n",
+			"documents/Top/" + topID + "-pic.png":       "png",
+			"documents/Top/.history/" + topID + ".1.md": "earlier\n",
+			"documents/Folder/Sub/" + subID + ".md":     "sub\n",
 		} {
 			if got, ok := files[rel]; !ok || got != body {
 				t.Errorf("%s holds %q (there: %v), want %q", rel, got, ok, body)
@@ -203,7 +203,7 @@ func TestRunMigrationIfNeeded(t *testing.T) {
 		root := t.TempDir()
 		writeStoreFile(t, root, ".sieve", current)
 		buffer := mustCreate(t, openTestStore(t, root), testWorkingCopy, "buf-1", []byte("draft\n"))
-		writeStoreFile(t, root, "store/Mention Target.md", "by hand\n")
+		writeStoreFile(t, root, "documents/Mention Target.md", "by hand\n")
 		before := storeFiles(t, root)
 
 		fs, err := migrateStore(t, root)
@@ -218,7 +218,7 @@ func TestRunMigrationIfNeeded(t *testing.T) {
 		}
 	})
 
-	t.Run("an old-layout library with no marker reaches version 1", func(t *testing.T) {
+	t.Run("an old-layout library with no marker reaches the last version", func(t *testing.T) {
 		root := t.TempDir()
 		writeOldLayout(t, root)
 		fs, err := migrateStore(t, root)
@@ -226,7 +226,7 @@ func TestRunMigrationIfNeeded(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertMigrated(t, fs)
-		assertMarker(t, root, marker{Version: 1, Migration: "complete"})
+		assertMarker(t, root, marker{Version: 2, Migration: "complete"})
 	})
 
 	t.Run("a new library is given its marker and nothing else", func(t *testing.T) {
@@ -240,7 +240,7 @@ func TestRunMigrationIfNeeded(t *testing.T) {
 		if _, err := migrateStore(t, root); err != nil {
 			t.Fatal(err)
 		}
-		assertMarker(t, root, marker{Version: 1, Migration: "complete"})
+		assertMarker(t, root, marker{Version: 2, Migration: "complete"})
 		if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 {
 			t.Errorf("the library holds %v, %v; want the marker alone", entries, err)
 		}
@@ -253,7 +253,7 @@ func TestRunMigrationIfNeeded(t *testing.T) {
 			t.Fatal(err)
 		}
 		buffer := mustCreate(t, openTestStore(t, root), testWorkingCopy, "buf-1", []byte("draft\n"))
-		writeStoreFile(t, root, "store/Folder/Left.md", "left\n")
+		writeStoreFile(t, root, "documents/Folder/Left.md", "left\n")
 		writeStoreFile(t, root, ".sieve", interrupted)
 
 		fs, err := migrateStore(t, root)
@@ -261,8 +261,8 @@ func TestRunMigrationIfNeeded(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertMigrated(t, fs)
-		assertMarker(t, root, marker{Version: 1, Migration: "complete", Name: "Mine"})
-		if _, err := os.Stat(filepath.Join(root, "store", "Folder", "Left", ".meta")); err != nil {
+		assertMarker(t, root, marker{Version: 2, Migration: "complete", Name: "Mine"})
+		if _, err := os.Stat(filepath.Join(root, "documents", "Folder", "Left", ".meta")); err != nil {
 			t.Errorf("what was left of the step was not done: %v", err)
 		}
 		if _, err := fs.LoadByUUID(buffer.Key()); err != nil {
@@ -270,24 +270,115 @@ func TestRunMigrationIfNeeded(t *testing.T) {
 		}
 	})
 
-	t.Run("a step that fails on a note is run again", func(t *testing.T) {
+	t.Run("a note that cannot be migrated holds back neither the library nor the rename", func(t *testing.T) {
 		root := t.TempDir()
 		writeOldLayout(t, root)
 		// A file where the note's directory goes.
 		writeStoreFile(t, root, "store/Top", "in the way")
-		if _, err := migrateStore(t, root); err == nil {
-			t.Error("the failure was not reported")
+		for _, open := range []string{"first", "second"} {
+			fs, err := migrateStore(t, root)
+			if err != nil {
+				t.Fatalf("the %s open is refused: %v", open, err)
+			}
+			if _, err := fs.LoadByUUID(subID); err != nil {
+				t.Errorf("the %s open does not read the other note: %v", open, err)
+			}
+			assertMarker(t, root, marker{Version: 1, Migration: "partial"})
+			if files := storeFiles(t, root); files["documents/Top.md"] == "" {
+				t.Errorf("after the %s open the note is not where it can be put right: %v", open, files)
+			}
 		}
-		assertMarker(t, root, marker{Version: 1, Migration: "partial"})
-		if err := os.Remove(filepath.Join(root, "store", "Top")); err != nil {
+		if err := os.Remove(filepath.Join(root, "documents", "Top")); err != nil {
 			t.Fatal(err)
 		}
 		fs, err := migrateStore(t, root)
 		if err != nil {
 			t.Fatal(err)
 		}
-		assertMigrated(t, fs)
-		assertMarker(t, root, marker{Version: 1, Migration: "complete"})
+		assertMarker(t, root, marker{Version: 2, Migration: "complete"})
+		if s, err := fs.LoadByUUID(topID); err != nil || len(s.Versions()) != 1 {
+			t.Errorf("the note put right: %v, %v; want it with its snapshot", s, err)
+		}
+	})
+}
+
+// The library's notes are in documents or, when they cannot be put there, the
+// library is refused and they are left where they were.
+func TestRunMigrationIfNeeded_RenamesTheLibraryFolder(t *testing.T) {
+	const note = "/Folder/Note/note.md"
+	for _, tc := range []struct {
+		name    string
+		marker  string
+		files   []string
+		empty   string // a folder made with nothing in it
+		refused bool
+		held    string // the folder the note is in afterwards
+	}{
+		{"a version 1 library", `{"version":1,"migration":"complete"}`, []string{"store" + note}, "", false, "documents"},
+		{"an empty documents gives way", `{"version":1,"migration":"complete"}`, []string{"store" + note}, "documents", false, "documents"},
+		{"cut short before the rename", `{"version":2,"migration":"partial"}`, []string{"store" + note}, "", false, "documents"},
+		{"cut short after the rename", `{"version":2,"migration":"partial"}`, []string{"documents" + note}, "", false, "documents"},
+		{"an empty store left behind", `{"version":2,"migration":"complete"}`, []string{"documents" + note}, "store", false, "documents"},
+		{"both hold something", `{"version":1,"migration":"complete"}`, []string{"store" + note, "documents/other"}, "", true, "store"},
+		{"store filled again afterwards", `{"version":2,"migration":"complete"}`, []string{"store" + note, "documents/other"}, "", true, "store"},
+		{"store put back by hand", `{"version":2,"migration":"complete"}`, []string{"store" + note}, "", true, "store"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeStoreFile(t, root, ".sieve", tc.marker)
+			for _, rel := range tc.files {
+				writeStoreFile(t, root, rel, rel)
+			}
+			if tc.empty != "" {
+				if err := os.MkdirAll(filepath.Join(root, tc.empty), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := storeFiles(t, root)
+			for _, open := range []string{"first", "second"} {
+				_, err := migrateStore(t, root)
+				if (err != nil) != tc.refused {
+					t.Fatalf("the %s open: %v; want refused %v", open, err, tc.refused)
+				}
+				after := storeFiles(t, root)
+				if after[tc.held+note] == "" || len(after) != len(before) {
+					t.Errorf("after the %s open the library holds %v, want the note in %s and nothing lost", open, after, tc.held)
+				}
+				if tc.refused {
+					continue
+				}
+				assertMarker(t, root, marker{Version: 2, Migration: "complete"})
+			}
+		})
+	}
+
+	t.Run("a rename that fails is refused, and done at the next open", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root may write anywhere")
+		}
+		root := t.TempDir()
+		writeStoreFile(t, root, ".sieve", `{"version":2,"migration":"partial"}`)
+		writeStoreFile(t, root, "store"+note, "note")
+		// Nothing in a root that cannot be written can be renamed.
+		if err := os.Chmod(root, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+		if _, err := migrateStore(t, root); err == nil {
+			t.Error("the library is not refused")
+		}
+		if files := storeFiles(t, root); files["store"+note] != "note" {
+			t.Errorf("the notes moved: %v", files)
+		}
+		if err := os.Chmod(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := migrateStore(t, root); err != nil {
+			t.Fatal(err)
+		}
+		if files := storeFiles(t, root); files["documents"+note] != "note" {
+			t.Errorf("the next open did not finish it: %v", files)
+		}
 	})
 }
 

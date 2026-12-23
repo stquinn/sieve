@@ -144,7 +144,7 @@ func TestDocMetaExtraFieldsPreserved(t *testing.T) {
 // Listing a category builds every asset storable from at most sniffLen bytes of
 // its file: a large asset's bytes are neither read nor held.
 func TestListingReadsNoMoreThanTheHeadOfAnAsset(t *testing.T) {
-	cat := store.Category{Key: "store", DisplayName: "Library", Isolation: store.Shared}
+	cat := store.Category{Key: "documents", DisplayName: "Library", Isolation: store.Shared}
 	fs, err := NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestListingReadsNoMoreThanTheHeadOfAnAsset(t *testing.T) {
 // owner's directory key, whether CreateAsset made it, AppendAsset grew it, or
 // the owner's listing found it.
 func TestAssetPathIsOneShapeHoweverReached(t *testing.T) {
-	cat := store.Category{Key: "store", DisplayName: "Library", Isolation: store.Shared}
+	cat := store.Category{Key: "documents", DisplayName: "Library", Isolation: store.Shared}
 	fs, err := NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
 		t.Fatal(err)

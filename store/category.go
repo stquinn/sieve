@@ -49,7 +49,7 @@ const (
 //
 // Category has three distinct identifiers that must not be conflated:
 //   - Go constant  (Library, WorkingCopy, State) — how code references it
-//   - Key          ("store", "buffers", "config") — backend-facing identifier
+//   - Key          ("documents", "buffers", "config") — backend-facing identifier
 //   - DisplayName  ("Library", "Working Copy", "State") — user-facing label
 type Category struct {
 	// Key is the backend-facing identifier. FileStore uses it as a directory

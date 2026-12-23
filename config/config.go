@@ -10,6 +10,7 @@ import (
 
 	"sieve/logger"
 	"sieve/sieve/services"
+	"sieve/store/filestore"
 )
 
 // GlobalConfig stores machine-level settings that are not specific to any one
@@ -92,24 +93,21 @@ func (Recorder) AddRecent(lib services.Library) {
 	_ = c.Save()
 }
 
-// ValidateStore checks if a directory looks like a Sieve store without
-// creating any files. Passed to LibraryService as the validate function.
+// ValidateStore reports whether the folder at path is a Sieve library: one that
+// holds the store's marker (filestore.FileStore.HasMarker), whatever its folders
+// are called. It writes nothing. Passed to LibraryService as the validate
+// function.
 func (Recorder) ValidateStore(path string) error {
-	localDevDirectory := filepath.Join(path, "main.go")
-	if _, err := os.Stat(localDevDirectory); err == nil {
+	if _, err := os.Stat(filepath.Join(path, "main.go")); err == nil {
 		logger.Warn("config: store path looks like source directory", "path", path)
 		return fmt.Errorf("looks like the dev directory, not a store")
 	}
-	storePath := filepath.Join(path, "store")
-	info, err := os.Stat(storePath)
+	fs, err := filestore.NewFileStore(path, "")
 	if err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("not a store: missing /store directory")
-		}
 		return err
 	}
-	if !info.IsDir() {
-		return fmt.Errorf("not a store: /store is not a directory")
+	if !fs.HasMarker() {
+		return fmt.Errorf("not a store: it has no .sieve marker")
 	}
 	return nil
 }

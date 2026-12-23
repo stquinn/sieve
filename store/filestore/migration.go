@@ -13,13 +13,24 @@ import (
 	"sieve/store"
 )
 
+// The folder of the filed notes, under the root: libraryFolder, and
+// oldLibraryFolder in a library below version 2.
+const (
+	libraryFolder    = "documents"
+	oldLibraryFolder = "store"
+)
+
 // migrationStep brings a library from the version below its own to version.
 //
 // run may be run again over a library it was interrupted on or failed on, so it
 // leaves alone what it has already done.
+//
+// perItem is true of a step whose failure leaves each item it failed on where it
+// was and every other note readable: the library opens without it.
 type migrationStep struct {
 	version int
 	name    string
+	perItem bool
 	run     func(categories []store.Category) error
 }
 
@@ -28,7 +39,8 @@ type migrationStep struct {
 // its number.
 func (fs *FileStore) migrationSteps() []migrationStep {
 	return []migrationStep{
-		{version: 1, name: "document-as-directory", run: fs.migrateToDocumentDirectories},
+		{version: 1, name: "document-as-directory", perItem: true, run: fs.migrateToDocumentDirectories},
+		{version: 2, name: "library-folder-documents", run: fs.renameLibraryFolder},
 	}
 }
 
@@ -38,40 +50,102 @@ func (fs *FileStore) migrationSteps() []migrationStep {
 //
 // The marker is written before a step as "partial" and after it as "complete".
 // A step that was interrupted or that fails leaves it "partial", and the next
-// call runs that step again. A failure stops the steps after it.
+// call runs that step again. When a perItem step fails its failure is logged and
+// the steps after it still run, but the marker stays at it, so they are run again
+// with it. Any other failure stops the steps after it and is returned.
+//
+// An error means the library is not laid out as this build reads it, and must
+// not be opened: a category read then may look empty while its notes lie
+// elsewhere. A library whose old folder still holds something after every step
+// is such a library.
 func (fs *FileStore) RunMigrationIfNeeded(categories []store.Category) error {
 	m, err := fs.readStoreMarker()
 	if err != nil {
 		return err
 	}
-	reached := m.reached()
+	reached, held := m.reached(), false
 	for _, step := range fs.migrationSteps() {
 		if step.version <= reached {
 			continue
 		}
 		logger.Info("filestore: running migration", "version", step.version, "name", step.name, "root", fs.root)
-		m.Version, m.Migration = step.version, migrationPartial
-		if err := fs.writeStoreMarker(m); err != nil {
-			return err
+		if !held {
+			m.Version, m.Migration = step.version, migrationPartial
+			if err := fs.writeStoreMarker(m); err != nil {
+				return err
+			}
 		}
-		if err := step.run(categories); err != nil {
+		err := step.run(categories)
+		if err != nil && !step.perItem {
 			return fmt.Errorf("filestore: migration %d (%s): %w", step.version, step.name, err)
+		}
+		if err != nil {
+			logger.Warn("filestore: migration left something undone, and runs again at the next open", "version", step.version, "name", step.name, "root", fs.root, "err", err)
+			held = true
+		}
+		if held {
+			continue
 		}
 		m.Migration = migrationComplete
 		if err := fs.writeStoreMarker(m); err != nil {
 			return err
 		}
 	}
-	return nil
+	return fs.oldLibraryFolderIsEmpty()
+}
+
+// renameLibraryFolder makes the old library folder the library folder, by one
+// rename, so the notes are whole in one or the other whenever it is cut short.
+// An empty library folder gives way. When both hold something nothing is moved
+// and the error names them.
+func (fs *FileStore) renameLibraryFolder([]store.Category) error {
+	from, to := filepath.Join(fs.root, oldLibraryFolder), filepath.Join(fs.root, libraryFolder)
+	if _, err := os.Lstat(from); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	held, err := os.ReadDir(to)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if len(held) > 0 {
+		return fs.oldLibraryFolderIsEmpty()
+	}
+	if err := os.Remove(to); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.Rename(from, to)
+}
+
+// oldLibraryFolderIsEmpty is nil when the old library folder is not there or
+// holds nothing, and otherwise an error that says what to do about it.
+func (fs *FileStore) oldLibraryFolderIsEmpty() error {
+	from := filepath.Join(fs.root, oldLibraryFolder)
+	held, err := os.ReadDir(from)
+	if os.IsNotExist(err) || (err == nil && len(held) == 0) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("notes are kept in %s now, and %s still holds something: move what you want to keep into %s, then remove %s",
+		libraryFolder, from, libraryFolder, oldLibraryFolder)
 }
 
 // migrateToDocumentDirectories turns each loose {name}.md at the root of a
-// category, or one folder down, into a document directory. A file that cannot
-// be migrated stays where it is and does not stop the rest; the failures are
-// returned together.
+// category, or one folder down, into a document directory. The library is
+// migrated in whichever of its folders is there. A file that cannot be migrated
+// stays where it is and does not stop the rest; the failures are returned
+// together.
 func (fs *FileStore) migrateToDocumentDirectories(categories []store.Category) error {
 	var failures []error
 	for _, cat := range categories {
+		if cat.Key == libraryFolder {
+			if _, err := os.Stat(filepath.Join(fs.root, oldLibraryFolder)); err == nil {
+				cat.Key = oldLibraryFolder
+			}
+		}
 		failures = append(failures, fs.migrateCategory(cat))
 	}
 	return errors.Join(failures...)
