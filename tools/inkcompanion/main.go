@@ -27,10 +27,17 @@ import (
 
 // notebook is the note the companion serves, as its flags describe it.
 type notebook struct {
+	// number tells this notebook from the others the companion can serve.
+	number     int
 	title      string
 	pages      int
 	strokes    int
 	whiteboard bool
+	// diary, when set, is the month (2006-01) the notebook is a diary's chunk of; its last page is
+	// today's.
+	diary string
+	// newer ends the log with a record of an op no Sieve knows.
+	newer bool
 }
 
 // id is the n-th of the ids the notebook is built from, in class: the note, a page or a stroke.
@@ -39,10 +46,10 @@ func (n notebook) id(class byte, i int) link.ID {
 }
 
 // note is the id of the notebook.
-func (n notebook) note() link.ID { return n.id(0xa0, 0) }
+func (n notebook) note() link.ID { return n.id(0xa0, n.number) }
 
 // page is the id of the page at index i.
-func (n notebook) page(i int) link.ID { return n.id(0x10, i+1) }
+func (n notebook) page(i int) link.ID { return n.id(0x10, 256*n.number+i+1) }
 
 // log is the notebook as a log: its header, then each page and its strokes, a wavy line a row. The
 // last page is unbounded when the notebook has a whiteboard.
@@ -52,6 +59,10 @@ func (n notebook) log() []link.Record {
 		Op: link.OpNoteHeader, Note: n.note(), CreatedMillis: 1_700_000_000_000, Title: n.title, PageAspect: 0.75, Template: ruled,
 		Device: link.Device{ID: "inkcompanion", Name: "Scripted tablet", Model: "inkcompanion"},
 	}}
+	if n.diary != "" {
+		recs = append(recs, link.Record{Op: link.OpNoteProperty, Key: "type", Values: []string{"diary"}},
+			link.Record{Op: link.OpNoteProperty, Key: "period", Values: []string{n.diary}})
+	}
 	stroke := 0
 	for p := 0; p < n.pages; p++ {
 		bounds := link.BoundsFixed
@@ -66,6 +77,12 @@ func (n notebook) log() []link.Record {
 				StartMillis: uint64(1000 * stroke), Points: n.line(row),
 			})
 		}
+	}
+	if n.diary != "" {
+		recs = append(recs, link.Record{Op: link.OpPageProperty, Page: n.page(n.pages - 1), Key: "name", Values: []string{time.Now().Format(time.DateOnly)}})
+	}
+	if n.newer {
+		recs = append(recs, link.Record{Op: 200})
 	}
 	for i := range recs {
 		recs[i].Seq = uint32(i + 1)
@@ -135,6 +152,10 @@ func main() {
 	pages := flag.Int("pages", 2, "how many pages the notebook has")
 	strokes := flag.Int("strokes", 8, "how many strokes each page has")
 	whiteboard := flag.Bool("whiteboard", false, "make the last page a whiteboard")
+	number := flag.Int("notebook", 0, "which notebook to serve: each number, up to 255, is another one")
+	diary := flag.String("diary", "", "make the notebook the diary chunk of this month, as 2026-12, its last page today's")
+	newer := flag.Bool("newer", false, "end the notebook with a record only a newer Sieve understands")
+	live := flag.Bool("live", false, "say the tablet is writing in the notebook")
 	delay := flag.Duration("delay", 0, "wait this long before each write, to slow a catch-up down")
 	flag.Parse()
 
@@ -152,8 +173,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "inkcompanion: -key:", err)
 		os.Exit(2)
 	}
-	n := notebook{title: *title, pages: *pages, strokes: *strokes, whiteboard: *whiteboard}
+	n := notebook{number: *number, diary: *diary, newer: *newer, title: *title, pages: *pages, strokes: *strokes, whiteboard: *whiteboard}
 	s := server{companion: link.NewScriptedCompanion(k, n.note(), n.page(0), n.log()), delay: *delay}
+	s.companion.Live = *live
 	if err := s.listen(*listen); err != nil {
 		fmt.Fprintln(os.Stderr, "inkcompanion:", err)
 		os.Exit(1)

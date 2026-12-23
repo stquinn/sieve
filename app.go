@@ -266,7 +266,7 @@ func (a *App) attach(app *application.App, window application.WebviewWindowOptio
 	a.app.Store(app)
 	a.page.Store(&pageEvents{emitter: app.Event})
 	a.windowOptions = window
-	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) { a.start() })
+	a.startWith(app)
 }
 
 // start opens the library and then the main window, so the window opens with

@@ -153,6 +153,26 @@ describe('SidebarView — mode survives the invalidation refetch', () => {
     expect(newContent.scrollTop).toBe(320)
   })
 
+  it('keeps the scroll position and the search result chosen when a second swap begins before the first settles', () => {
+    const draw = () => {
+      sidebar.innerHTML = '<div class="sidebar__content"><div class="store-search__item" data-container="doc-1"></div></div>'
+      return /** @type {HTMLElement} */ (sidebar.querySelector('.sidebar__content'))
+    }
+    const tell = (/** @type {string} */ name) => document.dispatchEvent(new CustomEvent(name, { detail: { target: sidebar } }))
+    const content = draw()
+    content.scrollTop = 320
+    content.children[0].classList.add('store-search__item--active')
+
+    tell('htmx:beforeSwap'); draw()
+    tell('htmx:beforeSwap')
+    const last = draw()
+    tell('htmx:afterSettle')
+    tell('htmx:afterSettle')
+
+    expect(last.scrollTop).toBe(320)
+    expect(last.children[0].classList.contains('store-search__item--active')).toBe(true)
+  })
+
   it('re-applies active highlight after #htmx-sidebar settle if activeUuid was set', () => {
     sidebar.innerHTML =
       '<div class="sidebar__content">' +
