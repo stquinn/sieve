@@ -50,6 +50,8 @@ import { TabStrip } from './tab-strip.js'
 import { SessionLayout } from './session-layout.js'
 import { LibraryChip } from './library-chip.js'
 import { HelpDialog } from './help-dialog.js'
+import { QuickSwitcher } from './quick-switcher.js'
+import { SettingsDialog } from './settings-dialog.js'
 import { ContainerActions } from './container-actions.js'
 import { ItemDialogs } from './item-dialogs.js'
 import { RunningJobs } from './running-jobs.js'
@@ -194,6 +196,8 @@ export class SieveWorkspace {
     this.#saveStates = new SaveStates(services.events)
     this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
     this.#help = new HelpDialog(typeof document !== 'undefined' ? document : null, services.desktop)
+    this.#quickSwitcher = new QuickSwitcher(typeof document !== 'undefined' ? document : null, services.workspace, (id) => this.open(id))
+    this.#settingsDialog = new SettingsDialog(typeof document !== 'undefined' ? document : null, services)
     this.#itemDialogs = new ItemDialogs(typeof document !== 'undefined' ? document : null, services, this)
     this.#lensHost = new WorkspaceLensHost(this, services.desktop, services.editor, typeof document !== 'undefined' ? document : null)
     this.#macroCatalog = new MacroCatalog()
@@ -205,7 +209,8 @@ export class SieveWorkspace {
       })
       this.#contextMenu = new ContextMenu(document)
       new EditorContextMenu(this.#documentService.spelling, SieveIcons).register(this.#contextMenu)
-      new WorkspaceMenus(this.#services, this, this.#itemDialogs, document).register(this.#contextMenu)
+      this.#menus = new WorkspaceMenus(this.#services, this, this.#itemDialogs, (uuid) => this.#sidebarView?.notebook(uuid) ?? null, document)
+        .register(this.#contextMenu)
     }
   }
 
@@ -1168,7 +1173,11 @@ export class SieveWorkspace {
 
   /** @type {HelpDialog} the Quick Reference and the licences */
   #help
+  /** @type {SettingsDialog} the settings dialog */
+  #settingsDialog
 
+  /** @type {QuickSwitcher} the quick switcher dialog */
+  #quickSwitcher
   /** @type {ItemDialogs} what is asked before an item is renamed, deleted, made or restored */
   #itemDialogs
 
@@ -1186,7 +1195,7 @@ export class SieveWorkspace {
   /** @type {SaveStates} whether each container is edited, as the app last said */
   #saveStates
 
-  /** @type {SidebarView|null} keeps the sidebar's tree/search mode across invalidations */
+  /** @type {SidebarView|null} the sidebar: the library's tree and the Library search */
   #sidebarView = null
 
   /** @type {AssetPlacement|null} the Assets tab's Insert and drag */
@@ -1197,6 +1206,9 @@ export class SieveWorkspace {
 
   /** @type {ContextMenu|null} the one context menu, answering the editor's and the workspace's contexts */
   #contextMenu = null
+
+  /** @type {WorkspaceMenus|null} what a right-click on a tab or a sidebar row offers */
+  #menus = null
 
   #contextMenuAttached = false
 
@@ -1219,7 +1231,8 @@ export class SieveWorkspace {
         edited: (uuid) => this.#edited(uuid), thinking: (uuid) => !!this.#jobs?.spins(uuid),
       }, document).attach()
     }
-    if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
+    const sidebar = document.getElementById('htmx-sidebar')
+    if (!this.#sidebarView && sidebar) this.#sidebarView = new SidebarView(sidebar, this, this.#services, document).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this, this.#lensHost).attach()
     if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.workspace, this.#itemDialogs).attach()
     const layout = document.getElementById('session-layout')
@@ -1234,6 +1247,7 @@ export class SieveWorkspace {
     if (this.#contextMenu && !this.#contextMenuAttached) {
       this.#contextMenuAttached = true
       this.#contextMenu.attach()
+      this.#menus?.attach()
       this.#dwell?.attach()
       SieveWorkspace.#drawIcons(document)
     }
@@ -1254,13 +1268,14 @@ export class SieveWorkspace {
    * missed before it listened (InvalidationService.resync), then reads the
    * session and takes it, which
    * mounts its active tab and states it shown: until the page states the tab
-   * it shows, the app tells it nothing of a container's blocks or marks.
+   * it shows, the app tells it nothing of a container's blocks or marks. The
+   * sidebar is then scrolled to that tab's row, this once.
    * Called once, after the boots that install the views' DOM listeners.
    * @returns {Promise<void>} never rejects
    */
   bootEvents() {
     this.#saveStates.forgetAll()
-    return this.#invalidationService.resync().then(() => this.#refresh())
+    return this.#invalidationService.resync().then(() => this.#refresh()).then(() => this.#sidebarView?.revealActive())
   }
 
   /**
@@ -1298,4 +1313,9 @@ export class SieveWorkspace {
 
   /** @returns {HelpDialog} the help dialog: the Quick Reference and the licences */
   get help() { return this.#help }
+
+  /** @returns {QuickSwitcher} the quick switcher dialog */
+  get quickSwitcher() { return this.#quickSwitcher }
+  /** @returns {SettingsDialog} the settings dialog, drawn and saved through the bound settings */
+  get settings() { return this.#settingsDialog }
 }

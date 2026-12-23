@@ -6,9 +6,6 @@ import "embed"
 // file's directory and cannot climb above it, so these MUST be declared at
 // the project root. The embedded values are consumed by newAPIHandler.
 
-//go:embed frontend/src/templates
-var uiTemplates embed.FS
-
 //go:embed frontend/src/static
 var uiStatic embed.FS
 

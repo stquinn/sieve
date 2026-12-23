@@ -36,7 +36,9 @@
              data-askpanel="{{if .Session.ShowAskPanel}}on{{else}}off{{end}}"
              data-tier="{{if .Smart}}smart{{else}}dumb{{end}}"></div>
         <div id="sidebar-wrapper">
-            <div id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="load, sieve:invalidate-folders from:document, sieve:container-updated[(detail.kind=='note'||detail.kind=='buffer')&&(detail.change=='meta'||detail.change=='location')] from:document, sieve:container-deleted[detail.kind=='note'||detail.kind=='buffer'] from:document"></div>
+            <!-- Bare mount: the Workspace's SidebarView paints the library's tree
+                 and the Library search (shell/sidebar-view.js). -->
+            <div id="htmx-sidebar" class="sidebar"></div>
         </div>
         <div class="sidebar-handle"></div>
 
@@ -220,7 +222,6 @@
          after it (DOMContentLoaded, htmx events). -->
     <script type="module" src="/ui/static/shell/main.js"></script>
     <script type="module" src="/ui/static/ui/tabbar.js"></script>
-    <script src="/ui/static/ui/sidebar.js"></script>
     <script src="/ui/static/ui/layout.js"></script>
 
     <script>

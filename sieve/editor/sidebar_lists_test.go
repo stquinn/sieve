@@ -8,24 +8,22 @@ import (
 	"sieve/sieve/domain"
 )
 
-// A chat is listed under the day it last changed, in the reader's zone, and says when as briefly as
-// its age allows: the time on the day it is read, the weekday on the six days before, and the day
-// and month before those or after the day it is read. One changed at no known time says nothing.
+// A chat is listed under the day it last changed, in the reader's zone, with that time. One changed
+// after the day it is read, or at no known time, is listed as earlier.
 func TestChatList_ListsEachChatUnderTheDayItLastChanged(t *testing.T) {
 	now := time.Date(2026, time.November, 27, 9, 30, 0, 0, time.FixedZone("reader", 2*60*60))
 	for _, tc := range []struct {
 		name, changed string
 		day           ChatDay
-		when          string
 	}{
-		{"earlier today", "2026-11-27T07:05:00Z", ChatsToday, "09:05"},
-		{"today in the reader's zone though yesterday in UTC", "2026-11-26T22:30:00Z", ChatsToday, "00:30"},
-		{"yesterday", "2026-11-26T12:00:00+02:00", ChatsYesterday, "Thu"},
-		{"six days before", "2026-11-21T23:59:00+02:00", ChatsEarlier, "Sat"},
-		{"a week before", "2026-11-20T10:00:00+02:00", ChatsEarlier, "20 Nov"},
-		{"a year before", "2025-08-21T10:00:00+02:00", ChatsEarlier, "21 Aug"},
-		{"after the day it is read", "2026-11-28T10:00:00+02:00", ChatsEarlier, "28 Nov"},
-		{"unknown", "", ChatsEarlier, ""},
+		{"earlier today", "2026-11-27T07:05:00Z", ChatsToday},
+		{"today in the reader's zone though yesterday in UTC", "2026-11-26T22:30:00Z", ChatsToday},
+		{"yesterday", "2026-11-26T12:00:00+02:00", ChatsYesterday},
+		{"six days before", "2026-11-21T23:59:00+02:00", ChatsEarlier},
+		{"a week before", "2026-11-20T10:00:00+02:00", ChatsEarlier},
+		{"a year before", "2025-08-21T10:00:00+02:00", ChatsEarlier},
+		{"after the day it is read", "2026-11-28T10:00:00+02:00", ChatsEarlier},
+		{"unknown", "", ChatsEarlier},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var changed time.Time
@@ -37,7 +35,7 @@ func TestChatList_ListsEachChatUnderTheDayItLastChanged(t *testing.T) {
 			}
 			var l ChatList
 			l.add("c", "Parser errors", changed, now)
-			want := []ChatGroup{{Day: tc.day, Chats: []ChatRow{{UUID: "c", Name: "Parser errors", When: tc.when}}}}
+			want := []ChatGroup{{Day: tc.day, Chats: []ChatRow{{UUID: "c", Name: "Parser errors", Modified: changed}}}}
 			if !reflect.DeepEqual(l.Groups, want) {
 				t.Errorf("listed %+v, want %+v", l.Groups, want)
 			}

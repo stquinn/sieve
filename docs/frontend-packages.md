@@ -703,6 +703,16 @@ lenses and the chat lens draw it in the toolbar.
 - `HelpDialog` (`shell/help-dialog.js`): draws the Quick Reference and the Open Source Licenses into
   `#help-dialog` from the bound `Desktop.About` (version and credits); the Help menu
   (`MenuCommands`) and the lens host's `help` open it, with no fetch.
+- `QuickSwitcher` (`shell/quick-switcher.js`): draws the quick switcher modal into
+  `#quickswitcher-dialog` from the bound `Workspace.Search` (`SearchQuickSwitcher`), debouncing
+  keystrokes (50 ms), ignoring late answers, and letting Enter skip the pause and wait for the
+  typed query's answer before opening its first row.
+- `SettingsDialog` (`shell/settings-dialog.js`): draws every tab of `#settings-dialog` from the bound
+  `Settings.Settings` read and saves it with the one `Settings.SaveSettings` call when its form is submitted
+  (Save Changes, or Enter in a field), closing on success
+  and staying open with the reason on a refusal; the Notebooks tab reads `Notebooks.SyncStatus` (data and typed codes, which it words) and its
+  switch and New key call `Notebooks.SetSyncEnabled` and `Notebooks.NewKey` at once. The Settings menu
+  item (`MenuCommands`) and the sidebar's gear open it as the workspace's `settings`.
 - `LensTable` (`shell/lens-table.js`): which lens and provider a container gets, keyed by the kind
   the session states for its tab, never read off a uuid. A `Mounting` with `pinsAskPanel` pins
   the Ask panel open, not dismissible, while its tab is active.
@@ -860,7 +870,10 @@ lenses and the chat lens draw it in the toolbar.
 - `WorkspaceMenus` (`shell/workspace-menus.js`): what a right-click on a tab or a sidebar item offers
   (note, folder, notebook, the Live view, Chats, a chat), each action a bound call or a
   `Workspace` verb; the rename and delete dialogs are `ItemDialogs`'. It registers on the
-  workspace's `ContextMenu`.
+  workspace's `ContextMenu`, and hears the right-click on every `[data-ctx-id]`.
+- `SidebarView` (`shell/sidebar-view.js`): draws the sidebar into `#htmx-sidebar`, the library's tree
+  with its four items or the Library search, from the bound lists, and reads each section again on
+  the events that change it (`docs/how-the-sidebar-works.md`).
 
 ### The workspace toolbar
 

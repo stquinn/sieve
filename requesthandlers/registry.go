@@ -1,7 +1,6 @@
 package requesthandlers
 
 import (
-	"html/template"
 	"io/fs"
 	"net/http"
 
@@ -22,7 +21,6 @@ import (
 // root-owned embed — are injected instead, so their PATHS still live here.
 type Registry struct {
 	ServiceProvider *sieve.ServiceProvider
-	Tmpl            *template.Template
 	Themes          fs.FS        // embedded builtin themes, for /ui/theme.css
 	MCP             http.Handler // the internal Sieve MCP transport
 	Static          http.Handler // the embedded static tree, prefix already stripped
@@ -33,13 +31,8 @@ type Registry struct {
 func (reg Registry) Mount(r chi.Router) {
 	reg.requireInjected()
 	sp := reg.ServiceProvider
-	tmpl := reg.Tmpl
 
 	handlers := []RequestHandler{
-		&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl},
-		&SettingsHandler{ServiceProvider: sp, Tmpl: tmpl},
-		&InkHandler{ServiceProvider: sp, Tmpl: tmpl},
-		&SearchHandler{ServiceProvider: sp, Tmpl: tmpl},
 		NewAssetHandler(sp, reg.Themes),
 	}
 	for _, h := range handlers {

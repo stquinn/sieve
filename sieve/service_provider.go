@@ -52,6 +52,7 @@ type ServiceProvider struct {
 	Workspace   editor.WorkspaceService
 	Inspection  *editor.InspectionEngine
 	Spell       *editor.SpellInspector
+	Settings    SettingsService
 	Find        *editor.FindInspector
 	Jobs        *services.JobTracker
 	Engine      services.JobEngine
@@ -402,7 +403,14 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 		s.LibraryChanged(changes)
 	})
 	s.lifecycles = []domain.Lifecycle{s.Engine, s.Editor, s.Workspace, s.Notebooks, s.ChatNamer, s.Watcher}
+	s.Settings = s.newSettings()
 	return s, nil
+}
+
+// newSettings is the settings service over the provider's state, prompts and
+// spelling, saving through UpdateSettings.
+func (s *ServiceProvider) newSettings() SettingsService {
+	return newSettingsService(s.State, s.Prompts, s.Spell, s)
 }
 
 // Start starts the provider's Lifecycle services in order, then submits the notebooks' reconciles

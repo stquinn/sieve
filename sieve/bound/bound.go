@@ -112,6 +112,21 @@ type PageDesktop interface {
 	Listening()
 }
 
+// PageSettings is what the page may ask of the settings of the library open
+// now, as the settings dialog edits them. sieve.SettingsService satisfies it.
+type PageSettings interface {
+	// Settings is what the settings dialog draws.
+	Settings() domain.SettingsPanel
+	// SaveSettings stores the fields the dialog owns, by SettingsForm's rules,
+	// leaving every other setting as it was, and puts them in force; it
+	// unlearns the learned words save does not keep and remembers its panel.
+	// A save that is refused changes nothing, and the error says why.
+	SaveSettings(save domain.SettingsSave) error
+}
+
+// Settings is the settings as the page calls them.
+type Settings struct{ PageSettings }
+
 // Desktop is the desktop as the page calls it.
 type Desktop struct{ PageDesktop }
 
@@ -125,6 +140,7 @@ type Services struct {
 	Workspace *Workspace
 	Library   *Library
 	Notebooks *Notebooks
+	Settings  *Settings
 	Desktop   *Desktop
 }
 
@@ -135,6 +151,7 @@ func (s *Services) All() []application.Service {
 		application.NewService(s.Workspace),
 		application.NewService(s.Library),
 		application.NewService(s.Notebooks),
+		application.NewService(s.Settings),
 		application.NewService(s.Desktop),
 	}
 }

@@ -57,10 +57,8 @@ type ChatGroup struct {
 type ChatRow struct {
 	UUID string `json:"uuid"`
 	Name string `json:"name"`
-	// When says when the chat last changed, as briefly as its age allows: the
-	// time ("14:02") on the day it is read, the weekday ("Mon") on the six days
-	// before, otherwise the day and month ("21 Aug"). "" when that is not known.
-	When string `json:"when"`
+	// Modified is when the chat last changed, absent when that is not known.
+	Modified time.Time `json:"modified,omitzero"`
 }
 
 // BufferList is the sidebar's Buffers item: every buffer, oldest made first, so
@@ -103,18 +101,13 @@ func (e *TreeEntry) fill(note services.NoteEntry, parent string, session domain.
 // not known), last in the group of its ChatDay as it stands at now, in now's
 // zone.
 func (l *ChatList) add(uuid, name string, changed, now time.Time) {
-	row, day := ChatRow{UUID: uuid, Name: name}, ChatsEarlier
+	row, day := ChatRow{UUID: uuid, Name: name, Modified: changed}, ChatsEarlier
 	if !changed.IsZero() {
-		at := changed.In(now.Location())
-		switch days := l.daysBefore(at, now); {
-		case days == 0:
-			day, row.When = ChatsToday, at.Format("15:04")
-		case days == 1:
-			day, row.When = ChatsYesterday, at.Format("Mon")
-		case days > 1 && days < 7:
-			row.When = at.Format("Mon")
-		default:
-			row.When = at.Format("2 Jan")
+		switch l.daysBefore(changed.In(now.Location()), now) {
+		case 0:
+			day = ChatsToday
+		case 1:
+			day = ChatsYesterday
 		}
 	}
 	at, rank := 0, slices.Index(chatDays, day)

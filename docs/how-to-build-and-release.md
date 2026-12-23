@@ -68,7 +68,7 @@ each bound service's module as is (`docs/frontend-packages.md` §6).
 npx tailwindcss -i frontend/src/static/input.css -o frontend/src/static/tailwind.css
 ```
 
-- Content paths must include `frontend/src/templates/**/*.html` and `frontend/src/index.html`.
+- Content paths must include `frontend/src/static/**/*.js` and `frontend/src/index.html`.
 - `npm run css` and the `npm run dev` watcher write the same minified file.
 - `tailwind.css` is committed. Tailwind scans `src/static/**/*.js` too, so a JS change can alter
   it: commit the regenerated file with the change that caused it.
@@ -177,6 +177,5 @@ CI job enters the shell with no network.
 The `go:embed` directives are in `embeds.go`. Their paths are relative to the declaring file and
 cannot climb, so they stay at the repo root and are threaded into `newAPIHandler`:
 
-- `frontend/src/templates` → Go templates
 - `frontend/src/static` → static files served at `/ui/static/`
 - `frontend/src/index.html` → the app shell
