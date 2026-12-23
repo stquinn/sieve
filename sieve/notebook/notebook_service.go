@@ -70,6 +70,14 @@ type PageNotebooks interface {
 	// PageDrawn hands drawing, the page's answer to the drawing asked of it under request, to the
 	// drawer waiting for it (PageDrawer.Drawn). An answer nothing waits for is refused.
 	PageDrawn(request string, drawing DrawnPage) error
+	// SetSyncEnabled saves the setting and starts or stops sync to match. Enabling mints the key the
+	// first time.
+	SetSyncEnabled(on bool) error
+	// NewKey replaces this Sieve's pairing key, so every paired companion must be paired again, and,
+	// while sync is started, starts ink again with it, so the next link proves the new key.
+	NewKey() error
+	// SyncStatus is the sync as the settings dialog's Notebooks tab shows it.
+	SyncStatus() SyncView
 	// NotebookList is the sidebar's Notebooks item.
 	NotebookList() NotebookList
 	// DiaryList is the sidebar's Diary item.
@@ -126,12 +134,6 @@ type NotebookService interface {
 	// when nothing transcribes the pages.
 	SetPageJobs(jobs PageJobs)
 
-	// SetSyncEnabled saves the setting and starts or stops sync to match. Enabling mints the key the
-	// first time.
-	SetSyncEnabled(on bool) error
-	// NewKey replaces this Sieve's pairing key, so every paired companion must be paired again, and,
-	// while sync is started, starts ink again with it, so the next link proves the new key.
-	NewKey() error
 	// Status is the sync as Settings → Ink and the sidebar show it.
 	Status() Status
 	// Subscribe adds l, which must be comparable, to the listeners; it hears events from now on, first

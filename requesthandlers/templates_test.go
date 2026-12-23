@@ -39,12 +39,10 @@ func TestTemplates_EachViewRefetchesOnItsEvents(t *testing.T) {
 	for _, tc := range []struct {
 		view, file, trigger string
 	}{
-		{"the settings dialog, closed by its form's own post alone", "templates/settings.html", `hx-on::after-request="if (event.detail.successful && event.detail.elt === this) document.getElementById('settings-dialog').close()"`},
 		{"the tree", "index.html", `id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="` + treeRefresh + `"`},
 		{"the Notebooks item", "templates/sidebar.html", `hx-get="/ui/views/sidebar/ink" hx-trigger="` + notebooksRefresh + `"`},
 		{"the Diary item", "templates/sidebar.html", `hx-get="/ui/views/sidebar/diary" hx-trigger="` + notebooksRefresh + `"`},
 		{"the Chats item", "templates/sidebar.html", `hx-get="/ui/views/sidebar/chats" hx-trigger="` + chatsRefresh + `"`},
-		{"Settings → Ink", "templates/settings.html", `hx-get="/ui/views/settings/ink" hx-trigger="load, ` + notebooksRefresh + `"`},
 	} {
 		if !strings.Contains(read(tc.file), tc.trigger) {
 			t.Errorf("%s in %s does not carry %s", tc.view, tc.file, tc.trigger)

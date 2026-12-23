@@ -34,7 +34,7 @@ func (s *recordingSearch) Search(criteria domain.SearchCriteria) []domain.Candid
 // session whose tabs are the uuids open.
 func newSearchServer(t *testing.T, search *recordingSearch, open ...string) *httptest.Server {
 	t.Helper()
-	h, _ := newTestSettingsHandler(t)
+	h, _ := newTestDeps(t)
 	sp := h.ServiceProvider
 	sp.Search = search
 	var tabs []domain.Tab

@@ -66,8 +66,6 @@ func TestRouteTable(t *testing.T) {
 		"GET /ui/theme.css",
 		"GET /ui/views/search",
 		"GET /ui/views/search/dialog",
-		"GET /ui/views/settings",
-		"GET /ui/views/settings/ink",
 		"GET /ui/views/sidebar",
 		"GET /ui/views/sidebar/buffers",
 		"GET /ui/views/sidebar/chats",
@@ -75,9 +73,6 @@ func TestRouteTable(t *testing.T) {
 		"GET /ui/views/sidebar/ink",
 		"GET /ui/views/sidebar/search",
 		"PATCH /api/folder/{id}",
-		"POST /api/ink/enabled",
-		"POST /api/ink/key",
-		"POST /api/settings",
 		"POST /mcp",
 	}
 	sort.Strings(want)

@@ -58,7 +58,7 @@ func NewLifecycleOrchestrator(library services.LibraryService, providers Provide
 		library: library, providers: providers, listener: listener, cliArg: cliArg, envVar: envVar,
 	}
 	o.bound = &bound.Services{Editor: &bound.Editor{}, Workspace: &bound.Workspace{}, Library: &bound.Library{PageLibrary: o},
-		Notebooks: &bound.Notebooks{}, Desktop: &bound.Desktop{PageDesktop: desktop}}
+		Notebooks: &bound.Notebooks{}, Settings: &bound.Settings{}, Desktop: &bound.Desktop{PageDesktop: desktop}}
 	return o
 }
 
@@ -178,6 +178,7 @@ func (o *lifecycleOrchestrator) open(path string) error {
 	o.bound.Editor.PageEditor, o.bound.Workspace.PageWorkspace = next.Editor, next.Workspace
 	o.bound.Library.PageFolders = next.Documents
 	o.bound.Notebooks.PageNotebooks = next.Notebooks
+	o.bound.Settings.PageSettings = next.Settings
 	logger.Info("library open", "root", lib.Ref)
 	o.listener(next)
 	return nil

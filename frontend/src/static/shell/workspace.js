@@ -50,6 +50,7 @@ import { TabStrip } from './tab-strip.js'
 import { SessionLayout } from './session-layout.js'
 import { LibraryChip } from './library-chip.js'
 import { HelpDialog } from './help-dialog.js'
+import { SettingsDialog } from './settings-dialog.js'
 import { ContainerActions } from './container-actions.js'
 import { ItemDialogs } from './item-dialogs.js'
 import { RunningJobs } from './running-jobs.js'
@@ -194,6 +195,7 @@ export class SieveWorkspace {
     this.#saveStates = new SaveStates(services.events)
     this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
     this.#help = new HelpDialog(typeof document !== 'undefined' ? document : null, services.desktop)
+    this.#settingsDialog = new SettingsDialog(typeof document !== 'undefined' ? document : null, services)
     this.#itemDialogs = new ItemDialogs(typeof document !== 'undefined' ? document : null, services, this)
     this.#lensHost = new WorkspaceLensHost(this, services.desktop, services.editor, typeof document !== 'undefined' ? document : null)
     this.#macroCatalog = new MacroCatalog()
@@ -1168,6 +1170,8 @@ export class SieveWorkspace {
 
   /** @type {HelpDialog} the Quick Reference and the licences */
   #help
+  /** @type {SettingsDialog} the settings dialog */
+  #settingsDialog
 
   /** @type {ItemDialogs} what is asked before an item is renamed, deleted, made or restored */
   #itemDialogs
@@ -1298,4 +1302,7 @@ export class SieveWorkspace {
 
   /** @returns {HelpDialog} the help dialog: the Quick Reference and the licences */
   get help() { return this.#help }
+
+  /** @returns {SettingsDialog} the settings dialog, drawn and saved through the bound settings */
+  get settings() { return this.#settingsDialog }
 }

@@ -89,6 +89,15 @@ export function LiveNote() {
 }
 
 /**
+ * NewKey replaces this Sieve's pairing key, so every paired companion must be paired again, and,
+ * while sync is started, starts ink again with it, so the next link proves the new key.
+ * @returns {$CancellablePromise<void>}
+ */
+export function NewKey() {
+    return $Call.ByID(1803914214);
+}
+
+/**
  * NotebookList is the sidebar's Notebooks item.
  * @returns {$CancellablePromise<notebook$0.NotebookList>}
  */
@@ -148,8 +157,29 @@ export function Resync(uuid) {
     return $Call.ByID(3598612309, uuid);
 }
 
+/**
+ * SetSyncEnabled saves the setting and starts or stops sync to match. Enabling mints the key the
+ * first time.
+ * @param {boolean} on
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetSyncEnabled(on) {
+    return $Call.ByID(1117669335, on);
+}
+
+/**
+ * SyncStatus is the sync as the settings dialog's Notebooks tab shows it.
+ * @returns {$CancellablePromise<notebook$0.SyncView>}
+ */
+export function SyncStatus() {
+    return $Call.ByID(827588154).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType4($result);
+    }));
+}
+
 // Private type creation functions
 const $$createType0 = notebook$0.DiaryList.createFrom;
 const $$createType1 = notebook$0.InkPageAnswer.createFrom;
 const $$createType2 = notebook$0.NotebookList.createFrom;
 const $$createType3 = notebook$0.Opening.createFrom;
+const $$createType4 = notebook$0.SyncView.createFrom;

@@ -37,7 +37,6 @@ func (reg Registry) Mount(r chi.Router) {
 
 	handlers := []RequestHandler{
 		&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl},
-		&SettingsHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&InkHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&SearchHandler{ServiceProvider: sp, Tmpl: tmpl},
 		NewAssetHandler(sp, reg.Themes),

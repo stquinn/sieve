@@ -17,6 +17,45 @@ import * as domain$0 from "../domain/models.js";
 import * as ink$0 from "../ink/models.js";
 
 /**
+ * CompanionView is a tablet that has sent notebooks: its Name (its device's,
+ * else its identity) and how many Notebooks.
+ */
+export class CompanionView {
+    /**
+     * Creates a new CompanionView instance.
+     * @param {Partial<CompanionView>} [$$source = {}] - The source object to create the CompanionView.
+     */
+    constructor($$source = {}) {
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("notebooks" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["notebooks"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CompanionView instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {CompanionView}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CompanionView(/** @type {Partial<CompanionView>} */($$parsedSource));
+    }
+}
+
+/**
  * Deletion is whether Sieve's copy of a Digital Note may be deleted now, and what that means.
  * @readonly
  * @enum {number}
@@ -1447,6 +1486,186 @@ export class PageDrawRequest {
     }
 }
 
+/**
+ * SessionView is the last sync session's numbers. Companion is "" when the
+ * session named none. ConnectMs and CatchUpMs are durations in milliseconds,
+ * fractional under one; Bytes is what the catch-up received. KBps is its
+ * throughput in kilobytes a second, 0 for a catch-up too short to rate.
+ */
+export class SessionView {
+    /**
+     * Creates a new SessionView instance.
+     * @param {Partial<SessionView>} [$$source = {}] - The source object to create the SessionView.
+     */
+    constructor($$source = {}) {
+        if (!("companion" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["companion"] = "";
+        }
+        if (!("connectMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["connectMs"] = 0;
+        }
+        if (!("records" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["records"] = 0;
+        }
+        if (!("bytes" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["bytes"] = 0;
+        }
+        if (!("catchUpMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["catchUpMs"] = 0;
+        }
+        if (!("kbps" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["kbps"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SessionView instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SessionView}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SessionView(/** @type {Partial<SessionView>} */($$parsedSource));
+    }
+}
+
+/**
+ * SyncView is Ink's sync as the settings dialog's Notebooks tab reads it: data
+ * and typed codes, worded by the page.
+ */
+export class SyncView {
+    /**
+     * Creates a new SyncView instance.
+     * @param {Partial<SyncView>} [$$source = {}] - The source object to create the SyncView.
+     */
+    constructor($$source = {}) {
+        if (!("enabled" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["enabled"] = false;
+        }
+        if (!("supported" in $$source)) {
+            /**
+             * Supported is false when this computer has no Bluetooth ink.
+             * @member
+             * @type {boolean}
+             */
+            this["supported"] = false;
+        }
+        if (!("key" in $$source)) {
+            /**
+             * Key is the pairing key in groups of four; SieveID the name it gives this
+             * Sieve on the link.
+             * @member
+             * @type {string}
+             */
+            this["key"] = "";
+        }
+        if (!("sieveId" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["sieveId"] = "";
+        }
+        if (!("phase" in $$source)) {
+            /**
+             * Phase is where the link stands; Companion the identity it is connected
+             * to, "" unless Phase is ink.LinkConnected.
+             * @member
+             * @type {ink$0.LinkPhase}
+             */
+            this["phase"] = ink$0.LinkPhase.$zero;
+        }
+        if (!("companion" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["companion"] = "";
+        }
+        if (!("problem" in $$source)) {
+            /**
+             * Problem is why the link fails, "" for none.
+             * @member
+             * @type {string}
+             */
+            this["problem"] = "";
+        }
+        if (!("unreadable" in $$source)) {
+            /**
+             * Unreadable is how many notebooks hold records this Sieve cannot read.
+             * @member
+             * @type {number}
+             */
+            this["unreadable"] = 0;
+        }
+        if (!("session" in $$source)) {
+            /**
+             * Session is the last session's numbers, nil before the first.
+             * @member
+             * @type {SessionView | null}
+             */
+            this["session"] = null;
+        }
+        if (!("companions" in $$source)) {
+            /**
+             * @member
+             * @type {CompanionView[]}
+             */
+            this["companions"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SyncView instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SyncView}
+     */
+    static createFrom($$source = {}) {
+        const $$createField8_0 = $$createType28;
+        const $$createField9_0 = $$createType30;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("session" in $$parsedSource) {
+            $$parsedSource["session"] = $$createField8_0($$parsedSource["session"]);
+        }
+        if ("companions" in $$parsedSource) {
+            $$parsedSource["companions"] = $$createField9_0($$parsedSource["companions"]);
+        }
+        return new SyncView(/** @type {Partial<SyncView>} */($$parsedSource));
+    }
+}
+
 // Private type creation functions
 const $$createType0 = NotebookRow.createFrom;
 const $$createType1 = $Create.Array($$createType0);
@@ -1475,3 +1694,7 @@ const $$createType23 = $Create.Array($$createType22);
 const $$createType24 = LiveRow.createFrom;
 const $$createType25 = $Create.Nullable($$createType24);
 const $$createType26 = InkPageExport.createFrom;
+const $$createType27 = SessionView.createFrom;
+const $$createType28 = $Create.Nullable($$createType27);
+const $$createType29 = CompanionView.createFrom;
+const $$createType30 = $Create.Array($$createType29);
