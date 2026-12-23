@@ -4,6 +4,7 @@
 
 export {
     AbilityWord,
+    About,
     AssetRoute,
     Attachment,
     BlockMarks,
@@ -12,6 +13,7 @@ export {
     ContainerChange,
     ContainerKind,
     ContainerTraits,
+    Credit,
     EditorMode,
     ExportFormat,
     Feature,

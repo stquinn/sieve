@@ -88,7 +88,6 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	(&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&NoteHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&ContextMenuHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&SessionHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&MetaHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	NewAssetHandler(sp, nil).RegisterPaths(r)
 	srv := httptest.NewServer(r)
@@ -619,71 +618,6 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 	}
 	if !strings.Contains(get("/ui/views/sidebar/buffers"), "No buffers") || !strings.Contains(get("/ui/views/sidebar"), "No buffers") {
 		t.Error("the item went with the last buffer, or forgot it was expanded")
-	}
-}
-
-// The layout view renders each session flag as its own data-* attribute, and the
-// tier as data-tier.
-func TestSessionLayoutView_RendersTheSessionFlags(t *testing.T) {
-	srv, sp := newItemServer(t)
-
-	flags := []struct {
-		attr string
-		set  func(*domain.Session, bool)
-	}{
-		{"data-sidebar", func(s *domain.Session, v bool) { s.ShowSidebar = v }},
-		{"data-meta", func(s *domain.Session, v bool) { s.ShowMeta = v }},
-		{"data-toolbar", func(s *domain.Session, v bool) { s.ShowToolbar = v }},
-		{"data-line-numbers", func(s *domain.Session, v bool) { s.ShowLineNumbers = v }},
-		{"data-askpanel", func(s *domain.Session, v bool) { s.ShowAskPanel = v }},
-	}
-	for _, flag := range flags {
-		for _, on := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s=%v", flag.attr, on), func(t *testing.T) {
-				if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-					for _, other := range flags {
-						other.set(session, !on)
-					}
-					flag.set(session, on)
-				}); err != nil {
-					t.Fatalf("UpdateSession: %v", err)
-				}
-				status, body := do(t, http.MethodGet, srv.URL+"/ui/views/session/layout", "", "")
-				if status != http.StatusOK {
-					t.Fatalf("status %d: %s", status, body)
-				}
-				want, other := "on", "off"
-				if !on {
-					want, other = other, want
-				}
-				for _, f := range flags {
-					expect := other
-					if f.attr == flag.attr {
-						expect = want
-					}
-					if attr := f.attr + `="` + expect + `"`; !strings.Contains(body, attr) {
-						t.Errorf("missing %s in %q", attr, body)
-					}
-				}
-				if !strings.Contains(body, `id="session-layout"`) {
-					t.Errorf("not the state element: %q", body)
-				}
-			})
-		}
-	}
-
-	tmpl, err := NewTemplates(os.DirFS(".."))
-	if err != nil {
-		t.Fatalf("NewTemplates: %v", err)
-	}
-	for tier, want := range map[domain.Tier]string{domain.TierSmart: "smart", domain.TierDumb: "dumb"} {
-		var out strings.Builder
-		if err := tmpl.ExecuteTemplate(&out, "session_layout.html", NewSessionLayoutView(domain.Session{}, tier)); err != nil {
-			t.Fatalf("render: %v", err)
-		}
-		if attr := `data-tier="` + want + `"`; !strings.Contains(out.String(), attr) {
-			t.Errorf("tier %v: missing %s in %q", tier, attr, out.String())
-		}
 	}
 }
 

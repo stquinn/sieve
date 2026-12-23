@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -689,6 +690,23 @@ var _ bound.PageDesktop = (*App)(nil)
 // errNotAttached is the error of a desktop verb asked for before the App is
 // attached to the Wails application.
 var errNotAttached = errors.New("app is not attached to the application")
+
+// About answers version and the credits embedded in the binary; credits that
+// do not parse are logged and answered as none.
+func (a *App) About() domain.About {
+	about := domain.About{Version: version, Credits: []domain.Credit{}}
+	var artifact struct {
+		Entries []domain.Credit `json:"entries"`
+	}
+	if err := json.Unmarshal(thirdPartyLicenses, &artifact); err != nil {
+		logger.Error("about: the embedded third-party credits do not parse", "err", err)
+		return about
+	}
+	if artifact.Entries != nil {
+		about.Credits = artifact.Entries
+	}
+	return about
+}
 
 func (a *App) OpenURL(url string) error {
 	app := a.app.Load()

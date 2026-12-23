@@ -132,6 +132,13 @@ func (o *lifecycleOrchestrator) CreateLibrary(path string) error {
 	return o.open(path)
 }
 
+func (o *lifecycleOrchestrator) LibraryName() string {
+	if current := o.current.Load(); current != nil && current.Library.Name != "" {
+		return current.Library.Name
+	}
+	return "Library"
+}
+
 func (o *lifecycleOrchestrator) Current() *ServiceProvider { return o.current.Load() }
 
 func (o *lifecycleOrchestrator) Bound() *bound.Services { return o.bound }

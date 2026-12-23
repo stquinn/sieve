@@ -679,7 +679,8 @@ lenses and the chat lens draw it in the toolbar.
   `SetPresenting`, `SetScroll`, the panels'), `detail.session` of a `sieve:session-updated`, or the
   bound `Session` it reads at boot and when a container the session holds is renamed or moved. Its
   session calls are made one at a time, each after the one before has settled. Taking a session,
-  it paints the strip (`TabStrip`), mounts the lens of the session's active tab when that is not
+  it paints the strip (`TabStrip`) and the layout's panel flags (`SessionLayout`), hands the Ask
+  panel its pin (`AskPanel.showPinned`), mounts the lens of the session's active tab when that is not
   the tab shown, and lets go of every tab the session no longer holds. It states shown
   (`Activate`) only the tab still active when the call's turn comes, and loads a lens's content
   only after that; until the page has stated what it shows, Go tells it no block marks. A `Tab`
@@ -692,6 +693,16 @@ lenses and the chat lens draw it in the toolbar.
   `sieve:tabs-painted` when what it paints changed, which `ui/tabbar.js` seats the active tab on.
   A press on a tab opens it, on its close button closes it, and the new-tab button makes a note,
   each a `Workspace` verb, by delegation on the host.
+- `SessionLayout` (`shell/session-layout.js`): paints `#session-layout`, the element the stylesheets
+  key the panels on: `data-sidebar`, `data-meta`, `data-toolbar`, `data-line-numbers` and
+  `data-askpanel` from the session's `panels`, and `data-tier` from `PageSettings.smart`, read again
+  on `sieve:invalidate-settings` and `sieve:invalidate-library`. `index.html` renders its first paint.
+- `LibraryChip` (`shell/library-chip.js`): paints `#library-chip` into `.status-bar__lib` from the
+  bound `Library.LibraryName`, read again on `sieve:invalidate-library`; `LibraryActions` answers
+  its click.
+- `HelpDialog` (`shell/help-dialog.js`): draws the Quick Reference and the Open Source Licenses into
+  `#help-dialog` from the bound `Desktop.About` (version and credits); the Help menu
+  (`MenuCommands`) and the lens host's `help` open it, with no fetch.
 - `LensTable` (`shell/lens-table.js`): which lens and provider a container gets, keyed by the kind
   the session states for its tab, never read off a uuid. A `Mounting` with `pinsAskPanel` pins
   the Ask panel open, not dismissible, while its tab is active.

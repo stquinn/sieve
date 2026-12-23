@@ -131,7 +131,6 @@ export class AskPanel {
     this.#composer.draftPasteWith((payload) => this.#draftPaste(payload))
     this.#wireComposer()
     this.#wireDom()
-    this.#wirePinToggle()
     this.#wireGlobalHotkey()
     // The workspace republishes only the active tab and synthesizes on
     // tab-switch, so the target chip refreshes on caret move, focus change AND
@@ -143,8 +142,9 @@ export class AskPanel {
     // INVARIANT: whenever the panel is VISIBLE, the draft is MOUNTED. A pinned
     // panel is visible from the stylesheet before open() ever runs — mount now so
     // the socket is never empty. Not a jump-in, so it must not touch
-    // #focusReturn/#lastContext or steal focus.
-    this.#syncPinned()
+    // #focusReturn/#lastContext or steal focus. Until the workspace hands it the
+    // session, the pin is what #session-layout's first paint says.
+    this.showPinned(document.getElementById('session-layout')?.dataset.askpanel === 'on')
   }
 
   /** Brings the draft into being and republishes what the footer says about it.
@@ -356,7 +356,7 @@ export class AskPanel {
 
   /** Binds send / Escape onto the structural #ask-panel. There is no ✕ button —
    *  the panel has no header — so #dismiss is reached only via Escape and the
-   *  View-menu pin toggle (#wirePinToggle). Escape is bound at the panel and NOT
+   *  View-menu pin toggle (showPinned). Escape is bound at the panel and NOT
    *  claimed by the composer mount, so an open picker — which stops the event at
    *  the surface — still gets first refusal on it. */
   #wireDom() {
@@ -392,18 +392,13 @@ export class AskPanel {
   /** @returns {string} the message as written ('' before the first open) */
   #composerText() { return this.#composer ? this.#composer.read() : '' }
 
-  /** Re-reads the pin whenever htmx swaps in a fresh #session-layout. */
-  #wirePinToggle() {
-    document.addEventListener('htmx:load', (e) => {
-      if (/** @type {Element} */ (e.target).id === 'session-layout') this.#syncPinned()
-    })
-  }
-
-  /** Reflects the persisted View-menu toggle — #session-layout's
-   *  `data-askpanel` — onto the panel's open state. */
-  #syncPinned() {
-    const layout = document.getElementById('session-layout')
-    const pinned = !!layout && layout.dataset.askpanel === 'on'
+  /**
+   * Shows the panel pinned open or not, as the persisted View-menu toggle says
+   * (the session's `panels.askPanel`, which the workspace hands it with each
+   * session it takes). A pin it already shows changes nothing.
+   * @param {boolean} pinned
+   */
+  showPinned(pinned) {
     if (pinned === this.#pinned) return
     this.#pinned = pinned
     if (!this.#panel) return

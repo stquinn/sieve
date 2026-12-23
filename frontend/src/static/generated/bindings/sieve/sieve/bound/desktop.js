@@ -19,6 +19,17 @@ import * as block$0 from "../block/models.js";
 import * as domain$0 from "../domain/models.js";
 
 /**
+ * About is the app itself: its release version and the open-source
+ * components it bundles, as the licences dialog lists them.
+ * @returns {$CancellablePromise<domain$0.About>}
+ */
+export function About() {
+    return $Call.ByID(2639484890).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
  * ChooseDirectory asks for a directory with the native chooser, titled
  * title, and answers its absolute path; "" when it was cancelled. It
  * chooses only: nothing is opened or made.
@@ -84,7 +95,7 @@ export function Listening() {
  */
 export function Open(address) {
     return $Call.ByID(2062392253, address).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType0($result);
+        return $$createType1($result);
     }));
 }
 
@@ -108,7 +119,7 @@ export function OpenURL(url) {
  */
 export function PickFile() {
     return $Call.ByID(2394475810).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType2($result);
+        return $$createType3($result);
     }));
 }
 
@@ -142,6 +153,7 @@ export function ShowInFiles(id) {
 }
 
 // Private type creation functions
-const $$createType0 = domain$0.Opened.createFrom;
-const $$createType1 = block$0.ContentEntry.createFrom;
-const $$createType2 = $Create.Nullable($$createType1);
+const $$createType0 = domain$0.About.createFrom;
+const $$createType1 = domain$0.Opened.createFrom;
+const $$createType2 = block$0.ContentEntry.createFrom;
+const $$createType3 = $Create.Nullable($$createType2);

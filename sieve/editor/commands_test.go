@@ -1,6 +1,8 @@
 package editor
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"testing/synctest"
@@ -147,6 +149,7 @@ func TestWorkspaceService_PageSettingsAreThePersistedSettingsAndTheCommands(t *t
 		name     string
 		state    services.StateService
 		commands bool
+		cli      string // a stub executable written to a temp dir and named as the settings CLI path
 		want     PageSettings
 	}{
 		{name: "no state and no commands",
@@ -157,12 +160,23 @@ func TestWorkspaceService_PageSettingsAreThePersistedSettingsAndTheCommands(t *t
 				AssetURLPrefix: domain.AssetURLPrefix}},
 		{name: "settings said", state: settingsHeld{settings: domain.Settings{Spellcheck: &off}},
 			want: PageSettings{SpellcheckEnabled: false, Commands: []command.Info{}, AssetURLPrefix: domain.AssetURLPrefix}},
+		{name: "an AI CLI found", cli: "claude",
+			want: PageSettings{SpellcheckEnabled: true, Commands: []command.Info{}, AssetURLPrefix: domain.AssetURLPrefix, Smart: true}},
+		{name: "an AI CLI named but missing", state: settingsHeld{settings: domain.Settings{CLI: "claude", CLIPath: "/nonexistent/claude"}},
+			want: PageSettings{SpellcheckEnabled: true, Commands: []command.Info{}, AssetURLPrefix: domain.AssetURLPrefix}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := newTestRegistry()
 			ds, _ := newTestDocumentService(t, reg)
 			es := NewEditorService(EditorWiring{Documents: ds, Registry: reg}).(*editorService)
 			t.Cleanup(es.Stop)
+			if tc.cli != "" {
+				stub := filepath.Join(t.TempDir(), tc.cli)
+				if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				tc.state = settingsHeld{settings: domain.Settings{CLI: tc.cli, CLIPath: stub}}
+			}
 			wiring := WorkspaceWiring{Editor: es, State: tc.state}
 			if tc.commands {
 				wiring.Commands = command.NewRegistry()

@@ -23,8 +23,6 @@ import (
 type Registry struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	Version         string       // release version (main.version, ldflags-injected)
-	Credits         []byte       // embedded third-party-licenses.json (tools/gencredits)
 	Themes          fs.FS        // embedded builtin themes, for /ui/theme.css
 	MCP             http.Handler // the internal Sieve MCP transport
 	Static          http.Handler // the embedded static tree, prefix already stripped
@@ -43,15 +41,9 @@ func (reg Registry) Mount(r chi.Router) {
 		&MetaHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&SettingsHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&InkHandler{ServiceProvider: sp, Tmpl: tmpl},
-		&HelpHandler{Tmpl: tmpl, Version: reg.Version, Credits: reg.Credits},
 		&SearchHandler{ServiceProvider: sp, Tmpl: tmpl},
 		NewAssetHandler(sp, reg.Themes),
-		&SessionHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&NoteHandler{ServiceProvider: sp, Tmpl: tmpl},
-		&LibraryHandler{
-			Tmpl:            tmpl,
-			ServiceProvider: sp,
-		},
 	}
 	for _, h := range handlers {
 		h.RegisterPaths(r)

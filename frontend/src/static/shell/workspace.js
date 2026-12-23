@@ -47,6 +47,9 @@ import { WorkspaceLensHost } from './workspace-lens-host.js'
 import { OrderedEditor } from './ordered-editor.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
 import { TabStrip } from './tab-strip.js'
+import { SessionLayout } from './session-layout.js'
+import { LibraryChip } from './library-chip.js'
+import { HelpDialog } from './help-dialog.js'
 import { ContainerActions } from './container-actions.js'
 import { RunningJobs } from './running-jobs.js'
 import { JobsStatus } from './jobs-status.js'
@@ -189,6 +192,7 @@ export class SieveWorkspace {
     this.#invalidationService = new InvalidationService(services.events, services.desktop)
     this.#saveStates = new SaveStates(services.events)
     this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
+    this.#help = new HelpDialog(typeof document !== 'undefined' ? document : null, services.desktop)
     this.#lensHost = new WorkspaceLensHost(this, services.desktop, services.editor, typeof document !== 'undefined' ? document : null)
     this.#macroCatalog = new MacroCatalog()
     this.#toolbar = new WorkspaceToolbar(typeof document !== 'undefined' ? document.getElementById('editor-toolbar') : null)
@@ -313,6 +317,8 @@ export class SieveWorkspace {
     const before = this.#session
     this.#session = session
     this.#strip?.paint(session)
+    this.#layout?.paintPanels(session.panels)
+    this.#askPanel?.showPinned(session.panels.askPanel)
     const active = session.tabs.find((tab) => tab.id === session.active)
     if (!active) {
       if (this.#shown) this.initEditor(null, '')
@@ -1145,6 +1151,15 @@ export class SieveWorkspace {
   /** @type {AskPanel|null} the permanent Ask-panel child (constructed once) */
   #askPanel = null
 
+  /** @type {SessionLayout|null} the panel flags and tier the stylesheets key on */
+  #layout = null
+
+  /** @type {LibraryChip|null} the status bar's name of the library open now */
+  #libraryChip = null
+
+  /** @type {HelpDialog} the Quick Reference and the licences */
+  #help
+
 
   /** @type {FindDialog|null} the find-and-replace bar child */
   #findDialog = null
@@ -1191,6 +1206,10 @@ export class SieveWorkspace {
     if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this, this.#lensHost).attach()
     if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.workspace, this).attach()
+    const layout = document.getElementById('session-layout')
+    if (!this.#layout && layout) this.#layout = new SessionLayout(layout, this.#services.workspace, document).attach()
+    const lib = /** @type {HTMLElement|null} */ (document.querySelector('.status-bar__lib'))
+    if (!this.#libraryChip && lib) this.#libraryChip = new LibraryChip(lib, this.#services.library, document).attach()
     const strip = document.getElementById('htmx-tabbar')
     if (!this.#strip && strip) {
       this.#strip = new TabStrip(strip, this, (uuid) => this.#edited(uuid)).attach()
@@ -1260,4 +1279,7 @@ export class SieveWorkspace {
 
   /** @returns {AskPanel|null} the permanent Ask-panel child */
   get askPanel() { return this.#askPanel }
+
+  /** @returns {HelpDialog} the help dialog: the Quick Reference and the licences */
+  get help() { return this.#help }
 }

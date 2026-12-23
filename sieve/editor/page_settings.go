@@ -5,8 +5,8 @@ import (
 	"sieve/sieve/domain"
 )
 
-// PageSettings is what the page reads once, at boot, of the settings and of
-// the commands it may run.
+// PageSettings is what the page reads of the settings and of the commands it
+// may run: once at boot, and again each time the settings topic goes stale.
 type PageSettings struct {
 	// SpellcheckEnabled is whether spelling is checked; the page's toggle starts
 	// from it and is the one that changes it.
@@ -17,6 +17,9 @@ type PageSettings struct {
 	// AssetURLPrefix is the route prefix the app serves a container's assets
 	// under (domain.AssetURLPrefix).
 	AssetURLPrefix domain.AssetRoute `json:"assetUrlPrefix"`
+	// Smart is whether an AI CLI is configured and found (domain.TierSmart),
+	// which shows the toolbar's AI controls.
+	Smart bool `json:"smart"`
 }
 
 func (ws *workspaceService) PageSettings() PageSettings {
@@ -29,6 +32,7 @@ func (ws *workspaceService) PageSettings() PageSettings {
 	if state != nil {
 		settings := state.LoadSettings()
 		page.SpellcheckEnabled = settings.SpellcheckEnabled()
+		page.Smart = settings.Tier() == domain.TierSmart
 	}
 	if commands != nil {
 		page.Commands = commands.List()

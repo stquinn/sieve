@@ -3625,8 +3625,9 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   })
 
   it('the lens host\'s help shows the shortcuts dialog the menu shows', () => {
+    const showShortcuts = vi.spyOn(ws.help, 'showShortcuts').mockResolvedValue(undefined)
     ws.lensHost.help.show()
-    expect(ajaxCalls.map((c) => [c.url, c.opts.target])).toEqual([['/ui/views/help', '#help-dialog-content']])
+    expect([showShortcuts.mock.calls.length, ajaxCalls.length]).toEqual([1, 0])
   })
 
   it('the lens host\'s look tells its listeners to redraw, a new version first, when the settings go stale, and for no other topic', () => {

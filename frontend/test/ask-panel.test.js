@@ -62,14 +62,6 @@ function mountPanelDom({ open = false, pinned = false } = {}) {
   return document.getElementById('ask-panel')
 }
 
-// Swaps in a fresh #session-layout as htmx does on the session refetch.
-function repin(pinned) {
-  const layout = document.createElement('div')
-  layout.id = 'session-layout'
-  layout.dataset.askpanel = pinned ? 'on' : 'off'
-  document.getElementById('session-layout').replaceWith(layout)
-  layout.dispatchEvent(new window.CustomEvent('htmx:load', { bubbles: true }))
-}
 
 /**
  * A stand-in for the draft socket: the ComposerMount verbs the panel uses, over
@@ -440,16 +432,16 @@ describe('AskPanel — the draft is mounted whenever the panel is visible (fix r
     expect(composer.opened).toBe(1)
   })
 
-  it('a refetched #session-layout pinning ON opens the panel and mounts the composer; OFF closes it', () => {
+  it('a session pinning ON opens the panel and mounts the composer; OFF closes it', () => {
     const el = mountPanelDom()   // closed
-    const { composer } = build(fakeWorkspace(fakeEditor()))
+    const { panel, composer } = build(fakeWorkspace(fakeEditor()))
     expect(composer.opened).toBe(0)
-    repin(true)
+    panel.showPinned(true)
     expect(el.classList.contains('is-open')).toBe(true)
     expect(composer.opened).toBe(1)
-    repin(true)                  // an unrelated session write: no second mount
+    panel.showPinned(true)       // an unrelated session write: no second mount
     expect(composer.opened).toBe(1)
-    repin(false)
+    panel.showPinned(false)
     expect(el.classList.contains('is-open')).toBe(false)
   })
 
@@ -459,8 +451,8 @@ describe('AskPanel — the draft is mounted whenever the panel is visible (fix r
     expect(bootComposer.hasFocus()).toBe(false)
 
     mountPanelDom()   // closed
-    const { composer: pinComposer } = build(fakeWorkspace(fakeEditor()))
-    repin(true)
+    const { panel: pinPanel, composer: pinComposer } = build(fakeWorkspace(fakeEditor()))
+    pinPanel.showPinned(true)
     expect(pinComposer.hasFocus()).toBe(false)
   })
 })
@@ -1308,7 +1300,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     const el = mountPanelDom({ pinned: true })
     const { panel } = build(fakeWorkspace(fakeEditor()))
     panel.pinFor(CHAT)
-    repin(false)
+    panel.showPinned(false)
     expect([...el.classList].sort()).toEqual(['ask-panel', 'is-open', 'is-pinned'])
     panel.pinFor(null)
     expect([...el.classList].sort()).toEqual(['ask-panel'])
