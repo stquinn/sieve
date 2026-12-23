@@ -445,15 +445,6 @@ describe('AskPanel — the draft is mounted whenever the panel is visible (fix r
     expect(el.classList.contains('is-open')).toBe(false)
   })
 
-  it('an htmx swap of #session-layout pins nothing: only the session does', () => {
-    const el = mountPanelDom()   // closed
-    build(fakeWorkspace(fakeEditor()))
-    const layout = /** @type {HTMLElement} */ (document.getElementById('session-layout'))
-    layout.dataset.askpanel = 'on'
-    layout.dispatchEvent(new window.CustomEvent('htmx:load', { bubbles: true }))
-    expect(el.classList.contains('is-open')).toBe(false)
-  })
-
   it('neither boot-mount nor pin-mount focuses the composer — that stays open()\'s job', () => {
     mountPanelDom({ pinned: true })
     const { composer: bootComposer } = build(fakeWorkspace(fakeEditor()))

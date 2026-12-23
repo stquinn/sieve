@@ -1514,9 +1514,8 @@ pre.tiptap-code-block code {
 .help-modal__about { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .help-modal__repo { color: var(--theme-text); opacity: 0.75; }
 
-/* Open Source Licenses dialog — its own fragment (licenses.html) rendered
-   into the shared #help-dialog container; reuses help-modal chrome classes
-   for the header. */
+/* Open Source Licenses dialog — drawn by HelpDialog into the shared
+   #help-dialog container; reuses help-modal chrome classes for the header. */
 .licenses-modal__body {
   overflow-y: auto;
   padding: 1rem 1.2rem 1.4rem;
