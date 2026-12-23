@@ -27,6 +27,10 @@ export class JobsStatus {
   /** How many jobs run now. @returns {number} */
   get running() { return this.#active.length }
 
+  /** Whether a job that runs now shows as work on document `id`.
+   *  @param {string} id @returns {boolean} */
+  spins(id) { return !!id && this.#active.some((job) => job.spinTab && job.docId === id) }
+
   /** Starts hearing the snapshots. @returns {this} */
   attach() {
     this.#events.on(AppEvent.JobsChanged, (snapshot) => {

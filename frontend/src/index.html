@@ -123,7 +123,7 @@
                 </div>
 
                 <div class="meta-handle"></div>
-                <div id="htmx-meta-panel" class="flex flex-col flex-shrink-0 overflow-hidden bg-tn-bg-dark border-l border-tn-border text-base" hx-get="/ui/views/meta" hx-vals='js:{"tab": window.__metaActiveTab || "meta"}' hx-trigger="load, sieve:session-updated[detail.parts.includes('tabs')] from:document, sieve:invalidate-assets from:document, sieve:container-membership-changed from:document"></div>
+                <div id="meta-panel" class="flex flex-col flex-shrink-0 overflow-hidden bg-tn-bg-dark border-l border-tn-border text-base"></div>
             </div>
 
             <div class="status-bar">
@@ -266,35 +266,6 @@
     });
     window.addEventListener('resize', updateEditorTop);
     document.addEventListener('htmx:afterSettle', updateEditorTop);
-
-    window.__metaActiveTab = 'meta';
-
-    function metaPanelUrl(uuid) {
-        return '/ui/views/meta?uuid=' + encodeURIComponent(uuid) + '&tab=' + (window.__metaActiveTab || 'meta');
-    }
-
-    document.addEventListener('htmx:afterSettle', function(e) {
-        var target = e.detail && e.detail.target;
-        if (target && target.id === 'htmx-meta-panel') {
-            var root = target.querySelector('[data-active-tab]');
-            if (root) window.__metaActiveTab = root.getAttribute('data-active-tab') || 'meta';
-        }
-    });
-
-
-    // Re-trigger layout parameters on sidebar changes
-    document.addEventListener('htmx:afterSettle', function(e) {
-        var target = e.detail && e.detail.target;
-        if (!target) return;
-        if (target.id === 'htmx-sidebar' || (target.closest && target.closest('#htmx-sidebar'))) {
-            var mount = document.getElementById('tiptap-mount');
-            var activeUuid = mount ? mount.getAttribute('data-uuid') : null;
-            var metaPanel = document.getElementById('htmx-meta-panel');
-            if (activeUuid && metaPanel && window.htmx && window.getComputedStyle(metaPanel).display !== 'none') {
-                window.htmx.ajax('GET', metaPanelUrl(activeUuid), { target: '#htmx-meta-panel', swap: 'innerHTML' });
-            }
-        }
-    });
     </script>
 
     <script>

@@ -264,7 +264,7 @@ its content file's `pages`, and `InkPageKind` (`ink_page_kind.go`) is a `BlockPa
 a `TextUpdater`: its text is its transcript's, which nobody edits. Its markdown, and a note's, is its
 transcripts'. It is a `block.TagBearer`: its `tags` are searched with its text and are no text of it,
 so find and spelling never read them. The notebook's Meta tab holds each tagged page's tags, named by
-the page's address, and the page shows those of the page its lens is at (`MetaPanelParts`); the page
+the page's address, and the page shows those of the page its lens is at (`ContainerPanel`); the page
 itself does not draw them. A transcript's text is kept without the underline tags a model writes
 (`domain.TranscriptPart.Written`), prose having no underline.
 
@@ -299,7 +299,7 @@ the lens and the page's renderer read the facts (`renderers/notebook-facts.js`) 
 `metaChanged`) sends it too, whether the notebook is open or not.
 `EditorService.Blocks`
 answers the pages; the strokes log is held by the notebook itself, through its `note_source_asset`
-(`EditorService.OwnHeldAssets`), which is what the Meta panel reads.
+(its `ContainerFunctions.heldAssets`), so the panel's Assets tab (`EditorService.ContainerPanel`) shows it in use.
 
 **A page's transcription is its job.** `InkPageKind.DescribeJob` describes it
 (`PageTranscripts.job`), and the job framework claims, runs, applies and reports it as it does a code

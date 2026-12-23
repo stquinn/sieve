@@ -530,8 +530,8 @@ question's answer, which its `answeredBy` names) is not drawn, so the question's
   reader's locale by `PageNames.spelled`, else its place among the link's pages while the link
   answers), which is no block of the transcript, then a bar saying what state its transcription is
   in (`InkPageRenderer.status`) and what a New document came to, hidden while it says nothing, then
-  the `transcript` elements drawn through `QuestionListView`. A page's `tags` are not drawn: the Meta
-  tab lists them. In any host, while its body is at least `SIDE_BY_SIDE_PX` across
+  the `transcript` elements drawn through `QuestionListView`. A page's `tags` are not drawn: the panel's
+  Meta tab lists them. In any host, while its body is at least `SIDE_BY_SIDE_PX` across
   (measured by a `ResizeObserver`), a page in `transcript` shows its ink beside it (`sideBySide`,
   `inkShown`) unless the reader chose the transcript alone (`show`, one of `SHOW`; `inkBeside`,
   remembered in the block's `view` as `beside: false`); its `MODE` control lists the three
@@ -754,13 +754,14 @@ lenses and the chat lens draw it in the toolbar.
   its generated name. A new event a view hears is its generated
   name in that table and the view's listener. `SaveStates` hears `document:save-state` and holds the
   `dirty` each last said (only a document is ever dirty), and forgets a container `container:deleted`
-  names; the status bar, the Meta dot and the tab strip's edited marks paint from it, and a tab
+  names; the status bar, the panel's dot and the tab strip's edited marks paint from it, and a tab
   whose lens holds an edit it handed over is edited until then (`SaveStates.edited`). When it
   changes for a container, `Workspace` tells that tab (`SieveTab.saveStateHeard`), whose lens lets
-  the held edit go. `MetaPanelParts` shows, of what the Meta panel says of a container's parts
-  (`[data-meta-part]`, named by address: a notebook's pages and their tags), the part the active
-  tab's lens is at, by its selection's `address`, each time the lens moves, the tab changes or the
-  panel settles. Once the page's views listen (`Workspace.bootEvents`, called last at
+  the held edit go. `ContainerPanel`
+  (`container-panel.js`) paints the panel beside the editor, `#meta-panel`, whole from the bound
+  `Editor.ContainerPanel`: it holds which of its tabs is open and every word it shows, and Go
+  answers the data. Of a notebook's page tags it shows those of the page the active tab's lens is
+  at, by its selection's `address`. Once the page's views listen (`Workspace.bootEvents`, called last at
   boot) `SaveStates` forgets every container and the `resync` declares each topic stale, publishes a session update of every part and
   `InvalidationService.CONTAINERS_RESYNC` (`sieve:containers-resync`) for a view that refetches on
   container events and no topic, then calls the bound `Desktop.Listening`, which has the app tell

@@ -2,7 +2,7 @@
 // status-bar.js — the status bar as a Workspace child. Constructed ONCE by the
 // Workspace and persists across tab/editor switches — it is NOT owned by any
 // editor. It owns the three JS-written slots of the static .status-bar DOM:
-// __save (+ the #meta-dirty-dot), __blockid, __stats, and REFLECTS the active
+// __save, __blockid, __stats, and REFLECTS the active
 // editor by subscribing to its `stats` stream, re-pointing on
 // ws.onActiveTabChanged. It also hears two DOM CustomEvents: editor:blockhover,
 // the hovered block it shows in __blockid, and sieve:status-message, which it
@@ -10,9 +10,6 @@
 //
 // The save indicator says whether the active tab's container is edited, as
 // SaveStates says of it and the tab's lens.
-//
-// The META panel (#htmx-meta-panel) stays HTMX-owned: the server renders its dot
-// clean, so the bar paints the dot again each time the panel settles.
 
 export class StatusBar {
   /** How long a status message stays, in ms. */
@@ -52,7 +49,6 @@ export class StatusBar {
     this.#messageSlot = document.querySelector('.status-bar__message')
     document.addEventListener('sieve:status-message', (e) => this.#say(/** @type {CustomEvent} */ (e).detail))
     this.#saveStates.onChanged((uuid) => { if (this.#isActive(uuid)) this.#paintSave(this.#edited(this.#ws.activeTab)) })
-    document.addEventListener('htmx:afterSettle', (e) => this.#onSettled(/** @type {CustomEvent} */ (e).detail))
     document.addEventListener('editor:blockhover', (e) => this.#onBlockHover(/** @type {CustomEvent} */ (e).detail))
     if (this.#blockIdSlot) this.#blockIdSlot.addEventListener('click', () => this.#copyBlockId())
     this.#ws.onActiveTabChanged((tab) => this.#pointAt(tab))
@@ -140,29 +136,7 @@ export class StatusBar {
   }
 
   /**
-   * The Meta panel was swapped in from the server, which knows nothing of an
-   * unsaved edit: its dot is painted from the active tab's save state.
-   * @param {{ target?: Element }|null} detail
-   */
-  #onSettled(detail) {
-    if (!detail || !detail.target || detail.target.id !== 'htmx-meta-panel') return
-    this.#paintDot(!!this.#edited(this.#ws.activeTab))
-  }
-
-  /**
-   * Paints the #meta-dirty-dot.
-   * @param {boolean} dirty
-   */
-  #paintDot(dirty) {
-    const dot = document.getElementById('meta-dirty-dot')
-    if (!dot) return
-    dot.classList.toggle('bg-tn-red', dirty)
-    dot.classList.toggle('bg-tn-green', !dirty)
-  }
-
-  /**
-   * Paints the save indicator and the #meta-dirty-dot, or clears the indicator
-   * when there is no save state to show.
+   * Paints the save indicator, or clears it when there is no save state to show.
    * @param {boolean|undefined} dirty
    */
   #paintSave(dirty) {
@@ -170,7 +144,6 @@ export class StatusBar {
       if (this.#saveSlot) this.#saveSlot.replaceChildren()
       return
     }
-    this.#paintDot(dirty)
     if (!this.#saveSlot) return
     this.#saveSlot.style.opacity = '1'
     const dotColor = dirty ? 'bg-tn-red' : 'bg-tn-green'
