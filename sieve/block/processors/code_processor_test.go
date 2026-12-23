@@ -217,6 +217,9 @@ func TestCodeBlockProcessor_IsBlock_unfencedMarkdownIsNotCode(t *testing.T) {
 		{"prose todo list", "Things to do:\n- buy milk from the shop\n- call Dave about the build"},
 		{"capitalised key over indented list", "Groceries:\n  - milk and bread\n  - coffee beans\n  - fresh fruit"},
 		{"frontmatter-led markdown", "---\ntitle: Note\ndate: 2026-12-23\n---\n\n# Note\n\n- item one\n- item two"},
+		{"note with heading, js fence holding JSDoc, and list", "# Docs\n\n```js\n/**\n * @param {string} name\n */\nfunction greet(name) { return name; }\n```\n\n- keep it short\n- include types"},
+		{"note with java fence holding JavaDoc and list without heading", "```java\n/**\n * @param name the user\n */\nString greet(String name) { return name; }\n```\n\n- keep it short\n- include types"},
+		{"prose heading over star bullets with JSDoc tags", "Rules for docs:\n* @param comes first\n* @returns comes last"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

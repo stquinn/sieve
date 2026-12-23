@@ -544,7 +544,7 @@ func TestDetectByHeuristics_yaml(t *testing.T) {
 	}
 }
 
-func TestDetectByHeuristics_markdownPreservedOverYAML(t *testing.T) {
+func TestDetectByHeuristics_markdownPreserved(t *testing.T) {
 	cases := []struct {
 		name  string
 		input string
@@ -585,6 +585,18 @@ func TestDetectByHeuristics_markdownPreservedOverYAML(t *testing.T) {
 			name:  "capitalised key over indented plain list",
 			input: "Groceries:\n  - milk\n  - bread",
 		},
+		{
+			name:  "note with heading, js fence holding JSDoc, and list",
+			input: "# Docs\n\n```js\n/**\n * @param {string} name\n */\nfunction greet(name) { return name; }\n```\n\n- keep it short\n- include types",
+		},
+		{
+			name:  "note with java fence holding JavaDoc and list without heading",
+			input: "```java\n/**\n * @param name the user\n */\nString greet(String name) { return name; }\n```\n\n- keep it short\n- include types",
+		},
+		{
+			name:  "prose heading over star bullets with JSDoc tags",
+			input: "Rules for docs:\n* @param comes first\n* @returns comes last",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -597,9 +609,9 @@ func TestDetectByHeuristics_markdownPreservedOverYAML(t *testing.T) {
 
 func TestDetectByHeuristics_nonYAMLGuards(t *testing.T) {
 	cases := []struct {
-		name              string
-		input             string
-		mustNotLookCode   bool
+		name            string
+		input           string
+		mustNotLookCode bool
 	}{
 		{
 			name:  "markdown heading with flat key-value lines",

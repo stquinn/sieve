@@ -1,6 +1,9 @@
 package lang
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 // jsdocCandidate marks the tier-1 row whose pre-filter only suggests JSDoc, so
 // DetectByHeuristics delegates confirmation to blockComments.confirmsJSDoc.
@@ -17,22 +20,37 @@ type blockCommentShape struct{}
 var blockComments blockCommentShape
 
 var (
-	jsdocOpenerRe           = regexp.MustCompile(`(?m)^[\t ]*/\*\*`)
-	jsdocTagRe              = regexp.MustCompile(`@(?:typedef|param|property|returns)\b`)
-	jsdocStarTagLineRe      = regexp.MustCompile(`(?m)^[\t ]*\*[ \t]+@(?:typedef|param|property|returns)\b`)
-	blockCommentStarRunRe   = regexp.MustCompile(`(?m)^[\t ]*\*[ \t]+.*\r?\n[\t ]*\*[ \t]+`)
-	closedBlockCommentRe    = regexp.MustCompile(`(?s)(?m)^[\t ]*/\*.*?\*/`)
-	unclosedBlockCommentRe  = regexp.MustCompile(`(?m)^[\t ]*/\*+[^\r\n]*(?:\r?\n[\t ]*\*.*)+$`)
+	codeFenceLineRe        = regexp.MustCompile("(?m)^[\\t ]*(?:\\x60{3,}|~{3,})")
+	jsdocOpenerRe          = regexp.MustCompile(`(?m)^[\t ]*/\*\*`)
+	jsdocTagRe             = regexp.MustCompile(`@(?:typedef|param|property|returns)\b`)
+	jsdocStarTagLineRe     = regexp.MustCompile(`(?m)^[\t ]*\*[ \t]+@(?:typedef|param|property|returns)\b`)
+	blockCommentStarRunRe  = regexp.MustCompile(`(?m)^[\t ]*\*[ \t]+.*\r?\n[\t ]*\*[ \t]+`)
+	closedBlockCommentRe   = regexp.MustCompile(`(?s)(?m)^[\t ]*/\*.*?\*/`)
+	unclosedBlockCommentRe = regexp.MustCompile(`(?m)^[\t ]*/\*+[^\r\n]*(?:\r?\n[\t ]*\*.*)+$`)
 )
 
 // confirmsJSDoc reports whether src contains a JSDoc block: either a `/**`
 // opener paired with a JSDoc tag, or a run of two or more ` * ` lines with at
-// least one ` * @tag` line.
+// least one ` * @tag` line where every non-blank line starts with `*`. Inputs
+// containing a markdown code fence are rejected so notes with fenced JSDoc
+// samples stay markdown.
 func (blockCommentShape) confirmsJSDoc(src string) bool {
+	if codeFenceLineRe.MatchString(src) {
+		return false
+	}
 	if jsdocOpenerRe.MatchString(src) && jsdocTagRe.MatchString(src) {
 		return true
 	}
-	return blockCommentStarRunRe.MatchString(src) && jsdocStarTagLineRe.MatchString(src)
+	if !blockCommentStarRunRe.MatchString(src) || !jsdocStarTagLineRe.MatchString(src) {
+		return false
+	}
+	for _, line := range strings.Split(src, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "*") {
+			return false
+		}
+	}
+	return true
 }
 
 // strip removes line-anchored C-style block comments (closed `/* ... */` and
