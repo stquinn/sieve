@@ -5,8 +5,6 @@ import (
 	"html/template"
 	"io/fs"
 	"net/url"
-	"sort"
-	"strings"
 )
 
 // MetaRow is a label/value pair rendered by the meta_row template. The metaRow
@@ -31,37 +29,6 @@ func NewTemplates(fsys fs.FS) (*template.Template, error) {
 		"pathenc": url.PathEscape,
 		"metaRow": func(label, value string) MetaRow {
 			return MetaRow{Label: label, Value: value}
-		},
-		// trimUnit strips a CSS unit suffix so a stored value can populate a bare
-		// <input type="number">. LookAndFeel persists CSS-ready strings ("72ch"),
-		// which is what keeps the theme-var merge a plain map overlay — but a
-		// number input rejects anything non-numeric, so the unit comes off for
-		// display and the save handler puts it back.
-		"trimUnit": func(v string) string {
-			return strings.TrimRight(v, "abcdefghijklmnopqrstuvwxyz%")
-		},
-		"joinArgs": func(args []string) string {
-			return strings.Join(args, " ")
-		},
-		// joinHeaders renders an MCP grant's static headers as the settings-panel
-		// form's compact "Key=Value,Key2=Value2" line — the same one-line, simple
-		// idiom as joinArgs (chosen over a multi-line textarea for consistency);
-		// parseHeaders (settings_handler.go) is its inverse on save. Keys are
-		// sorted for a stable, diff-friendly rendering.
-		"joinHeaders": func(headers map[string]string) string {
-			if len(headers) == 0 {
-				return ""
-			}
-			keys := make([]string, 0, len(headers))
-			for k := range headers {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			parts := make([]string, 0, len(keys))
-			for _, k := range keys {
-				parts = append(parts, k+"="+headers[k])
-			}
-			return strings.Join(parts, ",")
 		},
 	})
 	tmpl, err := tmpl.ParseFS(fsys, "frontend/src/templates/*.html")

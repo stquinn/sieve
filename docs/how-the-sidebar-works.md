@@ -164,7 +164,7 @@ Each session carries a `revision`, and the page takes none not newer than the on
 | View | Shows | Refetches on |
 |---|---|---|
 | The tree (`#htmx-sidebar`, `index.html`) | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`; `sieve:container-updated` (a `meta` or `location` change) and `sieve:container-deleted`, filtered `[detail.kind=='note'\|\|detail.kind=='buffer']` |
-| Notebooks, Diary, Settings → Ink | the link, the last session, companions, the unreadable count; each notebook's name, pages, badges | `sieve:invalidate-ink`; both container events filtered `[detail.kind=='digital-note']`, an update on every `change` but `content` |
+| Notebooks, Diary, Settings → Notebooks (`SettingsDialog`, while it is open) | the link, the last session, companions, the unreadable count; each notebook's name, pages, badges | `sieve:invalidate-ink`; both container events filtered `[detail.kind=='digital-note']`, an update on every `change` but `content` |
 | Chats | each chat's name, newest saved first | `sieve:containers-resync`; both container events filtered `[detail.kind=='chat']`, an update on every `change` but `content` |
 | The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:session-updated` of the `tabs`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
 | The Meta panel's container (`meta_panel.html`, `[data-meta-refresh]`) | what it shows of the uuid shown | `sieve:container-updated[detail.uuid==…]` on every `change` but `content` |

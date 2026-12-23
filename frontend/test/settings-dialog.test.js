@@ -76,6 +76,8 @@ describe('SettingsDialog — the settings dialog, drawn by the page and saved by
     expect(dialog.showModal).toHaveBeenCalledTimes(1)
     const shown = [...content().querySelectorAll('[data-panel]')].filter((p) => !(/** @type {HTMLElement} */ (p).hidden))
     expect(shown.map((p) => /** @type {HTMLElement} */ (p).dataset.panel)).toEqual(['editor'])
+    expect([...content().querySelectorAll('.settings-dialog__tab')].map((b) => b.textContent)).toEqual(
+      ['AI Provider', 'AI Access', 'Appearance', 'Editor', 'Diagrams', 'Logs', 'Spelling', 'Notebooks', 'Chats'])
     expect(content().querySelector('.settings-dialog__tab.is-active')?.textContent).toBe('Editor')
     expect([input('[data-field="theme"] option[selected]').value, input('[data-field="maxAttachmentMB"]').value,
       input('[data-field="lookAndFeel.editor_measure"]').value, input('[data-field="inkAutoTranscribe"]').checked])

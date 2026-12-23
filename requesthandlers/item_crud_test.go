@@ -910,7 +910,7 @@ func TestChatsSidebar_SaysWhenEachChatLastChanged(t *testing.T) {
 		})
 	}
 
-	h, _ := newTestSettingsHandler(t)
+	h, _ := newTestDeps(t)
 	id := ident.New()
 	var v chatsSidebarView
 	v.show([]listedChat{
@@ -976,7 +976,7 @@ func TestChatsSidebar_GroupsTheChatsByTheDayTheyLastChanged(t *testing.T) {
 		})
 	}
 
-	h, _ := newTestSettingsHandler(t)
+	h, _ := newTestDeps(t)
 	var v chatsSidebarView
 	v.show([]listedChat{today, lastWeek}, domain.Session{OpenFolders: []string{chatsTreeID}}, now)
 	var out strings.Builder

@@ -24,13 +24,6 @@ type InkHandler struct {
 	Tmpl            *template.Template
 }
 
-// inkView is the payload of ink_status.html: the sync as the Notebooks tab
-// shows it, and Error, an action that failed, in words.
-type inkView struct {
-	notebook.SyncView
-	Error string
-}
-
 // inkTreeID is the Ink item's id among the tree's expanded folders (domain.Session.OpenFolders).
 // A folder's id is a uuid, so it is never this.
 const inkTreeID = "ink"
@@ -116,11 +109,8 @@ const inkDeleteRefused = "The tablet still has this notebook. Delete it there, o
 const inkNameFixed = "This notebook is named on its tablet."
 
 func (h *InkHandler) RegisterPaths(r chi.Router) {
-	r.Get("/ui/views/settings/ink", h.handleStatus)
 	r.Get("/ui/views/sidebar/ink", h.handleSidebar)
 	r.Get("/ui/views/sidebar/diary", h.handleDiarySidebar)
-	r.Post("/api/ink/enabled", h.handleEnabled)
-	r.Post("/api/ink/key", h.handleNewKey)
 	r.Post("/api/ink/notes/{uuid}/rename", h.handleRename)
 	r.Delete("/api/ink/notes/{uuid}", h.handleDelete)
 }
@@ -172,10 +162,6 @@ func (h *InkHandler) handleRename(w http.ResponseWriter, r *http.Request) {
 		logger.Error("ink: renaming a note", "err", err.Error())
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
-}
-
-func (h *InkHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
-	h.render(w, "")
 }
 
 // handleSidebar writes the Ink item of the sidebar's tree, which the tree also renders in place.
@@ -286,50 +272,5 @@ func (v *diarySidebarView) show(st notebook.Status, session domain.Session) {
 			name = "Unnamed device"
 		}
 		v.Devices = append(v.Devices, diaryDeviceItem{ID: d.DeviceID, Name: name, Chunks: chunks(d, 2)})
-	}
-}
-
-// handleEnabled turns Ink on when the form carries ink_enabled, and off when it does not.
-func (h *InkHandler) handleEnabled(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Notebooks == nil {
-		http.Error(w, "ink unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	failure := ""
-	if err := h.ServiceProvider.Notebooks.SetSyncEnabled(r.PostForm.Get("ink_enabled") != ""); err != nil {
-		logger.Error("ink: switching failed", "err", err.Error())
-		failure = "Could not switch Notebooks: " + err.Error()
-	}
-	h.render(w, failure)
-}
-
-func (h *InkHandler) handleNewKey(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Notebooks == nil {
-		http.Error(w, "ink unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	failure := ""
-	if err := h.ServiceProvider.Notebooks.NewKey(); err != nil {
-		logger.Error("ink: minting a key failed", "err", err.Error())
-		failure = "Could not make a new key: " + err.Error()
-	}
-	h.render(w, failure)
-}
-
-// render writes the status fragment, with failure shown when an action failed.
-func (h *InkHandler) render(w http.ResponseWriter, failure string) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if h.ServiceProvider.Notebooks == nil {
-		return
-	}
-	view := inkView{SyncView: h.ServiceProvider.Notebooks.Status().View()}
-	view.Error = failure
-	if err := h.Tmpl.ExecuteTemplate(w, "ink_status.html", view); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }

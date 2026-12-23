@@ -703,6 +703,11 @@ lenses and the chat lens draw it in the toolbar.
 - `HelpDialog` (`shell/help-dialog.js`): draws the Quick Reference and the Open Source Licenses into
   `#help-dialog` from the bound `Desktop.About` (version and credits); the Help menu
   (`MenuCommands`) and the lens host's `help` open it, with no fetch.
+- `SettingsDialog` (`shell/settings-dialog.js`): draws every tab of `#settings-dialog` from the bound
+  `Settings.Settings` read and saves it with the one `Settings.SaveSettings` call, closing on success
+  and staying open with the reason on a refusal; the Notebooks tab reads `Notebooks.SyncStatus` and its
+  switch and New key call `Notebooks.SetSyncEnabled` and `Notebooks.NewKey` at once. The Settings menu
+  item (`MenuCommands`) and the sidebar's gear open it as the workspace's `settings`.
 - `LensTable` (`shell/lens-table.js`): which lens and provider a container gets, keyed by the kind
   the session states for its tab, never read off a uuid. A `Mounting` with `pinsAskPanel` pins
   the Ask panel open, not dismissible, while its tab is active.

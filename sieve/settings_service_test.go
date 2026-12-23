@@ -5,7 +5,9 @@ import (
 	"slices"
 	"testing"
 
+	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 )
 
 // fakeSettings is a settings wiring over memory, its update refused with refuse when that is set.
@@ -99,5 +101,96 @@ func TestSettingsService_RefusedSaveChangesNothing(t *testing.T) {
 	}
 	if !slices.Equal(f.learned, []string{"zzquux"}) || f.panel != "ink" {
 		t.Errorf("a refused save changed learned %v panel %q", f.learned, f.panel)
+	}
+}
+
+// settingsReader is a kind whose result is made for a reading of the settings in force
+// (block.OutOfDate): a block is out of date when its madeFor attr is not the reading, and its job
+// makes it for the reading.
+type settingsReader struct {
+	block.FencedSerializer
+	block.FencedDeserializer
+	state services.StateService
+}
+
+// reading is what a settingsReader block's result is made for under settings.
+func (settingsReader) reading(settings domain.Settings) string {
+	return settings.Theme + " at " + settings.LookAndFeel.EditorScale
+}
+
+func (k settingsReader) OutOfDate(b domain.SieveBlock) bool {
+	return b.StringAttr("madeFor") != k.reading(k.state.LoadSettings())
+}
+
+func (k settingsReader) DescribeJob(block.JobContext) *block.ProcessorJob {
+	made := k.reading(k.state.LoadSettings())
+	return &block.ProcessorJob{Label: "Reading the settings…", Apply: func(_ any, b *domain.SieveBlock) {
+		b.Attrs["madeFor"], b.Attrs["status"] = made, string(domain.BlockStatusComplete)
+	}}
+}
+
+func (k settingsReader) Kind() string { return k.FencedDeserializer.Kind }
+func (settingsReader) InitAttrs(id string, o map[string]interface{}) map[string]interface{} {
+	o["id"] = id
+	return o
+}
+func (settingsReader) IsSupportedContent([]block.ContentEntry) block.SupportedActions {
+	return block.SupportedActions{}
+}
+func (settingsReader) Transform([]block.ContentEntry, string, string, block.Action) map[string]any {
+	return nil
+}
+func (settingsReader) OnChange(*domain.SieveBlock) {}
+func (settingsReader) Mode() block.BlockMode       { return block.BlockModeBlock }
+func (settingsReader) BuildContext(domain.SieveBlock, block.ContainerView, map[string]bool) block.AIContext {
+	return block.AIContext{}
+}
+func (settingsReader) MarkdownRepresentation(domain.SieveBlock, string) string { return "" }
+
+// A save brings the jobs of every open container up to date, so a block whose result the save put
+// out of date is run again under the settings saved.
+func TestSettingsService_SaveBringsOpenJobsUpToDate(t *testing.T) {
+	sp := newProvider(t, newLibrary(t, nil), &Wiring{Jobs: services.NewJobTracker(nil)})
+	reader := settingsReader{FencedDeserializer: block.FencedDeserializer{Kind: "settings-reader"}, state: sp.State}
+	sp.Registry.Register(reader)
+	if err := sp.Start(); err != nil {
+		t.Fatal(err)
+	}
+	made, err := sp.Documents.New(domain.KindBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := sp.Documents.Save(made.(domain.Document))
+	if err != nil {
+		t.Fatalf("storing a document: %v", err)
+	}
+	if err := sp.Editor.Open(doc.UUID()); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	before := reader.reading(sp.State.LoadSettings())
+	created, err := sp.Editor.ApplyOp(doc.UUID(), block.BlockOp{Type: block.OpCreateBlock, Kind: reader.Kind(),
+		Attrs: map[string]interface{}{"status": string(domain.BlockStatusComplete), "madeFor": before}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	id := created.Changes[0].Block.ID
+
+	form := sp.Settings.Settings().Form
+	form.Theme = "another-theme"
+	if err := sp.Settings.SaveSettings(domain.SettingsSave{Form: form}); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	sp.Editor.WaitForJobs()
+
+	after := reader.reading(sp.State.LoadSettings())
+	if after == before {
+		t.Fatalf("the save left the reading %q as it was", after)
+	}
+	blocks, err := sp.Editor.Blocks(doc.UUID())
+	if err != nil {
+		t.Fatalf("Blocks: %v", err)
+	}
+	if blk, _ := sp.Registry.Find(blocks, id); blk == nil || blk.StringAttr("madeFor") != after {
+		t.Errorf("the block holds %v, want it made for %q", blk, after)
 	}
 }
