@@ -647,6 +647,9 @@ type BlockServices struct {
 	// Nodes dereferences a Sieve coordinate. It is injected rather than reached
 	// for because the resolver lives in editor/, which imports this package.
 	Nodes NodesPort
+	// Holders finds which blocks of a document already hold one of its assets.
+	// It is injected because the editor that answers it imports this package.
+	Holders HoldersPort
 }
 
 // Block ids are minted by ident.New — opaque UUIDv7, carrying no kind. The

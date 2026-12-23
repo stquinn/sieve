@@ -168,6 +168,9 @@ func (s *ServiceProvider) BlockServices() block.BlockServices {
 		// processor dereferences an address through the same registry the @
 		// picker and MCP get_by_uri read through.
 		Nodes: s.Nodes,
+		// The editor, which answers from the open shadow. It is nil in the copy the
+		// editor itself is built with, which never asks.
+		Holders: s.Editor,
 	}
 }
 

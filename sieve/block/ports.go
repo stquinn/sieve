@@ -74,3 +74,12 @@ type LinkPreviewPort interface {
 type PlantumlPort interface {
 	Render(source string) ([]byte, error)
 }
+
+// HoldersPort finds the blocks of a document that hold one of its assets.
+type HoldersPort interface {
+	// AssetHolders are the blocks of document uuid, at any depth and in
+	// document order, whose own attrs hold asset key
+	// (domain.SieveBlock.OwnHeldAssets). None when no block holds it. An open
+	// document is read as the editor holds it now, not as it was last saved.
+	AssetHolders(uuid, key string) []domain.SieveBlock
+}
