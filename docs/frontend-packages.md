@@ -703,6 +703,10 @@ lenses and the chat lens draw it in the toolbar.
 - `HelpDialog` (`shell/help-dialog.js`): draws the Quick Reference and the Open Source Licenses into
   `#help-dialog` from the bound `Desktop.About` (version and credits); the Help menu
   (`MenuCommands`) and the lens host's `help` open it, with no fetch.
+- `QuickSwitcher` (`shell/quick-switcher.js`): draws the quick switcher modal into
+  `#quickswitcher-dialog` from the bound `Workspace.Search` (`SearchQuickSwitcher`), debouncing
+  keystrokes (50 ms), ignoring late answers, and letting Enter skip the pause and wait for the
+  typed query's answer before opening its first row.
 - `LensTable` (`shell/lens-table.js`): which lens and provider a container gets, keyed by the kind
   the session states for its tab, never read off a uuid. A `Mounting` with `pinsAskPanel` pins
   the Ask panel open, not dismissible, while its tab is active.

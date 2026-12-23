@@ -369,10 +369,10 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   (`ErrStopped`), waits for the calls already in, ends every instance whoever holds it, and waits for
   the jobs it started; a hold let go after ends nothing, and a job settling after finds its hold
   refused and writes nothing.
-- `WorkspaceService` (`workspace_service.go`, `workspace_tabs.go`), `NewWorkspaceService(WorkspaceWiring{…})`
+- `WorkspaceService` (`workspace_service.go`, `workspace_tabs.go`, `search.go`), `NewWorkspaceService(WorkspaceWiring{…})`
   over the `EditorService`: everything the page asks that is not one open container's content: the
   session's tabs and panels, making, renaming, deleting and naming a container by kind, commands,
-  mentions and addresses, the spelling dictionary, the workspace-wide feature switches and the page's
+  mentions, search (`Search(scope, q)`, scoped to `SearchQuickSwitcher` or `SearchSidebar`) and addresses, the spelling dictionary, the workspace-wide feature switches and the page's
   settings. `PageWorkspace` is the part of it the page may call; it also answers
   `domain.ContainerNamer` and is a `domain.Lifecycle`, whose `Start` takes the person's hold on what
   each restored tab shows. The page paints the session it is given:
