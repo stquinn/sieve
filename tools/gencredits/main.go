@@ -17,6 +17,8 @@
 //   - bundled binaries no bundler enumerates: the webfonts under static/fonts
 //     and the compiled Java tree-sitter grammar under static/vendor, each
 //     credited from the license text committed beside it
+//   - the spelling word lists embedded from sieve/services/spelldata, credited
+//     the same way
 //   - fixed entries: the Go standard library/runtime, and system-runtime
 //     courtesy mentions (WebKitGTK) that carry no bundling obligation
 package main
@@ -518,6 +520,11 @@ func (g *Generator) fixedEntries() ([]Entry, error) {
 		return nil, err
 	}
 	bundled = append(bundled, grammar)
+	wordLists, err := g.wordListEntries()
+	if err != nil {
+		return nil, err
+	}
+	bundled = append(bundled, wordLists...)
 
 	return append([]Entry{
 		{
@@ -704,6 +711,42 @@ func (g *Generator) bundledFontEntries() ([]Entry, error) {
 			Copyright: f.copyright,
 			Source:    "bundled",
 			Note:      f.note + "; embedded in the binary and served from /static/fonts, license shipped alongside at static/fonts/" + f.license,
+			Text:      string(raw),
+		})
+	}
+	return entries, nil
+}
+
+// wordListEntries credits the spelling word lists SpellService embeds from
+// sieve/services/spelldata, each from the license text committed beside it.
+func (g *Generator) wordListEntries() ([]Entry, error) {
+	lists := []struct{ name, version, license, copyright, note, text string }{
+		{
+			name: "SymSpell English frequency word list", license: "MIT",
+			copyright: "Copyright (c) 2022 Wolf Garbe",
+			note:      "spelling word list (en-80k.txt), embedded in the binary",
+			text:      "en-80k-LICENSE.txt",
+		},
+		{
+			name: "VarCon spelling variants", version: "2020.12.07", license: "SCOWL (permissive)",
+			copyright: "Copyright 2000-2019 by Kevin Atkinson; Copyright 2016 by Benjamin Titze; Copyright 1993, Geoff Kuenning",
+			note:      "British, Canadian and Australian spellings generated from VarCon (en-variants.txt), embedded in the binary",
+			text:      "en-variants-LICENSE.txt",
+		},
+	}
+	entries := make([]Entry, 0, len(lists))
+	for _, l := range lists {
+		raw, err := os.ReadFile(filepath.Join(g.repoRoot, "sieve", "services", "spelldata", l.text))
+		if err != nil {
+			return nil, fmt.Errorf("reading word list license %s: %w", l.text, err)
+		}
+		entries = append(entries, Entry{
+			Name:      l.name,
+			Version:   l.version,
+			License:   l.license,
+			Copyright: l.copyright,
+			Source:    "bundled",
+			Note:      l.note,
 			Text:      string(raw),
 		})
 	}

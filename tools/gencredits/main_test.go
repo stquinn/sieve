@@ -148,6 +148,52 @@ func TestJavaGrammarEntry_FailsWhenTheGrammarCannotBeIdentified(t *testing.T) {
 	}
 }
 
+// The word lists ship inside the binary with no package behind them, so each is
+// credited from the licence committed beside it: whole, and by every holder.
+func TestWordListEntries_CreditTheShippedLists(t *testing.T) {
+	repoRoot := filepath.Join("..", "..")
+	entries, err := (&Generator{repoRoot: repoRoot}).wordListEntries()
+	if err != nil {
+		t.Fatalf("wordListEntries: %v", err)
+	}
+	want := []struct {
+		name, license string
+		holders       []string
+	}{
+		{"en-80k-LICENSE.txt", "MIT", []string{"Wolf Garbe"}},
+		{"en-variants-LICENSE.txt", "SCOWL (permissive)", []string{"Kevin Atkinson", "Benjamin Titze", "Geoff Kuenning"}},
+	}
+	if len(entries) != len(want) {
+		t.Fatalf("got %d entries, want %d", len(entries), len(want))
+	}
+	for i, w := range want {
+		t.Run(w.name, func(t *testing.T) {
+			committed, err := os.ReadFile(filepath.Join(repoRoot, "sieve", "services", "spelldata", w.name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := entries[i]
+			if e.Text != string(committed) {
+				t.Error("text is not the committed licence, whole")
+			}
+			if e.License != w.license || e.Source != "bundled" {
+				t.Errorf("license/source = %q/%q, want %q/bundled", e.License, e.Source, w.license)
+			}
+			for _, holder := range w.holders {
+				if !strings.Contains(e.Copyright, holder) {
+					t.Errorf("copyright %q does not name %s", e.Copyright, holder)
+				}
+			}
+		})
+	}
+}
+
+func TestWordListEntries_FailWithoutTheLicence(t *testing.T) {
+	if _, err := (&Generator{repoRoot: t.TempDir()}).wordListEntries(); err == nil {
+		t.Fatal("want an error, got none")
+	}
+}
+
 // go-licenses reports libraries, the build list names modules, and the match is
 // the longest module path that prefixes the library — on a path separator, so a
 // module is never credited with a sibling's version.
