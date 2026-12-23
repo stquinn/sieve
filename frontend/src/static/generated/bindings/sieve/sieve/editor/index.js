@@ -4,10 +4,16 @@
 
 export {
     BlockChanged,
+    BufferList,
+    BufferRow,
     Change,
     ChangeKind,
     Changed,
+    ChatDay,
     ChatFacts,
+    ChatGroup,
+    ChatList,
+    ChatRow,
     CommandResult,
     ContainerDeleted,
     ContainerPanel,
@@ -27,7 +33,8 @@ export {
     PanelVersion,
     Pasted,
     SessionUpdated,
-    TextReplaced
+    TextReplaced,
+    TreeEntry
 } from "./models.js";
 
 import * as $models from "./models.js";

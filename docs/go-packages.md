@@ -373,8 +373,8 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 - `WorkspaceService` (`workspace_service.go`, `workspace_tabs.go`), `NewWorkspaceService(WorkspaceWiring{…})`
   over the `EditorService`: everything the page asks that is not one open container's content: the
   session's tabs and panels, making, renaming, deleting and naming a container by kind, commands,
-  mentions and addresses, the spelling dictionary, the workspace-wide feature switches and the page's
-  settings. `PageWorkspace` is the part of it the page may call; it also answers
+  mentions and addresses, the spelling dictionary, the workspace-wide feature switches, the page's
+  settings, and the sidebar's folders, chats and buffers (`sidebar_lists.go`). `PageWorkspace` is the part of it the page may call; it also answers
   `domain.ContainerNamer` and is a `domain.Lifecycle`, whose `Start` takes the person's hold on what
   each restored tab shows. The page paints the session it is given:
   `Session` answers it as a `PageSession` (`page_session.go`: each tab's id, kind, name, filed

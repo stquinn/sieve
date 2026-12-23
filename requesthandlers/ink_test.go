@@ -245,7 +245,7 @@ func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 		t.Errorf("an unnamed note's tab is %q", tab.Name)
 	}
 	if _, err := w.sp.State.UpdateSession(func(expanded *domain.Session) {
-		expanded.SetFolderOpen(inkTreeID, true)
+		expanded.SetFolderOpen(string(domain.TreeNotebooks), true)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func TestInkSidebar_SaysWhyDeleteIsRefusedWhileTheTabletOffersTheNotebook(t *tes
 			return st.Link.Phase == ink.LinkConnected && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
 		})
 		if _, err := rig.sp.State.UpdateSession(func(session *domain.Session) {
-			session.OpenFolders = append(session.OpenFolders, inkTreeID)
+			session.OpenFolders = append(session.OpenFolders, string(domain.TreeNotebooks))
 		}); err != nil {
 			t.Fatal(err)
 		}
