@@ -25,7 +25,7 @@ type yamlShape struct{}
 var yamlDocuments yamlShape
 
 var (
-	yamlKeyRe           = regexp.MustCompile(`^[A-Za-z_][\w.-]*$`)
+	yamlKeyRe           = regexp.MustCompile(`^\S+$`)
 	yamlPlainKeyRe      = regexp.MustCompile(`^[a-z_]`)
 	yamlSemicolonLineRe = regexp.MustCompile(`(?m);[\t ]*$`)
 	yamlMarkdownSignals = []*regexp.Regexp{
@@ -48,8 +48,8 @@ func (y yamlShape) matches(src string) bool {
 
 // confirms decodes every YAML document in src and returns true only when at
 // least one document is present, every document is a block mapping or block
-// sequence with valid identifier keys, and every document independently
-// satisfies a non-markdown YAML shape.
+// sequence whose mapping keys contain no whitespace, and every document
+// independently satisfies a non-markdown YAML shape.
 func (y yamlShape) confirms(src string) bool {
 	dec := yaml.NewDecoder(strings.NewReader(src))
 	docs := 0
@@ -84,7 +84,8 @@ func (y yamlShape) confirms(src string) bool {
 }
 
 // validMappingKeys recursively checks that every mapping key in node is a
-// scalar matching yamlKeyRe or a YAML merge key (`<<`).
+// non-empty scalar with no whitespace (matching yamlKeyRe) or a YAML merge
+// key (`<<`).
 func (y yamlShape) validMappingKeys(node *yaml.Node) bool {
 	switch node.Kind {
 	case yaml.MappingNode:

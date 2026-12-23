@@ -534,6 +534,14 @@ func TestDetectByHeuristics_yaml(t *testing.T) {
 			name:  "sequence of maps with capitalised keys",
 			input: "Servers:\n  - Name: web\n    Port: 80",
 		},
+		{
+			name:  "OpenAPI path and status-code keys with list",
+			input: "openapi: 3.0.0\npaths:\n  /pets:\n    get:\n      tags:\n        - pets\n        - public\n      responses:\n        '200':\n          description: ok",
+		},
+		{
+			name:  "Kubernetes metadata with slash label and finalizers",
+			input: "metadata:\n  labels:\n    app.kubernetes.io/name: web\n  finalizers:\n    - kubernetes.io/pv-protection\n    - finalizer.example.com/cleanup",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -597,6 +605,10 @@ func TestDetectByHeuristics_markdownPreserved(t *testing.T) {
 			name:  "prose heading over star bullets with JSDoc tags",
 			input: "Rules for docs:\n* @param comes first\n* @returns comes last",
 		},
+		{
+			name:  "lowercase spaced key over indented list",
+			input: "things to buy:\n  - milk\n  - bread",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -637,6 +649,16 @@ func TestDetectByHeuristics_nonYAMLGuards(t *testing.T) {
 		{
 			name:            "email headers",
 			input:           "From: dave@example.com\nTo: aggy@example.com\nDate: 23 December",
+			mustNotLookCode: true,
+		},
+		{
+			name:            "flat lowercase spaced keys",
+			input:           "things to buy: milk and bread\npeople to call: Sam and Alex",
+			mustNotLookCode: true,
+		},
+		{
+			name:            "flat lowercase mixed plain and spaced keys",
+			input:           "todo: milk and bread\npeople to call: Sam and Alex",
 			mustNotLookCode: true,
 		},
 	}
