@@ -93,6 +93,98 @@ export class About {
 }
 
 /**
+ * AccessForm is the AI Access tab: the baseline grants Sieve owns, which the
+ * dialog shows locked and Apply ignores, and the person's own grants, which
+ * Apply stores in place of those stored before.
+ */
+export class AccessForm {
+    /**
+     * Creates a new AccessForm instance.
+     * @param {Partial<AccessForm>} [$$source = {}] - The source object to create the AccessForm.
+     */
+    constructor($$source = {}) {
+        if (!("baselineTools" in $$source)) {
+            /**
+             * @member
+             * @type {ToolRow[]}
+             */
+            this["baselineTools"] = [];
+        }
+        if (!("baselineDirectories" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["baselineDirectories"] = [];
+        }
+        if (!("baselineServers" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["baselineServers"] = [];
+        }
+        if (!("tools" in $$source)) {
+            /**
+             * @member
+             * @type {ToolRow[]}
+             */
+            this["tools"] = [];
+        }
+        if (!("directories" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["directories"] = [];
+        }
+        if (!("servers" in $$source)) {
+            /**
+             * @member
+             * @type {ServerRow[]}
+             */
+            this["servers"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AccessForm instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {AccessForm}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType3;
+        const $$createField1_0 = $$createType4;
+        const $$createField2_0 = $$createType4;
+        const $$createField3_0 = $$createType3;
+        const $$createField4_0 = $$createType4;
+        const $$createField5_0 = $$createType6;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("baselineTools" in $$parsedSource) {
+            $$parsedSource["baselineTools"] = $$createField0_0($$parsedSource["baselineTools"]);
+        }
+        if ("baselineDirectories" in $$parsedSource) {
+            $$parsedSource["baselineDirectories"] = $$createField1_0($$parsedSource["baselineDirectories"]);
+        }
+        if ("baselineServers" in $$parsedSource) {
+            $$parsedSource["baselineServers"] = $$createField2_0($$parsedSource["baselineServers"]);
+        }
+        if ("tools" in $$parsedSource) {
+            $$parsedSource["tools"] = $$createField3_0($$parsedSource["tools"]);
+        }
+        if ("directories" in $$parsedSource) {
+            $$parsedSource["directories"] = $$createField4_0($$parsedSource["directories"]);
+        }
+        if ("servers" in $$parsedSource) {
+            $$parsedSource["servers"] = $$createField5_0($$parsedSource["servers"]);
+        }
+        return new AccessForm(/** @type {Partial<AccessForm>} */($$parsedSource));
+    }
+}
+
+/**
  * AssetRoute is a route prefix the app serves files under.
  * @readonly
  * @enum {string}
@@ -192,7 +284,7 @@ export class BlockMarks {
      * @returns {BlockMarks}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType3;
+        const $$createField1_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("marks" in $$parsedSource) {
             $$parsedSource["marks"] = $$createField1_0($$parsedSource["marks"]);
@@ -375,7 +467,7 @@ export class Candidate {
      */
     static createFrom($$source = {}) {
         const $$createField7_0 = $$createType4;
-        const $$createField9_0 = $$createType5;
+        const $$createField9_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tags" in $$parsedSource) {
             $$parsedSource["tags"] = $$createField7_0($$parsedSource["tags"]);
@@ -593,6 +685,82 @@ export class Credit {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new Credit(/** @type {Partial<Credit>} */($$parsedSource));
+    }
+}
+
+/**
+ * CustomLogParser defines a user-provided regex for log parsing.
+ */
+export class CustomLogParser {
+    /**
+     * Creates a new CustomLogParser instance.
+     * @param {Partial<CustomLogParser>} [$$source = {}] - The source object to create the CustomLogParser.
+     */
+    constructor($$source = {}) {
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("pattern" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["pattern"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CustomLogParser instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {CustomLogParser}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CustomLogParser(/** @type {Partial<CustomLogParser>} */($$parsedSource));
+    }
+}
+
+/**
+ * DiagramSettings groups diagram-subsystem settings under a nested "diagram" object.
+ */
+export class DiagramSettings {
+    /**
+     * Creates a new DiagramSettings instance.
+     * @param {Partial<DiagramSettings>} [$$source = {}] - The source object to create the DiagramSettings.
+     */
+    constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["plantuml_server"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["default_type"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DiagramSettings instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {DiagramSettings}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DiagramSettings(/** @type {Partial<DiagramSettings>} */($$parsedSource));
     }
 }
 
@@ -820,6 +988,102 @@ export class JobInfo {
 }
 
 /**
+ * LookAndFeel overrides theme-supplied presentation values. Every field is
+ * three-state: empty means follow the theme. Field names deliberately match
+ * the theme-JSON/--theme-<key> variable names they override — Overrides()
+ * is a map overlay, not a per-field mapping, so a future key needs only a
+ * struct field plus one line in Overrides(), nothing else in the pipeline.
+ */
+export class LookAndFeel {
+    /**
+     * Creates a new LookAndFeel instance.
+     * @param {Partial<LookAndFeel>} [$$source = {}] - The source object to create the LookAndFeel.
+     */
+    constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * prose
+             * @member
+             * @type {string | undefined}
+             */
+            this["editor_font"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * code
+             * @member
+             * @type {string | undefined}
+             */
+            this["mono_font"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * chrome
+             * @member
+             * @type {string | undefined}
+             */
+            this["ui_font"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * "1.25" — unitless multiplier
+             * @member
+             * @type {string | undefined}
+             */
+            this["editor_scale"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * "1.75"
+             * @member
+             * @type {string | undefined}
+             */
+            this["editor_line_height"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * "72ch"
+             * @member
+             * @type {string | undefined}
+             */
+            this["editor_measure"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * PresentationMeasure is the slide width in Presentation Mode, independent of
+             * EditorMeasure; unset presents at 72ch.
+             * "100ch"
+             * @member
+             * @type {string | undefined}
+             */
+            this["presentation_measure"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * ChatMeasure is the width of a chat's thread and of the Ask panel docked
+             * under it, independent of EditorMeasure; unset is 100ch.
+             * "100ch"
+             * @member
+             * @type {string | undefined}
+             */
+            this["chat_measure"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LookAndFeel instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {LookAndFeel}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LookAndFeel(/** @type {Partial<LookAndFeel>} */($$parsedSource));
+    }
+}
+
+/**
  * OpenTarget is where a coordinate NAVIGATES: the container to bring up and,
  * when the address qualifies one, the block to reveal inside it.
  * 
@@ -995,6 +1259,53 @@ export class PanelSizes {
 }
 
 /**
+ * PromptTimeout is one AI task's row on the dialog's timeout table: the task's
+ * Name, the DisplayName it is shown by, and its override in Seconds, 0 for
+ * none.
+ */
+export class PromptTimeout {
+    /**
+     * Creates a new PromptTimeout instance.
+     * @param {Partial<PromptTimeout>} [$$source = {}] - The source object to create the PromptTimeout.
+     */
+    constructor($$source = {}) {
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("displayName" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["displayName"] = "";
+        }
+        if (!("seconds" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["seconds"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PromptTimeout instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PromptTimeout}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PromptTimeout(/** @type {Partial<PromptTimeout>} */($$parsedSource));
+    }
+}
+
+/**
  * Refusal is why a call the page made was refused when the refusal is an
  * outcome the page expects and acts on: it is answered in the call's result,
  * not as an error. The zero Refusal is no refusal.
@@ -1058,6 +1369,74 @@ export const SearchField = {
  */
 
 /**
+ * ServerRow is one MCP server grant as the dialog edits it. Transport is
+ * stdio, http or sse; Command and Args (space-separated) are read for stdio,
+ * URL and Headers ("Key=Value,Key2=Value2") for the others.
+ */
+export class ServerRow {
+    /**
+     * Creates a new ServerRow instance.
+     * @param {Partial<ServerRow>} [$$source = {}] - The source object to create the ServerRow.
+     */
+    constructor($$source = {}) {
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("transport" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["transport"] = "";
+        }
+        if (!("command" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["command"] = "";
+        }
+        if (!("args" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["args"] = "";
+        }
+        if (!("url" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["url"] = "";
+        }
+        if (!("headers" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["headers"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ServerRow instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ServerRow}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ServerRow(/** @type {Partial<ServerRow>} */($$parsedSource));
+    }
+}
+
+/**
  * SessionPart is a part of the session that a write can change. Every field of
  * Session belongs to exactly one part, so a listener names the parts it shows
  * and refreshes on no others.
@@ -1095,6 +1474,289 @@ export const SessionPart = {
      */
     SessionView: "view",
 };
+
+/**
+ * SettingsForm is the settings as the settings dialog edits them, in the
+ * dialog's own units: what Settings.Form reads out for the dialog to draw, and
+ * what SettingsForm.Apply writes back. It carries only the fields the dialog
+ * owns; Apply leaves every other field of Settings as it was.
+ * 
+ * Each number field is what its input holds. AutosaveDebounce and
+ * MaxHistoryVersions are stored as given; MaxAttachmentMB, CLITimeoutLong and a
+ * PromptTimeout's Seconds below 1 leave the stored value alone (an override
+ * below 1 is no override). A settle time of 0 is the default and one below 0
+ * leaves the stored value alone. The three measures of LookAndFeel are bare
+ * numbers of characters ("72"), stored with their unit.
+ */
+export class SettingsForm {
+    /**
+     * Creates a new SettingsForm instance.
+     * @param {Partial<SettingsForm>} [$$source = {}] - The source object to create the SettingsForm.
+     */
+    constructor($$source = {}) {
+        if (!("cli" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["cli"] = "";
+        }
+        if (!("cliPath" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["cliPath"] = "";
+        }
+        if (!("model" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["model"] = "";
+        }
+        if (!("theme" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["theme"] = "";
+        }
+        if (!("debug" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["debug"] = false;
+        }
+        if (!("diagram" in $$source)) {
+            /**
+             * @member
+             * @type {DiagramSettings}
+             */
+            this["diagram"] = (new DiagramSettings());
+        }
+        if (!("lookAndFeel" in $$source)) {
+            /**
+             * @member
+             * @type {LookAndFeel}
+             */
+            this["lookAndFeel"] = (new LookAndFeel());
+        }
+        if (!("autosaveDebounce" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["autosaveDebounce"] = 0;
+        }
+        if (!("maxHistoryVersions" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["maxHistoryVersions"] = 0;
+        }
+        if (!("maxAttachmentMB" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["maxAttachmentMB"] = 0;
+        }
+        if (!("cliTimeoutLong" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["cliTimeoutLong"] = 0;
+        }
+        if (!("chatSettleSeconds" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["chatSettleSeconds"] = 0;
+        }
+        if (!("inkSettleSeconds" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["inkSettleSeconds"] = 0;
+        }
+        if (!("inkAutoTranscribe" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["inkAutoTranscribe"] = false;
+        }
+        if (!("promptTimeouts" in $$source)) {
+            /**
+             * @member
+             * @type {PromptTimeout[]}
+             */
+            this["promptTimeouts"] = [];
+        }
+        if (!("customLogParsers" in $$source)) {
+            /**
+             * @member
+             * @type {CustomLogParser[]}
+             */
+            this["customLogParsers"] = [];
+        }
+        if (!("access" in $$source)) {
+            /**
+             * @member
+             * @type {AccessForm}
+             */
+            this["access"] = (new AccessForm());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SettingsForm instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SettingsForm}
+     */
+    static createFrom($$source = {}) {
+        const $$createField5_0 = $$createType11;
+        const $$createField6_0 = $$createType12;
+        const $$createField14_0 = $$createType14;
+        const $$createField15_0 = $$createType16;
+        const $$createField16_0 = $$createType17;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("diagram" in $$parsedSource) {
+            $$parsedSource["diagram"] = $$createField5_0($$parsedSource["diagram"]);
+        }
+        if ("lookAndFeel" in $$parsedSource) {
+            $$parsedSource["lookAndFeel"] = $$createField6_0($$parsedSource["lookAndFeel"]);
+        }
+        if ("promptTimeouts" in $$parsedSource) {
+            $$parsedSource["promptTimeouts"] = $$createField14_0($$parsedSource["promptTimeouts"]);
+        }
+        if ("customLogParsers" in $$parsedSource) {
+            $$parsedSource["customLogParsers"] = $$createField15_0($$parsedSource["customLogParsers"]);
+        }
+        if ("access" in $$parsedSource) {
+            $$parsedSource["access"] = $$createField16_0($$parsedSource["access"]);
+        }
+        return new SettingsForm(/** @type {Partial<SettingsForm>} */($$parsedSource));
+    }
+}
+
+/**
+ * SettingsPanel is what the settings dialog draws: the settings as it edits
+ * them, the words spelling has learned, and the Panel (tab) last shown, "" for
+ * none.
+ */
+export class SettingsPanel {
+    /**
+     * Creates a new SettingsPanel instance.
+     * @param {Partial<SettingsPanel>} [$$source = {}] - The source object to create the SettingsPanel.
+     */
+    constructor($$source = {}) {
+        if (!("form" in $$source)) {
+            /**
+             * @member
+             * @type {SettingsForm}
+             */
+            this["form"] = (new SettingsForm());
+        }
+        if (!("learnedWords" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["learnedWords"] = [];
+        }
+        if (!("panel" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["panel"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SettingsPanel instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SettingsPanel}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType18;
+        const $$createField1_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("form" in $$parsedSource) {
+            $$parsedSource["form"] = $$createField0_0($$parsedSource["form"]);
+        }
+        if ("learnedWords" in $$parsedSource) {
+            $$parsedSource["learnedWords"] = $$createField1_0($$parsedSource["learnedWords"]);
+        }
+        return new SettingsPanel(/** @type {Partial<SettingsPanel>} */($$parsedSource));
+    }
+}
+
+/**
+ * SettingsSave is what the settings dialog saves: the settings as it edited
+ * them, the learned words it kept (every other learned word is unlearned; no
+ * word is learned), and the Panel shown, "" to leave the one remembered.
+ */
+export class SettingsSave {
+    /**
+     * Creates a new SettingsSave instance.
+     * @param {Partial<SettingsSave>} [$$source = {}] - The source object to create the SettingsSave.
+     */
+    constructor($$source = {}) {
+        if (!("form" in $$source)) {
+            /**
+             * @member
+             * @type {SettingsForm}
+             */
+            this["form"] = (new SettingsForm());
+        }
+        if (!("learnedWords" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["learnedWords"] = [];
+        }
+        if (!("panel" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["panel"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SettingsSave instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SettingsSave}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType18;
+        const $$createField1_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("form" in $$parsedSource) {
+            $$parsedSource["form"] = $$createField0_0($$parsedSource["form"]);
+        }
+        if ("learnedWords" in $$parsedSource) {
+            $$parsedSource["learnedWords"] = $$createField1_0($$parsedSource["learnedWords"]);
+        }
+        return new SettingsSave(/** @type {Partial<SettingsSave>} */($$parsedSource));
+    }
+}
 
 /**
  * SieveBlock is a node in the unified, ordered block tree. EVERY kind — prose
@@ -1154,7 +1816,7 @@ export class SieveBlock {
      * @returns {SieveBlock}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType7;
+        const $$createField2_0 = $$createType19;
         const $$createField3_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("attrs" in $$parsedSource) {
@@ -1490,6 +2152,60 @@ export class TextMark {
 }
 
 /**
+ * ToolRow is one tool grant as the dialog shows it: its Label, the name the
+ * CLI open now calls it ("" when that CLI cannot resolve it), its Type (file,
+ * network or other) and its Constraint, which a file grant has none of.
+ */
+export class ToolRow {
+    /**
+     * Creates a new ToolRow instance.
+     * @param {Partial<ToolRow>} [$$source = {}] - The source object to create the ToolRow.
+     */
+    constructor($$source = {}) {
+        if (!("label" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["label"] = "";
+        }
+        if (!("cliName" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["cliName"] = "";
+        }
+        if (!("type" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["type"] = "";
+        }
+        if (!("constraint" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["constraint"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ToolRow instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ToolRow}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ToolRow(/** @type {Partial<ToolRow>} */($$parsedSource));
+    }
+}
+
+/**
  * Topic is a subject an Invalidation names stale: what the views show that no
  * container's update says. A view showing it refetches when told.
  * @readonly
@@ -1556,14 +2272,26 @@ export const UserIntent = {
 // Private type creation functions
 const $$createType0 = Credit.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = TextMark.createFrom;
+const $$createType2 = ToolRow.createFrom;
 const $$createType3 = $Create.Array($$createType2);
 const $$createType4 = $Create.Array($Create.Any);
-var $$createType5 = /** @type {(...args: any[]) => any} */(function $$initCreateType5(...args) {
-    if ($$createType5 === $$initCreateType5) {
-        $$createType5 = $$createType6;
+const $$createType5 = ServerRow.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = TextMark.createFrom;
+const $$createType8 = $Create.Array($$createType7);
+var $$createType9 = /** @type {(...args: any[]) => any} */(function $$initCreateType9(...args) {
+    if ($$createType9 === $$initCreateType9) {
+        $$createType9 = $$createType10;
     }
-    return $$createType5(...args);
+    return $$createType9(...args);
 });
-const $$createType6 = $Create.Array($Create.Any);
-const $$createType7 = $Create.Map($Create.Any, $Create.Any);
+const $$createType10 = $Create.Array($Create.Any);
+const $$createType11 = DiagramSettings.createFrom;
+const $$createType12 = LookAndFeel.createFrom;
+const $$createType13 = PromptTimeout.createFrom;
+const $$createType14 = $Create.Array($$createType13);
+const $$createType15 = CustomLogParser.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = AccessForm.createFrom;
+const $$createType18 = SettingsForm.createFrom;
+const $$createType19 = $Create.Map($Create.Any, $Create.Any);

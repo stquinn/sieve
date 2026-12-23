@@ -69,6 +69,15 @@ export function LiveNote() {
 }
 
 /**
+ * NewKey replaces this Sieve's pairing key, so every paired companion must be paired again, and,
+ * while sync is started, starts ink again with it, so the next link proves the new key.
+ * @returns {$CancellablePromise<void>}
+ */
+export function NewKey() {
+    return $Call.ByID(1803914214);
+}
+
+/**
  * OpenOnTablet asks the tablet notebook uuid came from to open it at the page pageID names
  * (ink.InkService.OpenNote) and answers what came of it, in words naming the tablet. pageID is a page id as the note's pages
  * list it; "", or one that does not parse or is not one of the note's pages, is sent as the nil
@@ -116,6 +125,16 @@ export function PageViewed(uuid, pageID) {
  */
 export function Resync(uuid) {
     return $Call.ByID(3598612309, uuid);
+}
+
+/**
+ * SetSyncEnabled saves the setting and starts or stops sync to match. Enabling mints the key the
+ * first time.
+ * @param {boolean} on
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetSyncEnabled(on) {
+    return $Call.ByID(1117669335, on);
 }
 
 // Private type creation functions
