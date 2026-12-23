@@ -50,6 +50,7 @@ import { TabStrip } from './tab-strip.js'
 import { SessionLayout } from './session-layout.js'
 import { LibraryChip } from './library-chip.js'
 import { HelpDialog } from './help-dialog.js'
+import { QuickSwitcher } from './quick-switcher.js'
 import { SettingsDialog } from './settings-dialog.js'
 import { ContainerActions } from './container-actions.js'
 import { ItemDialogs } from './item-dialogs.js'
@@ -195,6 +196,7 @@ export class SieveWorkspace {
     this.#saveStates = new SaveStates(services.events)
     this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
     this.#help = new HelpDialog(typeof document !== 'undefined' ? document : null, services.desktop)
+    this.#quickSwitcher = new QuickSwitcher(typeof document !== 'undefined' ? document : null, services.workspace, (id) => this.open(id))
     this.#settingsDialog = new SettingsDialog(typeof document !== 'undefined' ? document : null, services)
     this.#itemDialogs = new ItemDialogs(typeof document !== 'undefined' ? document : null, services, this)
     this.#lensHost = new WorkspaceLensHost(this, services.desktop, services.editor, typeof document !== 'undefined' ? document : null)
@@ -1174,6 +1176,8 @@ export class SieveWorkspace {
   /** @type {SettingsDialog} the settings dialog */
   #settingsDialog
 
+  /** @type {QuickSwitcher} the quick switcher dialog */
+  #quickSwitcher
   /** @type {ItemDialogs} what is asked before an item is renamed, deleted, made or restored */
   #itemDialogs
 
@@ -1310,6 +1314,8 @@ export class SieveWorkspace {
   /** @returns {HelpDialog} the help dialog: the Quick Reference and the licences */
   get help() { return this.#help }
 
+  /** @returns {QuickSwitcher} the quick switcher dialog */
+  get quickSwitcher() { return this.#quickSwitcher }
   /** @returns {SettingsDialog} the settings dialog, drawn and saved through the bound settings */
   get settings() { return this.#settingsDialog }
 }

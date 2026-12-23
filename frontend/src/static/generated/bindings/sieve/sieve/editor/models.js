@@ -1927,6 +1927,175 @@ export class Pasted {
 }
 
 /**
+ * SearchHit is one row of a workspace search: the candidate found, the
+ * container it names, and whether it is open in a tab of the session.
+ */
+export class SearchHit {
+    /**
+     * Creates a new SearchHit instance.
+     * @param {Partial<SearchHit>} [$$source = {}] - The source object to create the SearchHit.
+     */
+    constructor($$source = {}) {
+        if (!("uri" in $$source)) {
+            /**
+             * sieve://{container}
+             * @member
+             * @type {string}
+             */
+            this["uri"] = "";
+        }
+        if (!("title" in $$source)) {
+            /**
+             * what the picker shows / the @token echoes
+             * @member
+             * @type {string}
+             */
+            this["title"] = "";
+        }
+        if (!("kind" in $$source)) {
+            /**
+             * the source's own noun: "note", "buffer", a block kind; what a consumer picks an icon from
+             * @member
+             * @type {string}
+             */
+            this["kind"] = "";
+        }
+        if (!("detail" in $$source)) {
+            /**
+             * folder / snippet — how duplicate titles are told apart
+             * @member
+             * @type {string}
+             */
+            this["detail"] = "";
+        }
+        if (!("summary" in $$source)) {
+            /**
+             * the target's own one-liner; seeds a minted reference's face
+             * @member
+             * @type {string}
+             */
+            this["summary"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Type is what the target is within its kind when its source says: a Digital Note's type
+             * property, diary for a chunk of a diary. Empty when its source says nothing.
+             * @member
+             * @type {string | undefined}
+             */
+            this["type"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Folder is the folder the target is filed in; empty at the library root and
+             * for anything not filed.
+             * @member
+             * @type {string | undefined}
+             */
+            this["folder"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Tags are the target's tags or keywords.
+             * @member
+             * @type {string[] | undefined}
+             */
+            this["tags"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Modified is when the target last changed, RFC 3339; empty when its source
+             * does not know.
+             * @member
+             * @type {string | undefined}
+             */
+            this["modified"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Matched is the fields the search's terms were found in; empty when the
+             * search had no terms.
+             * @member
+             * @type {domain$0.SearchFields | undefined}
+             */
+            this["matched"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * At is the address of the place inside the target where the search's terms
+             * were found, such as a notebook's page; empty when the hit is the target as
+             * a whole. URI stays the target's.
+             * @member
+             * @type {string | undefined}
+             */
+            this["at"] = undefined;
+        }
+        if (!("container" in $$source)) {
+            /**
+             * Container is the uuid of the container the hit names.
+             * @member
+             * @type {string}
+             */
+            this["container"] = "";
+        }
+        if (!("isOpen" in $$source)) {
+            /**
+             * IsOpen is whether Container is open in a tab of the session.
+             * @member
+             * @type {boolean}
+             */
+            this["isOpen"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SearchHit instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SearchHit}
+     */
+    static createFrom($$source = {}) {
+        const $$createField7_0 = $$createType4;
+        const $$createField9_0 = $$createType42;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tags" in $$parsedSource) {
+            $$parsedSource["tags"] = $$createField7_0($$parsedSource["tags"]);
+        }
+        if ("matched" in $$parsedSource) {
+            $$parsedSource["matched"] = $$createField9_0($$parsedSource["matched"]);
+        }
+        return new SearchHit(/** @type {Partial<SearchHit>} */($$parsedSource));
+    }
+}
+
+/**
+ * SearchScope names which finding view is asking for hits: each scope asks the
+ * router for its own fields, kinds and ordering.
+ * @readonly
+ * @enum {string}
+ */
+export const SearchScope = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * SearchQuickSwitcher finds everything whose name, summary or tags hold the
+     * query (and everything when the query is empty), with open tabs first.
+     */
+    SearchQuickSwitcher: "quick-switcher",
+
+    /**
+     * SearchSidebar finds what the sidebar shows — filed notes, notebooks,
+     * buffers and chats — whose name, summary, tags or content hold the query;
+     * an empty query asks nothing.
+     */
+    SearchSidebar: "sidebar",
+};
+
+/**
  * SessionUpdated is a write of the session: the parts of it the write changed
  * (domain.Session.Changes), empty, never nil, for a write that changed none, and
  * the session written, as the page paints it, whole. A view that refetches what
@@ -1962,8 +2131,8 @@ export class SessionUpdated {
      * @returns {SessionUpdated}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType42;
-        const $$createField1_0 = $$createType43;
+        const $$createField0_0 = $$createType44;
+        const $$createField1_0 = $$createType45;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("parts" in $$parsedSource) {
             $$parsedSource["parts"] = $$createField0_0($$parsedSource["parts"]);
@@ -2095,7 +2264,7 @@ export class TreeEntry {
      * @returns {TreeEntry}
      */
     static createFrom($$source = {}) {
-        const $$createField6_0 = $$createType45;
+        const $$createField6_0 = $$createType47;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("children" in $$parsedSource) {
             $$parsedSource["children"] = $$createField6_0($$parsedSource["children"]);
@@ -2152,7 +2321,14 @@ const $$createType38 = domain$0.PanelSizes.createFrom;
 const $$createType39 = command$0.Info.createFrom;
 const $$createType40 = $Create.Array($$createType39);
 const $$createType41 = block$0.PasteResult.createFrom;
-const $$createType42 = $Create.Array($Create.Any);
-const $$createType43 = PageSession.createFrom;
-const $$createType44 = TreeEntry.createFrom;
-const $$createType45 = $Create.Array($$createType44);
+var $$createType42 = /** @type {(...args: any[]) => any} */(function $$initCreateType42(...args) {
+    if ($$createType42 === $$initCreateType42) {
+        $$createType42 = $$createType43;
+    }
+    return $$createType42(...args);
+});
+const $$createType43 = $Create.Array($Create.Any);
+const $$createType44 = $Create.Array($Create.Any);
+const $$createType45 = PageSession.createFrom;
+const $$createType46 = TreeEntry.createFrom;
+const $$createType47 = $Create.Array($$createType46);

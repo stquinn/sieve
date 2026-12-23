@@ -32,6 +32,8 @@ export {
     PanelAsset,
     PanelVersion,
     Pasted,
+    SearchHit,
+    SearchScope,
     SessionUpdated,
     TextReplaced,
     TreeEntry

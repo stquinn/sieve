@@ -3,8 +3,7 @@
 // with its four items, or the Library search.
 
 import { ContainerChange, ContainerKind, SearchField, TreeItem, UserIntent } from '../generated/bindings/sieve/sieve/domain/models.js'
-import { ChatDay } from '../generated/bindings/sieve/sieve/editor/models.js'
-const SearchScope = { SearchSidebar: 'sidebar' } // TEMPORARY until #408
+import { ChatDay, SearchScope } from '../generated/bindings/sieve/sieve/editor/models.js'
 import { InvalidationService } from './invalidation-service.js'
 import { Topic } from './service-context.js'
 

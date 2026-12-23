@@ -343,6 +343,6 @@ func newInkProvider(t *testing.T) *sieve.ServiceProvider {
 	sp.RegisterNodeSources()
 	sp.Search = sp.Nodes
 	sp.Workspace = editor.NewWorkspaceService(editor.WorkspaceWiring{Editor: sp.Editor, Documents: sp.Documents, State: sp.State,
-		Chats: sp.Chats, Notebooks: sp.Notebooks, Containers: sp.Containers, Nodes: sp.Nodes, Events: sp.Events})
+		Chats: sp.Chats, Notebooks: sp.Notebooks, Containers: sp.Containers, Nodes: sp.Nodes, Router: sp.Nodes, Events: sp.Events})
 	return sp
 }

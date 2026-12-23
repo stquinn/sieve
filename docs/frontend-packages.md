@@ -703,6 +703,10 @@ lenses and the chat lens draw it in the toolbar.
 - `HelpDialog` (`shell/help-dialog.js`): draws the Quick Reference and the Open Source Licenses into
   `#help-dialog` from the bound `Desktop.About` (version and credits); the Help menu
   (`MenuCommands`) and the lens host's `help` open it, with no fetch.
+- `QuickSwitcher` (`shell/quick-switcher.js`): draws the quick switcher modal into
+  `#quickswitcher-dialog` from the bound `Workspace.Search` (`SearchQuickSwitcher`), debouncing
+  keystrokes (50 ms), ignoring late answers, and letting Enter skip the pause and wait for the
+  typed query's answer before opening its first row.
 - `SettingsDialog` (`shell/settings-dialog.js`): draws every tab of `#settings-dialog` from the bound
   `Settings.Settings` read and saves it with the one `Settings.SaveSettings` call when its form is submitted
   (Save Changes, or Enter in a field), closing on success

@@ -323,7 +323,7 @@ describe('SidebarView — the Library search', () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
-    services.workspace.Search = vi.fn(() => Promise.resolve([]))
+    services.workspace.Search.mockClear()
     view.focusSearch()
   })
 

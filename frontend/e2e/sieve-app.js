@@ -84,15 +84,17 @@ export class SieveApp {
     throw new Error(`the library holds no such ${name}`)
   }
 
-  /** @returns {Promise<number>} a loopback port nothing listens on */
-  static freePort() {
-    return new Promise((resolve, reject) => {
-      const server = net.createServer().once('error', reject)
-      server.listen(0, '127.0.0.1', () => {
-        const { port } = /** @type {net.AddressInfo} */ (server.address())
-        server.close(() => resolve(port))
+  /** @returns {Promise<number>} a loopback port nothing listens on, below those the system gives to
+   *  outgoing connections, so none takes it before it is listened on */
+  static async freePort() {
+    for (;;) {
+      const port = 20_000 + Math.floor(Math.random() * 12_000)
+      const free = await new Promise((resolve) => {
+        const server = net.createServer().once('error', () => resolve(false))
+        server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)))
       })
-    })
+      if (free) return port
+    }
   }
 
   async #answers() {

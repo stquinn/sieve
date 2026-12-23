@@ -230,6 +230,7 @@ export function fakeServices() {
       FolderTree: () => Promise.resolve([]),
       ChatList: () => Promise.resolve({ id: TreeItem.TreeChats, open: false, groups: [] }),
       BufferList: () => Promise.resolve({ id: TreeItem.TreeBuffers, open: false, buffers: [] }),
+      Search: () => Promise.resolve([]),
       Resolve: (/** @type {string} */ uri) => Promise.resolve({ uri, uuid: '', blockId: '', kind: '', title: '' }),
       RunCommand: (/** @type {any} */ inv) => Promise.resolve({ id: 'run-' + inv.cmd, cmd: inv.cmd, status: Status.StatusPending }),
       PageSettings: () => Promise.resolve({ spellcheckEnabled: true, commands: [], assetUrlPrefix: '/ui/assets/' }),
