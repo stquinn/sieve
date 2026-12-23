@@ -55,6 +55,23 @@ func TestDesktopVerbs_RequireAttachedApp(t *testing.T) {
 	}
 }
 
+// About answers the release version and every credit embedded in the binary,
+// each with its name and licence: what the licences dialog lists.
+func TestApp_AboutIsTheVersionAndTheEmbeddedCredits(t *testing.T) {
+	about := (&App{}).About()
+	if about.Version != version {
+		t.Errorf("About version %q, want %q", about.Version, version)
+	}
+	if len(about.Credits) == 0 {
+		t.Fatal("About lists no credits; the embedded third-party-licenses.json has entries")
+	}
+	for _, credit := range about.Credits {
+		if credit.Name == "" || credit.License == "" {
+			t.Errorf("a credit without its name or licence: %+v", credit)
+		}
+	}
+}
+
 // stubOrchestrator is a LifecycleOrchestrator whose current provider is current and whose Start
 // failed with startErr; anything but Current and StartError panics.
 type stubOrchestrator struct {
@@ -614,10 +631,12 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	if got := current.Editor.ActiveContainer(); got != "beta-tab" {
 		t.Errorf("the bound workspace stated the active tab %q to the new library's editor, want beta-tab", got)
 	}
-	rec := httptest.NewRecorder()
-	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/views/library/current", nil))
-	if !strings.Contains(rec.Body.String(), "Beta Library") || api.mountedFor != current {
-		t.Errorf("the route table answers %q over %p, want the new library's chip over %p", rec.Body.String(), api.mountedFor, current)
+	if name := app.orch.Bound().Library.LibraryName(); name != "Beta Library" {
+		t.Errorf("the bound library is called %q, want the new library's name", name)
+	}
+	api.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ui/views/sidebar", nil))
+	if api.mountedFor != current {
+		t.Errorf("the route table is mounted over %p, want the new library's %p", api.mountedFor, current)
 	}
 
 	app.Listening()

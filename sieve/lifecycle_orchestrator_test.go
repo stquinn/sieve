@@ -29,7 +29,7 @@ func (l *stubLibraries) Open(path string) (services.Library, error) {
 	if l.refused[path] {
 		return services.Library{}, errOpen
 	}
-	return services.Library{Ref: path}, nil
+	return services.Library{Ref: path, Name: path}, nil
 }
 
 func (l *stubLibraries) Validate(path string) error {
@@ -127,6 +127,9 @@ func TestLifecycleOrchestrator_Start(t *testing.T) {
 	if err := rig.orch.StartError(); err != nil {
 		t.Errorf("StartError = %v after a library opened", err)
 	}
+	if name := rig.orch.Bound().Library.LibraryName(); name != "old" {
+		t.Errorf("the bound library is called %q, want the open library's name", name)
+	}
 
 	none := newOrchestratorRig(t)
 	none.libraries.choices = map[string]string{}
@@ -135,6 +138,9 @@ func TestLifecycleOrchestrator_Start(t *testing.T) {
 	}
 	if none.orch.Current() != nil || len(none.libraries.opened) != 0 || len(none.announced) != 0 || none.orch.StartError() != nil {
 		t.Errorf("with no library: current %v, opened %q, announced %v, StartError %v", none.orch.Current(), none.libraries.opened, none.announced, none.orch.StartError())
+	}
+	if name := none.orch.Bound().Library.LibraryName(); name != "Library" {
+		t.Errorf("with no library the bound library is called %q, want Library", name)
 	}
 }
 

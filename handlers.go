@@ -40,7 +40,7 @@ func newAPIHandler(app *App) (*apiHandler, error) {
 	}
 
 	// The shell is parsed beside the fragment templates, before any of them
-	// executes, so it can render session_layout.html inline.
+	// executes.
 	index, err := tmpl.Clone()
 	if err != nil {
 		return nil, err
@@ -80,8 +80,6 @@ func (h *apiHandler) routesFor(sp *sieve.ServiceProvider) *chi.Mux {
 	requesthandlers.Registry{
 		ServiceProvider: sp,
 		Tmpl:            h.tmpl,
-		Version:         version,
-		Credits:         thirdPartyLicenses,
 		Themes:          themes,
 		MCP:             mcpRoute{sp: sp},
 		Static:          http.StripPrefix("/ui/static", h.static),
@@ -121,7 +119,7 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		ShowSidebar:  true,
 	}
 	var settings domain.Settings
-	var tier domain.Tier
+	smart := false
 	storeRoot, startError := "", ""
 	if err := h.app.orch.StartError(); current == nil && err != nil {
 		startError = err.Error()
@@ -129,7 +127,7 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if current != nil {
 		session = current.State.LoadSession()
 		settings = current.State.LoadSettings()
-		tier = settings.Tier()
+		smart = settings.Tier() == domain.TierSmart
 		storeRoot = current.Library.Ref
 	}
 
@@ -138,18 +136,22 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		// StartError is why no library is open, when one failed to open at startup.
 		StartError string
 		ThemeName  string
-		requesthandlers.SessionLayoutView
+		// Session and Smart are what #session-layout starts from, until the page
+		// reads the session and settings itself.
+		Session        domain.Session
+		Smart          bool
 		SidebarWidth   int
 		MetaWidth      int
 		AskPanelHeight int
 	}{
-		StoreRoot:         storeRoot,
-		StartError:        startError,
-		ThemeName:         settings.Theme,
-		SessionLayoutView: requesthandlers.NewSessionLayoutView(session, tier),
-		SidebarWidth:      session.SidebarWidth,
-		MetaWidth:         session.MetaWidth,
-		AskPanelHeight:    session.AskPanelHeight,
+		StoreRoot:      storeRoot,
+		StartError:     startError,
+		ThemeName:      settings.Theme,
+		Session:        session,
+		Smart:          smart,
+		SidebarWidth:   session.SidebarWidth,
+		MetaWidth:      session.MetaWidth,
+		AskPanelHeight: session.AskPanelHeight,
 	}
 
 	if data.ThemeName == "" {

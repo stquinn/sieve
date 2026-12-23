@@ -47,6 +47,52 @@ export const AbilityWord = {
 };
 
 /**
+ * About is the app itself as the page shows it in Help: its release version
+ * and every open-source component it bundles.
+ */
+export class About {
+    /**
+     * Creates a new About instance.
+     * @param {Partial<About>} [$$source = {}] - The source object to create the About.
+     */
+    constructor($$source = {}) {
+        if (!("version" in $$source)) {
+            /**
+             * Version is the release version; "dev" for a build no release stamped.
+             * @member
+             * @type {string}
+             */
+            this["version"] = "";
+        }
+        if (!("credits" in $$source)) {
+            /**
+             * Credits is every bundled component, in the order the credits list them;
+             * empty, never nil, when they cannot be read.
+             * @member
+             * @type {Credit[]}
+             */
+            this["credits"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new About instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {About}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("credits" in $$parsedSource) {
+            $$parsedSource["credits"] = $$createField1_0($$parsedSource["credits"]);
+        }
+        return new About(/** @type {Partial<About>} */($$parsedSource));
+    }
+}
+
+/**
  * AssetRoute is a route prefix the app serves files under.
  * @readonly
  * @enum {string}
@@ -146,7 +192,7 @@ export class BlockMarks {
      * @returns {BlockMarks}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType1;
+        const $$createField1_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("marks" in $$parsedSource) {
             $$parsedSource["marks"] = $$createField1_0($$parsedSource["marks"]);
@@ -328,8 +374,8 @@ export class Candidate {
      * @returns {Candidate}
      */
     static createFrom($$source = {}) {
-        const $$createField7_0 = $$createType2;
-        const $$createField9_0 = $$createType3;
+        const $$createField7_0 = $$createType4;
+        const $$createField9_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tags" in $$parsedSource) {
             $$parsedSource["tags"] = $$createField7_0($$parsedSource["tags"]);
@@ -473,6 +519,80 @@ export class ContainerTraits {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new ContainerTraits(/** @type {Partial<ContainerTraits>} */($$parsedSource));
+    }
+}
+
+/**
+ * Credit is one bundled open-source component: one entry of the generated
+ * third-party-licenses.json (tools/gencredits).
+ */
+export class Credit {
+    /**
+     * Creates a new Credit instance.
+     * @param {Partial<Credit>} [$$source = {}] - The source object to create the Credit.
+     */
+    constructor($$source = {}) {
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("version" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["version"] = "";
+        }
+        if (!("license" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["license"] = "";
+        }
+        if (!("copyright" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["copyright"] = "";
+        }
+        if (!("source" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["source"] = "";
+        }
+        if (!("note" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["note"] = "";
+        }
+        if (!("text" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["text"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Credit instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Credit}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Credit(/** @type {Partial<Credit>} */($$parsedSource));
     }
 }
 
@@ -1034,8 +1154,8 @@ export class SieveBlock {
      * @returns {SieveBlock}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType5;
-        const $$createField3_0 = $$createType2;
+        const $$createField2_0 = $$createType7;
+        const $$createField3_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("attrs" in $$parsedSource) {
             $$parsedSource["attrs"] = $$createField2_0($$parsedSource["attrs"]);
@@ -1360,7 +1480,7 @@ export class TextMark {
      * @returns {TextMark}
      */
     static createFrom($$source = {}) {
-        const $$createField8_0 = $$createType2;
+        const $$createField8_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("suggestions" in $$parsedSource) {
             $$parsedSource["suggestions"] = $$createField8_0($$parsedSource["suggestions"]);
@@ -1434,14 +1554,16 @@ export const UserIntent = {
 };
 
 // Private type creation functions
-const $$createType0 = TextMark.createFrom;
+const $$createType0 = Credit.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = $Create.Array($Create.Any);
-var $$createType3 = /** @type {(...args: any[]) => any} */(function $$initCreateType3(...args) {
-    if ($$createType3 === $$initCreateType3) {
-        $$createType3 = $$createType4;
-    }
-    return $$createType3(...args);
-});
+const $$createType2 = TextMark.createFrom;
+const $$createType3 = $Create.Array($$createType2);
 const $$createType4 = $Create.Array($Create.Any);
-const $$createType5 = $Create.Map($Create.Any, $Create.Any);
+var $$createType5 = /** @type {(...args: any[]) => any} */(function $$initCreateType5(...args) {
+    if ($$createType5 === $$initCreateType5) {
+        $$createType5 = $$createType6;
+    }
+    return $$createType5(...args);
+});
+const $$createType6 = $Create.Array($Create.Any);
+const $$createType7 = $Create.Map($Create.Any, $Create.Any);

@@ -25,7 +25,16 @@
 <body>
     {{if .StoreRoot}}
     <div id="app-root" class="theme-{{.ThemeName}}" style="--sidebar-w: {{.SidebarWidth}}px; --meta-w: {{.MetaWidth}}px; --ask-panel-h: {{.AskPanelHeight}}px;">
-        {{template "session_layout.html" .}}
+        <!-- The panel flags and AI tier the stylesheets key on, painted by the
+             workspace's SessionLayout from the session and settings it reads
+             (shell/session-layout.js); the values here are the first paint. -->
+        <div id="session-layout"
+             data-sidebar="{{if .Session.ShowSidebar}}on{{else}}off{{end}}"
+             data-meta="{{if .Session.ShowMeta}}on{{else}}off{{end}}"
+             data-toolbar="{{if .Session.ShowToolbar}}on{{else}}off{{end}}"
+             data-line-numbers="{{if .Session.ShowLineNumbers}}on{{else}}off{{end}}"
+             data-askpanel="{{if .Session.ShowAskPanel}}on{{else}}off{{end}}"
+             data-tier="{{if .Smart}}smart{{else}}dumb{{end}}"></div>
         <div id="sidebar-wrapper">
             <div id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="load, sieve:invalidate-folders from:document, sieve:container-updated[(detail.kind=='note'||detail.kind=='buffer')&&(detail.change=='meta'||detail.change=='location')] from:document, sieve:container-deleted[detail.kind=='note'||detail.kind=='buffer'] from:document, notes:changed from:body"></div>
         </div>
@@ -129,14 +138,14 @@
             <div class="status-bar">
                 <!-- Dedicated, non-overlapping slots: each owner writes only
                      into its own element, so no update can clobber another.
-                       __lib     — library chip       (GET /ui/views/library/current)
+                       __lib     — library chip       (shell/library-chip.js)
                        __jobs    — AI job spinner      (shell/jobs-status.js)     
                        __message — what a menu action came to (sieve:status-message handler)
                        __save    — save indicator      (shell/status-bar.js)
                        __blockid — hovered block kind·id (editor:blockhover handler)
                        __stats   — document stats       (editor:stats handler) -->
                 <div class="status-bar__left">
-                  <div class="status-bar__lib" hx-get="/ui/views/library/current" hx-trigger="load" hx-swap="innerHTML"></div>
+                  <div class="status-bar__lib"></div>
                   <div class="status-bar__jobs"></div>
                   <div class="status-bar__command-badges"></div>
                   <div class="status-bar__message" role="status" style="margin-left: 0.75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;"></div>

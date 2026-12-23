@@ -31,11 +31,14 @@ type Editor struct{ editor.PageEditor }
 // spelling's words and the app-wide features.
 type Workspace struct{ editor.PageWorkspace }
 
-// PageLibrary is what the page may ask of the library open now: to open
-// another. sieve.LifecycleOrchestrator satisfies it. A library opened is
+// PageLibrary is what the page may ask of the library open now: what it is
+// called, and to open another. sieve.LifecycleOrchestrator satisfies it. A library opened is
 // announced once it is open (the invalidate topic library); one that fails to
 // open leaves the library open now as it was, and the error says why.
 type PageLibrary interface {
+	// LibraryName is what the library open now is called; "Library" when it
+	// is called nothing, or none is open.
+	LibraryName() string
 	// OpenLibrary opens the existing library at path; a folder that is not one
 	// is refused.
 	OpenLibrary(path string) error
@@ -44,8 +47,8 @@ type PageLibrary interface {
 	CreateLibrary(path string) error
 }
 
-// Library is the open library as the page calls it: opening another, and its
-// folders.
+// Library is the open library as the page calls it: its name, opening
+// another, and its folders.
 type Library struct {
 	PageLibrary
 	services.PageFolders
@@ -77,6 +80,9 @@ type PageDesktop interface {
 	// ShowInFiles reveals in the file manager the file of container id, or the
 	// folder id names.
 	ShowInFiles(id string) error
+	// About is the app itself: its release version and the open-source
+	// components it bundles, as the licences dialog lists them.
+	About() domain.About
 	// Open opens what address names, deciding from the address alone what that
 	// is: an http or https URL in the system's browser; a sieve:// address
 	// whose leaf is an asset of its container with the desktop's own handler

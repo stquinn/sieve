@@ -773,8 +773,8 @@ export class PageSession {
 }
 
 /**
- * PageSettings is what the page reads once, at boot, of the settings and of
- * the commands it may run.
+ * PageSettings is what the page reads of the settings and of the commands it
+ * may run: once at boot, and again each time the settings topic goes stale.
  */
 export class PageSettings {
     /**
@@ -808,6 +808,15 @@ export class PageSettings {
              * @type {domain$0.AssetRoute}
              */
             this["assetUrlPrefix"] = domain$0.AssetRoute.$zero;
+        }
+        if (!("smart" in $$source)) {
+            /**
+             * Smart is whether an AI CLI is configured and found (domain.TierSmart),
+             * which shows the toolbar's AI controls.
+             * @member
+             * @type {boolean}
+             */
+            this["smart"] = false;
         }
 
         Object.assign(this, $$source);
