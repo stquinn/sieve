@@ -5,7 +5,8 @@
 // question elements and a page's transcript by the views their renderers drew
 // them with. A page among the note's blocks is pinned here too, as the one
 // suite holding a note on the real stack: what it is carried as, Mod+Enter, and
-// its block menu.
+// its block menu. So are a checklist in an ai-block's answer, and every node
+// and mark the editor writes, drawn outside it by the sanctioned instance.
 //
 // THE REAL STACK: the WYSIWYG surface mounts a live TipTap Editor with its own
 // extension list and every Sieve block node as the live registry mints it, and
@@ -30,6 +31,7 @@ import { InkPageRenderer } from '../src/static/renderers/ink-page-renderer.js'
 import { documentAssetUrl } from '../src/static/renderers/asset-urls.js'
 import { ClipboardSlice } from '../src/static/lens/document-editor/clipboard-slice.js'
 import { FakeLensHost } from './helpers/fake-lens-host.js'
+import { renderSanctionedMarkdown } from '../src/static/renderers/sanctioned-markdown.js'
 
 const { mark } = FakeHighlights
 
@@ -716,5 +718,89 @@ describe('a page in a note', () => {
       .toEqual(pages.map((id) => (named(id) === 'np1' ? [1, 0] : [0, 1])))
     expect([strokeEls(gone[0], 'n1').length, strokeEls(gone[0], 'n2').length, wire.open, wire.loads]).toEqual([0, 0, true, 1])
     expect(labels(menuItems()).slice(0, 1)).toEqual([`# ${drawn()[0][1]}`])
+  })
+})
+
+describe('what the note\'s editor writes, drawn outside it', () => {
+  /** Each node and mark of the shipping schema: what loads one, and the element
+   *  its markdown must draw as through the sanctioned instance. Nodes sharing a
+   *  case share one load. */
+  const TABLE = { html: '<table><tr><th><p>H</p></th></tr><tr><td><p>c</p></td></tr></table>', drawn: 'table tr th + *, table tr td' }
+  const LIST = { html: '<ul><li><p>a</p></li></ul>', drawn: 'ul:not([data-type]) > li' }
+  const TASKS = { html: '<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>a</p></li></ul>', drawn: 'ul[data-type="taskList"] > li[data-type="taskItem"][data-checked="true"] > label > input:checked' }
+  /** @type {Record<string, {html: string, drawn: string}>} */
+  const CASES = {
+    paragraph: { html: '<p>plain</p>', drawn: 'p' },
+    text: { html: '<p>plain</p>', drawn: 'p' },
+    blockquote: { html: '<blockquote><p>q</p></blockquote>', drawn: 'blockquote > p' },
+    bulletList: LIST,
+    listItem: LIST,
+    orderedList: { html: '<ol><li><p>a</p></li></ol>', drawn: 'ol > li' },
+    hardBreak: { html: '<p>a<br>b</p>', drawn: 'p > br' },
+    heading: { html: '<h2>h</h2>', drawn: 'h2' },
+    horizontalRule: { html: '<p>a</p><hr><p>b</p>', drawn: 'hr' },
+    table: TABLE,
+    tableRow: TABLE,
+    tableHeader: TABLE,
+    tableCell: TABLE,
+    image: { html: '<img src="https://example.com/x.png">', drawn: 'img[src="https://example.com/x.png"]' },
+    codeBlock: { html: '<pre><code>let x</code></pre>', drawn: 'pre > code' },
+    taskList: TASKS,
+    taskItem: TASKS,
+    bold: { html: '<p><strong>b</strong></p>', drawn: 'strong' },
+    italic: { html: '<p><em>i</em></p>', drawn: 'em' },
+    strike: { html: '<p><s>s</s></p>', drawn: 's' },
+    code: { html: '<p><code>c</code></p>', drawn: 'p > code' },
+    underline: { html: '<p><u>u</u></p>', drawn: 'u' },
+    highlight: { html: '<p><mark>m</mark></p>', drawn: 'mark' },
+    link: { html: '<p><a href="https://example.com">l</a></p>', drawn: 'a[href="https://example.com"]' },
+  }
+  /** Never drawn as prose: the top node, the transparent prose container, the
+   *  slide divider, and every Sieve block, which its own kind draws. */
+  const EXCLUDED = (/** @type {string} */ name) => ['doc', 'proseGroup', 'slideMarker'].includes(name) || name.startsWith('sieve-')
+
+  it('has a case for every node and mark the schema holds', async () => {
+    const { ed } = await mounted()
+    const names = [...Object.keys(ed.schema.nodes), ...Object.keys(ed.schema.marks)].filter((n) => !EXCLUDED(n))
+    expect(names.filter((n) => !CASES[n])).toEqual([])
+  })
+
+  it.each(Object.entries(CASES))('draws a written %s as the editor would', async (_name, { html, drawn }) => {
+    const { ed } = await mounted()
+    ed.commands.setContent(html)
+    const host = document.createElement('div')
+    host.innerHTML = renderSanctionedMarkdown(ed.storage.markdown.getMarkdown())
+    expect(host.innerHTML).not.toContain('&lt;')
+    expect(host.querySelector(drawn)).not.toBeNull()
+  })
+})
+
+describe('a checklist in a note', () => {
+  /** The checkbox of the task item reading `text`. @param {string} text */
+  const boxOf = (text) => /** @type {HTMLInputElement} */ ([...document.querySelectorAll('li[data-checked]')]
+    .find((li) => (li.textContent || '').includes(text))?.querySelector('input'))
+
+  beforeEach(() => {
+    blocks = {
+      b1: held('b1', 'prose', { content: '- [ ] my own task' }),
+      x1: held('x1', 'ai-block', {
+        status: 'COMPLETE', type: 'ASK',
+        question: [{ kind: 'prose', attrs: { id: 'q1', content: 'a list?' } }],
+        answer: [{ kind: 'prose', attrs: { id: 'a1', content: '- [ ] an answered task\n- [x] a done one' } }],
+      }),
+    }
+    order = ['b1', 'x1']
+  })
+
+  it('cannot be ticked in an ai-block\'s answer, and still can in the note\'s own prose', async () => {
+    const { ed } = await mounted()
+    expect([boxOf('an answered task')?.disabled, boxOf('a done one')?.disabled, boxOf('a done one')?.checked]).toEqual([true, true, true])
+    const own = boxOf('my own task')
+    expect(own.disabled).toBe(false)
+    own.checked = true
+    own.dispatchEvent(new Event('change', { bubbles: true }))
+    /** @type {boolean[]} */ const ticked = []
+    ed.state.doc.descendants((/** @type {any} */ n) => { if (n.type.name === 'taskItem' && n.textContent === 'my own task') ticked.push(n.attrs.checked) })
+    expect(ticked).toEqual([true])
   })
 })

@@ -50,6 +50,7 @@ import { CellSelectionGuard } from './cell-selection-guard.js'
 import { TableMarkdown } from './table-markdown.js'
 import { SlideMarker } from './slide-marker.js'
 import { SlideFocus } from './slide-focus.js'
+import { ReadOnlyTaskItem } from './read-only-task-item.js'
 import { BlockImage } from './block-image.js'
 import { ProseText } from './prose-text.js'
 import { ProseLink } from './prose-link.js'
@@ -608,7 +609,7 @@ export class WysiwygSurface extends AbstractSurface {
        .concat(ProseGroup ? [ProseGroup] : [])
        .concat(getSieveNodes()).concat([
         T.TaskList,
-        T.TaskItem.configure({ nested: true }),
+        ReadOnlyTaskItem.node(),
         // No `link` option: tiptap-markdown has none, so one would be inert.
         // `linkify` stays false so a bare URL is NOT silently turned into a link
         // on load — Go decides that.

@@ -814,6 +814,17 @@ textarea::selection {
   background-color: color-mix(in srgb, var(--theme-accentPrimary) 10%, transparent);
 }
 
+/* A box in a read-only region or a drawn record cannot be ticked, and does not look it. */
+.sieve-typeset ul[data-type="taskList"] li > label:has(input[type="checkbox"]:disabled),
+.sieve-typeset ul[data-type="taskList"] li > label input[type="checkbox"]:disabled {
+  cursor: default;
+}
+
+.sieve-typeset ul[data-type="taskList"] li > label input[type="checkbox"]:disabled:not(:checked):hover {
+  border-color: var(--theme-border2);
+  background-color: transparent;
+}
+
 .sieve-typeset ul[data-type="taskList"] li > label input[type="checkbox"]:checked {
   background-color: var(--theme-accentPrimary);
   border-color: var(--theme-accentPrimary);
