@@ -108,10 +108,6 @@ const (
 	DeleteReturns
 )
 
-// ErrStillOffered is why a note whose Deletion is DeleteRefused is not deleted, in words a person
-// is shown.
-var ErrStillOffered = errors.New("The tablet still has this notebook. Delete it there, or stop sharing it, first.")
-
 // ErrNotOffered is a Resync of a note the tablet it came from does not list on a link open now.
 var ErrNotOffered = errors.New("ink: the note's tablet is not connected or does not list it")
 
@@ -721,10 +717,7 @@ func (s *notebookService) Deletion(uuid string) (Deletion, error) {
 	if err != nil {
 		return DeleteRefused, err
 	}
-	if deletion := s.deletion(nb.NotebookMeta()); deletion != DeleteRefused {
-		return deletion, nil
-	}
-	return DeleteRefused, ErrStillOffered
+	return s.deletion(nb.NotebookMeta()), nil
 }
 
 // deletion is what deleting the notebook whose .meta is meta means now, as the companion it came
@@ -745,14 +738,14 @@ func (s *notebookService) deletion(meta domain.NotebookMeta) Deletion {
 // note open has stopped writing it, and returns what remove returns; a removal that fails leaves
 // the session writing the note as before. Nothing remembers the deletion: a note its companion
 // still has is synced again whole at its next listing. A note whose Deletion is DeleteRefused is
-// ErrStillOffered, and remove is not called.
+// domain.RefusalStillOffered, and remove is not called.
 func (s *notebookService) deleted(uuid string, remove func() error) error {
 	nb, err := s.Load(uuid)
 	if err != nil {
 		return err
 	}
 	if s.deletion(nb.NotebookMeta()) == DeleteRefused {
-		return ErrStillOffered
+		return domain.RefusalStillOffered
 	}
 	if s.session() != nil {
 		restore := s.replicas.forget(uuid)

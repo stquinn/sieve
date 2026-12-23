@@ -33,10 +33,10 @@
   data-diary-device="{{.ID}}"
   style="padding-left:{{fileIndent 1}};"
   onclick="{{template "diary_open_today" .ID}}"
-  title="{{.Name}}: open today's page"
+  title="{{or .Name "Unnamed device"}}: open today's page"
 >
   {{template "diary_icon" "ink-icon"}}
-  <span class="ink-tree__label">{{.Name}}</span>
+  <span class="ink-tree__label">{{or .Name "Unnamed device"}}</span>
 </button>
 {{range .Chunks}}{{template "ink_note_row" ($device.Under .)}}{{end}}
 {{end}}

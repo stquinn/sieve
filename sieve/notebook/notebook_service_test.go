@@ -567,11 +567,11 @@ func TestNotebookService_DescribeRenameAndMarkSent(t *testing.T) {
 	if given := described.Storable().Meta()["display_name"]; given != "" && given != "null" {
 		t.Errorf("a description gave a diary a display_name: %v", described.Storable().Meta())
 	}
-	if _, err := notebooks.Rename(diary.UUID(), "Mine"); err != ErrNotebookNamedByTablet {
-		t.Errorf("renaming a diary: %v, want ErrNotebookNamedByTablet", err)
+	if _, err := notebooks.Rename(diary.UUID(), "Mine"); err != domain.RefusalNamedByTablet {
+		t.Errorf("renaming a diary: %v, want domain.RefusalNamedByTablet", err)
 	}
-	if _, err := notebooks.Rename(diary.UUID(), strings.Repeat("é", MaxNotebookNameBytes/2+1)); err != ErrNotebookNameTooLong {
-		t.Errorf("a name past the tablet's limit: %v, want ErrNotebookNameTooLong", err)
+	if _, err := notebooks.Rename(diary.UUID(), strings.Repeat("é", MaxNotebookNameBytes/2+1)); err != domain.RefusalNameTooLong {
+		t.Errorf("a name past the tablet's limit: %v, want domain.RefusalNameTooLong", err)
 	}
 }
 
@@ -646,15 +646,15 @@ func TestNotebookService_RenamesDeletesAndResyncsThroughInk(t *testing.T) {
 			}
 
 			deleted := tc.deletion != DeleteRefused
-			if means, err := notebooks.Deletion(uuid); means != tc.deletion || deleted != (err == nil) || (!deleted && err != ErrStillOffered) {
-				t.Errorf("Deletion = %v, %v; want %v, refused as ErrStillOffered itself", means, err, tc.deletion)
+			if means, err := notebooks.Deletion(uuid); err != nil || means != tc.deletion {
+				t.Errorf("Deletion = %v, %v; want %v", means, err, tc.deletion)
 			}
 			tablets.asked = nil
 			if err := notebooks.Resync(uuid); !errors.Is(err, ErrNotOffered) {
 				t.Errorf("Resync of a note the tablet does not list: %v", err)
 			}
 			err = notebooks.Delete(uuid)
-			if deleted != (err == nil) || (!deleted && !errors.Is(err, ErrStillOffered)) {
+			if deleted != (err == nil) || (!deleted && err != domain.RefusalStillOffered) {
 				t.Errorf("Delete: %v", err)
 			}
 			if _, err := notebooks.Load(uuid); errors.Is(err, domain.ErrNotNotebook) != deleted {

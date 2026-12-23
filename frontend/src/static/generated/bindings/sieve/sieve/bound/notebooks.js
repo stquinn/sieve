@@ -17,9 +17,8 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as notebook$0 from "../notebook/models.js";
 
 /**
- * Deletion is what deleting Sieve's copy of notebook uuid means now. One that
- * may not be deleted is DeleteRefused and ErrStillOffered. A uuid that names no
- * notebook is ErrNoSuchPage.
+ * Deletion is whether Sieve's copy of notebook uuid may be deleted now, and what
+ * its deletion means. A uuid that names no notebook is ErrNoSuchPage.
  * @param {string} uuid
  * @returns {$CancellablePromise<notebook$0.Deletion>}
  */

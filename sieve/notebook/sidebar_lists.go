@@ -35,7 +35,7 @@ type LiveRow struct {
 // NotebookRow is a synced notebook as the sidebar lists it, with the facts its menu needs.
 type NotebookRow struct {
 	UUID string `json:"uuid"`
-	// Name is what the notebook is called, UntitledNotebook when nothing names it. In a DiaryList it
+	// Name is what the notebook is called, "" when nothing names it. In a DiaryList it
 	// is the chunk's month in English (November 2026) when the chunk has a period.
 	Name       string `json:"name"`
 	Pages      int    `json:"pages"`
@@ -44,8 +44,8 @@ type NotebookRow struct {
 	Absent bool `json:"absent"`
 	// Unreadable is the notebook holding records only a newer Sieve understands.
 	Unreadable bool `json:"unreadable"`
-	// DeleteRefused is why the notebook may not be deleted now, in words; "" when it may.
-	DeleteRefused string `json:"deleteRefused"`
+	// DeleteRefused is why the notebook may not be deleted now, the zero Refusal when it may.
+	DeleteRefused domain.Refusal `json:"deleteRefused"`
 	// NameFixed is the notebook a person may not rename.
 	NameFixed bool `json:"nameFixed"`
 	// Diary is the notebook being a diary chunk.
@@ -69,14 +69,12 @@ type DiaryList struct {
 
 // DiaryDevice is one device's diary as the sidebar lists it.
 type DiaryDevice struct {
-	ID   string `json:"id"`
+	ID string `json:"id"`
+	// Name is what the device is called, "" when none of its chunks says.
 	Name string `json:"name"`
 	// Chunks are the diary's chunks, newest first.
 	Chunks []NotebookRow `json:"chunks"`
 }
-
-// unnamedDevice is what a DiaryDevice is called when none of its chunks names its device.
-const unnamedDevice = "Unnamed device"
 
 // NotebookList is the Notebooks item of st, expanded as session remembers it.
 func (st Status) NotebookList(session domain.Session) NotebookList {
@@ -109,9 +107,6 @@ func (st Status) DiaryList(session domain.Session) DiaryList {
 	}
 	for _, d := range diaries {
 		device := DiaryDevice{ID: d.DeviceID, Name: d.Device}
-		if device.Name == "" {
-			device.Name = unnamedDevice
-		}
 		for _, n := range slices.Backward(d.Chunks) {
 			row := n.row()
 			if month, err := time.Parse("2006-01", n.Period); err == nil {
@@ -128,11 +123,8 @@ func (st Status) DiaryList(session domain.Session) DiaryList {
 func (n SyncedNote) row() NotebookRow {
 	row := NotebookRow{UUID: n.UUID, Name: n.Name, Pages: n.Pages, Whiteboard: n.Whiteboard, Absent: n.Absent,
 		Unreadable: n.Unreadable, NameFixed: n.NameFixed, Diary: n.DiaryChunk()}
-	if row.Name == "" {
-		row.Name = UntitledNotebook
-	}
 	if n.Deletion == DeleteRefused {
-		row.DeleteRefused = ErrStillOffered.Error()
+		row.DeleteRefused = domain.RefusalStillOffered
 	}
 	return row
 }

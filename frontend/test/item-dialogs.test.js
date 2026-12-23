@@ -4,7 +4,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { ItemDialogs } from '../src/static/shell/item-dialogs.js'
 import { Deletion } from '../src/static/generated/bindings/sieve/sieve/notebook/models.js'
-import { deferred, fakeServices, goError, settle } from './helpers/service-rig.js'
+import { Refusal } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
+import { deferred, fakeServices, goError, goRefusal, settle } from './helpers/service-rig.js'
 
 /** @typedef {import('../src/static/shell/item-dialogs.js').ItemKind} ItemKind */
 
@@ -115,27 +116,38 @@ describe('ItemDialogs', () => {
     expect(services.library.DeleteFolder.mock.calls).toEqual([['x1']])
   })
 
+  it('a notebook its tablet still offers says so and offers no Delete', async () => {
+    services.notebooks.Deletion.mockResolvedValue(Deletion.DeleteRefused)
+    await dialogs.delete(item('notebook'))
+    expect([says(), buttons()]).toEqual(['The tablet still has this notebook. Delete it there, or stop sharing it, first.', ['Cancel']])
+  })
+
   it.each(/** @type {Array<[ItemKind, string, string]>} */ ([
     ['folder', 'library', 'FolderContents'],
     ['notebook', 'notebooks', 'Deletion'],
-  ]))('a %s whose delete Go refuses, or cannot weigh, says why and offers no Delete', async (kind, service, read) => {
-    services[service][read].mockRejectedValue(goError('The tablet still has it.'))
+  ]))('a %s whose delete Go cannot weigh says why and offers no Delete', async (kind, service, read) => {
+    services[service][read].mockRejectedValue(goError('no such page'))
     await dialogs.delete(item(kind))
-    expect([says(), buttons(), dialog.open]).toEqual(['The tablet still has it.', ['Cancel'], true])
+    expect([says(), buttons(), dialog.open]).toEqual(['no such page', ['Cancel'], true])
     dialog.querySelector('button').click()
     expect(dialog.open).toBe(false)
   })
 
-  it('a refusal is said in the status bar, its dialog closed', async () => {
-    services.workspace.Rename.mockRejectedValue(goError('This notebook is named on its tablet.'))
+  it.each([
+    ['a blank name', goRefusal(Refusal.RefusalBlankName), 'A name cannot be blank.'],
+    ['a long name', goRefusal(Refusal.RefusalNameTooLong), 'That name is too long for a notebook.'],
+    ['a diary', goRefusal(Refusal.RefusalNamedByTablet), 'This notebook is named on its tablet.'],
+    ['a fault', goError('disk full'), 'disk full'],
+  ])('a call that fails for %s says why in the status bar, its dialog closed', async (_, err, text) => {
+    services.workspace.Rename.mockRejectedValue(err)
     await dialogs.rename(item('notebook'))
     await press()
-    expect([dialog.open, said]).toEqual([false, [{ text: 'This notebook is named on its tablet.', error: true }]])
+    expect([dialog.open, said]).toEqual([false, [{ text, error: true }]])
   })
 
   it('an asset\'s dialog stays until it is deleted, saying why it was refused, and may be tried again', async () => {
     const why = 'Used in this document — delete the block that holds it first'
-    services.editor.DeleteAsset.mockRejectedValueOnce(goError(why))
+    services.editor.DeleteAsset.mockRejectedValueOnce(goRefusal(Refusal.RefusalAssetInUse))
     await dialogs.deleteAsset('x1', 'café.png')
     expect([title(), says()]).toEqual(['Delete Asset', 'Delete café.png? This cannot be undone.'])
     await press()

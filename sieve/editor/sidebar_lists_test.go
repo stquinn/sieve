@@ -13,15 +13,19 @@ import (
 // and month before those or after the day it is read. One changed at no known time says nothing.
 func TestChatList_ListsEachChatUnderTheDayItLastChanged(t *testing.T) {
 	now := time.Date(2026, time.November, 27, 9, 30, 0, 0, time.FixedZone("reader", 2*60*60))
-	for _, tc := range []struct{ name, changed, heading, when string }{
-		{"earlier today", "2026-11-27T07:05:00Z", "Today", "09:05"},
-		{"today in the reader's zone though yesterday in UTC", "2026-11-26T22:30:00Z", "Today", "00:30"},
-		{"yesterday", "2026-11-26T12:00:00+02:00", "Yesterday", "Thu"},
-		{"six days before", "2026-11-21T23:59:00+02:00", "Earlier", "Sat"},
-		{"a week before", "2026-11-20T10:00:00+02:00", "Earlier", "20 Nov"},
-		{"a year before", "2025-08-21T10:00:00+02:00", "Earlier", "21 Aug"},
-		{"after the day it is read", "2026-11-28T10:00:00+02:00", "Earlier", "28 Nov"},
-		{"unknown", "", "Earlier", ""},
+	for _, tc := range []struct {
+		name, changed string
+		day           ChatDay
+		when          string
+	}{
+		{"earlier today", "2026-11-27T07:05:00Z", ChatsToday, "09:05"},
+		{"today in the reader's zone though yesterday in UTC", "2026-11-26T22:30:00Z", ChatsToday, "00:30"},
+		{"yesterday", "2026-11-26T12:00:00+02:00", ChatsYesterday, "Thu"},
+		{"six days before", "2026-11-21T23:59:00+02:00", ChatsEarlier, "Sat"},
+		{"a week before", "2026-11-20T10:00:00+02:00", ChatsEarlier, "20 Nov"},
+		{"a year before", "2025-08-21T10:00:00+02:00", ChatsEarlier, "21 Aug"},
+		{"after the day it is read", "2026-11-28T10:00:00+02:00", ChatsEarlier, "28 Nov"},
+		{"unknown", "", ChatsEarlier, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var changed time.Time
@@ -33,7 +37,7 @@ func TestChatList_ListsEachChatUnderTheDayItLastChanged(t *testing.T) {
 			}
 			var l ChatList
 			l.add("c", "Parser errors", changed, now)
-			want := []ChatGroup{{Heading: tc.heading, Chats: []ChatRow{{UUID: "c", Name: "Parser errors", When: tc.when}}}}
+			want := []ChatGroup{{Day: tc.day, Chats: []ChatRow{{UUID: "c", Name: "Parser errors", When: tc.when}}}}
 			if !reflect.DeepEqual(l.Groups, want) {
 				t.Errorf("listed %+v, want %+v", l.Groups, want)
 			}
@@ -41,9 +45,9 @@ func TestChatList_ListsEachChatUnderTheDayItLastChanged(t *testing.T) {
 	}
 }
 
-// The headings stand Today, Yesterday, Earlier whatever order the chats come in, each only when it
-// has a chat, and a heading's chats keep the order they come in.
-func TestChatList_KeepsItsHeadingsInOrder(t *testing.T) {
+// The groups stand today, yesterday, earlier whatever order the chats come in, each only when it
+// has a chat, and a group's chats keep the order they come in.
+func TestChatList_KeepsItsDaysInOrder(t *testing.T) {
 	now := time.Date(2026, time.November, 27, 9, 30, 0, 0, time.UTC)
 	var l ChatList
 	for _, c := range []struct {
@@ -52,17 +56,17 @@ func TestChatList_KeepsItsHeadingsInOrder(t *testing.T) {
 	}{{"tomorrow", -1}, {"this morning", 0}, {"at dawn", 0}, {"last week", 7}} {
 		l.add(c.name, c.name, now.AddDate(0, 0, -c.days), now)
 	}
-	got := map[string][]string{}
-	var headings []string
+	got := map[ChatDay][]string{}
+	var days []ChatDay
 	for _, g := range l.Groups {
-		headings = append(headings, g.Heading)
+		days = append(days, g.Day)
 		for _, c := range g.Chats {
-			got[g.Heading] = append(got[g.Heading], c.Name)
+			got[g.Day] = append(got[g.Day], c.Name)
 		}
 	}
-	if !reflect.DeepEqual(headings, []string{"Today", "Earlier"}) ||
-		!reflect.DeepEqual(got, map[string][]string{"Today": {"this morning", "at dawn"}, "Earlier": {"tomorrow", "last week"}}) {
-		t.Errorf("listed %v under %v", got, headings)
+	if !reflect.DeepEqual(days, []ChatDay{ChatsToday, ChatsEarlier}) ||
+		!reflect.DeepEqual(got, map[ChatDay][]string{ChatsToday: {"this morning", "at dawn"}, ChatsEarlier: {"tomorrow", "last week"}}) {
+		t.Errorf("listed %v under %v", got, days)
 	}
 }
 

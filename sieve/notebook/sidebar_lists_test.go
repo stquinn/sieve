@@ -33,8 +33,8 @@ func TestStatus_NotebookListIsTheNotebooksHeldAndTheLiveView(t *testing.T) {
 			NotebookList{Shown: true, ID: "ink", Open: true, Live: &LiveRow{UUID: "v-live", Waiting: true}, Notebooks: none}},
 		{"each state of a notebook", Status{Enabled: true, Notes: []SyncedNote{offered, chunk, board}}, open,
 			NotebookList{Shown: true, ID: "ink", Open: true, Notebooks: []NotebookRow{
-				{UUID: "n-offered", Name: "Offered", Unreadable: true, DeleteRefused: ErrStillOffered.Error()},
-				{UUID: "n-board", Name: "Untitled notebook", Pages: 1, Whiteboard: true, Absent: true}}}},
+				{UUID: "n-offered", Name: "Offered", Unreadable: true, DeleteRefused: domain.RefusalStillOffered},
+				{UUID: "n-board", Pages: 1, Whiteboard: true, Absent: true}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.status.NotebookList(tc.session); !reflect.DeepEqual(got, tc.want) {
@@ -53,7 +53,7 @@ func TestStatus_DiaryListIsTheChunksHeldByDevice(t *testing.T) {
 			Device: "Device " + device, NamedBy: NamedByTablet, NameFixed: true, Deletion: DeleteRefused}
 	}
 	row := func(uuid, name string) NotebookRow {
-		return NotebookRow{UUID: uuid, Name: name, Pages: 3, DeleteRefused: ErrStillOffered.Error(), NameFixed: true, Diary: true}
+		return NotebookRow{UUID: uuid, Name: name, Pages: 3, DeleteRefused: domain.RefusalStillOffered, NameFixed: true, Diary: true}
 	}
 	nov, oct, noPeriod, sep := chunk("d-nov", "air", "2026-11"), chunk("d-oct", "air", "2026-10"), chunk("d-bad", "air", ""), chunk("d-sep", "tab", "2026-09")
 	sep.Device = ""
@@ -73,7 +73,7 @@ func TestStatus_DiaryListIsTheChunksHeldByDevice(t *testing.T) {
 				Chunks: []NotebookRow{row("d-nov", "November 2026"), row("d-oct", "October 2026"), row("d-bad", "Diary d-bad")}}}}},
 		{"several devices, one unnamed", Status{Enabled: true, Notes: []SyncedNote{nov, sep}}, open,
 			DiaryList{Shown: true, ID: "diary", Open: true, Devices: []DiaryDevice{
-				{ID: "tab", Name: "Unnamed device", Chunks: []NotebookRow{row("d-sep", "September 2026")}},
+				{ID: "tab", Chunks: []NotebookRow{row("d-sep", "September 2026")}},
 				{ID: "air", Name: "Device air", Chunks: []NotebookRow{row("d-nov", "November 2026")}}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -27,20 +27,30 @@ type TreeEntry struct {
 }
 
 // ChatList is the sidebar's Chats item: every chat, most recently changed
-// first, under a heading for the day it last changed.
+// first, grouped by the day it last changed.
 type ChatList struct {
 	ID domain.TreeItem `json:"id"`
 	// Open is the item being expanded. The list holds its rows either way.
 	Open bool `json:"open"`
-	// Groups are Today, Yesterday and Earlier in that order, each only when it
-	// has a chat; never nil.
+	// Groups are ChatsToday, ChatsYesterday and ChatsEarlier in that order, each
+	// only when it has a chat; never nil.
 	Groups []ChatGroup `json:"groups"`
 }
 
-// ChatGroup is the chats of a ChatList under one heading.
+// ChatDay is when a chat last changed, as a ChatList groups it.
+type ChatDay string
+
+const (
+	ChatsToday     ChatDay = "today"
+	ChatsYesterday ChatDay = "yesterday"
+	// ChatsEarlier is before yesterday, after today, or not known.
+	ChatsEarlier ChatDay = "earlier"
+)
+
+// ChatGroup is the chats of a ChatList that last changed on one ChatDay.
 type ChatGroup struct {
-	Heading string    `json:"heading"`
-	Chats   []ChatRow `json:"chats"`
+	Day   ChatDay   `json:"day"`
+	Chats []ChatRow `json:"chats"`
 }
 
 // ChatRow is a chat as the sidebar lists it.
@@ -72,14 +82,8 @@ type BufferRow struct {
 	Intent domain.UserIntent `json:"intent"`
 }
 
-// chatDays are the headings of a ChatList, in the order they are shown.
-var chatDays = []string{chatsToday, chatsYesterday, chatsEarlier}
-
-const (
-	chatsToday     = "Today"
-	chatsYesterday = "Yesterday"
-	chatsEarlier   = "Earlier"
-)
+// chatDays is every ChatDay, in the order a ChatList groups them.
+var chatDays = []ChatDay{ChatsToday, ChatsYesterday, ChatsEarlier}
 
 // fill makes e the entry of note in the folder parent, expanded as session
 // remembers it.
@@ -96,29 +100,29 @@ func (e *TreeEntry) fill(note services.NoteEntry, parent string, session domain.
 }
 
 // add lists the chat uuid, called name and last changed at changed (zero when
-// not known), last under the heading of its day as it stands at now, in now's
-// zone. A chat changed after now's day, or at no known time, is under Earlier.
+// not known), last in the group of its ChatDay as it stands at now, in now's
+// zone.
 func (l *ChatList) add(uuid, name string, changed, now time.Time) {
-	row, heading := ChatRow{UUID: uuid, Name: name}, chatsEarlier
+	row, day := ChatRow{UUID: uuid, Name: name}, ChatsEarlier
 	if !changed.IsZero() {
 		at := changed.In(now.Location())
 		switch days := l.daysBefore(at, now); {
 		case days == 0:
-			heading, row.When = chatsToday, at.Format("15:04")
+			day, row.When = ChatsToday, at.Format("15:04")
 		case days == 1:
-			heading, row.When = chatsYesterday, at.Format("Mon")
+			day, row.When = ChatsYesterday, at.Format("Mon")
 		case days > 1 && days < 7:
 			row.When = at.Format("Mon")
 		default:
 			row.When = at.Format("2 Jan")
 		}
 	}
-	at, rank := 0, slices.Index(chatDays, heading)
-	for at < len(l.Groups) && slices.Index(chatDays, l.Groups[at].Heading) < rank {
+	at, rank := 0, slices.Index(chatDays, day)
+	for at < len(l.Groups) && slices.Index(chatDays, l.Groups[at].Day) < rank {
 		at++
 	}
-	if at == len(l.Groups) || l.Groups[at].Heading != heading {
-		l.Groups = slices.Insert(l.Groups, at, ChatGroup{Heading: heading})
+	if at == len(l.Groups) || l.Groups[at].Day != day {
+		l.Groups = slices.Insert(l.Groups, at, ChatGroup{Day: day})
 	}
 	l.Groups[at].Chats = append(l.Groups[at].Chats, row)
 }

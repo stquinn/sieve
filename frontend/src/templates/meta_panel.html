@@ -294,7 +294,7 @@
         class="bg-tn-bg-alt border border-solid border-tn-border-2 text-tn-text text-[12px] px-[0.5rem] py-[0.15rem] rounded-[4px] cursor-pointer hover:bg-tn-blue hover:border-tn-blue hover:text-white transition-colors">Export</button>
       {{if $.ReadOnly}}
       {{else if .InUse}}
-      <button type="button" data-asset-delete disabled title="{{$.InUseHint}}"
+      <button type="button" data-asset-delete disabled title="Used in this document — delete the block that holds it first"
         class="bg-tn-bg-alt border border-solid border-tn-border-2 text-tn-muted text-[12px] px-[0.5rem] py-[0.15rem] rounded-[4px] cursor-not-allowed opacity-50">Delete</button>
       {{else}}
       <button type="button" data-asset-delete

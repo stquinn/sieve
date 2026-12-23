@@ -63,6 +63,7 @@ export class DiaryDevice {
         }
         if (!("name" in $$source)) {
             /**
+             * Name is what the device is called, "" when none of its chunks says.
              * @member
              * @type {string}
              */
@@ -1244,7 +1245,7 @@ export class NotebookRow {
         }
         if (!("name" in $$source)) {
             /**
-             * Name is what the notebook is called, UntitledNotebook when nothing names it. In a DiaryList it
+             * Name is what the notebook is called, "" when nothing names it. In a DiaryList it
              * is the chunk's month in English (November 2026) when the chunk has a period.
              * @member
              * @type {string}
@@ -1283,11 +1284,11 @@ export class NotebookRow {
         }
         if (!("deleteRefused" in $$source)) {
             /**
-             * DeleteRefused is why the notebook may not be deleted now, in words; "" when it may.
+             * DeleteRefused is why the notebook may not be deleted now, the zero Refusal when it may.
              * @member
-             * @type {string}
+             * @type {domain$0.Refusal}
              */
-            this["deleteRefused"] = "";
+            this["deleteRefused"] = domain$0.Refusal.$zero;
         }
         if (!("nameFixed" in $$source)) {
             /**

@@ -48,6 +48,10 @@ export function deferred() {
  *  @param {string} message Go's error @returns {Error} */
 export const goError = (message) => new Error(message)
 
+/** A bound call Go refused, as the Wails runtime rejects with it.
+ *  @param {string} refusal a domain.Refusal @returns {Error} */
+export const goRefusal = (refusal) => new Error(refusal, { cause: refusal })
+
 /**
  * The changes Go returns from a page call (`editor.Change`), one builder per
  * kind.

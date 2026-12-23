@@ -8,7 +8,7 @@ four), set through the bound `Workspace.SetFolderOpen`, which `PATCH /api/folder
 notes, notebooks, buffers and chats whose name, summary, tags or content hold the query.
 
 What the sidebar shows is typed data, answered by bound calls: order, headings, times, badges,
-refusals and which rows are expanded are decided there, and a template only draws the answer. An
+refusals and which rows are expanded are decided there, and a template only draws the answer, in its own words. An
 item's rows are answered whether it is expanded or not; a folder's children only while it is. No list says
 which row is active: the page's session does.
 
@@ -67,7 +67,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   context menu (`data-ctx-type="chats"`) offers New Chat.
 - Expanded: a row per chat, most recently changed first, under quiet headings (`.chats-tree__group`)
   Today, Yesterday and Earlier, each shown only when it has rows, or "No chats yet". The grouping
-  is Go's: `ChatList.add` puts each chat under the day of its
+  is Go's: `ChatList.add` puts each chat in the `ChatDay` of its
   `Modified` at the reader's now (a chat that does not say is Earlier). At its right a row says,
   quietly (`.chats-tree__when`), when its chat last changed: the time on the day it is read, the
   weekday on the six days before, the day and month before that.

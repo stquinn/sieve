@@ -9,6 +9,7 @@ export {
     Change,
     ChangeKind,
     Changed,
+    ChatDay,
     ChatGroup,
     ChatList,
     ChatRow,

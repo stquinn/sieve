@@ -221,7 +221,7 @@ func TestServiceProvider_TheBoundWorkspaceActsThroughTheServiceOfEachKind(t *tes
 		refused error
 	}{
 		{"a buffer", made(domain.KindBuffer), "Trips", nil},
-		{"a buffer named blank", made(domain.KindBuffer), " ", services.ErrBlankDocumentName},
+		{"a buffer named blank", made(domain.KindBuffer), " ", domain.RefusalBlankName},
 		{"a note", filed, "Trips", nil},
 		{"a chat", made(domain.ChatKind), "Trips", nil},
 	} {

@@ -28,7 +28,7 @@
 <div class="sidebar__empty" style="padding-left:{{fileIndent 1}};">No chats yet</div>
 {{else}}
 {{range .Groups}}
-<div class="chats-tree__group" role="heading" aria-level="3" style="padding-left:{{fileIndent 1}};">{{.Heading}}</div>
+<div class="chats-tree__group" role="heading" aria-level="3" style="padding-left:{{fileIndent 1}};">{{if eq .Day "today"}}Today{{else if eq .Day "yesterday"}}Yesterday{{else}}Earlier{{end}}</div>
 {{range .Chats}}
 <button
   class="sidebar__file ink-tree__item"

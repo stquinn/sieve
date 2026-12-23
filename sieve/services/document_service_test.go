@@ -607,11 +607,11 @@ func TestDocumentService_FoldersAreNamedAndNeverBlank(t *testing.T) {
 	}
 	doc := seedFiledNote(t, ds, "First", "Ideas", nil, "", "body")
 	for _, blank := range []string{"", "  "} {
-		if err := ds.NewFolder(blank); !errors.Is(err, ErrBlankFolderName) {
-			t.Errorf("NewFolder(%q): %v, want ErrBlankFolderName", blank, err)
+		if err := ds.NewFolder(blank); !errors.Is(err, domain.RefusalBlankName) {
+			t.Errorf("NewFolder(%q): %v, want domain.RefusalBlankName", blank, err)
 		}
-		if err := ds.RenameFolder(id, blank); !errors.Is(err, ErrBlankFolderName) {
-			t.Errorf("RenameFolder(%q): %v, want ErrBlankFolderName", blank, err)
+		if err := ds.RenameFolder(id, blank); !errors.Is(err, domain.RefusalBlankName) {
+			t.Errorf("RenameFolder(%q): %v, want domain.RefusalBlankName", blank, err)
 		}
 	}
 	if err := ds.RenameFolder(id, " Later "); err != nil {

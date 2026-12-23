@@ -4,6 +4,7 @@
 // chat. Every action is a bound call, a Workspace verb or a dialog of ItemDialogs.
 
 import { SieveIcons as IC } from '../base/icons.js'
+import { RefusalWords } from './refusal-words.js'
 import { UserIntent } from '../generated/bindings/sieve/sieve/domain/models.js'
 import { OpenOutcome } from '../generated/bindings/sieve/sieve/ink/models.js'
 import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
@@ -19,7 +20,7 @@ import { Word } from '../generated/bindings/sieve/sieve/command/models.js'
  * @property {string} [name]
  * @property {UserIntent} [intent] a note's declared intent, the zero intent when none
  * @property {boolean} [isTab]
- * @property {string} [deleteRefused] why a notebook may not be deleted, "" when it may
+ * @property {string} [deleteRefused] why a notebook may not be deleted, a Refusal; "" when it may
  * @property {boolean} [nameFixed] a notebook its tablet names
  */
 
@@ -133,7 +134,7 @@ export class WorkspaceMenus {
       } },
       ...(facts.nameFixed ? [] : [this.#rename(ctx, 'notebook')]),
       { type: 'divider' },
-      ...this.#libraryItems(ctx, 'notebook', 'Notebook', facts.deleteRefused),
+      ...this.#libraryItems(ctx, 'notebook', 'Notebook', RefusalWords.of(facts.deleteRefused)),
       ...(ctx.isTab ? this.#tabItems(id) : []),
     ]
   }

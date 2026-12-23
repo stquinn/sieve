@@ -345,7 +345,27 @@ export class Changed {
  */
 
 /**
- * ChatGroup is the chats of a ChatList under one heading.
+ * ChatDay is when a chat last changed, as a ChatList groups it.
+ * @readonly
+ * @enum {string}
+ */
+export const ChatDay = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    ChatsToday: "today",
+    ChatsYesterday: "yesterday",
+
+    /**
+     * ChatsEarlier is before yesterday, after today, or not known.
+     */
+    ChatsEarlier: "earlier",
+};
+
+/**
+ * ChatGroup is the chats of a ChatList that last changed on one ChatDay.
  */
 export class ChatGroup {
     /**
@@ -353,12 +373,12 @@ export class ChatGroup {
      * @param {Partial<ChatGroup>} [$$source = {}] - The source object to create the ChatGroup.
      */
     constructor($$source = {}) {
-        if (!("heading" in $$source)) {
+        if (!("day" in $$source)) {
             /**
              * @member
-             * @type {string}
+             * @type {ChatDay}
              */
-            this["heading"] = "";
+            this["day"] = ChatDay.$zero;
         }
         if (!("chats" in $$source)) {
             /**
@@ -388,7 +408,7 @@ export class ChatGroup {
 
 /**
  * ChatList is the sidebar's Chats item: every chat, most recently changed
- * first, under a heading for the day it last changed.
+ * first, grouped by the day it last changed.
  */
 export class ChatList {
     /**
@@ -413,8 +433,8 @@ export class ChatList {
         }
         if (!("groups" in $$source)) {
             /**
-             * Groups are Today, Yesterday and Earlier in that order, each only when it
-             * has a chat; never nil.
+             * Groups are ChatsToday, ChatsYesterday and ChatsEarlier in that order, each
+             * only when it has a chat; never nil.
              * @member
              * @type {ChatGroup[]}
              */

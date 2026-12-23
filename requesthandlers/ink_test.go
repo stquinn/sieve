@@ -420,8 +420,7 @@ func TestInkSidebar_SaysWhyDeleteIsRefusedWhileTheTabletOffersTheNotebook(t *tes
 			t.Fatal(err)
 		}
 
-		refused := strings.ReplaceAll(notebook.ErrStillOffered.Error(), "'", "&#39;")
-		if _, row := routes.serve(http.MethodGet, "/ui/views/sidebar/ink"); !strings.Contains(row, `data-ctx-delete-refused="`+refused+`"`) {
+		if _, row := routes.serve(http.MethodGet, "/ui/views/sidebar/ink"); !strings.Contains(row, `data-ctx-delete-refused="`+string(domain.RefusalStillOffered)+`"`) {
 			t.Errorf("the row does not say Delete is refused:\n%s", row)
 		}
 	})

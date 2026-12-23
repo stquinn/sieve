@@ -1,7 +1,6 @@
 package notebook
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -22,14 +21,6 @@ import (
 // MaxNotebookNameBytes is the longest name a notebook may be given: the longest
 // META carries to its tablet (docs/ink-contract.md §7.3).
 const MaxNotebookNameBytes = 512
-
-// ErrNotebookNameTooLong is a notebook given a name longer than
-// MaxNotebookNameBytes.
-var ErrNotebookNameTooLong = fmt.Errorf("A notebook's name can be at most %d bytes long.", MaxNotebookNameBytes)
-
-// ErrNotebookNamedByTablet is a rename of a notebook its tablet names
-// (domain.Notebook.Renamable).
-var ErrNotebookNamedByTablet = errors.New("This notebook is named on its tablet.")
 
 // NodeListener is told that the Live view's node changed, so that a container instance open on it resolves it
 // again. editor.EditorService implements it.
@@ -59,9 +50,8 @@ type PageNotebooks interface {
 	// it came from must be connected now and list the note: otherwise it is ErrNotOffered and nothing
 	// changes. A uuid that names no notebook is ErrNoSuchPage.
 	Resync(uuid string) error
-	// Deletion is what deleting Sieve's copy of notebook uuid means now. One that
-	// may not be deleted is DeleteRefused and ErrStillOffered. A uuid that names no
-	// notebook is ErrNoSuchPage.
+	// Deletion is whether Sieve's copy of notebook uuid may be deleted now, and what
+	// its deletion means. A uuid that names no notebook is ErrNoSuchPage.
 	Deletion(uuid string) (Deletion, error)
 	// InkPage answers page pageID of notebook uuid, or for the Live view's uuid of the notebook it
 	// mirrors, and holds that notebook's note open for uuid's view until ReleaseInk: the ink events
@@ -98,9 +88,9 @@ type PageNotebooks interface {
 // to the tablet again (META, through ink.InkService). A blank name hands naming back: the notebook is
 // called by its tablet's title, when that is marked a person's, and holds a description of no seq, so
 // it is described when next due, and what is next described is sent. A name longer than
-// MaxNotebookNameBytes is ErrNotebookNameTooLong, a notebook that is not Renamable (a diary)
-// ErrNotebookNamedByTablet. Delete removes the notebook, its history and its assets, once the session
-// holding it open has stopped writing it; it is ErrStillOffered, and nothing is removed, while its
+// MaxNotebookNameBytes is domain.RefusalNameTooLong, a notebook that is not Renamable (a diary)
+// domain.RefusalNamedByTablet. Delete removes the notebook, its history and its assets, once the session
+// holding it open has stopped writing it; it is domain.RefusalStillOffered, and nothing is removed, while its
 // Deletion is DeleteRefused. The removal runs apart from every write, so a write that started first
 // finishes before the notebook goes and one that starts after finds no notebook. A uuid naming no
 // notebook is domain.ErrNotNotebook to every verb that takes one.
@@ -619,14 +609,14 @@ func (s *notebookService) writeDescription(uuid string, d domain.NoteMetadata, s
 func (s *notebookService) Rename(uuid, name string) (domain.Container, error) {
 	name = strings.TrimSpace(name)
 	if len(name) > MaxNotebookNameBytes {
-		return nil, ErrNotebookNameTooLong
+		return nil, domain.RefusalNameTooLong
 	}
 	nb, err := s.Load(uuid)
 	if err != nil {
 		return nil, err
 	}
 	if !nb.Renamable() {
-		return nil, ErrNotebookNamedByTablet
+		return nil, domain.RefusalNamedByTablet
 	}
 	renamed, err := s.renamed(uuid, func() (*domain.Notebook, error) {
 		return s.editMeta(uuid, func(m domain.DocumentMeta) {
