@@ -866,7 +866,10 @@ lenses and the chat lens draw it in the toolbar.
 - `WorkspaceMenus` (`shell/workspace-menus.js`): what a right-click on a tab or a sidebar item offers
   (note, folder, notebook, the Live view, Chats, a chat), each action a bound call or a
   `Workspace` verb; the rename and delete dialogs are `ItemDialogs`'. It registers on the
-  workspace's `ContextMenu`.
+  workspace's `ContextMenu`, and hears the right-click on every `[data-ctx-id]`.
+- `SidebarView` (`shell/sidebar-view.js`): draws the sidebar into `#htmx-sidebar`, the library's tree
+  with its four items or the Library search, from the bound lists, and reads each section again on
+  the events that change it (`docs/how-the-sidebar-works.md`).
 
 ### The workspace toolbar
 

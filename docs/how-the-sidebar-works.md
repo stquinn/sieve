@@ -1,16 +1,20 @@
 # How the sidebar's items work
 
-The library tree has four items that are not folders of notes: **Notebooks** first, **Diary**
-directly after it, **Chats** directly after Diary, **Buffers** last. Each is a folder-like row rendered in place by
-`SideBarHandler.Render` (`requesthandlers/sidebar_handler.go`) inside its own element, and each
-keeps its expansion as a folder does: an id in `Session.OpenFolders` (a `domain.TreeItem` for the
-four), set through the bound `Workspace.SetFolderOpen`, which `PATCH /api/folder/{id}` calls. The sidebar search view shows none of them; it lists
-notes, notebooks, buffers and chats whose name, summary, tags or content hold the query.
+The sidebar is drawn by `SidebarView` (`frontend/src/static/shell/sidebar-view.js`). Its tree has four
+items that are not folders of notes: **Notebooks** first, **Diary** directly after it, **Chats**
+directly after Diary, **Buffers** last. The view has five sections (the four items, and the tree of
+folders and notes), each read through its own bound call and painted by itself. An item keeps its
+expansion as a folder does: an id in `Session.OpenFolders` (a `domain.TreeItem` for the four), set
+through the bound `Workspace.SetFolderOpen`. The Library search takes the tree's place and shows none
+of the items; it lists notes, notebooks, buffers and chats whose name, summary, tags or content hold
+the query.
 
-What the sidebar shows is typed data, answered by bound calls: order, headings, times, badges,
-refusals and which rows are expanded are decided there, and a template only draws the answer, in its own words. An
-item's rows are answered whether it is expanded or not; a folder's children only while it is. No list says
-which row is active: the page's session does.
+What the sidebar shows is typed data, answered by bound calls: order, headings, badges, refusals and
+which rows are expanded are decided there, and the view draws the answer in its own words, a chat's
+time among them. An item's rows are answered whether it is expanded or not; a folder's children only
+while it is. No list says which row is active: the page's session does, and the view marks the row in
+place (`data-active`). When the page starts, the view scrolls to the open tab's row if it is out of
+view; a collapsed folder or item stays collapsed.
 
 | Bound call | Answers | Decided in |
 |---|---|---|
@@ -20,14 +24,14 @@ which row is active: the page's session does.
 | `Notebooks.NotebookList` | the Notebooks item and its Live row | `sieve/notebook/sidebar_lists.go` |
 | `Notebooks.DiaryList` | the Diary item, by device | `sieve/notebook/sidebar_lists.go` |
 
-| Item | Present | Template | Element | Tree id | Refetches itself |
-|---|---|---|---|---|---|
-| Notebooks | while Ink is enabled | `ink_sidebar.html` | `#sidebar-ink` | `ink` (`TreeNotebooks`) | `GET /ui/views/sidebar/ink` on the `ink` topic and a notebook's container events |
-| Diary | while Ink is enabled and a diary chunk is held | `diary_sidebar.html` | `#sidebar-diary` | `diary` (`TreeDiary`) | `GET /ui/views/sidebar/diary`, as Notebooks |
-| Chats | always | `chats_sidebar.html` | `#sidebar-chats` | `chats` (`TreeChats`) | `GET /ui/views/sidebar/chats` on a chat's container events and the containers' resync |
-| Buffers | always | `buffers_sidebar.html` | `#sidebar-buffers` | `buffers` (`TreeBuffers`) | no trigger of its own |
+| Item | Present | Tree id |
+|---|---|---|
+| Notebooks | while Ink is enabled | `ink` (`TreeNotebooks`) |
+| Diary | while Ink is enabled and a diary chunk is held | `diary` (`TreeDiary`) |
+| Chats | always | `chats` (`TreeChats`) |
+| Buffers | always | `buffers` (`TreeBuffers`) |
 
-Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
+Styles are in `sidebar.css`. What each section reads again, and when: "How each view refreshes" below.
 
 ## Notebooks
 
@@ -35,35 +39,32 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   collapsed. It has no menu of its own.
 - Expanded: the Live row (`data-ctx-type="inkLive"`), then the synced notebooks
   (`data-ctx-type="notebook"`). Their menus — and their tabs' — are built by `WorkspaceMenus` (`shell/workspace-menus.js`).
-- A notebook row (`ink_note_row`, shared with Diary) carries its state as badges: `data-ink-absent`
-  with "not on tablet" (`.ink-tree__absent`) when its tablet no longer lists it, and
-  `data-ink-unreadable` with "needs a newer Sieve" (`.ink-tree__unreadable`) when it holds records
+- A notebook row (shared with Diary) carries its state as badges: "not on tablet"
+  (`.ink-tree__absent`) when its tablet no longer lists it, and "needs a newer Sieve"
+  (`.ink-tree__unreadable`) when it holds records
   this Sieve does not understand. The row is the only place that names such a notebook; Settings →
   Notebooks counts them.
-- Data: `Status.NotebookList`; the fragment is served by
-  `InkHandler.handleSidebar`.
-- It refetches ONLY itself, so ink changes never re-render the tree; the tree's own triggers
-  re-render both.
-- Diary chunks are not in its list. A notebook that may not be deleted or renamed has a hidden
-  `data-ink-facts` marker in its item, Notebooks or Diary, which its tab's menu reads.
+- Data: `Status.NotebookList`.
+- Ink changes never redraw the tree.
+- Diary chunks are not in its list. Whether a notebook may be deleted or renamed is read from
+  its row by its menus, its tab's too (`SidebarView.notebook`), with its item collapsed or not.
 - Styles: `.ink-tree*`.
 
 ## Diary
 
-- A folder-like row with a calendar icon, `diary_icon` — the one the sidebar search also draws a
+- A folder-like row with a calendar icon, the one the sidebar search also draws a
   diary chunk's hit with (the hit says so in `domain.Candidate.Type`). Its chevron expands it; the
   rest of the row opens today.
 - Expanded: the chunks newest first, each named by its month (`November 2026`) and a notebook row
-  to `WorkspaceMenus` (`ink_note_row`, shared with Notebooks). With several devices: a plain row
+  to `WorkspaceMenus` (shared with Notebooks). With several devices: a plain row
   per device opening that device's today, its chunks beneath.
 - Data: `Status.DiaryList`. What a diary is and where it opens on
   a day is `docs/how-ink-works.md` §10.
-- It refetches ONLY itself.
 - Styles: the Ink item's `.ink-tree*` plus `.diary-tree*`.
 
 ## Chats
 
-- A folder-like row with a speech-bubble icon, `chat_icon`, drawn as the Notebooks item is. Its
+- A folder-like row with a speech-bubble icon, drawn as the Notebooks item is. Its
   context menu (`data-ctx-type="chats"`) offers New Chat.
 - Expanded: a row per chat, most recently changed first, under quiet headings (`.chats-tree__group`)
   Today, Yesterday and Earlier, each shown only when it has rows, or "No chats yet". The grouping
@@ -82,14 +83,12 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   reached through `ServiceContext` (`docs/frontend-packages.md`).
 - Its list is a listing, not a search: `ChatService.Recent`, every chat by its `.meta`, most
   recently modified first (a body is opened only for an untitled chat's name), so a change to
-  search ranking never moves it. Data:
-  `Workspace.ChatList`; `GET /ui/views/sidebar/chats`
-  serves the item alone.
+  search ranking never moves it. Data: `Workspace.ChatList`.
 - New Chat is `Workspace.newChat`: it creates an untitled chat through the bound
   `Editor.NewContainer('chat')` (`ChatService.New`), which returns the chat, then opens it in a tab
   (the bound `Workspace.OpenTab`). It is also File › New Chat, `Mod+Shift+N`, through
   `window.sieveWorkspace.newChat()`.
-- It refetches ONLY itself, on a chat's container events, which `ChatService` raises at each
+- It is read again on a chat's container events, which `ChatService` raises at each
   write: a chat made, saved (a question asked, an answer written: what orders the list), named or
   described, deleted ("How each view refreshes" below).
 - A chat's tab is kind `chat`, is named by `domain.Chat.Name`, and carries a CHAT tag before the
@@ -133,10 +132,6 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 - Its list is a listing, not a search: `DocumentService.Buffers`, oldest created first (one with no created time last), so a row
   does not move when its buffer is edited and a change to search ranking never moves it. Data:
   `Workspace.BufferList`; a row's intent is read from its document, and shown while a tab shows it.
-- It has no trigger of its own because every change to a buffer (creation, rename, intent, filing,
-  deletion) is a document's `container-updated` or `container-deleted`, on which the whole tree
-  already re-renders — a trigger of its own would fetch it twice. `GET /ui/views/sidebar/buffers`
-  serves the item alone.
 - Styles: `.buffers-tree*`.
 
 ## How each view refreshes
@@ -173,14 +168,14 @@ Each session carries a `revision`, and the page takes none not newer than the on
 
 | View | Shows | Refetches on |
 |---|---|---|
-| The tree (`#htmx-sidebar`, `index.html`) | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`, which `DocumentService` publishes when a folder is made, renamed or deleted; `sieve:container-updated` (a `meta` or `location` change) and `sieve:container-deleted`, filtered `[detail.kind=='note'\|\|detail.kind=='buffer']` |
-| Notebooks, Diary, Settings → Notebooks (`SettingsDialog`, while it is open) | the link, the last session, companions, the unreadable count; each notebook's name, pages, badges | `sieve:invalidate-ink`; both container events filtered `[detail.kind=='digital-note']`, an update on every `change` but `content` |
-| Chats | each chat's name, newest saved first | `sieve:containers-resync`; both container events filtered `[detail.kind=='chat']`, an update on every `change` but `content` |
+| The sidebar's tree and Buffers (`SidebarView`), and the Library search while it is shown | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`, which `DocumentService` publishes when a folder is made, renamed or deleted; `sieve:container-updated` (a `meta` or `location` change) and `sieve:container-deleted`, of a note or a buffer |
+| Notebooks, Diary, Settings → Notebooks (`SettingsDialog`, while it is open) | the link, the last session, companions, the unreadable count; each notebook's name, pages, badges | `sieve:invalidate-ink`; both container events of a notebook, an update on every `change` |
+| Chats | each chat's name, newest saved first | `sieve:containers-resync`; both container events of a chat, an update on every `change` (an answer written moves it) |
 | The panel beside the editor (`ContainerPanel`, `shell/container-panel.js`, in `#meta-panel`) | the active tab's container: Meta, History, Assets | painted from the bound `Editor.ContainerPanel`, read when another tab is active, on `sieve:invalidate-assets`, `sieve:container-membership-changed` and `sieve:containers-resync`, and on `sieve:container-updated` of the uuid shown: every `change`, but of `content` only for a document, whose save is a version. Its save dot is painted in place from `SaveStates` |
 | The tab strip (`TabStrip`, `shell/tab-strip.js`) | the open tabs, each container's name, kind, filed state, intent, mode | painted by the `Workspace` from each session it is given: the session of every `session:updated`, a session verb's answer, and the bound `Workspace.Session` it reads at boot. Its edited marks and the status bar's save state are painted in place from `SaveStates`, which hears `document:save-state` (`dirty`) |
 
-Every `sieve:container-updated` trigger names a `detail.change`: one that names none refetches on
-every save. Every trigger also names `from:document`.
+A listener of `sieve:container-updated` that shows nothing of a container's content passes over the
+`content` change, which every save raises. The events are dispatched on `document`.
 
 ## How a new name reaches a tab
 
