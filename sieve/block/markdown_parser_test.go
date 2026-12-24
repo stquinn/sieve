@@ -7,10 +7,10 @@ import (
 
 func TestFindBlockByIDSieveBlock(t *testing.T) {
 	reg := newTestRegistry(&mockContextProcessor{FencedDeserializer: FencedDeserializer{Kind: "code"}})
-	md := "```code\nid: co-abcd\nstatus: COMPLETE\nsource: fmt.Println()\n```\n"
-	block, found := NewDocumentCodec(reg).findBlockByID(md, "co-abcd")
+	md := "```code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000003\nstatus: COMPLETE\nsource: fmt.Println()\n```\n"
+	block, found := NewDocumentCodec(reg).findBlockByID(md, "0190a1b2-c3d4-7e5f-8a9b-000000000003")
 	if !found {
-		t.Fatal("expected to find co-abcd")
+		t.Fatal("expected to find 0190a1b2-c3d4-7e5f-8a9b-000000000003")
 	}
 	if block.Kind != "code" {
 		t.Errorf("expected Kind=code, got %q", block.Kind)
@@ -33,7 +33,7 @@ func TestDocumentCodec_Deserialize_aliasedFenceCanonicalises(t *testing.T) {
 		FencedDeserializer: FencedDeserializer{Kind: "reference-mock", Aliases: []string{"attachment-mock"}},
 	})
 
-	md := "```attachment-mock\nid: r-1\nuri: sieve://x\n```\n"
+	md := "```attachment-mock\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000004\nuri: sieve://x\n```\n"
 	blocks, err := NewDocumentCodec(reg).Deserialize(md)
 	if err != nil {
 		t.Fatalf("Deserialize: %v", err)
@@ -56,7 +56,7 @@ func TestDocumentCodec_DeserializeThenSerialize_aliasedFenceRoundTripsToCanonica
 	})
 
 	codec := NewDocumentCodec(reg)
-	blocks, err := codec.Deserialize("```attachment-mock\nid: r-2\nuri: sieve://x\n```\n")
+	blocks, err := codec.Deserialize("```attachment-mock\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000005\nuri: sieve://x\n```\n")
 	if err != nil {
 		t.Fatalf("Deserialize: %v", err)
 	}
@@ -71,8 +71,8 @@ func TestDocumentCodec_DeserializeThenSerialize_aliasedFenceRoundTripsToCanonica
 
 func TestBuildContextForIDDispatchesByKind(t *testing.T) {
 	reg := newTestRegistry(&mockContextProcessor{FencedDeserializer: FencedDeserializer{Kind: "code"}, returnVal: "CODE CONTEXT"})
-	md := "```code\nid: co-abc\nsource: x\n```\n"
-	result := reg.BuildContextForID("co-abc", DocView{rawAuthoritative: true, mdModeBuffer: md, registry: reg}, map[string]bool{}, nil)
+	md := "```code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000006\nsource: x\n```\n"
+	result := reg.BuildContextForID("0190a1b2-c3d4-7e5f-8a9b-000000000006", DocView{rawAuthoritative: true, mdModeBuffer: md, registry: reg}, map[string]bool{}, nil)
 	if !strings.Contains(result.String(), "CODE CONTEXT") {
 		t.Errorf("expected dispatched processor context, got %q", result)
 	}
@@ -81,9 +81,9 @@ func TestBuildContextForIDDispatchesByKind(t *testing.T) {
 func TestBuildContextForIDPreventsCycles(t *testing.T) {
 	reg := newTestRegistry(&mockContextProcessor{FencedDeserializer: FencedDeserializer{Kind: "code"}, returnVal: "CODE CONTEXT"})
 	// seen map already contains the ID — must return "" without recursing.
-	md := "```code\nid: co-abc\nsource: x\n```\n"
-	seen := map[string]bool{"co-abc": true}
-	result := reg.BuildContextForID("co-abc", DocView{rawAuthoritative: true, mdModeBuffer: md, registry: reg}, seen, nil)
+	md := "```code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000006\nsource: x\n```\n"
+	seen := map[string]bool{"0190a1b2-c3d4-7e5f-8a9b-000000000006": true}
+	result := reg.BuildContextForID("0190a1b2-c3d4-7e5f-8a9b-000000000006", DocView{rawAuthoritative: true, mdModeBuffer: md, registry: reg}, seen, nil)
 	if !result.IsEmpty() {
 		t.Errorf("expected empty for already-seen ID, got %q", result)
 	}

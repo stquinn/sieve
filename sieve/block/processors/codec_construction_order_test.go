@@ -19,7 +19,7 @@ func TestCodec_collectsShapesFromLiveRegistry_notConstructionTime(t *testing.T) 
 	// Register the fenced processor AFTER the codec exists.
 	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
-	src := "```ai-block\nid: ab-1\nresponse: hi\n```"
+	src := "```ai-block\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000000b\nresponse: hi\n```"
 	blocks, err := codec.Deserialize(src)
 	if err != nil {
 		t.Fatalf("deserialize: %v", err)
@@ -27,7 +27,7 @@ func TestCodec_collectsShapesFromLiveRegistry_notConstructionTime(t *testing.T) 
 	if len(blocks) != 1 {
 		t.Fatalf("want 1 block, got %d: %#v", len(blocks), blocks)
 	}
-	if blocks[0].Kind != "ai-block" || blocks[0].ID != "ab-1" {
+	if blocks[0].Kind != "ai-block" || blocks[0].ID != "0190a1b2-c3d4-7e5f-8a9b-00000000000b" {
 		t.Fatalf("ai-block must be recognised though the codec was built before it registered; got kind=%q id=%q (prose => the construction-order bug)", blocks[0].Kind, blocks[0].ID)
 	}
 }

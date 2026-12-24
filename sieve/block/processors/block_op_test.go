@@ -18,7 +18,7 @@ func TestBlockOp_DecodesWireEnvelope(t *testing.T) {
 		"type": "block-op",
 		"op": {
 			"type": "create-block",
-			"blockId": "co-1",
+			"blockId": "0190a1b2-c3d4-7e5f-8a9b-000000000009",
 			"kind": "code",
 			"attrs": {"source": "x = 1"},
 			"aliases": ["co-old"],
@@ -33,7 +33,7 @@ func TestBlockOp_DecodesWireEnvelope(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	op := msg.Op
-	if op.Type != "create-block" || op.BlockID != "co-1" || op.Kind != "code" {
+	if op.Type != "create-block" || op.BlockID != "0190a1b2-c3d4-7e5f-8a9b-000000000009" || op.Kind != "code" {
 		t.Fatalf("scalar fields wrong: %+v", op)
 	}
 	if op.AfterBlockID != "co-0" || op.AtFront || op.ParentID != "col-1" {
@@ -59,10 +59,10 @@ func TestBlockOp_DecodesWireEnvelope(t *testing.T) {
 func TestShadowDocument_ContentForSave_SerializesDoc(t *testing.T) {
 	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
-	md := "Hello.\n\n```code\nid: co-1\nsource: x = 1\n```"
-	shadow := block.NewShadow("u", md, block.NewDocumentCodec(reg), 0, nil)
+	md := "Hello.\n\n```code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000009\nsource: x = 1\n```"
+	shadow := openShadow(t, "u", md, block.NewDocumentCodec(reg), 0, nil)
 
-	// The legacy "co-1" handle is upgraded to a UUID on load (#75), so address the
+	// The legacy "0190a1b2-c3d4-7e5f-8a9b-000000000009" handle is upgraded to a UUID on load (#75), so address the
 	// block by the id it actually carries.
 	codeID := blockIDOfKind(t, shadow, "code")
 
@@ -250,7 +250,7 @@ func TestBlockDoc_ApplyOp_CreateIntoParentRejected(t *testing.T) {
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "a"}},
 	})
 	op := block.BlockOp{
-		Type: "create-block", BlockID: "co-1", Kind: "code",
+		Type: "create-block", BlockID: "0190a1b2-c3d4-7e5f-8a9b-000000000009", Kind: "code",
 		Attrs: map[string]interface{}{"source": "x = 1"}, Index: 0, ParentID: "pr-1",
 	}
 	if err := s.ApplyOp(op); err == nil {
@@ -267,10 +267,10 @@ func TestBlockDoc_ApplyOp_CreateIntoParentRejected(t *testing.T) {
 func TestShadowDocument_ApplyOp_UpdatesTree(t *testing.T) {
 	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
-	md := "Hello.\n\n```code\nid: co-1\nsource: x = 1\n```"
-	shadow := block.NewShadow("u", md, block.NewDocumentCodec(reg), 0, nil)
+	md := "Hello.\n\n```code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000009\nsource: x = 1\n```"
+	shadow := openShadow(t, "u", md, block.NewDocumentCodec(reg), 0, nil)
 
-	// "co-1" is upgraded to a UUID on load (#75) — address the block by its real id.
+	// "0190a1b2-c3d4-7e5f-8a9b-000000000009" is upgraded to a UUID on load (#75) — address the block by its real id.
 	codeID := blockIDOfKind(t, shadow, "code")
 
 	if err := shadow.ApplyOp(block.BlockOp{
@@ -381,7 +381,7 @@ func TestBlockDoc_ApplyOp_SetOrderRejectsIncompleteOrUnknown(t *testing.T) {
 // A lens states a block again whenever it draws it, a document just opened
 // included: a statement of what the document already holds leaves it clean.
 func TestShadowDocument_AStatementOfWhatItHoldsLeavesItClean(t *testing.T) {
-	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(newTestRegistry()), time.Hour, func() {})
+	shadow := openShadow(t, "test-uuid", "A paragraph.\n", block.NewDocumentCodec(newTestRegistry()), time.Hour, func() {})
 	t.Cleanup(shadow.StopDebounce)
 	ticket := shadow.BeginSave()
 	shadow.SaveWritten(ticket, domain.HashContent([]byte(ticket.Content)))
@@ -413,7 +413,7 @@ func TestShadowDocument_AStatementOfWhatItHoldsLeavesItClean(t *testing.T) {
 // Whether a document is dirty is asked of it as it is, so a change made by a
 // job, which no lens states, makes it dirty, and the save of it leaves it clean.
 func TestShadowDocument_AChangeNoLensStatedIsDirtyUntilItIsWritten(t *testing.T) {
-	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(newTestRegistry()), time.Hour, func() {})
+	shadow := openShadow(t, "test-uuid", "A paragraph.\n", block.NewDocumentCodec(newTestRegistry()), time.Hour, func() {})
 	t.Cleanup(shadow.StopDebounce)
 	save := func() {
 		ticket := shadow.BeginSave()

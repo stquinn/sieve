@@ -157,13 +157,13 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 
 	const doc = "0194820a-0000-7d34-8000-00000000d0c1"
 	const other = "0194820a-0000-7d34-8000-00000000d0c2"
-	docBody := "```smart-image\nid: img-blk-1\nsrc: sieve://" + doc + "/0194820a-81c2-7d34.png\ntitle: Architecture\n```\n\n" +
-		"```diagram\nid: diag-blk-1\nsvgAsset: /0194820a-9999-7d34.svg\nsummary: Flowchart\n```\n\n" +
-		"```web-clip\nid: clip-blk-1\npage: sieve://" + doc + "/page-suzuka.html\ntitle: Suzuka Report\n```\n\n" +
-		"```reference\nid: ref-blk-1\nuri: sieve://" + doc + "/日本.pdf\ncache:\n  title: Plan.pdf\n```\n\n" +
-		"```reference\nid: ref-blk-3\nuri: sieve://" + doc + "/caf%C3%A9.pdf\ncache:\n  title: Menu.pdf\n```\n\n" +
-		"```reference\nid: ref-blk-2\nuri: sieve://" + other + "/foreign.pdf\ncache:\n  title: Foreign\n```\n\n" +
-		"```ai-block\nid: ab-blk-1\nstatus: COMPLETE\nsummary: The exchange\nanswer:\n  - kind: smart-image\n    attrs:\n" +
+	docBody := "```smart-image\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000100\nsrc: sieve://" + doc + "/0194820a-81c2-7d34.png\ntitle: Architecture\n```\n\n" +
+		"```diagram\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000101\nsvgAsset: /0194820a-9999-7d34.svg\nsummary: Flowchart\n```\n\n" +
+		"```web-clip\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000102\npage: sieve://" + doc + "/page-suzuka.html\ntitle: Suzuka Report\n```\n\n" +
+		"```reference\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000103\nuri: sieve://" + doc + "/日本.pdf\ncache:\n  title: Plan.pdf\n```\n\n" +
+		"```reference\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000105\nuri: sieve://" + doc + "/caf%C3%A9.pdf\ncache:\n  title: Menu.pdf\n```\n\n" +
+		"```reference\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000104\nuri: sieve://" + other + "/foreign.pdf\ncache:\n  title: Foreign\n```\n\n" +
+		"```ai-block\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000106\nstatus: COMPLETE\nsummary: The exchange\nanswer:\n  - kind: smart-image\n    attrs:\n" +
 		"      id: img-child-1\n      src: sieve://" + doc + "/child.png\n      title: Child Chart\n```\n"
 	blocks, err := block.NewDocumentCodec(reg).Deserialize(docBody)
 	if err != nil {
@@ -173,7 +173,7 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 	for _, tc := range []struct {
 		key, name, detail string
 	}{
-		{"img-blk-1", "Architecture", ""},
+		{"0190a1b2-c3d4-7e5f-8a9b-000000000100", "Architecture", ""},
 		{"0194820a-81c2-7d34.png", "Architecture", ""},
 		{"0194820a-81c2-7d34", "Architecture", ""},
 		{"0194820a-9999-7d34.svg", "", "Flowchart"},
@@ -201,10 +201,10 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 		inUse  bool
 		holder string
 	}{
-		{true, "img-blk-1"},
+		{true, "0190a1b2-c3d4-7e5f-8a9b-000000000100"},
 		{true, ""},
 		{true, ""},
-		{true, "ref-blk-3"},
+		{true, "0190a1b2-c3d4-7e5f-8a9b-000000000105"},
 		{false, ""},
 		{false, ""},
 		{true, "img-child-1"},

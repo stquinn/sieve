@@ -33,7 +33,7 @@ func TestAIBlock_AttachmentsRoundTripByteStable(t *testing.T) {
 	reg := newTestRegistry()
 	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
-	blk := domain.NewSieveBlock("ai-block", "ai-c71e", map[string]interface{}{
+	blk := domain.NewSieveBlock("ai-block", "0190a1b2-c3d4-7e5f-8a9b-00000000c71e", map[string]interface{}{
 		"question": "How does @Auth Design handle this?",
 		"ref":      "blk-3",
 		"type":     "ASK",
@@ -86,7 +86,7 @@ func TestAIBlock_NoAttachmentsPersistsNoAttr(t *testing.T) {
 	reg := newTestRegistry()
 	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
-	blk := domain.NewSieveBlock("ai-block", "ai-c71e", map[string]interface{}{
+	blk := domain.NewSieveBlock("ai-block", "0190a1b2-c3d4-7e5f-8a9b-00000000c71e", map[string]interface{}{
 		"question": "Plain question?",
 		"ref":      "doc",
 		"type":     "ASK",

@@ -76,7 +76,7 @@ func TestFencedDeserializer_Accepts_noAliasesUnchanged(t *testing.T) {
 // resulting block's Kind is always the flavour's own Kind.
 func TestFencedDeserializer_Deserialize_aliasFenceCanonicalises(t *testing.T) {
 	d := FencedDeserializer{Kind: "reference", Aliases: []string{"attachment"}}
-	region := Region{Kind: "attachment", Raw: "```attachment\nid: r-1\nuri: sieve://x\n```\n"}
+	region := Region{Kind: "attachment", Raw: "```attachment\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000014\nuri: sieve://x\n```\n"}
 	blocks, err := d.Deserialize(region)
 	if err != nil {
 		t.Fatalf("Deserialize: %v", err)
@@ -87,7 +87,7 @@ func TestFencedDeserializer_Deserialize_aliasFenceCanonicalises(t *testing.T) {
 	if blocks[0].Kind != "reference" {
 		t.Errorf("aliased fence must deserialise to the CANONICAL kind, got %q", blocks[0].Kind)
 	}
-	if blocks[0].ID != "r-1" {
+	if blocks[0].ID != "0190a1b2-c3d4-7e5f-8a9b-000000000014" {
 		t.Errorf("id must round-trip: got %q", blocks[0].ID)
 	}
 }
@@ -96,7 +96,7 @@ func TestFencedDeserializer_Deserialize_aliasFenceCanonicalises(t *testing.T) {
 // exactly as before.
 func TestFencedDeserializer_Deserialize_noAliasesUnchanged(t *testing.T) {
 	d := FencedDeserializer{Kind: "diagram"}
-	region := Region{Kind: "diagram", Raw: "```diagram\nid: d-1\nsource: x\n```\n"}
+	region := Region{Kind: "diagram", Raw: "```diagram\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000015\nsource: x\n```\n"}
 	blocks, err := d.Deserialize(region)
 	if err != nil {
 		t.Fatalf("Deserialize: %v", err)

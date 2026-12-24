@@ -108,12 +108,15 @@ type documentFunctions struct {
 // open is the instance doc opens as under uuid for editing. A shadow that would
 // write other bytes than the store holds, because an identity migration
 // upgraded its block ids on load or because the body does not read back as it
-// was written, is written at once.
-func (f *documentFunctions) open(uuid string, doc domain.Document) *ContainerInstance {
+// was written, is written at once. A doc whose body cannot be read is not opened.
+func (f *documentFunctions) open(uuid string, doc domain.Document) (*ContainerInstance, error) {
 	var shadow *block.ShadowDocument
-	shadow = block.NewShadow(uuid, string(doc.Body()), f.codec, f.debounce, func() {
+	shadow, err := block.NewShadow(uuid, string(doc.Body()), f.codec, f.debounce, func() {
 		_ = f.flush(shadow, "debounce")
 	})
+	if err != nil {
+		return nil, err
+	}
 	shadow.StoredAs(doc.Meta().ContentHash())
 	shadow.SetOnOwedChanged(func() { f.tellDirty(shadow) })
 
@@ -130,7 +133,7 @@ func (f *documentFunctions) open(uuid string, doc domain.Document) *ContainerIns
 	}
 	logger.Info("editor: open", "uuid", uuid, "body_bytes", len(doc.Body()))
 	return &ContainerInstance{uuid: uuid, shadow: shadow, jobHolder: shadow, functions: f,
-		abilities: f.tier.abilities(doc.AIAbilities())}
+		abilities: f.tier.abilities(doc.AIAbilities())}, nil
 }
 
 // shadowOf is the document shadow of i, which open made.

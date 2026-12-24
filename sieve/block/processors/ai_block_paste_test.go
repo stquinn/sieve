@@ -38,7 +38,7 @@ func copiedAIBlock(attrs map[string]interface{}, plain string) []block.ContentEn
 // the editor did without asking Go.
 func TestAIBlockPaste_fencedFormIsClaimedAndParsed(t *testing.T) {
 	p := aiBlockPaster(newTestRegistry())
-	entries := fencedAIBlock("id: ab-1\nstatus: COMPLETE\ntype: ASK\nquestion: why?\nresponse: because\nref: blk-9")
+	entries := fencedAIBlock("id: 0190a1b2-c3d4-7e5f-8a9b-000000000007\nstatus: COMPLETE\ntype: ASK\nquestion: why?\nresponse: because\nref: blk-9")
 
 	if !p.IsSupportedContent(entries).Has(block.ActionPaste) {
 		t.Fatal("an ai-block fence should be claimed for paste")
@@ -76,7 +76,7 @@ func TestAIBlockPaste_fencedFormIsClaimedAndParsed(t *testing.T) {
 // inherits neither, so the aliases key must not ride the paste into a new block.
 func TestAIBlockPaste_fencedFormDropsAliases(t *testing.T) {
 	overrides := aiBlockPaster(newTestRegistry()).Transform(
-		fencedAIBlock("id: ab-1\nstatus: COMPLETE\naliases:\n  - the-answer"), "doc-1", "ab-new", block.ActionPaste)
+		fencedAIBlock("id: 0190a1b2-c3d4-7e5f-8a9b-000000000007\nstatus: COMPLETE\naliases:\n  - the-answer"), "doc-1", "ab-new", block.ActionPaste)
 	if overrides == nil {
 		t.Fatal("expected attrs")
 	}
@@ -122,7 +122,7 @@ func TestAIBlockPaste_clipboardViewIsClaimedAndRebuilt(t *testing.T) {
 	// An answer holding code: the text/plain half reads as code, so a paste that
 	// fell through to detection would claim it for the code kind.
 	entries := copiedAIBlock(map[string]interface{}{
-		"id": "ab-1", "kind": "ai-block", "status": "COMPLETE", "type": "ASK",
+		"id": "0190a1b2-c3d4-7e5f-8a9b-000000000007", "kind": "ai-block", "status": "COMPLETE", "type": "ASK",
 		"question": "why?", "answer": "```go\nfmt.Println(1)\n```", "ref": "blk-9",
 	}, "```go\nfmt.Println(1)\n```")
 
@@ -177,9 +177,9 @@ func TestAIBlockPaste_elementsGetFreshIDs(t *testing.T) {
 	}
 	for name, entries := range map[string][]block.ContentEntry{
 		"clipboard view": copiedAIBlock(map[string]interface{}{
-			"id": "ab-1", "kind": "ai-block", "status": "COMPLETE", "question": question, "answer": answer,
+			"id": "0190a1b2-c3d4-7e5f-8a9b-000000000007", "kind": "ai-block", "status": "COMPLETE", "question": question, "answer": answer,
 		}, "because"),
-		"fenced form": fencedAIBlock("id: ab-1\nstatus: COMPLETE\nquestion:\n  - kind: prose\n    attrs:\n      id: q-1\n      content: why?\n" +
+		"fenced form": fencedAIBlock("id: 0190a1b2-c3d4-7e5f-8a9b-000000000007\nstatus: COMPLETE\nquestion:\n  - kind: prose\n    attrs:\n      id: q-1\n      content: why?\n" +
 			"answer:\n  - kind: prose\n    attrs:\n      id: a-1\n      content: because\n  - kind: code\n    attrs:\n      id: a-2\n      source: x := 1\n      language: go\n" +
 			"  - kind: diagram\n    attrs:\n      id: a-3\n      source: A -> B\n      diagramType: plantuml\n      mode: render\n      status: COMPLETE\n" +
 			"      svgAsset: " + drawn + "\n      renderedHash: x"),

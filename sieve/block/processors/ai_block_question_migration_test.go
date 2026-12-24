@@ -44,7 +44,7 @@ func migrationDocView(t *testing.T, blocks []domain.SieveBlock) block.DocView {
 	if err != nil {
 		t.Fatalf("seed serialize: %v", err)
 	}
-	_, snap, ok := block.NewShadow(migrationDocUUID, body, codec, 0, nil).SnapshotForJob(migrationProseID)
+	_, snap, ok := openShadow(t, migrationDocUUID, body, codec, 0, nil).SnapshotForJob(migrationProseID)
 	if !ok {
 		t.Fatal("SnapshotForJob: seed block not found")
 	}

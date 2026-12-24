@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"sieve/ident"
 	"strings"
 
 	"sieve/sieve/ai"
@@ -508,8 +510,8 @@ func (FencedSerializer) SerializeAttrs(block domain.SieveBlock) (string, error) 
 // which names one BLOCK within a document; an alias here names a FENCE TAG a
 // whole kind answers to.
 //
-// An id-less body is hydrated by NewSieveBlock (mint-on-parse, exactly as prose
-// mints) — serialized docs always carry an id, so round-trips are stable.
+// Deserialize takes only a fence carrying the block's id; DeserializeAttrs, which
+// reads a bare YAML map, gives an id to one that has none.
 type FencedDeserializer struct {
 	Kind    string
 	Aliases []string
@@ -530,13 +532,24 @@ func (d FencedDeserializer) Accepts(region Region) bool {
 	return false
 }
 
+// Deserialize reads region, a whole fence, as one block. It is one only when its
+// opening line names the kind and nothing more, it is closed, and its interior is a
+// YAML map whose id is a uuid; any other fence is refused.
 func (d FencedDeserializer) Deserialize(region Region) ([]domain.SieveBlock, error) {
-	// region.Body == region.Raw (shape-driven scanner: verbatim span).
-	// Strip the opening fence line ("```kind\n") and closing fence line ("```"
-	// with optional trailing newline) to recover the YAML interior.
-	blk, err := d.DeserializeAttrs(d.fencedBody(region.Raw))
+	head, _, _ := strings.Cut(region.Raw, "\n")
+	if strings.TrimSpace(head) != "```"+region.Kind {
+		return nil, fmt.Errorf("%s: the fence is of another kind", d.Kind)
+	}
+	body, closed := d.fencedBody(region.Raw)
+	if !closed {
+		return nil, fmt.Errorf("%s: the fence is never closed", d.Kind)
+	}
+	blk, err := d.DeserializeAttrs(body)
 	if err != nil {
 		return nil, err
+	}
+	if !strings.Contains(body, blk.ID) || !ident.Valid(blk.ID) {
+		return nil, fmt.Errorf("%s: the fence holds no block id", d.Kind)
 	}
 	return []domain.SieveBlock{blk}, nil
 }
@@ -582,25 +595,13 @@ func (d FencedDeserializer) liftAliases(attrs map[string]interface{}) []string {
 	return out
 }
 
-// fencedBody strips the opening and closing fence delimiter lines from the raw
-// shape span, returning just the YAML interior. The raw span is of the form:
-// "```{kind}\n{yaml}\n```\n". An empty-body fence returns "".
-func (d FencedDeserializer) fencedBody(raw string) string {
-	// Drop the opening fence line (everything up to and including the first \n).
-	nl := strings.IndexByte(raw, '\n')
-	if nl < 0 {
-		return ""
-	}
-	after := raw[nl+1:]
-	// Drop the closing fence line (last non-empty line starting with "```").
-	// Walk back from the end to find the start of the closing fence line.
-	s := strings.TrimRight(after, "\n")
-	last := strings.LastIndexByte(s, '\n')
-	if last < 0 {
-		// Only one line between delimiters (the closing fence itself).
-		return ""
-	}
-	return s[:last+1] // includes the trailing \n of the last body line
+// fencedBody is the YAML interior of raw, a span of the form
+// "```{kind}\n{yaml}\n```\n", and whether its last line closes the fence.
+func (d FencedDeserializer) fencedBody(raw string) (body string, closed bool) {
+	_, after, _ := strings.Cut(raw, "\n")
+	after = strings.TrimRight(after, "\n")
+	last := strings.LastIndexByte(after, '\n') + 1
+	return after[:last], strings.HasPrefix(after[last:], "```")
 }
 
 // Shapes derives the fenced delimiter pairs from Kind and Aliases — every

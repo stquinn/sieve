@@ -72,14 +72,16 @@ type keptKey struct{ id, kind string }
 
 // NewShadow holds body, the stored markdown of the document uuid, as its live
 // state: parsed by codec and migrated (DocumentMigrator), each block read
-// through its kind's processor in the codec's registry.
-func NewShadow(uuid, body string, codec *DocumentCodec, debounce time.Duration, onFlush func()) *ShadowDocument {
+// through its kind's processor in the codec's registry. A body that cannot be
+// read is an error and makes no shadow: one holding less than the store does
+// would write that over it.
+func NewShadow(uuid, body string, codec *DocumentCodec, debounce time.Duration, onFlush func()) (*ShadowDocument, error) {
 	// codec.Deserialize constructs every block via NewSieveBlock, which mints
 	// an id for any id-less (marker-less) prose at construction — so the shadow's
 	// tree is disciplined the moment it exists, with no separate mint sweep.
 	blocks, err := codec.Deserialize(body)
 	if err != nil {
-		logger.Warn("editor: parse block doc failed", "uuid", uuid, "err", err)
+		return nil, fmt.Errorf("document %s: %w", uuid, err)
 	}
 	// Lazy load-time migration: a legacy short handle becomes a UUID and
 	// in-document refs follow it; a legacy asset URL is rewritten to the current
@@ -111,7 +113,7 @@ func NewShadow(uuid, body string, codec *DocumentCodec, debounce time.Duration, 
 		s.migratedOnLoad = true
 		s.armAutosave()
 	}
-	return s
+	return s, nil
 }
 
 // MigratedOnLoad reports that a load-time migration changed this document —

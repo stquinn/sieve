@@ -16,7 +16,7 @@ func TestSerialize_IsProcessorOwned_NoKindSwitch(t *testing.T) {
 
 	blocks := []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "Hello **world**."}},
-		{ID: "co-1", Kind: "code", Attrs: map[string]interface{}{"id": "co-1", "source": "x = 1"}},
+		{ID: "0190a1b2-c3d4-7e5f-8a9b-000000000012", Kind: "code", Attrs: map[string]interface{}{"id": "0190a1b2-c3d4-7e5f-8a9b-000000000012", "source": "x = 1"}},
 	}
 
 	got, err := block.NewDocumentCodec(reg).Serialize(blocks)
@@ -30,7 +30,7 @@ func TestSerialize_IsProcessorOwned_NoKindSwitch(t *testing.T) {
 		t.Fatalf("prose not serialized by its flavour (markers):\n%s", got)
 	}
 	// Structured serialized BY the shared FencedSerializer — a fence.
-	if !strings.Contains(got, "```code\nid: co-1\nsource: x = 1\n```") {
+	if !strings.Contains(got, "```code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000012\nsource: x = 1\n```") {
 		t.Fatalf("code not serialized via the shared fenced flavour:\n%s", got)
 	}
 }
@@ -43,7 +43,7 @@ func TestSerialize_RoundTripsThroughProductionParser(t *testing.T) {
 
 	blocks := []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "Intro **prose**."}},
-		{ID: "co-1", Kind: "code", Attrs: map[string]interface{}{"id": "co-1", "source": "x = 1", "title": "main.go"}},
+		{ID: "0190a1b2-c3d4-7e5f-8a9b-000000000012", Kind: "code", Attrs: map[string]interface{}{"id": "0190a1b2-c3d4-7e5f-8a9b-000000000012", "source": "x = 1", "title": "main.go"}},
 		{ID: "pr-2", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "Tail."}},
 	}
 
@@ -62,7 +62,7 @@ func TestSerialize_RoundTripsThroughProductionParser(t *testing.T) {
 	if back[0].Kind != block.KindProse || back[0].Content() != "Intro **prose**." {
 		t.Errorf("prose[0] did not round-trip: %+v", back[0])
 	}
-	if back[1].Kind != "code" || back[1].ID != "co-1" || back[1].Attrs["source"] != "x = 1" || back[1].Attrs["title"] != "main.go" {
+	if back[1].Kind != "code" || back[1].ID != "0190a1b2-c3d4-7e5f-8a9b-000000000012" || back[1].Attrs["source"] != "x = 1" || back[1].Attrs["title"] != "main.go" {
 		t.Errorf("code did not round-trip: %+v", back[1])
 	}
 	if back[2].Kind != block.KindProse || back[2].Content() != "Tail." {

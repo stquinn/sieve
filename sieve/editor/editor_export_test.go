@@ -24,7 +24,7 @@ func TestEditorService_ExportAs_LeavesOutAIBlocks(t *testing.T) {
 	es := newTestEditor(t, reg, ds, st, 0)
 
 	doc := newBuffer(t, ds)
-	doc.SetBody([]byte("prose stays\n\n```code\nid: co-1\nlanguage: go\nsource: x := 1\nstatus: COMPLETE\n```"))
+	doc.SetBody([]byte("prose stays\n\n```code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000019\nlanguage: go\nsource: x := 1\nstatus: COMPLETE\n```"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
 	if err := es.Open(uuid); err != nil {
@@ -76,7 +76,7 @@ func TestEditorService_Export_ImagesLeaveAsAddresses(t *testing.T) {
 	doc := newBuffer(t, ds)
 	uuid := doc.UUID()
 	doc.SetBody([]byte("see ![](/ui/assets/" + uuid + "/inline.png)\n\n" +
-		"```smart-image\nid: si-1\nsrc: sieve://" + uuid + "/chart.png\nalt: A chart\nstatus: COMPLETE\n```"))
+		"```smart-image\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000001a\nsrc: sieve://" + uuid + "/chart.png\nalt: A chart\nstatus: COMPLETE\n```"))
 	doc, _ = ds.Save(doc)
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)

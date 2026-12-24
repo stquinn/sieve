@@ -43,7 +43,7 @@ func TestSnapshotForJob_foldingAFreshAskWritesNothingIntoTheLiveTree(t *testing.
 	}
 	before := questionJSON(t, attrs)
 
-	shadow := block.NewShadow(foldDocUUID, "", block.NewDocumentCodec(reg), 0, nil)
+	shadow := openShadow(t, foldDocUUID, "", block.NewDocumentCodec(reg), 0, nil)
 	if err := shadow.ApplyOp(block.BlockOp{
 		Type: "create-block", BlockID: "ai-1", Kind: "ai-block", Attrs: attrs, Index: 0,
 	}); err != nil {

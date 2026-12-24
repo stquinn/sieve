@@ -51,7 +51,7 @@ func frontendBlockByID(t *testing.T, es *editorService, uuid, id string) block.F
 }
 
 // blockIDOfKind returns the id of the first block of kind in the open document.
-// Fixture bodies are written with readable legacy handles ("pb-1", "co-1"), which
+// Fixture bodies are written with readable legacy handles ("0190a1b2-c3d4-7e5f-8a9b-000000000017", "0190a1b2-c3d4-7e5f-8a9b-000000000018"), which
 // NewShadow upgrades to UUIDs on load (#75), so a test that needs to address a
 // fixture block asks for its real id instead of naming one.
 func blockIDOfKind(t *testing.T, es *editorService, uuid, kind string) string {
@@ -81,7 +81,7 @@ func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndReturnsIt(t *testing
 		es := newTestEditor(t, reg, ds, st, 0)
 
 		doc := newBuffer(t, ds)
-		doc.SetBody([]byte("```probe\nid: pb-1\nkeep: original\nstatus: COMPLETE\n```"))
+		doc.SetBody([]byte("```probe\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000017\nkeep: original\nstatus: COMPLETE\n```"))
 		doc, _ = ds.Save(doc)
 		uuid := doc.UUID()
 		if err := es.Open(uuid); err != nil {
@@ -654,7 +654,7 @@ func TestEditorService_HandleBlockOp_UpdatesAndPersists(t *testing.T) {
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
 	doc := newBuffer(t, ds)
-	doc.SetBody([]byte("Intro.\n\n```code\nid: co-1\nsource: x = 1\n```"))
+	doc.SetBody([]byte("Intro.\n\n```code\nid: 0190a1b2-c3d4-7e5f-8a9b-000000000018\nsource: x = 1\n```"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
 	if err := es.Open(uuid); err != nil {

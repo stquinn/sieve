@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
@@ -30,8 +31,21 @@ func newTestRegistry(processors ...block.BlockProcessor) *block.Registry {
 // shadowHolding is a document with no uuid holding blocks, read through
 // registry.
 func shadowHolding(registry *block.Registry, blocks []domain.SieveBlock) *block.ShadowDocument {
-	s := block.NewShadow("", "", block.NewDocumentCodec(registry), 0, nil)
+	s, err := block.NewShadow("", "", block.NewDocumentCodec(registry), 0, nil)
+	if err != nil {
+		panic(err)
+	}
 	s.Blocks = blocks
+	return s
+}
+
+// openShadow is the document uuid holding body, which must be readable.
+func openShadow(t *testing.T, uuid, body string, codec *block.DocumentCodec, debounce time.Duration, onFlush func()) *block.ShadowDocument {
+	t.Helper()
+	s, err := block.NewShadow(uuid, body, codec, debounce, onFlush)
+	if err != nil {
+		t.Fatalf("NewShadow: %v", err)
+	}
 	return s
 }
 

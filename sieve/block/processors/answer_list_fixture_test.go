@@ -61,7 +61,7 @@ func loadAnswerShowcase(t *testing.T, reg *block.Registry) (string, *block.Shado
 		t.Fatalf("read showcase note: %v", err)
 	}
 	codec := block.NewDocumentCodec(reg)
-	return string(src), block.NewShadow(answerShowcaseUUID, string(src), codec, 0, nil)
+	return string(src), openShadow(t, answerShowcaseUUID, string(src), codec, 0, nil)
 }
 
 // The note is already in canonical form: loading and re-serializing it returns

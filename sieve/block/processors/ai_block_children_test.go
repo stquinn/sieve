@@ -111,7 +111,7 @@ func TestAIBlock_QuestionElementsRoundTripThroughTheFence(t *testing.T) {
 func TestAIBlock_QuestionElementCannotCloseTheParentFence(t *testing.T) {
 	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	const authored = "Why does this fail?\n\n```go\nfunc main() {}\n```\n"
-	blk := domain.NewSieveBlock("ai-block", "ai-1", map[string]interface{}{"type": "ASK"})
+	blk := domain.NewSieveBlock("ai-block", "", map[string]interface{}{"type": "ASK"})
 	blk.SetElements(block.QuestionAttr, domain.Elements{
 		domain.NewSieveBlock(block.KindProse, "el-1", map[string]interface{}{"content": authored}),
 	})

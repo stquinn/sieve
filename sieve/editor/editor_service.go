@@ -980,7 +980,7 @@ func (es *editorService) open(uuid string) (*ContainerInstance, error) {
 	}
 	switch c := container.(type) {
 	case domain.Document:
-		return es.forDocument.open(uuid, c), nil
+		return es.forDocument.open(uuid, c)
 	case *domain.Chat:
 		if es.forChat == nil {
 			return nil, fmt.Errorf("editor: %s is a chat and no chat service is registered", uuid)

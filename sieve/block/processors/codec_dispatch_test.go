@@ -40,7 +40,7 @@ func TestCodec_structuredBlockBetweenProse_dispatchesByKind(t *testing.T) {
 	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	codec := block.NewDocumentCodec(reg)
-	src := "<!--s:pr-1-->\nbefore\n<!--/s:pr-1-->\n\n```ai-block\nid: ab-1\nresponse: hi\n```\n\n<!--s:pr-2-->\nafter\n<!--/s:pr-2-->"
+	src := "<!--s:pr-1-->\nbefore\n<!--/s:pr-1-->\n\n```ai-block\nid: 0190a1b2-c3d4-7e5f-8a9b-00000000000c\nresponse: hi\n```\n\n<!--s:pr-2-->\nafter\n<!--/s:pr-2-->"
 	blocks, err := codec.Deserialize(src)
 	if err != nil {
 		t.Fatalf("deserialize: %v", err)
@@ -51,7 +51,7 @@ func TestCodec_structuredBlockBetweenProse_dispatchesByKind(t *testing.T) {
 	if blocks[0].Kind != block.KindProse || blocks[1].Kind != "ai-block" || blocks[2].Kind != block.KindProse {
 		t.Fatalf("kinds: %q %q %q", blocks[0].Kind, blocks[1].Kind, blocks[2].Kind)
 	}
-	if blocks[1].ID != "ab-1" {
+	if blocks[1].ID != "0190a1b2-c3d4-7e5f-8a9b-00000000000c" {
 		t.Fatalf("ai-block id: %q", blocks[1].ID)
 	}
 }

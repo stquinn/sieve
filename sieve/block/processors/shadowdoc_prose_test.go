@@ -16,14 +16,14 @@ func TestContentForSave_roundTripsWysiwyg(t *testing.T) {
 	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	md := "# Hello\n\n```ai-block\nid: ab-1234\nmodel: untouched\n```"
-	shadow := block.NewShadow("test-uuid", md, block.NewDocumentCodec(reg), 0, nil)
+	shadow := openShadow(t, "test-uuid", md, block.NewDocumentCodec(reg), 0, nil)
 
 	result := shadow.ContentForSave()
 	if !strings.Contains(result, "# Hello") || !strings.Contains(result, "model: untouched") {
 		t.Fatalf("expected content preserved, got:\n%s", result)
 	}
 	// parse -> serialize -> parse is a fixpoint.
-	if again := block.NewShadow("test-uuid", result, block.NewDocumentCodec(reg), 0, nil).ContentForSave(); again != result {
+	if again := openShadow(t, "test-uuid", result, block.NewDocumentCodec(reg), 0, nil).ContentForSave(); again != result {
 		t.Fatalf("serialization not stable:\n first: %q\nsecond: %q", result, again)
 	}
 }
@@ -33,7 +33,7 @@ func TestContentForSave_roundTripsWysiwyg(t *testing.T) {
 // delimited, addressable blocks. Backend discipline — a block has an id, period.
 func TestShadowDocument_DocUpdateMintsHandlesForIdlessProse(t *testing.T) {
 
-	shadow := block.NewShadow("test-uuid", "", block.NewDocumentCodec(newTestRegistry()), 0, nil)
+	shadow := openShadow(t, "test-uuid", "", block.NewDocumentCodec(newTestRegistry()), 0, nil)
 	shadow.SetMarkdown("First paragraph.\n\nSecond paragraph.")
 
 	for i, b := range shadow.Blocks {
@@ -46,7 +46,7 @@ func TestShadowDocument_DocUpdateMintsHandlesForIdlessProse(t *testing.T) {
 	if !strings.Contains(out, "<!--s:") || !strings.Contains(out, "<!--/s:") {
 		t.Fatalf("expected delimited (id-bearing) prose on save, got:\n%s", out)
 	}
-	if again := block.NewShadow("test-uuid", out, block.NewDocumentCodec(newTestRegistry()), 0, nil).ContentForSave(); again != out {
+	if again := openShadow(t, "test-uuid", out, block.NewDocumentCodec(newTestRegistry()), 0, nil).ContentForSave(); again != out {
 		t.Fatalf("minted handles not stable:\n first: %q\nsecond: %q", out, again)
 	}
 }
