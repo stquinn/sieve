@@ -379,7 +379,6 @@ type bundleEntry struct {
 func (g *Generator) collectNpmPackages() ([]Entry, error) {
 	bundles := []bundleEntry{
 		{entry: "tiptap-bundle-entry.js", args: []string{"--format=iife", "--global-name=TipTap"}},
-		{entry: "htmx-bundle-entry.js", args: nil},
 		{entry: "node_modules/js-yaml/dist/js-yaml.mjs", args: []string{"--format=iife", "--global-name=jsyaml"}},
 		{entry: "prettier-bundle-entry.js", args: []string{"--format=esm"}},
 	}
@@ -446,12 +445,6 @@ func (g *Generator) metafilePackages(b bundleEntry) ([]string, error) {
 	return names, nil
 }
 
-// licenseOverrides fills in packages whose npm manifest omits the license
-// field but whose upstream license is documented.
-var licenseOverrides = map[string]struct{ id, note string }{
-	"htmx-ext-sse": {"0BSD", "license field absent from the npm package; licensed 0BSD upstream (bigskysoftware/htmx-extensions)"},
-}
-
 // npmEntry reads a package's manifest and license file from node_modules.
 func (g *Generator) npmEntry(name, note string) (Entry, error) {
 	dir := filepath.Join(g.frontendDir, "node_modules", filepath.FromSlash(name))
@@ -467,14 +460,7 @@ func (g *Generator) npmEntry(name, note string) (Entry, error) {
 		return Entry{}, fmt.Errorf("%s: %w", name, err)
 	}
 	if manifest.License == "" {
-		if known, ok := licenseOverrides[name]; ok {
-			manifest.License = known.id
-			if note == "" {
-				note = known.note
-			}
-		} else {
-			manifest.License = "see package"
-		}
+		manifest.License = "see package"
 	}
 	text := readLicenseFile(dir)
 	if text == "" && note == "" {

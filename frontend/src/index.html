@@ -38,14 +38,14 @@
         <div id="sidebar-wrapper">
             <!-- Bare mount: the Workspace's SidebarView paints the library's tree
                  and the Library search (shell/sidebar-view.js). -->
-            <div id="htmx-sidebar" class="sidebar"></div>
+            <div id="sidebar" class="sidebar"></div>
         </div>
         <div class="sidebar-handle"></div>
 
         <div id="right-panel">
             <!-- Bare mount: the Workspace's TabStrip paints the strip from the
                  session Go gives the page (shell/tab-strip.js). -->
-            <div id="htmx-tabbar" class="flex items-stretch bg-tn-bg-dark border-0 border-t border-b border-solid border-tn-border-2 h-[44px] shrink-0"></div>
+            <div id="tabbar" class="flex items-stretch bg-tn-bg-dark border-0 border-t border-b border-solid border-tn-border-2 h-[44px] shrink-0"></div>
 
             <dialog id="settings-dialog" style="background: transparent; border: none; padding: 0; outline: none;">
                 <div id="settings-dialog-content" style="background: var(--theme-bgDark); width: min(92vw, 1440px); border-radius: 8px; overflow: hidden; box-shadow: 0 8px 40px rgba(0,0,0,0.6);"></div>
@@ -99,7 +99,7 @@
                 <!-- #editor-col wraps the editor scroller + ask panel so the panel
                      is naturally constrained to editor width (meta panel excluded) -->
                 <div id="editor-col" style="flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0;">
-                    <div id="htmx-editor" class="editor-wrapper" style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;">
+                    <div id="editor-scroll" class="editor-wrapper" style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;">
                         <div id="tiptap-mount" class="editor-panel" data-file-drop-target style="flex: 1; min-height: 0; display: flex; flex-direction: column;"></div>
                     </div>
 
@@ -188,7 +188,6 @@
     {{end}}
 
     <!-- Scripts -->
-    <script src="/ui/static/vendor/htmx-bundle.js"></script>
     <script src="/ui/static/vendor/tiptap.js"></script>
     <script src="/ui/static/vendor/js-yaml.js"></script>
     <script src="/ui/static/vendor/panzoom.min.js"></script>
@@ -219,7 +218,7 @@
     <script type="module" src="/ui/static/lens/document-editor/surfaces/render-empty.js"></script>
     <!-- The page's entry. A module runs deferred, after the classic scripts
          parse; they reach window.sieveWorkspace only from handlers that run
-         after it (DOMContentLoaded, htmx events). -->
+         after it (DOMContentLoaded). -->
     <script type="module" src="/ui/static/shell/main.js"></script>
     <script type="module" src="/ui/static/ui/tabbar.js"></script>
     <script src="/ui/static/ui/layout.js"></script>
@@ -237,7 +236,7 @@
     // The active-tab -mb-[2px] trick makes the visual bottom slightly lower than
     // the CSS h-[44px] value, so we measure instead of hardcoding.
     function updateTabbarH() {
-        var tabbar = document.getElementById('htmx-tabbar');
+        var tabbar = document.getElementById('tabbar');
         var appRoot = document.getElementById('app-root');
         if (tabbar && appRoot) {
             appRoot.style.setProperty('--tabbar-h', Math.ceil(tabbar.getBoundingClientRect().bottom) + 'px');
@@ -248,25 +247,24 @@
 
     // Anchor the editor gutter rule (.tiptap::before) to the real top of the
     // editor area. The toolbar wraps to multiple rows on narrow windows, so its
-    // height is dynamic; measuring #htmx-editor's viewport position means the
+    // height is dynamic; measuring #editor-scroll's viewport position means the
     // gutter always starts exactly below the toolbar — no summed-height guessing,
     // no overlap. Recomputed whenever the chrome could move (resize, wrap, toggle).
     function updateEditorTop() {
-        var ed = document.getElementById('htmx-editor');
+        var ed = document.getElementById('editor-scroll');
         var appRoot = document.getElementById('app-root');
         if (ed && appRoot) appRoot.style.setProperty('--editor-top', Math.round(ed.getBoundingClientRect().top) + 'px');
     }
     window.addEventListener('DOMContentLoaded', function() {
         updateEditorTop();
-        // #htmx-editor is flex:1, so its height (and thus its top) changes whenever
+        // #editor-scroll is flex:1, so its height (and thus its top) changes whenever
         // any chrome above it changes — toolbar wrap, the table toolbar appearing,
         // or a bar toggling. Observing it alone catches every case that moves the
-        // gutter anchor, including the table toolbar (which isn't an htmx swap).
-        var ed = document.getElementById('htmx-editor');
+        // gutter anchor, the table toolbar included.
+        var ed = document.getElementById('editor-scroll');
         if (ed && window.ResizeObserver) new ResizeObserver(updateEditorTop).observe(ed);
     });
     window.addEventListener('resize', updateEditorTop);
-    document.addEventListener('htmx:afterSettle', updateEditorTop);
     </script>
 
     <script>

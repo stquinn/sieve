@@ -190,7 +190,7 @@ lens class and its provider class. A block kind with no row opens read-only in `
 ### 3.4 Hearing an event
 
 Module code hears Go on the typed channel, `services.events.on(AppEvent.X, fn)`, with names from the generated
-`events/index.js`. An HTMX view refetches on the DOM re-dispatch (`sieve:{name}` on `document`), which
+`events/index.js`. A view repaints on the DOM re-dispatch (`sieve:{name}` on `document`), which
 `InvalidationService.REPUBLISHED` lists (`docs/how-the-sidebar-works.md`). The page holds the last session Go
 gave it and never writes or re-reads it.
 

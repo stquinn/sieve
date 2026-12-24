@@ -4,11 +4,8 @@
 // stale as `sieve:invalidate-{topic}`, and each event of REPUBLISHED as
 // `sieve:{its name, ':' read as '-'}` (`jobs:changed` as `sieve:jobs-changed`)
 // with what the app told as the event's detail.
-// DOM events rather than registered listeners because htmx views subscribe to
-// these through `hx-trigger`, and htmx listens for real DOM events and nothing
-// else; a view that lists one kind of container filters on the detail
-// (`sieve:container-updated[detail.kind=='chat'] from:document`);
-// a view of the session filters on `detail.parts` the same way.
+// A view that lists one kind of container filters on the detail's `kind`, and a
+// view of the session on its `parts`.
 // It re-dispatches; it never acts, and nothing here knows what a topic MEANS.
 
 import { ContractViolation } from '../contract/sieve-block.js'

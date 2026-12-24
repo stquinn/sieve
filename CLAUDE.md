@@ -2,7 +2,7 @@
 
 Scratchpad-first thinking tool. Users write freely in untitled buffers; filing/keep/discard decisions happen on close.
 
-**Stack:** Wails v3 + Go + chi + HTMX + vanilla JS + TipTap 2 + Tailwind. No React, no npm build step.
+**Stack:** Wails v3 + Go + chi + vanilla JS + TipTap 2 + Tailwind. No React, no npm build step.
 
 ## Keeping this file small
 
@@ -118,7 +118,6 @@ nix develop -c go generate .  # Wails bindings, after a bound method, type or ev
 - **CLI timeout** — 60 s default, `cli_timeout_long` in settings.json; `prompt_timeouts` overrides it per prompt name (e.g. `{"note-meta": 120}`).
 - **Tests never exec an AI CLI** — assert the arg-renderer's output and stub the runner; CI has no `claude`/`agy`/`copilot`.
 - **No React, no JSX.** A stock TipTap extension or a small vanilla package is fine; anything pulling in a framework or a large dependency tree is discussed first.
-- **`window.sieve*` globals** — thin JS wrappers over Go HTTP calls in `frontend/src/index.html` (tech debt X-B). New work calls a bound service through `ServiceContext`.
 - **CSS colours are theme variables** — always `--theme-*`, never a hardcoded hex/rgba; a scrim is `color-mix(in srgb, var(--theme-bgDark) N%, transparent)`.
 - **Typed Wails events, not a socket** — every page event is registered in `app.go`. A stored container is told to the page ONLY by `EditorService` hearing its service's write: `container:updated` (the container's report; `change` = `content` | `meta` | `location`, what a listener filters on; `created` on the write that made it) and `container:deleted` (`uuid`, `kind`). Never raise one by hand. Only a document is dirty: `document:save-state` (`uuid`, `dirty`). `workspace:invalidate` names a `Topic`, only for what is no container: `settings`, `library`, `folders`, `assets`, `ink`; also `session:updated`, `jobs:changed`. `InvalidationService` re-dispatches them as DOM events on `document` — `sieve:invalidate-{topic}`, its `REPUBLISHED` as `sieve:{name, ':'→'-'}` (data as detail), `sieve:containers-resync` once the page listens — and a view refetches on its reason, filtered on the detail's `kind` and `change`. Which view hears what: `docs/how-the-sidebar-works.md`.
 - **Words the page and Go share are Go typed constants** (`domain.Feature`, `domain.AbilityWord`, `command.Word`, `domain.ChangeKind`, …) reaching a bound method's signature, so the bindings generate them; JS speaks them only through the generated models — a string literal on either side is how the two drift. Regenerate the bindings (command above) with the Go change.

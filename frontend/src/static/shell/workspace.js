@@ -354,7 +354,7 @@ export class SieveWorkspace {
     el.dataset.mode = tab.mode
     el.dataset.kind = tab.kind
     el.style.cssText = 'flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column;'
-    const scroller = document.getElementById('htmx-editor')
+    const scroller = document.getElementById('editor-scroll')
     if (scroller) {
       document.getElementById('tiptap-mount')?.remove()
       scroller.prepend(el)
@@ -1231,7 +1231,7 @@ export class SieveWorkspace {
         edited: (uuid) => this.#edited(uuid), thinking: (uuid) => !!this.#jobs?.spins(uuid),
       }, document).attach()
     }
-    const sidebar = document.getElementById('htmx-sidebar')
+    const sidebar = document.getElementById('sidebar')
     if (!this.#sidebarView && sidebar) this.#sidebarView = new SidebarView(sidebar, this, this.#services, document).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this, this.#lensHost).attach()
     if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.workspace, this.#itemDialogs).attach()
@@ -1239,7 +1239,7 @@ export class SieveWorkspace {
     if (!this.#layout && layout) this.#layout = new SessionLayout(layout, this.#services.workspace, document).attach()
     const lib = /** @type {HTMLElement|null} */ (document.querySelector('.status-bar__lib'))
     if (!this.#libraryChip && lib) this.#libraryChip = new LibraryChip(lib, this.#services.library, document).attach()
-    const strip = document.getElementById('htmx-tabbar')
+    const strip = document.getElementById('tabbar')
     if (!this.#strip && strip) {
       this.#strip = new TabStrip(strip, this, (uuid) => this.#edited(uuid)).attach()
       this.#strip.paint(this.#session)

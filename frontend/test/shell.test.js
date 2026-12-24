@@ -1797,7 +1797,7 @@ describe('SieveWorkspace editor lifecycle', () => {
 
     it('WysiwygSurface with scroll > 0 and fresh true resolves viewport-top caret via posAtCoords after double-RAF scroll and focuses with preventScroll', async () => {
       const scroller = document.createElement('div')
-      scroller.id = 'htmx-editor'
+      scroller.id = 'editor-scroll'
       scroller.getBoundingClientRect = () => /** @type {any} */ ({ left: 20, top: 80, width: 600, height: 400 })
       const root = document.createElement('div')
       scroller.appendChild(root)
@@ -1852,7 +1852,7 @@ describe('SieveWorkspace editor lifecycle', () => {
 
     it('WysiwygSurface with scroll > 0 falls back safely to caret 0 with preventScroll when posAtCoords returns null (jsdom no-layout)', async () => {
       const scroller = document.createElement('div')
-      scroller.id = 'htmx-editor'
+      scroller.id = 'editor-scroll'
       const dom = document.createElement('div')
       scroller.appendChild(dom)
       document.body.appendChild(scroller)
@@ -2135,7 +2135,7 @@ describe('SieveWorkspace and the session (shell/workspace.js bootEditorLifecycle
 
   /** A workspace over a strip host, booted, showing doc-a of the session [doc-a, doc-b]. */
   async function shown() {
-    document.body.innerHTML = '<div id="htmx-tabbar"></div>'
+    document.body.innerHTML = '<div id="tabbar"></div>'
     fakeMounts()
     const services = fakeServices()
     const w = newWorkspace(services)
@@ -3523,24 +3523,14 @@ describe('AbstractEditor stats producer (P4.D)', () => {
 describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   let ws
   /** @type {ReturnType<typeof fakeServices>} */ let services
-  let ajaxCalls
-  let prevHtmx
 
   beforeEach(() => {
     fakeMounts()
     services = fakeServices()
     ws = newWorkspace(services)
-    ajaxCalls = []
-    prevHtmx = window.htmx
-    window.htmx = {
-      ajax: (method, url, opts) => {
-        ajaxCalls.push({ method, url, opts })
-        return Promise.resolve()
-      },
-    }
   })
 
-  afterEach(async () => { await drain(); window.htmx = prevHtmx; document.body.innerHTML = ''; vi.restoreAllMocks() })
+  afterEach(async () => { await drain(); document.body.innerHTML = ''; vi.restoreAllMocks() })
 
   /** Gives the workspace the session of `ids`, `active` shown. @param {string[]} ids @param {string} [active] */
   async function opened(ids, active) {
@@ -3556,7 +3546,6 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     await ws.open(id)
     expect(services.workspace.OpenTab.mock.calls).toEqual([[id]])
     expect([ws.session.active, ws.activeTab?.uuid, ws.activeTab?.kind]).toEqual([id, id, kind])
-    expect(ajaxCalls).toEqual([])
   })
 
   it.each([
@@ -3626,7 +3615,7 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   it('the lens host\'s help shows the shortcuts dialog the menu shows', () => {
     const showShortcuts = vi.spyOn(ws.help, 'showShortcuts').mockResolvedValue(undefined)
     ws.lensHost.help.show()
-    expect([showShortcuts.mock.calls.length, ajaxCalls.length]).toEqual([1, 0])
+    expect(showShortcuts).toHaveBeenCalledOnce()
   })
 
   it('the lens host\'s look tells its listeners to redraw, a new version first, when the settings go stale, and for no other topic', () => {
@@ -3707,7 +3696,6 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
       labels: Array.from(menu.querySelectorAll('.ctx-item')).map((b) => b.textContent) })
       .toEqual(shown.labels.length ? { x: shown.x, y: shown.y, labels: shown.labels } : null)
     menu?.remove()
-    expect(ajaxCalls).toEqual([])
   })
 
   it.each([
@@ -3727,7 +3715,6 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     await ws.newChat()
     document.removeEventListener('sieve:status-message', hear)
     expect(said).toEqual([{ text: 'this kind of container is not made here', error: true }])
-    expect(ajaxCalls).toEqual([])
   })
 
   it('reorder moves the tab through the bound workspace and resolves once the session it answers is taken', async () => {

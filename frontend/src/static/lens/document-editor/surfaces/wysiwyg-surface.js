@@ -204,7 +204,7 @@ export class WysiwygSurface extends AbstractSurface {
    *  would never hear them. Stored so unmount removes it. */
   #onDocSelectionChange = null
 
-  /** @type {HTMLElement|null} the scrollable ancestor #htmx-editor, NOT this
+  /** @type {HTMLElement|null} the scrollable ancestor #editor-scroll, NOT this
    *  surface's own root — #tiptap-mount is a flex child with no overflow. */
   #scroller = null
 
@@ -748,11 +748,11 @@ export class WysiwygSurface extends AbstractSurface {
     this.#onDocSelectionChange = function () { self.#host.onSurfaceEvent(SurfaceEvent.SELECTION_CHANGED) }
     document.addEventListener('selectionchange', this.#onDocSelectionChange)
 
-    // #htmx-editor is the PERSISTENT scroll ancestor; rootEl never scrolls
+    // #editor-scroll is the PERSISTENT scroll ancestor; rootEl never scrolls
     // itself. Found by ANCESTRY, so a surface mounted elsewhere on the page
     // reports no scroll rather than another mount's. Absent in a bare mount,
     // where the surface simply never reports.
-    this.#scroller = rootEl.closest ? rootEl.closest('#htmx-editor') : null
+    this.#scroller = rootEl.closest ? rootEl.closest('#editor-scroll') : null
     if (this.#scroller) {
       this.#onScroll = function () {
         if (self.#scrollTimer) clearTimeout(self.#scrollTimer)
@@ -919,7 +919,7 @@ export class WysiwygSurface extends AbstractSurface {
     if (this.#scroller) return this.#scroller
     const ed = /** @type {any} */ (this.editorPane)
     const dom = ed && ed.view && ed.view.dom
-    return (dom && typeof dom.closest === 'function') ? dom.closest('#htmx-editor') : null
+    return (dom && typeof dom.closest === 'function') ? dom.closest('#editor-scroll') : null
   }
 
   /**

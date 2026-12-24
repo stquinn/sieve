@@ -684,7 +684,7 @@ textarea::selection {
    the rule runs the full height of the pane and shares whatever scrolling the
    text does. A rule anchored to the viewport instead stays exactly where it is
    while the text slides sideways under it — and prose does slide, because a long
-   unbroken token has nowhere to wrap and #htmx-editor scrolls to reach it.
+   unbroken token has nowhere to wrap and #editor-scroll scrolls to reach it.
    Neither --sidebar-w nor --editor-top is read for the same reason: where
    .tiptap sits already accounts for both.
 
@@ -2153,7 +2153,7 @@ pre.tiptap-code-block code {
 }
 
 /* ── Ask Panel — structural flex child of #editor-col ────────────────── */
-/* Sits between #htmx-editor and the status bar, inside the editor column */
+/* Sits between #editor-scroll and the status bar, inside the editor column */
 /* so it is naturally bounded by sidebar on left and meta panel on right. */
 
 /* Clip #editor-col so the ask panel can never bleed into meta column, and make

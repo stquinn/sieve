@@ -13,8 +13,8 @@ import { pageSession } from './helpers/service-rig.js'
 /** @type {TabStrip} */ let strip
 
 beforeEach(() => {
-  document.body.innerHTML = '<div id="htmx-tabbar"></div>'
-  host = /** @type {HTMLElement} */ (document.getElementById('htmx-tabbar'))
+  document.body.innerHTML = '<div id="tabbar"></div>'
+  host = /** @type {HTMLElement} */ (document.getElementById('tabbar'))
   verbs = { open: vi.fn(), close: vi.fn(), newNote: vi.fn() }
   edited = new Set()
   strip = new TabStrip(host, verbs, (uuid) => edited.has(uuid)).attach()
