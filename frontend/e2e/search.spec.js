@@ -39,6 +39,7 @@ test('is worked by the keyboard, and Escape goes back to the tree', async ({ sid
   await expect(sidebar.activeTab).toContainText(first.split('\n')[0])
   await expect(sidebar.search).toBeVisible()
 
+  await expect(sidebar.search).not.toBeFocused()
   await sidebar.search.focus()
   await page.keyboard.press('Escape')
   await expect(sidebar.search).toHaveCount(0)
